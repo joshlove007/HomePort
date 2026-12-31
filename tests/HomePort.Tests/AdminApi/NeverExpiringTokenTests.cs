@@ -42,6 +42,31 @@ public sealed class NeverExpiringTokenTests(HomePortFactory factory) : IClassFix
         Assert.Equal("token.never-expires", error?.Code);
     }
 
+    [Theory]
+    [InlineData("2600::/8", false)]
+    [InlineData("2000::/8 2400::/8 2600::/8 2800::/8 2a00::/8 2c00::/8", false)]
+    [InlineData("2001:db8::/47", false)]
+    [InlineData("2001:db8::/48", true)]
+    [InlineData("fd00::/8 fc00::/7", true)]
+    [InlineData("fc00::/6", false)]
+    [InlineData("fe80::/10 169.254.0.0/16", true)]
+    [InlineData("fe80::/9", false)]
+    [InlineData("::1 127.0.0.0/8", true)]
+    [InlineData("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16", true)]
+    [InlineData("172.16.0.0/11", false)]
+    [InlineData("::ffff:10.0.0.0/104", true)]
+    [InlineData("203.0.113.0/24", true)]
+    [InlineData("203.0.112.0/23", false)]
+    [InlineData("::ffff:203.0.113.0/120", true)]
+    [InlineData("::ffff:203.0.112.0/119", false)]
+    [InlineData("::/64", false)]
+    [InlineData("64:ff9b::/96", false)]
+    [InlineData("64:ff9b::/48", false)]
+    [InlineData("1.0.0.0/8 2.0.0.0/8 3.0.0.0/8 4.0.0.0/8 5.0.0.0/8 6.0.0.0/8 7.0.0.0/8 8.0.0.0/8 9.0.0.0/8 11.0.0.0/8", false)]
+    [InlineData("192.168.1.0/24 2600::/8", false)]
+    public void Private_networks_can_be_any_size_and_public_ones_only_narrow(string networks, bool allowed) =>
+        Assert.Equal(allowed, ApiTokensAdmin.NeverExpiresRefusal(ApiToken.KindService, [AgentScopes.Read], networks, trusted: false) is null);
+
     [Fact]
     public async Task Making_one_is_confirmed_audited_and_raises_an_alert()
     {
@@ -94,6 +119,7 @@ public sealed class NeverExpiringTokenTests(HomePortFactory factory) : IClassFix
 
         Assert.Equal("token.never-expires", (await UpdateAsync(owner, created!.Id, [AgentScopes.Read], null, code(1)))?.Code);
         Assert.Equal("token.never-expires", (await UpdateAsync(owner, created.Id, [AgentScopes.Read], "0.0.0.0/0", code(1)))?.Code);
+        Assert.Equal("token.never-expires", (await UpdateAsync(owner, created.Id, [AgentScopes.Read], "2600::/8", code(1)))?.Code);
         Assert.Equal("token.never-expires", (await UpdateAsync(owner, created.Id, [AgentScopes.LogbookWrite], Lan, code(1)))?.Code);
         Assert.Equal("token.invalid-scopes", (await UpdateAsync(owner, created.Id, [AgentScopes.AdminHigh], Lan, code(1)))?.Code);
         Assert.Null(await UpdateAsync(owner, created.Id, [AgentScopes.Read], "192.0.2.10", null));

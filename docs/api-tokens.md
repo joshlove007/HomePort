@@ -61,7 +61,11 @@ you to [confirm it's you](sso.md#confirming-sensitive-actions). A stolen token l
 
 - only a **service token** can have it (not a script's or an AI agent's, and not one with `logbook:write`, which always
   ends within a year);
-- it must be limited to **Only from** networks, none wider than `/8`. You can change them later but not remove them;
+- it must be limited to **Only from** networks. You can change them later but not remove them. Private networks can be any
+  size (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, IPv6 `fc00::/7`, link-local and loopback). Public ones can be at
+  most a `/24` for IPv4 or a `/48` for IPv6, so that even ten of them cover only a few places. Anything else counts as
+  public, `100.64.0.0/10` (carrier NAT, Tailscale) included: list the device's own address there. IPv4 addresses
+  written as IPv6 (`::ffff:203.0.113.0/120`) follow the IPv4 limit;
 - it can't have [Apply without approval](#apply-without-approval) or `admin:high`. While one is on, the other is refused,
   whichever comes second.
 

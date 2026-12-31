@@ -36,8 +36,19 @@ internal static class ApiTokensAdmin
     /// <summary>Recorded next to a token's own entry when it's made, or changed, to never expire; raises a security alert.</summary>
     public const string NeverExpiresAction = "apitoken.never-expires";
 
-    /// <summary>The widest network that still counts as a limit for a token that never expires (10.0.0.0/8, fd00::/8).</summary>
-    private const int NeverExpiresWidestPrefix = 8;
+    /// <summary>
+    /// The widest public networks a token that never expires may list: one IPv4 block as the internet routes them, and one
+    /// site's IPv6. Even <see cref="NetworkLimit"/> of them are only a few places. Private ranges may be any size.
+    /// </summary>
+    private const int NeverExpiresPublicIPv4Prefix = 24;
+    private const int NeverExpiresPublicIPv6Prefix = 48;
+
+    /// <summary>Addresses nobody on the internet has: private, link-local and loopback ones (as <see cref="Network"/> gives them).</summary>
+    private static readonly IPNetwork[] PrivateNetworks =
+        [.. new[] { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10", "::1/128" }.Select(Network)];
+
+    /// <summary>IPv6 ranges with all of IPv4 in their last 32 bits (mapped, compatible, NAT64): the IPv4 limit counts there.</summary>
+    private static readonly IPNetwork[] IPv4InIPv6 = [IPNetwork.Parse("::ffff:0:0/96"), IPNetwork.Parse("::/96"), IPNetwork.Parse("64:ff9b::/96")];
 
     /// <summary>What to make.</summary>
     /// <param name="Name">A script token's name; ignored for an agent token, whose name is "&lt;agent&gt; for &lt;admin&gt;".</param>
@@ -166,19 +177,25 @@ internal static class ApiTokensAdmin
 
         if (!LimitsNetworks(networks))
         {
-            return "A token that never expires must be limited to the networks it's used from (like 192.168.1.10/32), none wider than /8.";
+            return "A token that never expires must be limited to the networks it's used from (like 192.168.1.10/32). " + NeverExpiresNetworksHint;
         }
 
         return trusted ? "A token that applies without approval always has an end date. Turn that off first." : null;
     }
 
-    /// <summary>Whether the networks are a real limit: some are listed, and none is so wide that it lets most addresses in.</summary>
+    /// <summary>How wide those networks may be, for the refusal and the pages.</summary>
+    public const string NeverExpiresNetworksHint = "Private networks can be any size; public ones at most /24 (IPv4) or /48 (IPv6).";
+
+    /// <summary>Whether the networks are a real limit: some are listed, and each is private or a narrow public one.</summary>
     private static bool LimitsNetworks(string? networks)
     {
         var listed = (NormalizeNetworks(networks) ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Network).ToList();
-        return listed.Count > 0 && listed.All(network => network.BaseAddress.IsIPv4MappedToIPv6
-            ? network.PrefixLength >= 96 + NeverExpiresWidestPrefix
-            : network.PrefixLength >= NeverExpiresWidestPrefix && !network.Contains(IPAddress.Any.MapToIPv6()));
+        return listed.Count > 0 && listed.All(network => PrivateNetworks.Any(range => Within(network, range)) ||
+            network.PrefixLength >= (IPv4InIPv6.Any(range => Within(network, range) || Within(range, network))
+                ? 96 + NeverExpiresPublicIPv4Prefix
+                : NeverExpiresPublicIPv6Prefix));
+
+        static bool Within(IPNetwork inner, IPNetwork outer) => inner.PrefixLength >= outer.PrefixLength && outer.Contains(inner.BaseAddress);
     }
 
     /// <summary>

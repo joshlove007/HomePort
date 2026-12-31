@@ -166,7 +166,7 @@
                     }
                 </fieldset>
                 <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="@(Never ? "Only from (needed: it never expires)" : "Only from (optional)")"
-                              HelperText="@(Never ? "Networks it may be used from, like 192.168.1.10/32, separated by spaces. None wider than /8."
+                              HelperText="@(Never ? "Networks it may be used from, like 192.168.1.10/32, separated by spaces. " + ApiTokensAdmin.NeverExpiresNetworksHint
                                   : "Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere.")" />
                 @if (High)
                 {

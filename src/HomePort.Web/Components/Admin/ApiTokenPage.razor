@@ -135,7 +135,7 @@ else
                 {
                     <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="@(token.Expires is null ? "Only from (needed: it never expires)" : "Only from (optional)")" Disabled="_busy"
                                   HelperText="@(token.Expires is null
-                                      ? "Networks it may be used from, like 192.168.1.10/32, separated by spaces. None wider than /8. Widening this asks you to confirm."
+                                      ? "Networks it may be used from, like 192.168.1.10/32, separated by spaces. " + ApiTokensAdmin.NeverExpiresNetworksHint + " Widening this asks you to confirm."
                                       : "Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere. Removing or widening this asks you to confirm.")" />
                 }
                 else
