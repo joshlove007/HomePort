@@ -85,7 +85,7 @@ internal static partial class OidcErrors
             var themeChoice = SignInChrome.ThemeFrom(http.Request);
             // A local link is relative to HomePort's path base; the page that continues elsewhere links there as it is.
             var linkHref = link.StartsWith('/') ? root + link : link;
-            var refresh = refreshTo is null ? string.Empty : $"\n<meta http-equiv=\"refresh\" content=\"0;url={encoder.Encode(refreshTo)}\" />";
+            var refresh = refreshTo is null ? string.Empty : $"\n<meta http-equiv=\"refresh\" content=\"0;url={encoder.Encode(linkHref)}\" />";
             var theme = themeChoice is null ? string.Empty : $" data-theme=\"{themeChoice}\"";
             var background = http.RequestServices.GetRequiredService<SigninBackground>();
             var settings = await background.GetSettingsAsync(http.RequestAborted);

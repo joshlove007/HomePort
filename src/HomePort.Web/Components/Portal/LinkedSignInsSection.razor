@@ -1,0 +1,161 @@
+@* The "Linked sign-ins" section of the account page: link the single sign-on providers an Admin turned on, see what's
+   linked and unlink it. The forms post to Auth/Oidc/AccountLinkEndpoints.cs; this only shows the state. Hidden while
+   there's nothing to link or unlink. *@
+@using System.Globalization
+@using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Components.Layout
+@using HomePort.Web.Components.Admin.Oidc
+@using Microsoft.EntityFrameworkCore
+@inject SettingsStore Settings
+@inject HomePortDb Db
+
+@if (_linked.Count > 0 || _available.Count > 0)
+{
+    <section class="hp-account-card" id="@AccountLinkEndpoints.Anchor" aria-labelledby="sign-ins-heading">
+        <div class="hp-account-card-head">
+            <h2 id="sign-ins-heading">Linked sign-ins</h2>
+            <span class="@(_linked.Count == 0 ? "hp-pill" : "hp-pill hp-pill-on")">@(_linked.Count == 0 ? "None linked" : $"{_linked.Count} linked")</span>
+        </div>
+        @if (_message is not null)
+        {
+            <p class="hp-account-note hp-account-note-ok" role="status">@HomePortHeader.Svg(Icons.Material.Outlined.CheckCircle) <span>@_message</span></p>
+        }
+        @if (_warning is not null)
+        {
+            <p class="hp-account-note hp-account-note-warn" role="alert" id="sign-ins-warning">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_warning</span></p>
+        }
+
+        <p>Link an account you already have, and you can sign in to HomePort with it.</p>
+
+        @if (_confirming is { } confirming)
+        {
+            @* An Admin's or Co-Admin's account: whoever holds the session could otherwise link a sign-in of their own. *@
+            <form method="post" action="@AccountLinkEndpoints.LinkPath" class="hp-account-form hp-sign-in-confirm" data-enhance="false">
+                <AntiforgeryToken />
+                <input type="hidden" name="provider" value="@confirming.Id" />
+                @if (_status is { Required: true, Counting: null, HasCode: true })
+                {
+                    <label for="sign-ins-code">Two-factor code, to link @confirming.Name</label>
+                    <input id="sign-ins-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required aria-describedby="sign-ins-code-hint" />
+                    <p class="hp-account-hint" id="sign-ins-code-hint">A linked sign-in can confirm sensitive actions for your admin account, so confirm it's you first. Use the current code from your authenticator app.</p>
+                }
+                else if (NeedsProvider)
+                {
+                    <p>A linked sign-in can confirm sensitive actions for your admin account, so confirm it's you before linking @confirming.Name.</p>
+                }
+                else
+                {
+                    <p>You're confirmed. Go on to link @confirming.Name.</p>
+                }
+                <div class="hp-account-actions">
+                    @if (!NeedsProvider)
+                    {
+                        <button type="submit" class="hp-account-button hp-account-primary">Link my account</button>
+                    }
+                    @if (_status is { Required: true, Counting: null } status)
+                    {
+                        @foreach (var provider in status.CanConfirm)
+                        {
+                            <a class="hp-account-link" href="@OidcConfirm.Url(provider.Id, AccountLinkEndpoints.PageWith(HttpContext, AccountLinkEndpoints.Confirm, confirming.Id))">Confirm with @provider.Name</a>
+                        }
+                    }
+                    <a class="hp-account-link" href="@AccountLinkEndpoints.PageWith(HttpContext)">Cancel</a>
+                </div>
+            </form>
+        }
+
+        <ul class="hp-sign-ins">
+            @foreach (var link in _linked)
+            {
+                <li>
+                    <span class="hp-sign-ins-logo" aria-hidden="true"><ProviderLogo ProviderId="@link.Id" /></span>
+                    <span class="hp-sign-ins-name">
+                        <strong>@link.Name</strong>
+                        <span class="hp-muted hp-account-small">Linked since @link.Since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)@(link.Usable ? "" : ". Turned off by an admin, so it can't be used now")</span>
+                    </span>
+                    <form method="post" action="@AccountLinkEndpoints.UnlinkPath" data-enhance="false">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="provider" value="@link.Id" />
+                        <button type="submit" class="hp-account-button" aria-label="@($"Unlink {link.Name}")">Unlink</button>
+                    </form>
+                </li>
+            }
+            @foreach (var provider in _available.Where(p => p != _confirming))
+            {
+                <li>
+                    <span class="hp-sign-ins-logo" aria-hidden="true"><ProviderLogo ProviderId="@provider.Id" /></span>
+                    <span class="hp-sign-ins-name"><strong>@provider.Name</strong><span class="hp-muted hp-account-small">Not linked</span></span>
+                    <form method="post" action="@AccountLinkEndpoints.LinkPath" data-enhance="false">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="provider" value="@provider.Id" />
+                        <button type="submit" class="hp-account-button" aria-label="@($"Link my account to {provider.Name}")">Link my account</button>
+                    </form>
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private sealed record Available(string Id, string Name);
+
+    private sealed record Linked(string Id, string Name, DateTime Since, bool Usable);
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private List<Linked> _linked = [];
+    private List<Available> _available = [];
+    private Available? _confirming;
+    private StepUpStatus? _status;
+    private string? _message;
+    private string? _warning;
+
+    // No HomePort code to type: only a sign-in at a provider that's already linked can confirm it.
+    private bool NeedsProvider => _status is { Required: true, Counting: null, HasCode: false, CanConfirm.Count: > 0 };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var caller = CurrentUser.From(HttpContext);
+        if (caller.Id is not { } userId)
+        {
+            return;
+        }
+
+        var aborted = HttpContext.RequestAborted;
+        var config = await OidcConfig.LoadAsync(Settings, aborted);
+        var links = await Db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).Select(l => new { l.Provider, l.Linked }).ToListAsync(aborted);
+        _linked = [.. links.Where(l => ExternalLoginKinds.IsSso(l.Provider))
+            .Select(l => new Linked(l.Provider, OidcPresets.Find(l.Provider) is { } preset ? preset.NameFor(config.GetProvider(preset.Id)) : l.Provider, l.Linked, config.IsUsable(l.Provider)))
+            .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)];
+        _available = [.. config.UsableProviders()
+            .Where(p => _linked.All(l => l.Id != p.Preset.Id))
+            .Select(p => new Available(p.Preset.Id, p.Preset.NameFor(p.Settings)))];
+
+        var query = HttpContext.Request.Query;
+        var result = query[AccountLinkEndpoints.ResultParameter].ToString();
+        var providerId = query[AccountLinkEndpoints.ProviderParameter].ToString();
+        if (result is AccountLinkEndpoints.Confirm or AccountLinkEndpoints.WrongCode && _available.Find(p => p.Id == providerId) is { } confirming)
+        {
+            _confirming = confirming;
+            _status = await StepUp.StatusAsync(HttpContext.RequestServices, caller, aborted);
+        }
+
+        var name = _linked.Find(l => l.Id == providerId)?.Name;
+        _message = result switch
+        {
+            AccountLinkEndpoints.LinkedResult when name is not null => $"{name} is linked. You can sign in with it from now on.",
+            AccountLinkEndpoints.UnlinkedResult when name is null => "That sign-in is unlinked. HomePort won't link it again by itself; you can do that here.",
+            _ => null,
+        };
+        _warning = result switch
+        {
+            AccountLinkEndpoints.WrongCode when _confirming is not null => "That code didn't work. Use the current code from your authenticator app. After several wrong ones, wait a few minutes.",
+            AccountLinkEndpoints.Confirm when _confirming is not null && query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure => StepUpField.Words(failure),
+            AccountLinkEndpoints.LastSignIn when name is not null => $"{name} is your only way to sign in, so it stays linked. {OidcAdminActions.AnotherWayFirst}",
+            AccountLinkEndpoints.LastConfirm when name is not null => $"{name} is your last way to confirm sensitive actions. Sign out and back in with it first, then unlink it.",
+            AccountLinkEndpoints.Unavailable => "That sign-in isn't available any more.",
+            _ => null,
+        };
+    }
+}

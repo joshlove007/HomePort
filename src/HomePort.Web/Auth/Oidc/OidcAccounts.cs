@@ -55,7 +55,7 @@ internal static partial class OidcAccounts
         if (await db.Users.AnyAsync(u => u.Username == username, cancellationToken))
         {
             throw new OidcSignInException(
-                $"A HomePort account with your username already exists but can't be linked to {providerName} automatically. Sign in to it another way and link {providerName} from the single sign-on settings, or ask an admin.");
+                $"A HomePort account with your username already exists but can't be linked to {providerName} automatically. Sign in to it another way and link {providerName} under Account > Security, or ask an admin.");
         }
 
         // Nor may a new account's name be another account's principal name or address: typed at the password sign-in,
@@ -242,14 +242,14 @@ internal static partial class OidcAccounts
             if (admin && !linkAdmins)
             {
                 throw new OidcSignInException(
-                    $"An admin account is never linked to {providerName} automatically. Sign in another way first, then link {providerName} from the single sign-on settings.");
+                    $"An admin account is never linked to {providerName} automatically. Sign in another way first, then link {providerName} under Account > Security.");
             }
 
             // Set by the directory, an import or an admin; not by the account's owner or a co-admin.
             if (!candidate.IdentifiersTrusted)
             {
                 throw new OidcSignInException(
-                    $"The matching HomePort account's username and email weren't confirmed by the directory, an import or an admin, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from your profile.");
+                    $"The matching HomePort account's username and email weren't confirmed by the directory, an import or an admin, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} under Account > Security.");
             }
 
             if (admin)
@@ -268,7 +268,7 @@ internal static partial class OidcAccounts
             if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider), cancellationToken))
             {
                 throw new OidcSignInException(
-                    $"The matching HomePort account already uses single sign-on, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from the single sign-on settings.");
+                    $"The matching HomePort account already uses single sign-on, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} under Account > Security.");
             }
 
             conflictMessage = $"This HomePort account is already linked to a different {providerName} identity. Ask an admin to remove the old link.";

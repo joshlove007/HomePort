@@ -34,7 +34,8 @@ internal static class OidcAdminActions
     /// <summary>The wrong-code limit for confirming these changes.</summary>
     public const string ConfirmPurpose = "sso-settings-code";
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
-    public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
+    public const string LastSignInMethod = "That's your last way to sign in. " + AnotherWayFirst;
+    public const string AnotherWayFirst = "Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
     public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";
@@ -275,6 +276,7 @@ internal static class OidcAdminActions
             // name or email, so those are no longer trusted for that (only an explicit link brings it back).
             link.User!.IdentifiersTrusted = false;
             link.User.RotateSecurityStamp();
+            AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "user.links-removed", $"{AdminAudit.Describe("User", link.User.Id, link.User.Username)}: {link.Provider}");
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken));

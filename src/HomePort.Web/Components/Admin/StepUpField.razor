@@ -168,7 +168,7 @@
         Navigation.NavigateTo(OidcConfirm.Url(providerId, here.PathAndQuery), forceLoad: true);
     }
 
-    private static string Words(string result) => result switch
+    internal static string Words(string result) => result switch
     {
         "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
         "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",

@@ -38,7 +38,7 @@ internal static partial class OidcEndpoints
             var cache = http.RequestServices.GetRequiredService<IMemoryCache>();
             if (!OidcLinkTickets.Take(cache, ticket, caller.SessionId, provider))
             {
-                return OidcErrors.Page(http, "Linking a sign-in starts on HomePort's own page, and each start works once. Go back to Admin > Single sign-on and use Link my account there.");
+                return OidcErrors.Page(http, "Linking a sign-in starts on HomePort's own page, and each start works once. Go to Account > Security and use Link my account there.", retry: AccountLinkEndpoints.Section);
             }
 
             try
@@ -59,6 +59,7 @@ internal static partial class OidcEndpoints
         app.MapGet(OidcConfirm.Path, (HttpContext http, string provider, string? rd) => OidcConfirm.StartAsync(http, provider.ToLowerInvariant(), rd))
             .RequireGroup(GroupLevels.AnySignedIn);
 
+        app.MapAccountLinkEndpoints();
         app.MapOidcLogoutEndpoints();
         return app;
     }

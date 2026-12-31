@@ -200,6 +200,10 @@ sign-in always stays available, also at `/signin#local`.
 accounts automatically** turned on (below). Otherwise sign in as you do today, then use **Link my account to SHIP** on
 Admin → Single sign-on (or on the setup page right after turning it on).
 
+**Anyone can link their own**, with any provider that's on: *Account > Security > Linked sign-ins* shows what's linked,
+with **Link my account** and **Unlink**. Admins and Co-Admins confirm it's them first, as on the admin page. Unlinking is
+refused when it's the person's only way to sign in, and HomePort doesn't link an unlinked sign-in again by itself.
+
 **Linking admins automatically** (`linkAdmins`, any provider, off by default, Admins only). With it on, an Admin or
 Co-Admin's first sign-in with that provider links the account matched like anyone's (a trusted user name, or a verified
 email on exactly one account whose names HomePort trusts), even when the account already uses another provider. The link

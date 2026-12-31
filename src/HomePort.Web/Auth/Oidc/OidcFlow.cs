@@ -109,7 +109,8 @@ internal static partial class OidcFlow
         catch (OidcSignInException exception)
         {
             LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.Message);
-            return OidcErrors.Page(http, exception.Message);
+            // Linking starts again on the account page; signing in is already done.
+            return OidcErrors.Page(http, exception.Message, retry: http.Items.ContainsKey(typeof(AccountLinkEndpoints)) ? AccountLinkEndpoints.Section : null);
         }
     }
 
@@ -126,6 +127,10 @@ internal static partial class OidcFlow
         var expired = stateMatches && pending!.IsExpired(Now(http));
         var use = stateMatches && !expired ? pending!.TryConsume(http) : StateUse.AlreadyUsed;
         var firstUse = use == StateUse.Consumed;
+        if (stateMatches && pending!.LinkUserId is not null)
+        {
+            http.Items[typeof(AccountLinkEndpoints)] = true;
+        }
 
         // A re-check of a signed-in session (prompt=none) that this browser started: its own rules, errors included.
         if (firstUse && pending!.Recheck is not null)
