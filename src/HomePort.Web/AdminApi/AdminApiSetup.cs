@@ -159,6 +159,7 @@ internal static class AdminApiEndpoints
         Tabs.TabsApiEndpoints.MapTabsAdminApi(api);
         Tabs.PortalModeApiEndpoints.MapPortalModeAdminApi(api);
         Address.AddressEndpoints.MapAddressAdminApi(api);
+        Settings.SettingsApiEndpoints.MapSettingsAdminApi(api);
         Https.HttpsSetup.MapHttpsAdminApi(api);
         Tabs.CategoriesApiEndpoints.MapCategoriesAdminApi(api);
         Users.GroupsApiEndpoints.MapGroupsAdminApi(api);
