@@ -169,9 +169,9 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
             LogUnusableFile(logger, name, path, SecretFileRule.MaxBytes / 1024);
             return null;
         }
-        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            // For example a Docker secret only root may read. Treated like a missing file, so callers fail safe.
+            // For example a Docker secret only root may read, or something that isn't a file and doesn't open. Treated like a missing file, so callers fail safe.
             LogUnreadableFile(logger, name, path, exception.GetType().Name);
             return null;
         }

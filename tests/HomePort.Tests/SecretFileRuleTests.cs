@@ -282,6 +282,14 @@ public sealed class SecretFileRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task Many_reads_of_one_file_at_once_all_get_it()
+    {
+        var file = Write(_folder, "name");
+
+        Assert.All(await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => SecretFileRule.ReadAsync(file, Ct))), text => Assert.Equal("synthetic", text));
+    }
+
+    [Fact]
     public async Task What_was_opened_must_be_a_regular_file_at_that_very_path()
     {
         // As if it changed after Find: the file is a link by now, or a folder on the way is.
@@ -293,18 +301,11 @@ public sealed class SecretFileRuleTests : IDisposable
 
         Assert.NotNull(await SecretFileRule.ReadAsync(real, Ct));
         Assert.Null(await SecretFileRule.ReadAsync(Path.Combine(folder, "name"), Ct));
-        if (OperatingSystem.IsLinux())
-        {
-            await Assert.ThrowsAsync<IOException>(() => SecretFileRule.ReadAsync(file, Ct));
-        }
-        else
-        {
-            Assert.Null(await SecretFileRule.ReadAsync(file, Ct));
-        }
+        Assert.Null(await SecretFileRule.ReadAsync(file, Ct));
     }
 
     [Fact]
-    public async Task A_named_pipe_is_refused_without_waiting_for_a_writer()
+    public async Task A_named_pipe_is_given_up_on_and_keeps_one_thread_at_most()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Needs mkfifo.");
         var pipe = Path.Combine(_temp.Path, "pipe");
@@ -314,7 +315,25 @@ public sealed class SecretFileRuleTests : IDisposable
             Assert.Equal(0, make.ExitCode);
         }
 
-        Assert.Null(await Task.Run(() => SecretFileRule.ReadAsync(pipe, Ct), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        static int Threads() => System.Diagnostics.Process.GetCurrentProcess().Threads.Count;
+        var before = Threads();
+        for (var i = 0; i < 200; i++)
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => SecretFileRule.ReadAsync(pipe, Ct, TimeSpan.FromMilliseconds(10)));
+        }
+
+        // The tests beside this one start threads too, so not exactly one more.
+        Assert.InRange(Threads() - before, int.MinValue, 100);
+
+        // Once a writer lets the open go on, it's seen for what it is, and a real file there is read again.
+        await using (var writer = new FileStream(pipe, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            Assert.Null(await SecretFileRule.ReadAsync(pipe, Ct, TimeSpan.FromSeconds(10)));
+        }
+
+        File.Delete(pipe);
+        await File.WriteAllTextAsync(pipe, "synthetic", Ct);
+        Assert.Equal("synthetic", await SecretFileRule.ReadAsync(pipe, Ct));
     }
 
     [Fact]
