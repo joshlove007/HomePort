@@ -15,6 +15,7 @@ internal static partial class ImportRunner
 {
     public const string UnexpectedError = "The import stopped because of an unexpected error, and nothing was written.";
 
+    /// <returns>The report, and what went wrong. Both when the import stopped over something the Admin has to agree to.</returns>
     public static async Task<(ImportReport? Report, string? Error)> RunAsync(
         IServiceScopeFactory scopes, bool apply, string databasePath, string configPath, string dataPath, ImportOptions options, CancellationToken cancellationToken = default)
     {
@@ -35,7 +36,7 @@ internal static partial class ImportRunner
         }
         catch (ImportException exception)
         {
-            return (null, exception.Message);
+            return (exception.Report, exception.Message);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

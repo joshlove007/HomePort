@@ -49,6 +49,17 @@ internal sealed class ShipDirectoryState
 
     /// <summary>When everybody was last read, not only what changed.</summary>
     public DateTime? SnapshotAt { get; set; }
+
+    /// <summary>The levels an Admin has already been told about, because a group is missing from SHIP's answer.</summary>
+    public List<ShipFrozenLevel> Frozen { get; set; } = [];
+}
+
+/// <summary>A HomePort level and the groups SHIP no longer lists that gave it.</summary>
+internal sealed class ShipFrozenLevel
+{
+    public int GroupId { get; set; }
+
+    public List<Guid> Missing { get; set; } = [];
 }
 
 internal sealed class ShipNestedGroup

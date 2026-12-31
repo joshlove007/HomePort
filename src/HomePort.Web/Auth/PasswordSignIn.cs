@@ -610,7 +610,7 @@ internal sealed partial class PasswordSignIn(
         {
             return DirectoryOutcome.Refused;
         }
-        if (local.DirectorySignInDisabled)
+        if (local.DirectorySignInDisabled || await ShipDirectory.ShipMode.FollowsAsync(db, local, cancellationToken))
         {
             return DirectoryOutcome.Refused;
         }

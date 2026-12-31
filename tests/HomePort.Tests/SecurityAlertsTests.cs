@@ -207,6 +207,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         await AuditAsync(LocalAccount.WrongCodeAction, "ip=203.0.113.20", local);
         Assert.Contains("knows the Local account's password", Assert.Single(await ScanAsync()).Title, StringComparison.Ordinal);
+
+        await UseSettingsAsync(s => (s.NewDevice, s.ProtectionOff) = (false, false));
+        await AuditAsync(LocalAccount.DeletedAction, $"User {local.Id} 'alerts-local-account'", local);
+        var deleted = Assert.Single(await ScanAsync());
+        Assert.Equal("The Local account was deleted", deleted.Title);
+        Assert.Contains("alerts-local-account", deleted.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -598,7 +604,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var fresh = Status(_ => { });
         Assert.Equal("Not delivering: turn on email, a webhook or ntfy", fresh.Summary);
-        Assert.Equal((AdminStatus.NeedsSetup, false, "12 of 12 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
+        Assert.Equal((AdminStatus.NeedsSetup, false, "13 of 13 alerts on"), (fresh.Status, fresh.Delivering, fresh.EventsText));
 
         Assert.Equal("Not delivering: webhook needs setup", Status(s => s.Webhook.Enabled = true, secret: false).Summary);
         // Chosen admins who can't get it (demoted, disabled, locked, no address) don't count.
@@ -616,8 +622,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal("Delivering to email and ntfy", working.Summary);
         Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
 
-        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.AlertsFromRigging, s.AlertsFromShip, s.TrustedChange, s.Ntfy.Enabled) =
-            (false, false, false, false, false, false, false, false, false, false, false, false, true));
+        var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.AlertsFromRigging, s.AlertsFromShip, s.TrustedChange, s.Certificate, s.Ntfy.Enabled) =
+            (false, false, false, false, false, false, false, false, false, false, false, false, false, true));
         Assert.Equal((AdminStatus.Off, false, "Off: no alerts are switched on"), (quiet.Status, quiet.Delivering, quiet.Summary));
     }
 

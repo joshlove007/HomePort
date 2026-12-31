@@ -1,4 +1,8 @@
 using System.Net;
+using HomePort.Web.Address;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
+using IPNetwork = System.Net.IPNetwork;
 
 namespace HomePort.Web.Hosting;
 
@@ -14,17 +18,64 @@ internal static class TrustedProxy
     private const string Item = "homeport:from-trusted-proxy";
     private const string PeerItem = "homeport:original-peer";
 
-    public static IApplicationBuilder UseTrustedProxyMarker(this IApplicationBuilder app, IReadOnlyList<IPNetwork> trustedNetworks) =>
+    private const string AddressItem = "homeport:address-settings";
+
+    public static IApplicationBuilder UseTrustedProxyMarker(this IApplicationBuilder app, HomePortOptions options) =>
         app.Use((context, next) =>
         {
-            if (context.Connection.RemoteIpAddress is { } remote && UntrustedProxyWarning.IsTrusted(remote, trustedNetworks))
+            // One set for the whole request, so a change half-way can't judge an address by two lists.
+            var address = options.Address;
+            context.Items[AddressItem] = address;
+            if (context.Connection.RemoteIpAddress is { } remote && UntrustedProxyWarning.IsTrusted(remote, address.Networks))
             {
                 context.Items[Item] = true;
+                if (UntrustedProxyWarning.HasForwardedHeaders(context.Request.Headers))
+                {
+                    options.LastProxy = remote;
+                }
             }
 
             context.Items[PeerItem] = context.Connection.RemoteIpAddress;
             return next(context);
         });
+
+    /// <summary>
+    /// ASP.NET's forwarded headers middleware for the networks this request is judged by. It copies its options when it's
+    /// made, so a change of the networks makes a new one.
+    /// </summary>
+    public static IApplicationBuilder UseTrustedProxies(this IApplicationBuilder app)
+    {
+        var loggers = app.ApplicationServices.GetRequiredService<ILoggerFactory>();
+        var template = app.ApplicationServices.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
+        return app.Use(next =>
+        {
+            Tuple<AddressSnapshot, ForwardedHeadersMiddleware>? current = null;
+            return context =>
+            {
+                var address = (AddressSnapshot)context.Items[AddressItem]!;
+                var made = Volatile.Read(ref current);
+                if (made is null || !ReferenceEquals(made.Item1, address))
+                {
+                    var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = template.ForwardedHeaders, ForwardLimit = template.ForwardLimit };
+                    forwarded.KnownIPNetworks.Clear();
+                    forwarded.KnownProxies.Clear();
+                    foreach (var network in address.Networks)
+                    {
+                        forwarded.KnownIPNetworks.Add(network);
+                    }
+
+                    made = Tuple.Create(address, new ForwardedHeadersMiddleware(next, loggers, Options.Create(forwarded)));
+                    Volatile.Write(ref current, made);
+                }
+
+                return made.Item2.Invoke(context);
+            };
+        });
+    }
+
+    /// <summary>The networks this request's proxy was judged by.</summary>
+    public static IReadOnlyList<IPNetwork> Networks(HttpContext context, HomePortOptions options) =>
+        context.Items.TryGetValue(AddressItem, out var value) && value is AddressSnapshot address ? address.Networks : options.GetTrustedProxyNetworks();
 
     /// <summary>True when the request's direct peer is a trusted proxy, so its forwarding headers can be believed.</summary>
     public static bool IsDirectPeer(HttpContext context) => context.Items.TryGetValue(Item, out var value) && value is true;

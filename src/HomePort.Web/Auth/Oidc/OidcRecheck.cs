@@ -191,8 +191,6 @@ internal static partial class OidcRecheck
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        // The group the person ends up in may now need a second step this session never had (say, newly mapped to
-        // Admins): unless this answer proves one, they sign in again, where the rule applies.
         // As at sign-in: while HomePort follows SHIP, only that SHIP's answer counts, and its second step does.
         if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
         {
@@ -204,6 +202,8 @@ internal static partial class OidcRecheck
             provider.TrustProviderTwoFactor = true;
         }
 
+        // The group the person ends up in may now need a second step this session never had (say, newly mapped to
+        // Admins): unless this answer proves one, they sign in again, where the rule applies.
         var proved = provider.TrustProviderTwoFactor &&
             OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
         var current = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.SecondFactor, s.User }).FirstOrDefaultAsync(cancellationToken);

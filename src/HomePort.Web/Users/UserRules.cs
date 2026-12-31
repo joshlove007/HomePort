@@ -133,6 +133,12 @@ internal static class UserRules
             return AdminError.OverLimit(UsernameLimit);
         }
 
+        // Under another name nobody would find the way in when they need it.
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken) is { } local && local.Username != username)
+        {
+            return LocalAccount.OnItsPage;
+        }
+
         if (await ManagedChangeAsync(db, userId, IdentityField.Username, username, u => u.Username, cancellationToken) is { } readOnly)
         {
             return readOnly;
@@ -225,7 +231,7 @@ internal static class UserRules
 
         if (target.IsLocalAccount)
         {
-            return new AdminError(StatusCodes.Status409Conflict, "The Local account is always an Admin. Delete it if you don't want it any more.");
+            return new AdminError(StatusCodes.Status409Conflict, "The Local account is always an Admin. Delete it on Admin > Single sign-on > Local account if you don't want it any more.");
         }
 
         if (await ShipMode.IsOnAsync(db, cancellationToken))
@@ -297,15 +303,20 @@ internal static class UserRules
 
         if (target.IsLocalAccount)
         {
-            return new AdminError(StatusCodes.Status409Conflict, "The Local account is for emergencies, so it can't be disabled or locked. Delete it if you don't want it any more.");
+            return new AdminError(StatusCodes.Status409Conflict, "The Local account is for emergencies, so it can't be disabled or locked. Delete it on Admin > Single sign-on > Local account if you don't want it any more.");
         }
 
         return CheckCanManage(caller, target)
             ?? (await IsLastAdminAsync(db, target, cancellationToken) ? new AdminError(StatusCodes.Status409Conflict, "Cannot disable or lock the last admin") : null);
     }
 
-    public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken)
+    public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken, bool onItsPage = false)
     {
+        if (target.IsLocalAccount && !onItsPage)
+        {
+            return LocalAccount.OnItsPage;
+        }
+
         if (caller.Id == target.Id)
         {
             return new AdminError(StatusCodes.Status409Conflict, "Cannot delete your own user");
@@ -322,8 +333,9 @@ internal static class UserRules
     }
 
     /// <summary>
-    /// Removes the user's sessions, SSO links and per-user secrets (two-factor, Plex token), then the user. Their speed
-    /// test results stay (admins see them) but are detached, so a later account with the same id doesn't inherit them.
+    /// Removes the user's sessions, SSO links and per-user secrets (two-factor, Plex token), takes them out of every app's
+    /// "Also allow these users", then removes the user. Their speed test results stay (admins see them) but are
+    /// detached, so a later account with the same id doesn't inherit them.
     /// </summary>
     public static async Task DeleteAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
@@ -334,6 +346,11 @@ internal static class UserRules
         await db.SpeedtestResults.Where(r => r.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
         await db.ChatMessages.Where(m => m.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.UserId, (int?)null), cancellationToken);
         await db.Invites.Where(i => i.CreatedByUserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.CreatedByUserId, (int?)null), cancellationToken);
+        foreach (var app in (await db.GatedApps.ToListAsync(cancellationToken)).Where(a => a.AllowedUserIds.Contains(user.Id)))
+        {
+            app.AllowedUserIds = [.. app.AllowedUserIds.Where(id => id != user.Id)];
+        }
+
         db.Users.Remove(user);
         await db.SaveChangesAsync(cancellationToken);
     }

@@ -15,7 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HomePort.Tests.Oidc;
 
 /// <summary>What people and Admins can and can't do here while HomePort follows SHIP.</summary>
-public sealed class ShipModeTests : IDisposable
+public sealed partial class ShipModeTests : IDisposable
 {
     private const string Password = "Correct-horse-1";
 
@@ -338,7 +338,7 @@ public sealed class ShipModeTests : IDisposable
         await using var scope = _test.App.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         Task LinkByHandAsync(Guid id, int userId, string provider = OidcPresets.Ship) =>
-            ShipAccountSignIn.CheckLinkAsync(scope.ServiceProvider, db, provider, new OidcIdentity(FakeIdp.Issuer, id.ToString(), "x", null, null, []), userId, Ct);
+            ShipAccountSignIn.CheckLinkAsync(db, provider, new OidcIdentity(FakeIdp.Issuer, id.ToString(), "x", null, null, []), userId, Ct);
 
         await LinkByHandAsync(alex, user.Id);
         await LinkByHandAsync(zed, free.Id);
@@ -429,7 +429,7 @@ public sealed class ShipModeTests : IDisposable
             await db.ShipAccounts.ExecuteDeleteAsync(Ct);
             await db.ExternalLogins.ExecuteDeleteAsync(Ct);
             await db.Users.ExecuteDeleteAsync(Ct);
-            await ShipCopy.StoreAsync(db, rule.Ship.Snapshot(), DateTime.UtcNow, Ct);
+            await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, rule.Ship.Snapshot(), DateTime.UtcNow, Ct), Ct);
             return true;
         });
         var ids = new Dictionary<int, int>();
@@ -490,9 +490,9 @@ public sealed class ShipModeTests : IDisposable
         Assert.True(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
     }
 
-    private Task<bool> SetAsync(bool on) => _test.WithDbAsync(async db =>
+    private Task<bool> SetAsync(bool on, string issuer = FakeIdp.Issuer) => _test.WithDbAsync(async db =>
     {
-        await new SettingsStore(db, _test.Time).SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = on, Issuer = FakeIdp.Issuer }, Ct);
+        await new SettingsStore(db, _test.Time).SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = on, Issuer = issuer }, Ct);
         return true;
     });
 

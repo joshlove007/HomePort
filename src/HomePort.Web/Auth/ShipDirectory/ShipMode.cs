@@ -99,7 +99,7 @@ internal static class ShipMode
 
     /// <summary>The provider people sign in with SHIP through, or null when none points at the SHIP HomePort follows.</summary>
     public static async Task<string?> ProviderIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        (await ProviderIdsAsync(db, cancellationToken)).FirstOrDefault();
+        await ProviderIdsAsync(db, cancellationToken) is [var first, ..] ? first : null;
 
     /// <summary>What to fix when nobody can sign in with SHIP because its address isn't the one HomePort follows, or null.</summary>
     public static async Task<string?> AddressProblemAsync(HomePortDb db, CancellationToken cancellationToken) =>

@@ -131,7 +131,9 @@ public sealed class ShipSyncTests : IDisposable
         Ship.Items.Single(i => (string)i["id"]! == staff.ToString())["memberGroups"] = new[] { night };
         Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
 
+        // SHIP doesn't say that it's gone: it just isn't there.
         Ship.Drop(night);
+        Ship.ForgetCursors();
         Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
 
         Assert.DoesNotContain(night, (await CopyAsync()).Groups.Keys);
@@ -140,6 +142,278 @@ public sealed class ShipSyncTests : IDisposable
         var link = Assert.Single((await SettingsAsync()).Links);
         Assert.Equal(("Night", night), (Assert.Single(link.Nested).Name, link.Nested[0].Id));
         Assert.True(ShipPlanner.Resolve(await CopyAsync(), link).State.Frozen);
+        // Said once, however often it's read.
+        Ship.ForgetCursors();
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(1, await EntriesAsync(ShipSync.FrozenAction));
+    }
+
+    [Theory]
+    [MemberData(nameof(ShipRuleCases.LaterNames), MemberType = typeof(ShipRuleCases))]
+    public async Task Whoever_had_a_level_through_a_missing_group_keeps_it_and_nobody_else(string name)
+    {
+        var rule = ShipRuleCases.GetLater(name, Ship);
+        await StartAsync([.. rule.Links.Select(l => (l.GroupId, l.ShipGroupId))]);
+
+        rule.Then!();
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        // Still so when everybody is read again.
+        for (var i = 0; i < 2; i++)
+        {
+            var plan = ShipPlanner.Plan(await CopyAsync(), (await SettingsAsync()).Links, rule.Accounts);
+            foreach (var (id, expected) in rule.Expected)
+            {
+                var row = Assert.Single(plan.Rows, r => r.AccountId == id);
+                Assert.Equal((id, expected.Level), (id, row.After));
+            }
+
+            Ship.ForgetCursors();
+            Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        }
+    }
+
+    [Fact]
+    public async Task Taken_out_only_counts_once_the_group_around_it_says_so_too()
+    {
+        var alex = Ship.Person("alex");
+        var night = Ship.Group("Night", [alex]);
+        var staff = Ship.Group("Staff", [Ship.Person("root")], [night]);
+        await StartAsync((GroupLevels.Admin, staff));
+        Ship.Instead = request => request.RequestUri!.AbsolutePath != "/api/directory/v1/changes" ? null
+            : FakeShipFeed.Json(new { items = new object[] { new { type = "group", id = night, deleted = true, reason = "deleted" } }, cursor = "c9", more = false });
+
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        var level = ShipPlanner.Resolve(await CopyAsync(), Assert.Single((await SettingsAsync()).Links)).State;
+        Assert.Equal((true, true), (level.FrozenFor([alex]), level.HadItThroughMissing?.SetEquals([alex])));
+        Assert.Equal(1, await EntriesAsync(ShipSync.FrozenAction));
+    }
+
+    [Fact]
+    public async Task A_group_ship_names_but_never_lists_freezes_the_level_in_the_copy_too()
+    {
+        var root = Ship.Person("root");
+        var staff = Ship.Group("Staff", [root], [Guid.NewGuid()]);
+
+        await StartAsync((GroupLevels.Admin, staff));
+
+        var level = ShipPlanner.Resolve(await CopyAsync(), Assert.Single((await SettingsAsync()).Links)).State;
+        Assert.True(level.Frozen);
+        Assert.Null(level.HadItThroughMissing);
+    }
+
+    [Theory]
+    [InlineData("deleted")]
+    [InlineData("out-of-scope")]
+    public async Task Changes_that_take_everybody_out_are_never_believed(string reason)
+    {
+        Guid[] people = [Ship.Person("alex"), Ship.Person("robin")];
+        await StartAsync();
+        foreach (var person in people)
+        {
+            Ship.Reasons[person] = reason;
+            Remove(person);
+        }
+
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.Equal(ShipFeedFailure.BadAnswer, Sync.Status.Failure);
+        Assert.Contains("no people at all", Sync.Status.Problem, StringComparison.Ordinal);
+        Assert.All((await CopyAsync()).People.Values, p => Assert.True(p.Enabled));
+        _test.Time.Offset += ShipSync.AlertAfter;
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(1, await EntriesAsync(ShipSync.FailedAction));
+    }
+
+    [Theory]
+    [InlineData("too large")]
+    [InlineData("nonsense")]
+    public async Task Changes_that_cant_be_read_mean_a_full_answer_at_once(string answer)
+    {
+        Ship.Person("alex");
+        var robin = Ship.Person("robin");
+        await StartAsync();
+        Ship.Items.Single(i => (string)i["id"]! == robin.ToString())["enabled"] = false;
+        Ship.Instead = request => request.RequestUri!.AbsolutePath != "/api/directory/v1/changes" ? null
+            : answer == "too large" ? FakeShipFeed.Json(new { items = Array.Empty<object>(), cursor = "c9", more = false, padding = new string('x', ShipFeed.MaxPageBytes) })
+            : FakeShipFeed.Json(new { nothing = true });
+
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.False((await CopyAsync()).People[robin].Enabled);
+    }
+
+    [Fact]
+    public async Task A_full_answer_with_too_large_pages_is_asked_for_in_smaller_ones()
+    {
+        Ship.Person("alex");
+        Ship.Instead = request => request.RequestUri!.Query.Contains("limit=500", StringComparison.Ordinal)
+            ? FakeShipFeed.Json(new { padding = new string('x', ShipFeed.MaxPageBytes) }) : null;
+
+        await StartAsync();
+
+        Assert.Single((await CopyAsync()).People);
+        Assert.Contains("limit=50", Ship.Requests[^1].Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Everybody_waiting_shares_one_read_and_one_failure()
+    {
+        Ship.Person("alex");
+        await StartAsync();
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        using var asked = new SemaphoreSlim(0);
+        using var answer = new ManualResetEventSlim();
+        Ship.Instead = _ =>
+        {
+            asked.Release();
+            answer.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
+            return FakeShipFeed.Json(new { error = "temporarily_unavailable" }, HttpStatusCode.ServiceUnavailable);
+        };
+        Ship.Requests.Clear();
+
+        var first = Sync.ReadAsync(TimeSpan.FromSeconds(5), Ct);
+        await asked.WaitAsync(Ct);
+        using var left = new CancellationTokenSource();
+        var gone = Sync.ReadAsync(TimeSpan.FromSeconds(5), left.Token);
+        List<Task<bool>> others = [.. Enumerable.Range(0, 5).Select(i => Sync.ReadAsync(i == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(5), Ct))];
+        await Task.Delay(200, Ct);
+        await left.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gone);
+        answer.Set();
+
+        Assert.False(await first);
+        Assert.All(await Task.WhenAll(others), Assert.False);
+        Assert.Single(Ship.Requests);
+        // Signing in doesn't ask again before it's due, and the next regular read is a minute away, not ten.
+        Assert.False(await Sync.ReadAsync(TimeSpan.FromSeconds(5), Ct));
+        Assert.Single(Ship.Requests);
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        Assert.True(Sync.IsDue);
+    }
+
+    [Fact]
+    public async Task Nobody_asks_again_before_ship_allows_it()
+    {
+        Ship.Person("alex");
+        await StartAsync();
+        Ship.Instead = _ =>
+        {
+            var busy = FakeShipFeed.Json(new { error = "slow_down" }, HttpStatusCode.TooManyRequests);
+            busy.Headers.RetryAfter = new(TimeSpan.FromMinutes(3));
+            return busy;
+        };
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Ship.Instead = null;
+        Ship.Requests.Clear();
+
+        _test.Time.Offset += TimeSpan.FromMinutes(2);
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Empty(Ship.Requests);
+        Assert.False(Sync.IsDue);
+
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+    }
+
+    [Fact]
+    public async Task Turned_off_and_on_again_during_a_read_loses_no_change()
+    {
+        Ship.Person("alex");
+        var robin = Ship.Person("robin");
+        await StartAsync();
+        Ship.Items.Single(i => (string)i["id"]! == robin.ToString())["enabled"] = false;
+        Ship.Instead = request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/directory/v1/changes")
+            {
+                SwitchAsync(false).GetAwaiter().GetResult();
+            }
+
+            return null;
+        };
+
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Ship.Instead = null;
+        await SwitchAsync(true);
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.False((await CopyAsync()).People[robin].Enabled);
+    }
+
+    [Fact]
+    public async Task What_cant_be_saved_counts_as_a_failure_and_the_alert_isnt_lost()
+    {
+        Ship.Person("alex");
+        await StartAsync();
+        Ship.Person("robin");
+        _test.Saves.Before = _ => throw new InvalidOperationException("The disk is full.");
+
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(ShipFeedFailure.NotStored, Sync.Status.Failure);
+        _test.Time.Offset += ShipSync.AlertAfter;
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        _test.Saves.Before = null;
+        Assert.Equal(0, await EntriesAsync(ShipSync.FailedAction));
+
+        Ship.Instead = _ => FakeShipFeed.Json(new { error = "temporarily_unavailable" }, HttpStatusCode.ServiceUnavailable);
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(1, await EntriesAsync(ShipSync.FailedAction));
+
+        Ship.Instead = null;
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(2, (await CopyAsync()).People.Count);
+    }
+
+    [Fact]
+    public async Task The_same_id_as_a_person_and_a_group_is_refused()
+    {
+        var alex = Ship.Person("alex");
+        await StartAsync();
+        Ship.Group("Staff", [alex], [alex]);
+
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.Equal(ShipFeedFailure.BadAnswer, Sync.Status.Failure);
+        Assert.Empty((await CopyAsync()).Groups);
+    }
+
+    [Fact]
+    public async Task A_clock_that_is_set_back_doesnt_stop_the_reading()
+    {
+        Ship.Person("alex");
+        await StartAsync();
+        _test.Time.ClockSet = TimeSpan.FromHours(-3);
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        Assert.True(Sync.IsDue);
+        Ship.Requests.Clear();
+
+        Assert.True(await Sync.ReadAsync(TimeSpan.FromSeconds(30), Ct));
+
+        Assert.NotEmpty(Ship.Requests);
+    }
+
+    [Fact]
+    public async Task One_change_writes_one_row()
+    {
+        Guid[] people = [.. Enumerable.Range(0, 30).Select(i => Ship.Person($"person{i}"))];
+        Ship.Group("Everyone", people);
+        Ship.PageSize = 100;
+        await StartAsync();
+        Ship.Items.Single(i => (string)i["id"]! == people[7].ToString())["enabled"] = false;
+        var written = new List<string>();
+        _test.Saves.Before = data =>
+        {
+            written.AddRange(data.Context!.ChangeTracker.Entries().Where(e => e.State != EntityState.Unchanged).Select(e => e.Entity.GetType().Name).Where(name => name.StartsWith("Ship", StringComparison.Ordinal)));
+            return Task.CompletedTask;
+        };
+
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.Equal([nameof(ShipPersonRow)], written);
+        Assert.False((await CopyAsync()).People[people[7]].Enabled);
     }
 
     [Fact]
@@ -303,6 +577,15 @@ public sealed class ShipSyncTests : IDisposable
 
     private Task<List<Guid>> MembersAsync(Guid group) =>
         _test.WithDbAsync(db => db.ShipGroupMembers.AsNoTracking().Where(m => m.GroupId == group).Select(m => m.MemberId).ToListAsync(Ct));
+
+    private async Task SwitchAsync(bool on) => await _test.WithDbAsync(async db =>
+    {
+        var store = new SettingsStore(db, _test.Time);
+        var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct);
+        settings.On = on;
+        await store.SaveAsync(ShipDirectorySettings.Section, settings, Ct);
+        return true;
+    });
 
     private Task<int> EntriesAsync(string action) => _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == action, Ct));
 }

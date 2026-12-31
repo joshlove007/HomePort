@@ -238,7 +238,7 @@ internal static class UsersCompatEndpoints
         if (body.Has("password"))
         {
             var password = body.Text("password");
-            if (UserRules.CheckPassword(password) is { } error)
+            if ((user.IsLocalAccount ? LocalAccount.OnItsPage : UserRules.CheckPassword(password)) is { } error)
             {
                 return error;
             }

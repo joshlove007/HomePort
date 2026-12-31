@@ -879,6 +879,11 @@ public sealed class GateRulesTests
     [InlineData("10.0.0.0/7")]
     [InlineData("2000::/3")]
     [InlineData("fc00::/6")]
+    // These hold ::ffff:0:0/96, the form every IPv4 client can arrive in.
+    [InlineData("::/33")]
+    [InlineData("::/64")]
+    [InlineData("::/80")]
+    [InlineData("::fffe:0:0/95")]
     public void A_lan_list_refuses_a_network_shorter_than_8_or_16_bits(string entry)
     {
         Assert.Null(GateRules.ParseNetworks([entry]).Invalid);
