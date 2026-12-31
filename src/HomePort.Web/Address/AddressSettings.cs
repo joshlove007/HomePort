@@ -373,9 +373,9 @@ internal sealed class AddressSnapshot
 
         // Not by the request's scheme or a missing port, which a proxy may not pass on.
         var old = _pendingHost != PortalHost
-            ? _pendingHost is not null && GateSettings.NormalizeHostName(http.Request.Host.Host) == _pendingHost
+            ? _pendingHost is not null && GateSettings.NormalizeHostName(http.Request.HostName()) == _pendingHost
             : PendingOrigin is not null && PendingOrigin != PortalOrigin &&
-              GateFramingRewrite.NormalizeOrigin($"{(IsHttps(PublicUrl) ? Uri.UriSchemeHttps : Uri.UriSchemeHttp)}://{http.Request.Host.Value}") == PendingOrigin;
+              GateFramingRewrite.NormalizeOrigin($"{(IsHttps(PublicUrl) ? Uri.UriSchemeHttps : Uri.UriSchemeHttp)}://{http.Request.Authority()}") == PendingOrigin;
         return old ? PendingUrl : PublicUrl;
     }
 

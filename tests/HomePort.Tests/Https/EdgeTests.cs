@@ -281,8 +281,9 @@ public sealed partial class EdgeTests : IAsyncLifetime
         Assert.Equal(own, await ShownAsync(name));
 
         using var client = Client(out _);
-        using var answer = await client.SendAsync(Get(name, "/"), Ct);
+        using var answer = await client.SendAsync(Get(name, "/from/the/app"), Ct);
         Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Contains("/from/the/app", await answer.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         await Assert.ThrowsAnyAsync<HttpRequestException>(() => ShownAsync("xn--mnchen-3ya.example.net"));
 
         await SetAsync(HttpsState.On);

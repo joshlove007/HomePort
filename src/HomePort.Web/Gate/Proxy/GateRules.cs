@@ -297,11 +297,12 @@ internal static class GateRules
         return prefixes.Count > MaxPathPrefixes ? (prefixes, $"more than {MaxPathPrefixes} prefixes") : (prefixes, null);
     }
 
-    /// <summary>A gated host: a plain host name (no wildcard, no port), compared lower case.</summary>
+    /// <summary>A gated host: a plain host name (no wildcard, no port), compared lower case. An international one becomes its <c>xn--</c> form.</summary>
     public static string? NormalizeAppHost(string? text)
     {
-        var host = GateSettings.NormalizeHostName(text ?? string.Empty);
-        return host.Length > 0 && !host.StartsWith('*') && !host.StartsWith('.') && GateSettings.IsValid(host) ? host : null;
+        var host = HostNames.Ascii(GateSettings.NormalizeHostName(text ?? string.Empty));
+        return host.Length > 0 && !host.StartsWith('*') && !host.StartsWith('.') && GateSettings.IsValid(host) &&
+               (!host.Contains("xn--", StringComparison.Ordinal) || HostNames.Readable(host) is not null) ? host : null;
     }
 
     /// <summary>

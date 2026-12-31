@@ -50,6 +50,9 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>With <see cref="Confirm"/>: to change how they sign in (<see cref="SignInProof"/>), not for a sensitive action.</summary>
     public bool ForSignIns { get; init; }
 
+    /// <summary>With <see cref="LinkUserId"/>: the ticket the link started with (<see cref="OidcLinkTickets"/>).</summary>
+    public string? LinkTicket { get; init; }
+
     /// <summary>Set when this asks SHIP for a second step in place of a HomePort code (<see cref="OidcShipStep"/>): the account that code was for.</summary>
     public int? SecondStepFor { get; init; }
 

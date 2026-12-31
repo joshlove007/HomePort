@@ -403,19 +403,34 @@ The settings of some admin pages, one area each. A change is checked, saved and 
 | `/settings/speedtest` | Co-Admins | `enabled`, `menuGroupId` (the lowest group that may run it) |
 | `/settings/chat` | Co-Admins; `groupId` Admins only | `enabled`, `groupId` (the lowest group that may chat, signed in only), `messageLoadLimit` (1 to 500), `retentionDays` (0 to 3650, 0 keeps messages) |
 | `/settings/profile-pictures` | Admins | `sync`, `overwrite`, `fromDirectory`, `cronEnabled`, `cronSchedule` (five fields, the server's time) |
+| `/settings/mail` | Admins, who alone read it too | `host`, `port`, `security` (`starttls`, `tls`, `none`), `username`, `passwordFile` (`file:/run/secrets/name`), `fromAddress`, `fromName`, `useCustomCertificate`, `portalUrl`; read-only `passwordSet`; write-only `password` |
+| `/settings/security-alerts` | Admins, who alone read it too | what to alert about: `newAdmin`, `failedSignIns` (`failedSignInCount` in `failedSignInMinutes`), `newDevice`, `protectionOff`, `importRun`, `backupRestore`, `agentPlan`, `trustedChange`, `certificate`, `appPublic`, `credentialDue`, `alertsFromRigging`, `alertsFromShip`; `emailEnabled`, `emailUserIds` (Admins); `webhookEnabled`, `webhookAllowLan`; `ntfyEnabled`, `ntfyServer`, `ntfyAllowLan`; read-only `webhookHost`, `webhookUrlSet`, `webhookSecretSet`, `ntfyTopicSet`, `ntfyTokenSet`; write-only `webhookUrl`, `webhookSecret`, `ntfyTopic`, `ntfyToken` |
+| `/settings/backups` | Admins, who alone read it too | `schedule` (`off`, `daily`, `weekly`), `keepLast` (0 to 1000, 0 keeps them all) |
 
 - `GET` (`read`) answers every field, with an `ETag`.
 - `PATCH` (`config:apply`) changes only the fields you send, and answers all of them with the new `ETag`.
   - **`If-Match` is required:** without it, or with `*`, it's `428` `precondition-required`. An old one is `412`.
   - It's all or nothing: an unknown field or one wrong value is `422`, and nothing is saved. `errors` names the field when
     a value isn't allowed.
-  - Sending what's already there changes nothing and isn't audited.
+  - Sending what's already there changes nothing and isn't audited. A secret you send always counts as a change. The audit entry names the fields that changed.
+  - A token without `read` gets back only the fields it sent, and no `ETag`, also not with a `412`.
+- **Secrets** (the write-only fields) are never read back, not even masked: a `…Set` field says whether one is stored. To
+  set one, a token needs `secrets:write` too (`403` `auth.scope`). Empty text removes it, `null` is `422`. A new secret
+  changes the `ETag`.
+- `passwordFile` can be set by a signed-in person only. A token can empty it (`403` `auth.not-for-tokens` otherwise).
+- An alert channel that's off keeps what was saved for it: turn it on in the same change to set its fields.
 - **High risk:** changing `frameSources` or `frameSourcesList` needs `admin:high` from a token (`403` `auth.high-risk`). A
   signed-in person confirms it's them when more may be shown than before (a new site, or `any` instead of `tabs`), as on
   the page: `currentPassword` or `code` in the body, with the same answers as for
-  [people](#people-and-groups) (`403` `stepup.confirm` says what to send). The other fields don't ask.
+  [people](#people-and-groups) (`403` `stepup.confirm` says what to send). The other fields don't ask. It's the same for
+  - `mail`: everything except `fromName`;
+  - `security-alerts`: when somebody who gets alerts now wouldn't get all of them any more, a channel is turned on, gets
+    another address or recipient or another `…AllowLan`, or one of its secrets is sent.
+- **High risk for a token only:** `backups` made less often, fewer kept, or going back less far (a daily one instead of a
+  weekly one with the same `keepLast`, say). A person isn't asked, as on the page.
 - A token limited to one [owner](#owners) can read these but not change them (`403` `owner.not-yours`).
-- Settings that can't be read are never overwritten: `409` `settings.unreadable`.
+- Settings that can't be read are never overwritten: `409` `settings.unreadable`. Restoring a backup from when they could
+  brings them back.
 - Not here: the portal's mode ([`PUT /portal/mode`](#portal-mode)). [Plans](#plans) have no step for settings.
 
 ```bash

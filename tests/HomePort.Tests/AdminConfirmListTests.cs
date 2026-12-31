@@ -27,12 +27,12 @@ public sealed partial class AdminConfirmListTests
         "POST /api/admin/v1/users", "PATCH /api/admin/v1/users/{id:int}", "PUT /api/admin/v1/users/{id:int}/password", "POST /api/admin/v1/users/{id:int}/reset-2fa",
         "POST /api/v2/users", "PUT /api/v2/users/{id:int}", "PATCH /api/admin/v1/groups/{id:int}", "PUT /api/v2/groups/{id:int}", "PUT /api/v2/config",
         // Where what people type and send goes.
-        "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PAGE /admin/forward-auth",
+        "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PATCH /api/admin/v1/settings/mail", "PAGE /admin/forward-auth",
         "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
         "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PUT /api/admin/v1/gate/settings", "PAGE /admin/tabs", "PAGE /admin/portal", "PATCH /api/admin/v1/settings/portal",
         "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates", "PAGE /admin/homepage", "POST /api/v2/certificate/custom",
         // Everything at once, or what's written down about it.
-        "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts",
+        "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts", "PATCH /api/admin/v1/settings/security-alerts",
         "PAGE /admin/logbook/sources",
     };
 
@@ -52,6 +52,8 @@ public sealed partial class AdminConfirmListTests
         // Only takes something away.
         "PAGE /admin/users/{UserId:int}/sessions", "DELETE /api/admin/v1/users/{id:int}/sessions", "DELETE /api/admin/v1/users/{id:int}", "DELETE /api/v2/users/{id:int}",
         "DELETE /api/admin/v1/tokens", "DELETE /api/admin/v1/tokens/{id:int}", "DELETE /api/admin/v1/gate/apps/{id:int}", "DELETE /api/v2/backup/{filename}", "DELETE /api/v2/log/{number?}",
+        // How often backups are made and how many are kept. Only a token needs admin:high to have fewer.
+        "PATCH /api/admin/v1/settings/backups",
         // Looks, order, words and ordinary groups. A stored secret stays masked and with its address.
         "PAGE /admin/announcements", "POST /api/admin/v1/announcements", "PATCH /api/admin/v1/announcements/{id:int}", "DELETE /api/admin/v1/announcements/{id:int}",
         "PAGE /admin/categories", "POST /api/admin/v1/categories", "PATCH /api/admin/v1/categories/{id:int}", "DELETE /api/admin/v1/categories/{id:int}", "PUT /api/admin/v1/categories/order",
@@ -93,7 +95,8 @@ public sealed partial class AdminConfirmListTests
         "PAGE /not-found", "PAGE /plugins/chat", "PAGE /plugins/speedtest", "PAGE /signin", "PAGE /signin/continue", "PAGE /signin/invite", "PAGE /signin/local",
         "PAGE /signin/recover", "PAGE /signin/register", "PAGE /signin/register/confirm", "PAGE /signin/reset", "PAGE /signout", "PAGE /sso/plex/continue",
         "PAGE /status/{Code:int}", "PAGE /tab/{Name}", "POST /account/picture/remove", "POST /account/picture/upload", "POST /account/plex/link",
-        "POST /account/plex/unlink", "POST /announcements/{id:int}/dismiss", "POST /api/bar/theme", "POST /api/dock/changed", "POST /api/plugins/chat/messages",
+        "POST /account/plex/unlink", "POST /account/security/sign-ins/link", "POST /account/security/sign-ins/save", "POST /account/security/sign-ins/unlink",
+        "POST /announcements/{id:int}/dismiss", "POST /api/bar/theme", "POST /api/dock/changed", "POST /api/plugins/chat/messages",
         "POST /api/plugins/speedtest/empty", "POST /api/plugins/speedtest/results", "POST /api/v2/2fa", "POST /api/v2/2fa/{type}", "POST /api/v2/emby/register",
         "POST /api/v2/homepage/donate", "POST /api/v2/homepage/emby/metadata", "POST /api/v2/homepage/jackett/download", "POST /api/v2/homepage/jellyfin/metadata",
         "POST /api/v2/homepage/jellystat/metadata", "POST /api/v2/homepage/ombi/requests/{kind}/{id}", "POST /api/v2/homepage/ombi/requests/{kind}/{id}/approve",
@@ -114,7 +117,7 @@ public sealed partial class AdminConfirmListTests
     private static readonly HashSet<string> HandsOut = new(StringComparer.Ordinal)
     {
         "GET /admin/audit/export", "GET /admin/oidc/entra/homeport-entra.cer", "GET /api/admin/v1/certificates", "GET /api/admin/v1/certificates/{id}",
-        "GET /api/admin/v1/diagnostics", "GET /api/admin/v1/logbook/sources/{installId}", "GET /api/admin/v1/tokens", "GET /api/admin/v1/tokens/{id:int}",
+        "GET /api/admin/v1/diagnostics", "GET /api/admin/v1/logbook/sources/{installId}", "GET /api/admin/v1/settings/backups", "GET /api/admin/v1/tokens", "GET /api/admin/v1/tokens/{id:int}",
         "GET /api/admin/v1/tokens/{id:int}/use", "GET /api/backups/exports/{ticket}", "GET /api/v2/backup", "GET /api/v2/backup/{filename}", "GET /api/v2/config",
         "GET /api/v2/config/search/{term}", "GET /api/v2/config/{item}", "GET /api/v2/database/journal", "GET /api/v2/log/{number?}/{trace_id?}",
         "GET /api/v2/update/download/{branch}",

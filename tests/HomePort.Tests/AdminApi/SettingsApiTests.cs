@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Tests.AdminApi;
 
 /// <summary><c>/api/admin/v1/settings/{area}</c>: what may change, who may, and that a refused change saves nothing.</summary>
-public sealed class SettingsApiTests : IAsyncDisposable
+public sealed partial class SettingsApiTests : IAsyncDisposable
 {
     private readonly HomePortFactory _factory = new();
 
@@ -289,6 +289,58 @@ public sealed class SettingsApiTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, (await SendAsync("""{"frameSources":"tabs","frameSourcesList":[]}""", await ETagAsync())).Status);
         var wider = await SendAsync("""{"frameSources":"any"}""", await ETagAsync());
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), (wider.Status, wider.Body.GetProperty("code").GetString()));
+    }
+
+    [Theory]
+    [InlineData("portal", "portal", """{"unsortedTabs":"bottom"}""", "config.update", "Portal menu: unsortedTabs")]
+    [InlineData("bookmarks", "bookmarks", """{"header":"Links"}""", "bookmarks.settings", "Bookmarks plugin: header")]
+    [InlineData("bookmarks", "bookmarks", """{"enabled":true}""", "bookmarks.settings", "Bookmarks plugin: enabled True")]
+    [InlineData("speedtest", "speedtest", """{"enabled":true}""", "speedtest.settings", "Speed test: enabled")]
+    [InlineData("chat", "chat", """{"retentionDays":30,"enabled":false}""", "chat.settings", "Chat: retentionDays")]
+    [InlineData("profile-pictures", "avatars", """{"overwrite":true}""", "config.update", "Profile pictures: overwrite")]
+    [InlineData("backups", "backups", """{"keepLast":20}""", "database.backup.settings", "Backups: keep 20")]
+    [InlineData("mail", "mail", """{"fromName":"Home"}""", "mail.update", "Email settings: fromName")]
+    [InlineData("security-alerts", "securityAlerts", """{"failedSignInCount":3}""", "alerts.settings", "Changed: failedSignInCount.")]
+    public async Task The_audit_log_names_what_changed_and_what_a_newer_version_wrote_stays(string area, string section, string body, string action, string detail)
+    {
+        await SaveRawAsync(SectionOf(section), """{"fromANewerVersion":{"a":[7]}}""");
+        var token = await TokenAsync(GroupLevels.Admin, AgentScopes.Read, AgentScopes.ConfigApply, AgentScopes.AdminHigh);
+        var (_, etag) = await GetAsync(area, token);
+
+        using var response = await PatchAsync(area, token, body, etag);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.StartsWith(detail, Assert.Single(await _factory.AuditAsync(action)).Detail, StringComparison.Ordinal);
+        Assert.Equal(7, JsonElement.Parse((await RawAsync(SectionOf(section)))!).GetProperty("fromANewerVersion").GetProperty("a")[0].GetInt32());
+
+        static string SectionOf(string name) => name switch
+        {
+            "avatars" => HomePort.Web.Users.Avatars.AvatarSettings.Section,
+            "securityAlerts" => HomePort.Web.SecurityAlerts.SecurityAlertSettings.Section,
+            "backups" => HomePort.Web.Backups.BackupSettings.Section,
+            "mail" => HomePort.Web.Mail.MailSettings.Section,
+            "speedtest" => HomePort.Web.Plugins.Speedtest.SpeedtestSettings.Section,
+            "bookmarks" => HomePort.Web.Bookmarks.BookmarksSettings.Section,
+            _ => name,
+        };
+    }
+
+    [Fact]
+    public async Task Without_read_a_token_is_told_only_what_it_sent()
+    {
+        var reader = await TokenAsync(GroupLevels.Admin, AgentScopes.Read);
+        var writer = await TokenAsync(GroupLevels.Admin, AgentScopes.ConfigApply);
+        var (_, etag) = await GetAsync("chat", reader);
+
+        using var stale = await PatchAsync("chat", writer, """{"retentionDays":3}""", "\"old\"");
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        Assert.Null(stale.Headers.ETag);
+        Assert.DoesNotContain(etag.Trim('"'), await stale.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+
+        using var saved = await PatchAsync("chat", writer, """{"retentionDays":3}""", etag);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Null(saved.Headers.ETag);
+        Assert.Equal("""{"retentionDays":3}""", await saved.Content.ReadAsStringAsync(Cancel));
     }
 
     private static string Url(string area) => "/api/admin/v1/settings/" + area;

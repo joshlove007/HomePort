@@ -60,7 +60,7 @@ internal static class CompatCookies
     {
         foreach (var domain in http.RequestServices.GetRequiredService<HomePortOptions>().Address.FormerCookieDomains)
         {
-            if (Gate.Proxy.AppAddresses.CookieReaches(domain, http.Request.Host.Host.ToLowerInvariant()))
+            if (Gate.Proxy.AppAddresses.CookieReaches(domain, http.Request.HostName().ToLowerInvariant()))
             {
                 http.Response.Cookies.Append(name, string.Empty, Options(http, domain, DateTimeOffset.UnixEpoch, scriptReadable: false));
             }
@@ -135,7 +135,7 @@ internal static class CompatCookies
     /// <summary>The domains to write to: the configured cookie domain and the host, or one host-only cookie when none is configured.</summary>
     internal static IReadOnlyList<string?> Domains(HttpContext http)
     {
-        var host = http.Request.Host.Host;
+        var host = http.Request.HostName();
         var configured = http.RequestServices.GetRequiredService<HomePortOptions>().CookieDomain;
         if (string.IsNullOrWhiteSpace(configured))
         {

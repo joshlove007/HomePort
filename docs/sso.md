@@ -200,6 +200,26 @@ sign-in always stays available, also at `/signin#local`.
 accounts automatically** turned on (below). Otherwise sign in as you do today, then use **Link my account to SHIP** on
 Admin → Single sign-on (or on the setup page right after turning it on).
 
+**Anyone can link their own**, with any provider that's on: *Account > Security > Linked sign-ins* shows what's linked,
+with **Link my account** and **Unlink**. The buttons on the admin pages lead there too.
+
+- **Everybody confirms it's them first**, since a linked sign-in keeps working after a password change: with their
+  HomePort two-factor code, or their password (HomePort's or the directory's), or a fresh sign-in at a provider that was
+  linked before this session. An Admin or Co-Admin whose single sign-on confirms sensitive actions needs that, with its
+  second step, or a HomePort code; a password alone isn't enough. Someone with none of these (Plex only) signs out and in
+  again and has 10 minutes. A code or a fresh sign-in at a provider counts for one
+  link or unlink. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
+- **HomePort asks the provider which account to use** (`prompt=select_account`, else `login`) and then shows the name and
+  address it found. Nothing is linked before **Link this account**. A provider may ignore the prompt and use the account
+  the browser is signed in with; then cancel, sign out there and start again.
+- **The owner gets an email** about each new link, also one HomePort made by itself on a first sign-in, when email is set
+  up. It's in the audit log as `oidc.link`, and for an Admin or Co-Admin it raises a security alert. The link that
+  everybody's first sign-in makes while HomePort [follows SHIP](#users-and-groups-from-ship) is only in the audit log.
+- **Unlinking ends the sessions signed in with it**, this one too if it was. The page says how many before the click. It's
+  refused when it's the person's only way to sign in, and HomePort doesn't link an unlinked sign-in again by itself.
+- **After a password change or reset** linked sign-ins stay. HomePort lists them and says how to remove them: to the
+  person, to an Admin in *Reset password* (with a button that removes them), and in the output of `admin set-password`.
+
 **Linking admins automatically** (`linkAdmins`, any provider, off by default, Admins only). With it on, an Admin or
 Co-Admin's first sign-in with that provider links the account matched like anyone's (a trusted user name, or a verified
 email on exactly one account whose names HomePort trusts), even when the account already uses another provider. The link
@@ -295,7 +315,7 @@ do there happens in SHIP:
   SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
 
 When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
-for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
+for that long. You only see **Checking with SHIP** when SHIP takes longer than a second to answer. A newer SHIP that may tell HomePort about changes (**News
 of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
 lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
 
@@ -385,6 +405,9 @@ reads again, up to three times.
 - A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
   names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.
 - When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
+- *Account > Security > Linked sign-ins* only offers that SHIP. Confirming it's you there takes a HomePort code or a fresh
+  sign-in with SHIP, not a password or another provider. A link by hand is checked against SHIP's ids when SHIP answers
+  and again when it's saved.
 - The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
   account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.
 - User name, display name, email address and level are read-only in HomePort, on its pages and in its APIs. Other email
@@ -535,7 +558,7 @@ Single sign-on counts only when all of these hold:
 When it doesn't count, the page offers **Confirm with {provider}**. On admin pages it opens in a new tab, so what you
 filled in stays; close that tab when it says it's you, and tick the box. Setting up a HomePort code at Account >
 Security does it in the same tab. You're sent there with `prompt=login` and `max_age=0` (and the acr value, if one is
-set). Only this session is updated, only when the answer is for an identity already yours, proves a second step, and
+set). Confirming to link or unlink a sign-in is separate: neither one ever counts for the other. Only this session is updated, only when the answer is for an identity already yours, proves a second step, and
 (when the provider reports `auth_time`) is from this sign-in. It never signs anyone in, links an account or changes
 groups. It's recorded as `stepup.confirm`. You have 10 minutes; after that, start again.
 Up to four can be waiting in one browser, sign-ins and links included; a fifth takes the oldest one's place.
@@ -661,7 +684,7 @@ The sign-in settings are recorded in the audit log like this. All but `oidc.glob
 | `oidc.provider` | A provider's settings or client secret were saved. |
 | `oidc.global` | Who may sign in with single sign-on, or which group they get, changed. |
 | `oidc.admin-groups` | Single sign-on may now make people Admins or Co-Admins in a new way. |
-| `oidc.link-start` | Someone started linking a sign-in to their admin account. |
+| `oidc.link` | A sign-in was linked to an account (the alert is only for Admins and Co-Admins). |
 | `user.2fa.on` | An Admin or Co-Admin set up a HomePort code (the alert is only for them). |
 
 Someone who holds an admin session but can't pass the check can no longer point a provider at their own server, link

@@ -22,7 +22,7 @@ internal static class SignInLinks
 
         // The Host the proxy called HomePort by. X-Forwarded-Host never counts here: it may be the protected app's host
         // on a forward-auth check, or whatever a client sent through a proxy that passes it on.
-        return $"{http.Request.Scheme}://{http.Request.Host.Value}{http.Request.PathBase}";
+        return $"{http.Request.Scheme}://{http.Request.Authority()}{http.Request.PathBase}";
     }
 
     /// <summary>The absolute sign-in URL, with <c>rd</c> percent-encoded when there is a return URL.</summary>
@@ -52,7 +52,7 @@ internal static class SignInLinks
             }
 
             // A forwarded host that isn't usable gives no return URL, rather than falling back to HomePort's own Host.
-            var host = http.Request.Headers.ContainsKey("X-Forwarded-Host") ? TrustedProxy.ForwardedHost(http) : http.Request.Host.Value;
+            var host = http.Request.Headers.ContainsKey("X-Forwarded-Host") ? TrustedProxy.ForwardedHost(http) : http.Request.Authority();
             if (string.IsNullOrEmpty(host))
             {
                 return null;
