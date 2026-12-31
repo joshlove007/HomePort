@@ -190,6 +190,19 @@ public sealed partial class AccountChangesTests : IDisposable
     }
 
     [Fact]
+    public async Task A_code_nobody_checked_because_single_sign_on_counted_is_not_remembered()
+    {
+        await SaveAsync(new StepUpSettings { SsoMinutes = 15 });
+        var (admin, caller, client) = await SignedInWithProviderAsync(true);
+        using var _1 = client;
+        await GiveCodeAsync(admin);
+
+        Assert.Null(await OnPageAsync(caller, call => call.ConfirmSecondStepAsync("000000", Ct)));
+        await AgeAsync(16);
+        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => call.ConfirmSecondStepAsync(null, Ct)))?.Code);
+    }
+
+    [Fact]
     public async Task The_only_admin_with_single_sign_on_alone_confirms_there()
     {
         var (_, caller, client) = await SignedInWithProviderAsync(false);

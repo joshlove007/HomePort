@@ -195,9 +195,10 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
             return null;
         }
 
+        var lastStep = user.TotpLastStep;
         var result = await FreshCode.CheckAsync(this, user, code, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken);
-        // A code that was typed: without one, single sign-on counted.
-        if (result == FreshCodeResult.Ok && !string.IsNullOrWhiteSpace(code))
+        // Only a code that was used: while single sign-on counts, nobody looks at what was typed.
+        if (result == FreshCodeResult.Ok && user.TotpLastStep != lastStep)
         {
             Auth.Oidc.SignInProof.RememberCode(this, user.SecurityStamp);
         }
