@@ -297,7 +297,7 @@ internal static partial class OidcFlow
         // The second step, judged on the group the person landed in after group mapping.
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
         // Only SHIP signs people in then, so its word is enough and HomePort's own code isn't asked as well.
-        provider.TrustProviderTwoFactor |= following && proved;
+        provider.TrustProviderTwoFactor |= proved && await ShipMode.SecondStepCountsAsync(db, providerId, identity.Issuer, provider, cancellationToken);
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
         // Linking an admin always asks for their HomePort code when they have one, unless the provider proved a second step.
         var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) &&

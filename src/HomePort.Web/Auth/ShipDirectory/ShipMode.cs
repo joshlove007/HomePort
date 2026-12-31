@@ -79,6 +79,16 @@ internal static class ShipMode
         string.Equals(await AddressAsync(db, cancellationToken), issuer, StringComparison.Ordinal) &&
         (await ProviderIdsAsync(db, cancellationToken)).Contains(providerId);
 
+    /// <summary>
+    /// Whether a second step done at this provider counts here: signing in, checking again and confirming a sensitive action
+    /// all ask this. Normally that's the provider's own switch. While HomePort follows SHIP, that SHIP's always counts,
+    /// whatever the switch says, and nobody else's does.
+    /// </summary>
+    public static async Task<bool> SecondStepCountsAsync(HomePortDb db, string providerId, string? issuer, OidcProviderSettings provider, CancellationToken cancellationToken) =>
+        await IsOnAsync(db, cancellationToken)
+            ? issuer is not null && await IsShipAsync(db, providerId, issuer, cancellationToken)
+            : provider.TrustProviderTwoFactor;
+
     /// <summary>The providers that point at the SHIP HomePort follows, the one people sign in through first. Empty while it's off.</summary>
     public static async Task<IReadOnlyList<string>> ProviderIdsAsync(HomePortDb db, CancellationToken cancellationToken)
     {

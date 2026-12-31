@@ -137,6 +137,41 @@ public sealed partial class ShipModeTests
     }
 
     [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task Confirming_with_ship_works_whatever_the_providers_switch_says_while_its_on(bool on, bool trusted, bool works)
+    {
+        var id = Ship.Person("alex");
+        await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        await StartAsync(p => p.TrustProviderTwoFactor = trusted);
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
+        using var client = _test.Client();
+        using (await _test.SignInAsync(client, OidcPresets.Ship))
+        {
+        }
+
+        await SetAsync(on);
+        // As at every later sign-in: linked, and the settings saved, before the session began.
+        await _test.WithDbAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow.AddDays(-1)), Ct));
+        await _test.WithDbAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct));
+
+        using var start = await client.GetAsync(new Uri("/oidc/ship/confirm?rd=%2Fadmin%2Fusers", UriKind.Relative), Ct);
+        var authorize = start.Headers.Location!;
+        Assert.Equal(works, authorize.OriginalString.StartsWith(FakeIdp.Issuer + "/authorize", StringComparison.Ordinal));
+        if (works)
+        {
+            var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorize.Query)["state"].ToString();
+            using var back = await client.GetAsync(new Uri($"/api/v2/oidc/ship/callback?code={_test.Idp.Approve(authorize)}&state={state}", UriKind.Relative), Ct);
+            Assert.DoesNotContain("mfa", back.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(works ? OidcPresets.Ship : null, await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+    }
+
+    [Theory]
     [InlineData(FakeIdp.Issuer, false)]
     [InlineData(OtherShip, true)]
     public async Task A_session_from_another_provider_ends_at_its_next_check(string followed, bool ends)
