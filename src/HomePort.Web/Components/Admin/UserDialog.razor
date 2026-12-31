@@ -161,7 +161,8 @@
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _skipped = await SkippedValues.ForAsync(db, Form.Id, CancellationToken.None);
-        if (AuthenticationState is null)
+        // Following SHIP, its card has a dialog of its own (ShipPersonDialog).
+        if (AuthenticationState is null || LevelFromShip)
         {
             return;
         }

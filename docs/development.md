@@ -1102,6 +1102,28 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
 
+### SHIP's pages while HomePort follows it
+
+`ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,
+else links and the `admin.user` card for the caller. The addresses come from the manifest's `manage` object
+(`DockManage`, Dock protocol §11.5). For a docked SHIP that's the approved snapshot, and nothing for somebody who can't
+open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHIP behind the page when that's older than
+10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
+button out.
+
+- Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
+  (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back.
+- Read SHIP because of something a person did only through `ShipRefresh.RequestAsync(person)`. It merges requests into at
+  most one read every 2 seconds, and a request made during a read gets another read after it. While SHIP is failing, only
+  `person: true` (somebody came back to the page) tries before the next read is due.
+- `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
+  only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
+  server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
+  `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
+  Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be
+  saved is logged and counts as unknown.
+
 ### Iframe security
 
 Each iframe tab has a preset, `Tabs.IframeSecurity`, that decides its pane's `sandbox`, `allow` and `referrerpolicy`

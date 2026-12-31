@@ -12,6 +12,19 @@ public sealed record DockLink(string Rel, string Path, string? Label);
 /// <summary>A small page of the app a host can show inside its own pages (protocol 1.1 §8.3).</summary>
 public sealed record DockSurface(string Name, string Path, int MinHeight, IReadOnlyList<string> Subjects);
 
+/// <summary>
+/// The app's own pages for managing people and groups (protocol 1.4 §11.5), as templates: <c>{id}</c> stands for an
+/// objectGUID. Links only: the app decides what somebody may do there.
+/// </summary>
+public sealed record DockManage(string? User = null, string? Group = null, string? NewUser = null, string? NewGroup = null)
+{
+    internal const string Id = "{id}";
+
+    /// <summary>The template with <paramref name="id"/> in it, then checked (§9) against <paramref name="origin"/>; null when there's none.</summary>
+    internal static string? Path(string? template, Guid id, string origin) =>
+        id == Guid.Empty ? null : DockRules.Path(template?.Replace(Id, id.ToString("D"), StringComparison.Ordinal), origin);
+}
+
 /// <summary>Where the app describes itself to automation (protocol 1.1 §11.2): discovery only, never used by HomePort.</summary>
 public sealed record DockAgent(string? Mcp, string? OpenApi);
 
@@ -80,6 +93,9 @@ public sealed class DockManifest
     public string? BadgesPath { get; init; }
 
     public DockAgent? Agent { get; init; }
+
+    /// <summary>The app's pages for people and groups; an entry that breaks the rules is left out (protocol 1.4 §11.5).</summary>
+    public DockManage Manage { get; init; } = new();
 
     public string EmbedUrl => Origin + EmbedPath;
 
@@ -234,6 +250,7 @@ public sealed class DockManifest
                 StatusPath = status,
                 BadgesPath = badges,
                 Agent = agent is { Mcp: null, OpenApi: null } ? null : agent,
+                Manage = Manage(root),
             };
         }
 
@@ -288,6 +305,22 @@ public sealed class DockManifest
             }
 
             return list;
+        }
+
+        // A bad entry never refuses the manifest: it's as if it weren't there.
+        private DockManage Manage(JsonElement root)
+        {
+            if (!root.TryGetProperty("manage", out var manage) || manage.ValueKind != JsonValueKind.Object)
+            {
+                return new DockManage();
+            }
+
+            string? Link(string name, bool takesId) =>
+                manage.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= DockRules.PathLimit } text &&
+                !text.Contains('#', StringComparison.Ordinal) && text.Split(DockManage.Id).Length == (takesId ? 2 : 1) &&
+                DockRules.Path(text.Replace(DockManage.Id, "00000000-0000-0000-0000-000000000001", StringComparison.Ordinal), origin) is not null ? text : null;
+
+            return new DockManage(Link("user", true), Link("group", true), Link("users/new", false), Link("groups/new", false));
         }
 
         private DockIcon Icon(JsonElement item, string at)
