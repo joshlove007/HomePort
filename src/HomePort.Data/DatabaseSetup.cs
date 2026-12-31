@@ -12,6 +12,8 @@ public static partial class DatabaseSetup
     public const string DatabaseFileName = "homeport.db";
     public const string BackupFolderName = "backups";
 
+    private const int SqliteReadOnly = 8;
+
     private static readonly SemaphoreSlim BackupNaming = new(1, 1);
     private static readonly string[] TemporaryFiles = ["", "-journal", "-wal", "-shm"];
 
@@ -44,9 +46,25 @@ public static partial class DatabaseSetup
         await MigrateAsync(db, time, logger, cancellationToken);
         await TabSandboxMigration.ApplyAsync(db, time, cancellationToken);
         // Before anything looks for an account by name.
-        if (await UserIdentifier.FillAsync(db, cancellationToken) is > 0 and var filled)
+        try
         {
-            LogIdentifiersFilled(logger, filled);
+            if (await UserIdentifier.FillAsync(db, cancellationToken) is > 0 and var filled)
+            {
+                LogIdentifiersFilled(logger, filled);
+            }
+        }
+        catch (Exception exception) when (exception is DbUpdateException or SqliteException)
+        {
+            // Not saved with whatever is saved next.
+            db.ChangeTracker.Clear();
+            // Without any keys, HomePort would later miss that a new account's name is taken. Read-only, there are no new ones.
+            var readOnly = (exception as SqliteException ?? exception.InnerException as SqliteException)?.SqliteErrorCode == SqliteReadOnly;
+            if (!readOnly && !await db.UserIdentifiers.AnyAsync(cancellationToken))
+            {
+                throw;
+            }
+
+            LogIdentifiersNotFilled(logger, exception);
         }
 
         await ClearReservedEmailsAsync(db, time, logger, cancellationToken);
@@ -200,6 +218,9 @@ public static partial class DatabaseSetup
 
     [LoggerMessage(EventId = 101, Level = LogLevel.Information, Message = "Database is up to date ({Latest})")]
     private static partial void LogMigrated(ILogger logger, string latest);
+
+    [LoggerMessage(EventId = 104, Level = LogLevel.Warning, Message = "Couldn't update the account identifiers for sign-in, so HomePort starts with the ones it has and tries again at the next start. Check that the data folder can be written to and has space left")]
+    private static partial void LogIdentifiersNotFilled(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 103, Level = LogLevel.Information, Message = "Indexed {Count} account identifier(s) for sign-in and collision checks")]
     private static partial void LogIdentifiersFilled(ILogger logger, int count);

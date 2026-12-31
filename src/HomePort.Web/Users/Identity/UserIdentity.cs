@@ -104,8 +104,8 @@ internal static class UserIdentity
         var ids = await HoldersAsync(db, name, 2, cancellationToken);
         if (ids.Count > 1)
         {
-            // Accounts from an earlier version can have names that only differ in how an accent is written (é as one
-            // character, or e and an accent): the one written like this then.
+            // Accounts can have names or addresses that only differ in how an accent is written (é as one character, or
+            // e and an accent; see WrittenDifferentlyAsync): the one written like this then.
             var written = UserIdentifier.AsWritten(name);
             var named = await NamesAsync(db, Key(name), cancellationToken);
             ids = [.. named.Where(account => account.Names.Any(other => UserIdentifier.AsWritten(other) == written)).Select(account => account.Id)];
@@ -148,7 +148,8 @@ internal static class UserIdentity
 
     /// <summary>
     /// The accounts that share a name or address with another one under <see cref="Key"/> but don't write it the same way,
-    /// a set for each. Only accounts from an earlier version can.
+    /// a set for each. Accounts from an earlier version can, and imported ones, whose addresses an import doesn't compare
+    /// with each other.
     /// </summary>
     public static async Task<List<List<(int Id, string Username)>>> WrittenDifferentlyAsync(HomePortDb db, CancellationToken cancellationToken)
     {
