@@ -586,6 +586,13 @@ its 10 minutes:
   it the identity headers, accepting any certificate from it, a new or changed header rule for its answers, or taking away
   one that sets a protection (such as `Strict-Transport-Security`). Its name, icon, order and who gets in don't ask, nor
   does turning something off.
+- **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
+  listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead
+  of `https`. HomePort's own address, a gated app's and what another tab already leads to don't ask, whatever the path. A
+  [variable](spec/api/tabs.md#url-variables) in the host part always asks, and an address with a user name in it
+  (`https://name@host`) is refused. A token that may write tabs isn't asked, and the sites it adds count as known:
+  whoever gave it that right decided it. HomePort looks at the address only. It can't tell when a page on a known site
+  sends people on, or when many people share one host.
 - **Connecting an app through the Dock**, and **Approve again**, before the app is asked; and taking an update that moves
   the app's page. **Check for updates** doesn't ask.
 - **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for

@@ -2,7 +2,9 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @inherits AdminPage
+@inject HomePortOptions Options
 @using HomePort.Web.Components.Shared
+@using HomePort.Web.Hosting
 @using HomePort.Web.Tabs
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.EntityFrameworkCore
@@ -112,13 +114,15 @@
         var (links, problem) = DashboardImport.Parse(_file?.Content ?? _text);
         var taken = (await ReadAsync(db => db.Tabs.AsNoTracking().Select(t => t.Name).ToListAsync())).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _problem = problem;
-        _rows = [.. links.Select(link => new Row(link, taken.Add(link.Name) ? null : "a tab has this name already"))];
+        _rows = [.. links.Select(link => new Row(link, TabSites.HasUserName(link.Url) ? "its address has a user name in it" : taken.Add(link.Name) ? null : "a tab has this name already"))];
     }
 
     private async Task AddAsync()
     {
         var chosen = _rows.Where(r => r.Chosen).Select(r => r.Link).ToList();
-        if (await ChangeAsync((db, caller) => DashboardImport.AddAsync(db, caller, Time, chosen, _groupId, CancellationToken.None),
+        var sites = await ReadAsync(db => TabSites.NewAsync(db, Options, [.. chosen.Select(link => link.Url)], CancellationToken.None));
+        if (await ChangeConfirmedAsync($"These tabs lead to sites HomePort doesn't know yet: {string.Join(", ", sites)}. What people type there goes to them.",
+                call => DashboardImport.AddAsync(call.Db, call.Caller, Time, chosen, _groupId, Options, call.ConfirmAsync, CancellationToken.None),
                 $"{chosen.Count} tab(s) added") is null)
         {
             await PreviewAsync();

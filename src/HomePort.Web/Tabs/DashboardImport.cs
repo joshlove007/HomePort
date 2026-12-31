@@ -2,6 +2,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using Microsoft.EntityFrameworkCore;
 using YamlDotNet.Core;
@@ -80,14 +81,22 @@ internal static class DashboardImport
 
     /// <summary>
     /// Adds the links as tabs for <paramref name="groupId"/> and above, making the categories they name. Run it inside a
-    /// write transaction: it stops at the first link that breaks a tab rule.
+    /// write transaction: it stops at the first link that breaks a tab rule. <paramref name="confirm"/> runs once when any
+    /// leads to a new site (<see cref="TabSites"/>).
     /// </summary>
     public static async Task<AdminError?> AddAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, IReadOnlyList<DashboardLink> links, int groupId, CancellationToken cancellationToken)
+        HomePortDb db, CurrentUser caller, TimeProvider time, IReadOnlyList<DashboardLink> links, int groupId,
+        HomePortOptions options, Func<CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
     {
         if (groupId != GroupLevels.AnySignedIn && !await db.Groups.AnyAsync(g => g.Id == groupId, cancellationToken))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose who sees the new tabs.");
+        }
+
+        // Once for all of them, before the first makes its site a known one.
+        if (await TabSites.CheckAsync(db, options, [.. links.Select(link => link.Url)], confirm, cancellationToken) is { } refused)
+        {
+            return refused;
         }
 
         var categories = await db.Categories.ToListAsync(cancellationToken);

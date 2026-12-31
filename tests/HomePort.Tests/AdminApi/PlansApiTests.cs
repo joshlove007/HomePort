@@ -694,7 +694,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         });
         var (admin, _) = await AdminAsync(withTwoFactor: false);
 
-        var outcome = await ApproveAsync(admin, id, null);
+        // Normal risk, but its tab leads to a site no tab has yet.
+        Assert.Equal("stepup.needs-2fa", (await ApproveAsync(admin, id, null)).Error?.Code);
+        var outcome = await ApproveAsync(admin, id, Confirmed.Again(Factory.Services, admin));
 
         Assert.True(outcome.Applied, outcome.Message);
         Assert.Equal(category, await Factory.QueryAsync(db =>

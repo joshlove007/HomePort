@@ -551,6 +551,8 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   that's done on the Users page: `403` `auth.confirm-on-page`). The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
   when the app gets another host or address, or [more than before](sso.md#what-else-asks-for-it), and
   `POST /gate/import?preview=false` when the import does one of those (there the two go in the file's own JSON object).
+  `POST /tabs`, `PATCH /tabs/{id}` and `PUT /tabs/by-name/{name}` ask when the tab leads to a
+  [new site](sso.md#what-else-asks-for-it).
   Without it: `403` `stepup.confirm`, with what to send, or
   the address where someone who only uses single sign-on signs in again first. Not right: `403` `stepup.password` or
   `stepup.code`; too many wrong ones: `429` `stepup.limit`. A token never sends these.
