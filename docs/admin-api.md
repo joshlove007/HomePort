@@ -840,8 +840,9 @@ The body of `PUT` is the token and nothing else, so no value in it can be wrong 
 - **`tokenId`, `scopes` and `expires`** are what Rigging says about the token, never what the caller says.
 - **`lastProblem`** is a short code, never anything Rigging sent.
 - **`removedAt`**: when an Admin last removed the token. **`connectedAt`**: when an Admin last connected the two in
-  HomePort. Both by HomePort's clock.
-- The `ETag` doesn't cover `state`, `lastUsed` or `lastProblem`: using the token never makes your `If-Match` out of date.
+  HomePort, or gave a service token of Rigging's the `integrations:credential` scope again. Both by HomePort's clock.
+- The `ETag` covers `tokenId`, `removedByAdmin`, `removedAt` and `connectedAt`. It doesn't cover `state`, `lastUsed` or
+  `lastProblem`, so using the token never makes your `If-Match` out of date.
 
 **The check before storing.** HomePort calls Rigging's status endpoint once with the new token and stores what the
 answer's `caller` says. After any refusal the old token stays.
@@ -888,11 +889,12 @@ the same, in the same step as the change itself, when an Admin:
 
 - disconnects Rigging in HomePort: always;
 - revokes one of Rigging's service tokens, or takes the `integrations:credential` scope away from it: only when that
-  connection then has no working token left. A working token hasn't expired, isn't revoked and has the scope. So
-  revoking the old service token after replacing it changes nothing here.
+  connection then has no other working token. A working token isn't revoked, hasn't expired and has the scope. So
+  revoking the old service token after replacing it changes nothing here. The check and the change are one transaction,
+  so two revokes at the same moment can't both leave the status token behind.
 
-When the last working service token just **expires**, the status token stays: no Admin decided anything, and it expires by
-itself within 180 days.
+When the last working service token just **expires**, nothing is deleted: no Admin decided anything, and the status token
+expires by itself within 180 days.
 
 Rigging's own `DELETE` leaves `removedByAdmin` false. Each time the status token is deleted, the audit log says who did
 it, the token or the Admin, and why: removed, disconnected, service token revoked, scope taken away, address changed or
@@ -904,26 +906,52 @@ unpaired by Rigging. Storing a token sets `removedByAdmin` back to false.
   it never sends a token by itself, not even after a restore.
 - A `GET` whose `connectedAt` is later than the recorded `removedAt` clears it: an Admin connected the two again in
   HomePort.
-- **A refusal counts as a removal too.** Once an Admin revoked Rigging's service token or took its scope away, Rigging
-  can't read `removedByAdmin` any more, and restoring an older backup makes a revoked token work again. So Rigging also
-  keeps a record when `GET`, `PUT` or `DELETE /integrations/rigging/credential` itself answers `401`
-  `auth.token-refused` or `403` `auth.scope`. No other call and no other answer counts. An expired service token gets
-  that `401` too. This record holds the last `connectedAt` Rigging saw, and only a later one, or **Reconnect** in Rigging,
-  clears it.
 - An Admin's **Reconnect** in Rigging clears it too, and allows one handover although HomePort still says
   `"removedByAdmin": true`. Rigging keeps trying until HomePort has stored a token, unless `removedAt` changes: then an
   Admin removed it again.
+- Saving a new HomePort token in Rigging counts as **Reconnect** there.
 - A `GET` with `none` and no `removedByAdmin` never clears it, because a restore looks exactly like that.
+
+**Being refused can count as a removal too.** Once an Admin has revoked Rigging's service token or taken its scope away,
+Rigging can't read `removedByAdmin` any more. It goes by the problem's `code`, never by the status alone, since a proxy in
+between can answer `401` or `403` as well:
+
+| Answer | On | What Rigging does |
+| --- | --- | --- |
+| `401` `auth.token-revoked` | any HomePort call | Records a removal, unless Rigging revoked the token itself when unpairing. |
+| `403` `auth.scope` | the three credential calls only | Records a removal. |
+| `401` `auth.token-expired` | any HomePort call | Shows that a reconnect is needed. Records nothing and keeps the status token. |
+| Anything else: `401` `auth.token-refused`, `429`, `5xx`, no answer | any HomePort call | Records nothing. |
+
+Such a record has no `removedAt`, so it holds the last `connectedAt` Rigging saw. Only a later `connectedAt` or
+**Reconnect** in Rigging clears it. If Rigging never saw one, only **Reconnect** does.
 
 **After a restore of HomePort** the state is `none`: the token itself never comes back. `connectedAt`, `removedAt` and
 `removedByAdmin` go back to what they were in the backup. They have to be part of every backup, because the rule above
 needs an older `connectedAt` to come back with an older backup. If Rigging has no record of a removal, it may hand over a
 new token by itself. The restore page says so.
 
+**One window stays open.** Restoring a backup brings back API tokens as they were in it, so one that was revoked since
+[works again](backup.md#restore). If Rigging's service token is revoked while Rigging is down, and HomePort is restored
+before Rigging calls again, Rigging never sees the refusal and may hand over a token without an Admin. The same goes for
+a token whose row was deleted before Rigging called (see `auth.token-refused` below). Revoke the token again after such a
+restore.
+
 **In HomePort** the token is stored encrypted, left out of exports, and never shown, logged or audited.
 
 ### What changes for today's calls
 
+- **Two new codes for a refused token,** on every call of this API. Today each of these is `401` `auth.token-refused`.
+  When several reasons apply, the first in this order wins:
+  1. `401` `auth.token-revoked`: a genuine token that was revoked, also when it has expired since. Disconnecting Rigging
+     revokes its tokens, so that counts.
+  2. `401` `auth.token-expired`: a genuine token that has expired.
+  3. `401` `auth.token-refused`: everything else. An unknown or wrong token, an address the token isn't allowed from, an
+     Admin who can't sign in, or too many refused tokens from one address (then HomePort doesn't look at the token).
+
+  Only someone holding the full token ever sees the first two. Clearing ended tokens deletes their rows, and so does
+  deleting the person they act for, so after that HomePort answers `auth.token-refused`. An older HomePort answers it for
+  everything, so don't depend on the new codes being there.
 - `ownerRef` becomes unique per owner and kind for `POST`, `PATCH`, imports and plans too: a ref that's already used is
   `409` `owner.ref-taken`. Before that rule starts, HomePort looks for refs used twice. It never deletes or changes an
   item to make it fit.
