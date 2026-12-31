@@ -259,6 +259,8 @@ public sealed class ShipFollowerTests : IDisposable
 
         Assert.True(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
 
+        var held = await _test.WithDbAsync(async db => (await new SettingsStore(db, _test.Time).GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, Ct)).Held);
+        Assert.Equal(users.Select(u => new ShipHeldLoss(u.User.Id, null)).OrderBy(h => h.UserId), held);
         Assert.Null(await SignInAsync(users[0].Id, "person1"));
         Assert.Equal((users[1].User.Id, GroupLevels.User), await SignInAsync(users[1].Id, "person2"));
     }

@@ -5,6 +5,7 @@
 @inherits AdminPage
 @using HomePort.Web.Admin
 @using HomePort.Web.Auth.ShipDirectory
+@using HomePort.Web.Dock
 @inject ShipSync Sync
 
 <PageTitle>Users and groups from SHIP · Admin · HomePort</PageTitle>
@@ -239,6 +240,9 @@
     private string? _setupProblem;
     private bool _readByItself;
 
+    // The addresses of the apps docked in HomePort.
+    private HashSet<string> _dockedAt = [];
+
     // The Admins and Co-Admins matched by user name that somebody looked at, before turning it on.
     private readonly HashSet<int> _ticks = [];
     private bool _turningOn;
@@ -283,6 +287,7 @@
             (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
                 await db.Users.AnyAsync(u => u.IsLocalAccount)));
         _callerIsLocal = await ReadAsync(db => db.Users.AnyAsync(u => u.Id == Caller.Id && u.IsLocalAccount));
+        _dockedAt = await ReadAsync(async db => (await DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None)).Apps.Values.Select(app => app.Origin).ToHashSet(StringComparer.OrdinalIgnoreCase));
         if (_stored.On)
         {
             await LoadFollowingAsync();
@@ -592,6 +597,15 @@
                     </li>
                 }
             </ol>
+            @if (_issuer is not null && _dockedAt.Contains(_issuer))
+            {
+                <div class="d-flex align-center flex-wrap gap-2 mb-3">
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        Optional: people will change their password in SHIP. To let them do that inside HomePort, an admin of SHIP turns on "Account and password pages" for HomePort there.
+                    </MudText>
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@(_issuer + "/settings/Dock")" Target="_blank" rel="noopener">Open SHIP's Docking settings</MudButton>
+                </div>
+            }
             @if (Steps.TrueForAll(s => s.Todo is null) && _plan is { } plan)
             {
                 @if (!_turningOn)
