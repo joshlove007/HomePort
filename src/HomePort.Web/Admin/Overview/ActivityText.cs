@@ -38,6 +38,7 @@ internal static partial class ActivityText
         ["oidc.global"] = "changed who may sign in with single sign-on",
         ["oidc.ship-read-failed"] = "couldn't read people and groups from SHIP",
         ["oidc.ship-read-works"] = "could read people and groups from SHIP again",
+        ["oidc.ship-frozen"] = "found a group missing from SHIP's answer",
         ["oidc.ship-levels"] = "changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "confirmed linking a single sign-on account to an admin",

@@ -40,9 +40,6 @@ internal sealed class SecurityAlertSettings
     /// <summary>A trusted token changed its own items without approval (ApiTokens.ApiTokenTrust).</summary>
     public bool TrustedChange { get; set; } = true;
 
-    /// <summary>One of HomePort's certificates was renewed. One for a new id or other names is always reported.</summary>
-    public bool Certificate { get; set; } = true;
-
     /// <summary>An app was made public (No sign-in, sign-in on some paths only) or a path rule made one of its paths public.</summary>
     public bool AppPublic { get; set; } = true;
 
@@ -77,7 +74,6 @@ internal sealed class SecurityAlertSettings
         SecurityEvent.RiggingAlert => AlertsFromRigging,
         SecurityEvent.ShipAlert => AlertsFromShip,
         SecurityEvent.TrustedChange => TrustedChange,
-        SecurityEvent.Certificate => Certificate,
         _ => true,
     };
 

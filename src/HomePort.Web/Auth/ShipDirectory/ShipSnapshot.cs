@@ -14,6 +14,12 @@ internal sealed record ShipPerson(Guid Id, string Username, string? DisplayName,
 /// <summary>A SHIP group. Helper groups that only connect others are <paramref name="Hidden"/> and have no name.</summary>
 internal sealed record ShipGroup(Guid Id, string? Name, bool Hidden, IReadOnlyList<Guid> Members, IReadOnlyList<Guid> MemberGroups);
 
+/// <summary>
+/// A group that's no longer listed. <paramref name="TakenOut"/>: SHIP said it's gone and the groups it was in no longer name
+/// it, so whoever had a level through it loses that. Otherwise nobody can say, and the level is frozen for them.
+/// </summary>
+internal sealed record ShipMissingGroup(ShipGroup Group, bool TakenOut);
+
 /// <summary>Everyone and every group SHIP shares with HomePort, from one complete answer.</summary>
 internal sealed record ShipSnapshot(IReadOnlyDictionary<Guid, ShipPerson> People, IReadOnlyDictionary<Guid, ShipGroup> Groups)
 {
@@ -22,6 +28,12 @@ internal sealed record ShipSnapshot(IReadOnlyDictionary<Guid, ShipPerson> People
     /// found: it leaves that group's people out without a word, so HomePort can't follow it.
     /// </summary>
     public bool HasTotals { get; init; }
+
+    /// <summary>
+    /// Groups HomePort knew that aren't in SHIP's answer, as they last were. Only HomePort's copy has any: one answer by
+    /// itself can't say what's missing from it.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, ShipMissingGroup> Missing { get; init; } = new Dictionary<Guid, ShipMissingGroup>();
 
     /// <summary>Where SHIP's next changes start.</summary>
     public string? Cursor { get; init; }
@@ -202,7 +214,10 @@ internal sealed class ShipSnapshotBuilder
             throw Bad("a group has no name");
         }
 
-        return new ShipItem(id, null, new ShipGroup(id, name, hidden, Ids(item, "members"), Ids(item, "memberGroups")));
+        var (members, memberGroups) = (Ids(item, "members"), Ids(item, "memberGroups"));
+        return members.Intersect(memberGroups).Any()
+            ? throw Bad("a group has the same member as a person and as a group")
+            : new ShipItem(id, null, new ShipGroup(id, name, hidden, members, memberGroups));
     }
 
     private static ShipFeedException NotAnItem() => Bad("it has an item that isn't a person or a group");

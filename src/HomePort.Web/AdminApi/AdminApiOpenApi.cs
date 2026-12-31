@@ -60,10 +60,6 @@ internal static class AdminApiOpenApi
             {
                 operation.Extensions["x-homeport-scope"] = new JsonNodeExtension(JsonValue.Create(access.Scope));
                 operation.Extensions["x-homeport-risk"] = new JsonNodeExtension(JsonValue.Create(access.Risk.ToString()));
-                if (access.Or.Count > 0)
-                {
-                    operation.Extensions["x-homeport-scope-or"] = new JsonNodeExtension(new JsonArray([.. access.Or.Select(scope => JsonValue.Create(scope))]));
-                }
             }
             else if (metadata.OfType<SetupEndpoints.SetupOnly>().Any())
             {

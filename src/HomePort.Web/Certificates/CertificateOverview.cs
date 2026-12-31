@@ -12,14 +12,11 @@ internal static class CertificateState
     public const string Pending = "pending";
     public const string NeedsCertificate = "needs-certificate";
     public const string Expired = "expired";
-
-    /// <summary>Its request is still open, but the last chain sent for it was refused.</summary>
-    public const string Refused = "refused";
 }
 
 /// <param name="Current">What the current certificate's files say, or null when it can't be served (its key isn't here).</param>
 /// <param name="Previous">The same for the previous one.</param>
-/// <param name="HasPendingKey">Whether its signing request is waiting: it hasn't expired and its key is here.</param>
+/// <param name="HasPendingKey">Whether the key of its pending signing request is here.</param>
 /// <param name="UsedFor">HomePort's names that use it.</param>
 internal sealed record CertificateStatus(
     StoredCertificate Item, CertificateVersion? Current, CertificateVersion? Previous, bool HasPendingKey, string State, IReadOnlyList<string> UsedFor)
@@ -53,10 +50,10 @@ internal sealed record CertificateOverview(CertificateSettings Settings, IReadOn
         {
             var (current, previous) = (servable[item].Current, servable[item].Previous);
             var usesPrevious = previous is not null && CertificateChooser.IsValid(previous, now) && (current is null || !CertificateChooser.IsValid(current, now));
-            var hasPendingKey = IsWaiting(item, files, now);
+            var hasPendingKey = item.Pending is { } pending && HasKey(files, pending.File);
             // About the current certificate, even while the previous one stands in for it: it still has to be replaced.
             var state = current is not null ? (CertificateChooser.IsValid(current, now) ? CertificateState.Ok : CertificateState.Expired)
-                : item.Current is null && hasPendingKey ? (item.LastRefusal is null ? CertificateState.Pending : CertificateState.Refused)
+                : item.Current is null && hasPendingKey ? CertificateState.Pending
                 : CertificateState.NeedsCertificate;
             return new CertificateStatus(item, current, previous, hasPendingKey, state, [.. choices.Where(c => c.Id == item.Id).Select(c => c.Name)])
             {
@@ -75,10 +72,6 @@ internal sealed record CertificateOverview(CertificateSettings Settings, IReadOn
         var apps = services.GetRequiredService<GateConfig>().Routes.Where(route => route.PathPrefix is null).Select(route => route.Host).Order(StringComparer.Ordinal);
         return [.. own.Concat(apps).Select(CertificateNames.Normalize).OfType<string>().Where(name => name != "localhost").Distinct(StringComparer.Ordinal)];
     }
-
-    /// <summary>Whether a certificate for its signing request can still be used. One without its key (after a restore) isn't waiting any more.</summary>
-    public static bool IsWaiting(StoredCertificate item, CertificateFiles files, DateTime now) =>
-        item.Pending is { } pending && pending.Expires > now && HasKey(files, pending.File);
 
     private static bool HasKey(CertificateFiles files, string file)
     {

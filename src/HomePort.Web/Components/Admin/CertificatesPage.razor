@@ -192,10 +192,6 @@
                                                 </dl>
                                             </details>
                                         }
-                                        @if (row.Item.Owner == "rigging")
-                                        {
-                                            <div class="hp-certificate-line">Rigging gets and renews it. HomePort keeps it, but doesn't use it yet.</div>
-                                        }
                                         @foreach (var note in Notes(row))
                                         {
                                             <div class="hp-certificate-note">@note</div>
@@ -642,7 +638,7 @@
     private static AdminStatus Badge(CertificateStatus row) => row.State switch
     {
         CertificateState.Ok => AdminStatus.Ok,
-        CertificateState.Expired or CertificateState.Refused => AdminStatus.Problem,
+        CertificateState.Expired => AdminStatus.Problem,
         _ => AdminStatus.NeedsSetup,
     };
 
@@ -651,7 +647,6 @@
         CertificateState.Ok => "Ready",
         CertificateState.Expired => "Expired",
         CertificateState.Pending => "Waiting for its certificate",
-        CertificateState.Refused => "Its certificate was refused",
         _ => "Needs its certificate again",
     };
 
@@ -662,11 +657,6 @@
 
     private static IEnumerable<string> Notes(CertificateStatus row)
     {
-        if (row.HasPendingKey && row.Item.LastRefusal is { } refusal)
-        {
-            yield return $"HomePort refused the last certificate sent for its signing request: {refusal.Message}";
-        }
-
         if (row.UsesPrevious)
         {
             yield return "The current certificate can't be used, so this is the previous one. Use Replace or New signing request in its menu.";

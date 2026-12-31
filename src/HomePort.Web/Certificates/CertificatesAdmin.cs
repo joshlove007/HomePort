@@ -8,9 +8,8 @@ using HomePort.Web.Auth;
 namespace HomePort.Web.Certificates;
 
 /// <summary>
-/// Every change to HomePort's certificates. Those here are for an Admin on the admin pages who confirmed it's them
-/// (<see cref="FreshCode"/>), never a token; those in CertificatesAdmin.Api.cs are for Rigging's token, and end in the same code.
-/// All are audited with ids, names, dates and fingerprints only. Run them inside
+/// Every change to HomePort's certificates. Each one is for an Admin on the admin pages who confirmed it's them
+/// (<see cref="FreshCode"/>), never a token, and is audited with ids, names, dates and fingerprints only. Run them inside
 /// <see cref="AdminWrite"/>, then <see cref="CertificateHousekeeping.RunAsync"/>, which deletes the keys a change let go of
 /// once that change is saved.
 /// <para>
@@ -18,7 +17,7 @@ namespace HomePort.Web.Certificates;
 /// and is refused when that's no longer how it is (<see cref="ChangedCode"/>): deleting a key can't be undone.
 /// </para>
 /// </summary>
-internal static partial class CertificatesAdmin
+internal static class CertificatesAdmin
 {
     public const int MaxCertificates = 100;
 
@@ -59,7 +58,7 @@ internal static partial class CertificatesAdmin
 
         var settings = await ReadAsync(call, cancellationToken);
         id = string.IsNullOrWhiteSpace(id) ? CertificateNames.SuggestId(certificate.Facts.Names) : id.Trim();
-        var (item, error) = seen is null ? New(call, settings, id) : Existing(call, settings, id, seen);
+        var (item, error) = seen is null ? New(settings, id) : Existing(call, settings, id, seen);
         if (item is null)
         {
             return error;
@@ -97,19 +96,12 @@ internal static partial class CertificatesAdmin
 
         var settings = await ReadAsync(call, cancellationToken);
         id = string.IsNullOrWhiteSpace(id) ? CertificateNames.SuggestId(wanted) : id.Trim();
-        var (item, error) = seen is null ? New(call, settings, id) : Existing(call, settings, id, seen);
+        var (item, error) = seen is null ? New(settings, id) : Existing(call, settings, id, seen);
         if (item is null)
         {
             return error;
         }
 
-        return await MakeRequestAsync(call, settings, item, wanted, RequestLifetime, cancellationToken);
-    }
-
-    // A new key and the request for it, in the place of one that was waiting.
-    private static async Task<AdminError?> MakeRequestAsync(
-        AdminCall call, CertificateSettings settings, StoredCertificate item, List<string> wanted, TimeSpan lifetime, CancellationToken cancellationToken)
-    {
         var file = CertificateFiles.NewName();
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var pkcs8 = key.ExportPkcs8PrivateKey();
@@ -127,17 +119,7 @@ internal static partial class CertificatesAdmin
         }
 
         settings.LetRequest(item.Pending, Files(call), call.Now);
-        item.LastRefusal = null;
-        item.Pending = new CertificateRequested
-        {
-            Id = "cr_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12)),
-            TokenId = call.Via.TokenId,
-            File = file,
-            Names = wanted,
-            Csr = SigningRequest(key, wanted),
-            Created = call.Now,
-            Expires = call.Now + lifetime,
-        };
+        item.Pending = new CertificateRequested { File = file, Names = wanted, Csr = SigningRequest(key, wanted), Created = call.Now, Expires = call.Now + RequestLifetime };
         AdminAudit.Add(call, "certificate.request", $"Certificate '{item.Id}': made a signing request for {CertificateNames.Shorten(wanted, 10)}");
         await SaveAsync(call, settings, cancellationToken);
         return null;
@@ -186,6 +168,7 @@ internal static partial class CertificatesAdmin
                         $"That certificate doesn't have every name you asked for. Missing: {CertificateNames.Shorten(missing, 10)}.", Code: "certificates.names-mismatch");
                 }
 
+                item.Pending = null;
                 return await InstallAsync(call, settings, item, certificate, pending.File, null, cancellationToken);
             }
         }
@@ -252,7 +235,7 @@ internal static partial class CertificatesAdmin
             }
 
             settings.LetRequest(pending, Files(call), call.Now);
-            (item.Pending, item.LastRefusal) = (null, null);
+            item.Pending = null;
             if (item.Current is null && item.Previous is null)
             {
                 Forget(settings, item);
@@ -266,7 +249,13 @@ internal static partial class CertificatesAdmin
     public static Task<AdminError?> RemoveAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
         ChangeAsync(call, id, seen, code, (settings, item) =>
         {
-            Remove(call, settings, item);
+            foreach (var file in item.Files())
+            {
+                settings.Let(file, call.Now);
+            }
+
+            Forget(settings, item);
+            AdminAudit.Add(call, "certificate.remove", $"Certificate '{id}' and its key{(item.Current is { } current ? $": {Describe(current)}" : string.Empty)}");
             return null;
         }, cancellationToken);
 
@@ -274,32 +263,16 @@ internal static partial class CertificatesAdmin
     public static Task<AdminError?> DropPreviousAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
         ChangeAsync(call, id, seen, code, (settings, item) =>
         {
-            if (item.Previous is null)
+            if (item.Previous is not { } previous)
             {
                 return "certificates.no-previous";
             }
 
-            DropPrevious(call, settings, item, item.Previous);
+            settings.Let(previous.File, call.Now);
+            item.Previous = null;
+            AdminAudit.Add(call, "certificate.drop-previous", $"Certificate '{id}': previous one and its key, {Describe(previous)}");
             return null;
         }, cancellationToken);
-
-    private static void Remove(AdminCall call, CertificateSettings settings, StoredCertificate item)
-    {
-        foreach (var file in item.Files())
-        {
-            settings.Let(file, call.Now);
-        }
-
-        Forget(settings, item);
-        AdminAudit.Add(call, "certificate.remove", $"Certificate '{item.Id}' and its key{(item.Current is { } current ? $": {Describe(current)}" : string.Empty)}");
-    }
-
-    private static void DropPrevious(AdminCall call, CertificateSettings settings, StoredCertificate item, CertificateVersion previous)
-    {
-        settings.Let(previous.File, call.Now);
-        item.Previous = null;
-        AdminAudit.Add(call, "certificate.drop-previous", $"Certificate '{item.Id}': previous one and its key, {Describe(previous)}");
-    }
 
     /// <summary>
     /// Saves which certificate each name uses (empty: decided by the rules) and which goes first for the rest.
@@ -410,7 +383,7 @@ internal static partial class CertificatesAdmin
             return new ChainAnswer(CouldNotSave);
         }
 
-        (current.Trust, current.Chain) = (certificate.Facts.Trust, ChainHash(certificate));
+        current.Trust = certificate.Facts.Trust;
         AdminAudit.Add(call, "certificate.chain", string.Create(CultureInfo.InvariantCulture, $"Certificate '{item.Id}', intermediates: {certificate.Chain.Count - 1}: {Describe(current)}"));
         await SaveAsync(call, settings, cancellationToken);
         return new ChainAnswer(null);
@@ -444,16 +417,9 @@ internal static partial class CertificatesAdmin
         }
 
         var facts = certificate.Facts;
-        var before = item.Current;
         facts.File = file;
-        facts.Chain = ChainHash(certificate);
-        facts.Routine = before is not null && before.Names.ToHashSet(StringComparer.Ordinal).SetEquals(facts.Names);
-        if (item.Pending?.File == file)
-        {
-            // This answers its request.
-            facts.RequestId = item.Pending.Id;
-            (item.Pending, item.LastRefusal) = (null, null);
-        }
+        var before = item.Current;
+        var routine = before is not null && before.Names.ToHashSet(StringComparer.Ordinal).SetEquals(facts.Names);
 
         // One without its key is no use to fall back to; then the one before it stays.
         if (before is not null && files.Check(before) is not null)
@@ -467,8 +433,8 @@ internal static partial class CertificatesAdmin
         }
 
         item.Current = facts;
-        item.ByHand = !call.IsToken;
-        AdminAudit.Add(call, facts.Routine ? "certificate.renew" : "certificate.install", $"Certificate '{item.Id}': {Describe(facts)}");
+        item.ByHand = true;
+        AdminAudit.Add(call, routine ? "certificate.renew" : "certificate.install", $"Certificate '{item.Id}': {Describe(facts)}");
         await SaveAsync(call, settings, cancellationToken);
         return null;
     }
@@ -502,7 +468,7 @@ internal static partial class CertificatesAdmin
             ? new AdminError(StatusCodes.Status403Forbidden, "Only an Admin on the Certificates page can change certificates.", Code: "certificates.admin-only")
             : await FreshCode.RequireAsync(call, code, CodePurpose, cancellationToken);
 
-    private static (StoredCertificate? Item, AdminError? Error) New(AdminCall call, CertificateSettings settings, string id)
+    private static (StoredCertificate? Item, AdminError? Error) New(CertificateSettings settings, string id)
     {
         if (!CertificateNames.IsId(id))
         {
@@ -521,7 +487,7 @@ internal static partial class CertificatesAdmin
             return (null, new AdminError(StatusCodes.Status409Conflict, $"HomePort keeps at most {MaxCertificates} certificates. Remove one first.", Code: "certificates.too-many"));
         }
 
-        var item = new StoredCertificate { Id = id, Owner = ItemOwners.Name(call.OwnerForNew), ByHand = !call.IsToken };
+        var item = new StoredCertificate { Id = id, Owner = ItemOwners.Name(ItemOwner.HomePort), ByHand = true };
         settings.Items.Add(item);
         return (item, null);
     }
@@ -545,9 +511,6 @@ internal static partial class CertificatesAdmin
 
         settings.DefaultId = settings.DefaultId == item.Id ? null : settings.DefaultId;
     }
-
-    private static string ChainHash(ReadCertificate certificate) =>
-        Convert.ToHexStringLower(SHA256.HashData([.. certificate.Chain.SelectMany(one => SHA256.HashData(one.RawData))]));
 
     private static string SigningRequest(ECDsa key, List<string> names)
     {

@@ -29,15 +29,6 @@ internal static class AgentScopes
     /// </summary>
     public const string LogbookWrite = "logbook:write";
 
-    /// <summary>Reading HomePort's certificates (public parts only). <see cref="Read"/> doesn't include it.</summary>
-    public const string CertificatesRead = "certificates:read";
-
-    /// <summary>
-    /// Getting certificates for HomePort (contract C26): only on Rigging's service token, and only an Admin on the API
-    /// tokens page puts it there, confirming it's them. Never the command line, the setup call or a token.
-    /// </summary>
-    public const string CertificatesWrite = "certificates:write";
-
     /// <summary>
     /// The interim scope for High-risk changes until plans can be approved: only an Admin confirming with a two-factor
     /// code can put it on a token, for at most <see cref="HighMaxLifetime"/>, and never a token or the setup call.
@@ -64,8 +55,6 @@ internal static class AgentScopes
         (GateWrite, "Change the built-in gate and forward auth. Letting more people in is High risk."),
         (SecretsWrite, "Set secret values (passwords, keys). They can never be read back."),
         (Backups, "Make, list and download database backups and exports."),
-        (CertificatesRead, "Read HomePort's certificates: names, dates, issuer and state. Never a private key."),
-        (CertificatesWrite, "Get certificates for HomePort and remove its own, for Rigging's service token only. HomePort makes the keys and never gives them out; you confirm it's you."),
         (LogbookWrite, "Send signed Logbook events, for Rigging's or SHIP's service token only, and on its own."),
         (AdminHigh, "High-risk changes (sign-in, Admins, the gate's doors) without a plan approval. At most 24 hours; you confirm it's you."),
     ];

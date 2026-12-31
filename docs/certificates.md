@@ -61,22 +61,9 @@ HTTP too.
 If someone changed a certificate after you opened the page, HomePort refuses your change and shows how it is now, so an
 old page can't delete a newer key.
 
-Every change on the page needs an Admin who [confirms it's them](sso.md#confirming-sensitive-actions). The command line and
-agents can't change certificates. The only API token that can is Rigging's, and only [its own](#certificates-from-rigging).
-The audit log (*Certificates*) has each change with its names, issuer, end date and
+Every change needs an Admin who [confirms it's them](sso.md#confirming-sensitive-actions). API tokens, the command line and
+agents can't change certificates. The audit log (*Certificates*) has each change with its names, issuer, end date and
 fingerprint, never a key or password.
-
-## Certificates from Rigging
-
-Rigging can get certificates for HomePort and renew them by itself. HomePort makes the key and gives Rigging a signing
-request. Rigging has it signed and sends back the certificate, so it never has the key.
-
-To allow it, tick **Get certificates for HomePort** (`certificates:write`) on Rigging's service token under *Admin › Access ›
-API tokens*, and confirm it's you. Rigging can then only change the certificates it added. They're on the page with a note
-that they're Rigging's, and HomePort doesn't renew or replace them itself. An alert goes out for every certificate with a
-new name. The one for a renewal can be switched off under *Security alerts*.
-
-The calls are in [the admin API](admin-api.md#certificates).
 
 ## Which certificate a name uses
 

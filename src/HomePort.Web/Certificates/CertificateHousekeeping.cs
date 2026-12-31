@@ -83,7 +83,7 @@ internal sealed partial class CertificateHousekeeping(
             if (item.Pending is { } pending && pending.Expires <= now)
             {
                 settings.LetRequest(pending, files, now);
-                (item.Pending, item.LastRefusal) = (null, null);
+                item.Pending = null;
                 if (item.Current is null && item.Previous is null)
                 {
                     settings.Items.Remove(item);

@@ -276,7 +276,6 @@ else
         AgentScopes.All.Where(scope => (token.Kind == ApiToken.KindScript || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
             !(token.Kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
             !(scope.Name == AgentScopes.LogbookWrite && token.Kind != ApiToken.KindService) &&
-            !(scope.Name == AgentScopes.CertificatesWrite && token.OwnerScope != "rigging") &&
             !(scope.Name == AgentScopes.AdminHigh && !token.Scopes.Contains(scope.Name)));
 
     private RenderFragment ScopeBox((string Name, string Description) scope) => @<MudCheckBox T="bool" Value="_scopes.Contains(scope.Name)"

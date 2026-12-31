@@ -21,8 +21,6 @@ internal static class ApiTokenScopeWords
         AgentScopes.SecretsWrite => "Set passwords and keys (never read them)",
         AgentScopes.Backups => "Make and download backups",
         AgentScopes.AdminHigh => "Make high-risk changes without asking",
-        AgentScopes.CertificatesRead => "See HomePort's certificates",
-        AgentScopes.CertificatesWrite => "Get certificates for HomePort",
         AgentScopes.LogbookWrite => "Send Logbook events",
         ApiTokenScopes.ConfigRead => "Read the settings",
         ApiTokenScopes.ConfigWrite => "Change app passwords and keys",

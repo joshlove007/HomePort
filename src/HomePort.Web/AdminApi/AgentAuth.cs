@@ -211,11 +211,7 @@ internal static class AgentAuth
 /// <see cref="OwnItems"/>: it changes owned items, so a trusted token needs no <c>config:apply</c> for it
 /// (<see cref="ApiTokenTrust"/>).
 /// </summary>
-internal sealed record AdminApiAccess(string Scope, int Level, AdminRisk Risk, bool OwnItems = false) : IAuthorizationRequirement
-{
-    /// <summary>Other scopes that do as well as <see cref="Scope"/>.</summary>
-    public IReadOnlyList<string> Or { get; init; } = [];
-}
+internal sealed record AdminApiAccess(string Scope, int Level, AdminRisk Risk, bool OwnItems = false) : IAuthorizationRequirement;
 
 /// <summary>Decides <see cref="AdminApiAccess"/> for the authenticated caller.</summary>
 internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAccess>
@@ -232,7 +228,7 @@ internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAcces
         if (caller.IsToken)
         {
             var trustedInstead = requirement.OwnItems && caller.Trusted && requirement.Scope == AgentScopes.ConfigApply;
-            if (requirement.Scope != AgentScopes.AnyToken && !trustedInstead && !caller.Scopes!.Contains(requirement.Scope) && !requirement.Or.Any(caller.Scopes.Contains))
+            if (requirement.Scope != AgentScopes.AnyToken && !trustedInstead && !caller.Scopes!.Contains(requirement.Scope))
             {
                 Forbidden(context, "auth.scope", $"This token doesn't have the {requirement.Scope} scope.");
             }
@@ -280,10 +276,10 @@ internal static class AdminApiAccessExtensions
     /// document as <c>x-homeport-scope</c> and <c>x-homeport-risk</c>.
     /// </summary>
     public static TBuilder RequireAdminApi<TBuilder>(this TBuilder builder, string scope, int level = GroupLevels.CoAdmin, AdminRisk risk = AdminRisk.Normal,
-        bool ownItems = false, params IReadOnlyList<string> or)
+        bool ownItems = false)
         where TBuilder : IEndpointConventionBuilder
     {
-        var access = new AdminApiAccess(scope, level, risk, ownItems) { Or = or };
+        var access = new AdminApiAccess(scope, level, risk, ownItems);
         builder.WithMetadata(access);
         builder.RequireAuthorization(policy => policy.AddAuthenticationSchemes(AgentAuth.Scheme).AddRequirements(access));
         builder.RequireRateLimiting(AdminApiRateLimits.Policy);

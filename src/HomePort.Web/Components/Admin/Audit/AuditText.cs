@@ -98,6 +98,7 @@ internal static partial class AuditText
         ["oidc.global"] = "Changed who may sign in with single sign-on",
         ["oidc.ship-read-failed"] = "Couldn't read people and groups from SHIP",
         ["oidc.ship-read-works"] = "Could read people and groups from SHIP again",
+        ["oidc.ship-frozen"] = "A group is missing from SHIP's answer",
         ["oidc.ship-levels"] = "Changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "Let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "Confirmed linking a single sign-on account to an admin",

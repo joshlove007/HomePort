@@ -32,6 +32,9 @@ internal enum ShipFeedFailure
 
     /// <summary>The answer breaks the contract.</summary>
     BadAnswer,
+
+    /// <summary>SHIP's answer was fine, but HomePort couldn't save it.</summary>
+    NotStored,
 }
 
 /// <summary>The message says what to fix. It never holds the secret, a token or anything SHIP wrote.</summary>
@@ -84,6 +87,9 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
     public const int MaxPageBytes = 5 * 1024 * 1024;
 
     private const int PageSize = 500;
+
+    // When a page of the usual size is too large: many big groups together.
+    private const int SmallPageSize = 50;
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
@@ -190,11 +196,12 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
 
     private async Task<ShipSnapshot> SettledAsync(ShipFeedTarget target, string token, CancellationToken cancellationToken)
     {
+        var size = PageSize;
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                var pages = await PagesAsync(target, token, cancellationToken);
+                var pages = await PagesAsync(target, token, size, cancellationToken);
                 // On the last attempt Build decides: only a group missing inside another is let through, and that freezes its level.
                 if (pages.Settled || attempt == MaxAttempts)
                 {
@@ -205,10 +212,14 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
             {
                 // 410: SHIP's settings for HomePort changed, or it restarted. Only a new snapshot helps, whatever the reason.
             }
+            catch (HttpRequestException exception) when (exception.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded && size > SmallPageSize)
+            {
+                (size, attempt) = (SmallPageSize, attempt - 1);
+            }
         }
     }
 
-    private async Task<ShipSnapshotBuilder> PagesAsync(ShipFeedTarget target, string token, CancellationToken cancellationToken)
+    private async Task<ShipSnapshotBuilder> PagesAsync(ShipFeedTarget target, string token, int size, CancellationToken cancellationToken)
     {
         var builder = new ShipSnapshotBuilder();
         string? next = null;
@@ -216,12 +227,12 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
         do
         {
             // An empty page is allowed, an endless row of them isn't.
-            if (++pages > ShipSnapshotBuilder.MaxItems / PageSize * 4)
+            if (++pages > ShipSnapshotBuilder.MaxItems / size * 4)
             {
                 throw ShipSnapshotBuilder.Bad("it has too many pages");
             }
 
-            var query = next is null ? $"?limit={PageSize}" : $"?limit={PageSize}&page={Uri.EscapeDataString(next)}";
+            var query = next is null ? $"?limit={size}" : $"?limit={size}&page={Uri.EscapeDataString(next)}";
             next = builder.Add(await PageAsync(target, token, "snapshot" + query, cancellationToken));
         }
         while (next is not null);
