@@ -184,7 +184,8 @@ The caller is the Organizr-compatible cookie (HomePort's own session cookie is h
 it from older versions, for at most a week after the update), exactly as forward auth reads them
 (cached a few seconds, dropped at once on sign-out, revocation, a lock or a group change). The Organizr cookie is
 `SameSite=None`, so on a request another site's page made (`Sec-Fetch-Site: cross-site`) only HomePort's own cookie
-counts. The install API key grants nothing here.
+counts. Chromium leaves that header off WebSocket handshakes, so without it the `Origin` decides: the app's own host, or
+one the shared cookie reaches, else it's another site. The install API key grants nothing here.
 
 ## Headers and cookies
 
@@ -896,6 +897,31 @@ HomePort, so don't give an app a name that's already in use there.
   import's per-app entries into that one line. `ActivityTimeoutSeconds (100 -> 1200)` and `ConnectTimeoutSeconds` say
   the old and new timeouts. A change through the [API](#automating-the-gate) is written the same way, under the
   token's owner and marked with the token (`api:<id>`).
+
+### What works through the gate
+
+Everything passes as it happens; nothing waits for a whole answer or upload. Tests run each of these through the real
+gate to a real app (`GateStreamingTests`), in path mode too for WebSockets and server-sent events.
+
+| Traffic | Through the gate |
+| --- | --- |
+| WebSockets (`ws`, `wss`) | Yes, nothing to turn on: text and binary, large messages, subprotocols, and closing from either side with its code and reason. Also to `https` apps. |
+| Server-sent events, long polling | Yes, each event arrives as the app sends it. |
+| Range requests | Yes, so players can seek and downloads resume. |
+| Large downloads and uploads | Yes, streamed and never held in memory; see [Uploads](#uploads). |
+| gRPC and trailers | Not yet from outside: they need HTTP/2 all the way, and HomePort's own port speaks HTTP/1.1. The gate itself passes them both ways between HTTP/2 and an `https` app. gRPC to an `http` app isn't supported. |
+
+- **Quiet connections** end at the app's **Idle timeout** (100 seconds by default) when nothing at all is sent in either
+  direction. Many apps send a ping more often than that; raise it for one that drops its live updates. A reverse proxy
+  in front has a timeout of its own (`proxy_read_timeout` in nginx).
+- **Leaving.** A browser that closes the page, or cancels halfway, ends the request at the app too. An app that dies
+  halfway gives a broken download, never one that looks complete.
+- **Sign-in is checked when a connection opens.** Without access a WebSocket or stream gets `401` or `403` and the app
+  never hears of it. One that's already open **stays open** after the person signs out, loses access or the app's gate
+  settings change, until either side closes it or it goes quiet for the idle timeout. Every new request, a reconnect
+  included, is checked again.
+- **Trickled uploads.** Small pieces of an HTTP/1.1 request body are passed on in blocks of about 4 KB, or when the
+  body ends.
 
 ### Uploads
 

@@ -274,7 +274,7 @@ doesn't proxy anything here.
   send it: for someone allowed, not in **No sign-in** mode (unless a path rule asked them to sign in), and never with
   **Send who's signed in** off for the app.
 - **The caller** is read as on the other checks, except that the Organizr-compatible cookie doesn't count on a request
-  another site's page made (`Sec-Fetch-Site: cross-site`), as in the gate. The app's **Host-only cookie** setting doesn't
+  another site's page made (`Sec-Fetch-Site: cross-site`, or without that header another site's `Origin`), as in the gate. The app's **Host-only cookie** setting doesn't
   apply: only HomePort's own gate can set a cookie on the app's host.
 
 The snippets above change in one place:
