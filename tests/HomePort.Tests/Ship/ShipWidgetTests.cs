@@ -247,7 +247,7 @@ public sealed class ShipWidgetTests : IDisposable
         await using var scope = _app.Factory.Services.CreateAsyncScope();
 
         var data = (await CardAsync(admin)).Data;
-        var test = await ShipAdmin.TestAsync(scope.ServiceProvider, new CurrentUser(1, "admin", GroupLevels.Admin, null), Settings(), SecretStore.Masked, Cancel);
+        var test = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, new CurrentUser(1, "admin", GroupLevels.Admin, null)), Settings(), SecretStore.Masked, Cancel);
 
         Assert.Equal("SHIP needs a metrics token", data.GetProperty("stateTitle").GetString());
         Assert.False(data.GetProperty("stateError").GetBoolean());
@@ -312,7 +312,7 @@ public sealed class ShipWidgetTests : IDisposable
             await _app.SetSecretAsync(ShipSettings.TokenSecret, Moved);
         });
 
-        var test = await ShipAdmin.TestAsync(scope.ServiceProvider, new CurrentUser(1, "admin", GroupLevels.Admin, null), Settings(), SecretStore.Masked, Cancel);
+        var test = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, new CurrentUser(1, "admin", GroupLevels.Admin, null)), Settings(), SecretStore.Masked, Cancel);
         await _reads.Saved!;
 
         Assert.True(test.Ok);
@@ -529,10 +529,10 @@ public sealed class ShipWidgetTests : IDisposable
         var coAdmin = new CurrentUser(2, "co", GroupLevels.CoAdmin, null);
 
         Task<AdminError?> Save(CurrentUser caller, ShipSettings settings, string? token) =>
-            ShipAdmin.SaveAsync(db, store, secrets, _clock, caller, settings, token, Cancel);
+            ShipAdmin.SaveAsync(Confirmed.Call(services, caller), settings, token, Cancel);
 
         Assert.Equal(ShipAdmin.ReenterToken, (await Save(admin, Settings(s => s.Url = "https://elsewhere.test"), SecretStore.Masked))?.Message);
-        Assert.Equal(ShipAdmin.ReenterToken, (await ShipAdmin.TestAsync(services, admin, Settings(s => s.Url = "https://elsewhere.test"), SecretStore.Masked, Cancel)).Message);
+        Assert.Equal(ShipAdmin.ReenterToken, (await ShipAdmin.TestAsync(Confirmed.Call(services, admin), Settings(s => s.Url = "https://elsewhere.test"), SecretStore.Masked, Cancel)).Message);
         Assert.Equal(ShipAdmin.InvalidToken, (await Save(admin, Settings(), "too short"))?.Message);
         Assert.NotNull(await Save(admin, Settings(s => s.Url = "http://ship.example.com"), "a-new-synthetic-token-0123456789"));
         Assert.NotNull(await Save(admin, Settings(s => s.TokenFile = "/run/secrets/ship"), SecretStore.Masked));
@@ -560,19 +560,65 @@ public sealed class ShipWidgetTests : IDisposable
         await using var scope = _app.Factory.Services.CreateAsyncScope();
         var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
 
-        var ok = await ShipAdmin.TestAsync(scope.ServiceProvider, admin, Settings(), SecretStore.Masked, Cancel);
-        var refused = await ShipAdmin.TestAsync(scope.ServiceProvider, admin, Settings(), "wrong-synthetic-token-0123456789", Cancel);
+        var ok = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, admin), Settings(), SecretStore.Masked, Cancel);
+        var refused = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, admin), Settings(), "wrong-synthetic-token-0123456789", Cancel);
         _app.Upstream.Respond = _ => FakeUpstream.Status(HttpStatusCode.NotFound);
-        var off = await ShipAdmin.TestAsync(scope.ServiceProvider, admin, Settings(), SecretStore.Masked, Cancel);
+        var off = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, admin), Settings(), SecretStore.Masked, Cancel);
         _app.Upstream.Down = true;
-        var down = await ShipAdmin.TestAsync(scope.ServiceProvider, admin, Settings(), SecretStore.Masked, Cancel);
+        var down = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, admin), Settings(), SecretStore.Masked, Cancel);
 
-        Assert.Equal((true, "Connected. SHIP's metrics can be read."), ok);
+        Assert.Equal((true, "Connected. SHIP's metrics can be read.", (AdminError?)null), ok);
         Assert.False(refused.Ok);
         Assert.StartsWith("SHIP refused the metrics token", refused.Message, StringComparison.Ordinal);
         Assert.False(off.Ok);
         Assert.Contains("Ship__Metrics__Enabled=true", off.Message, StringComparison.Ordinal);
-        Assert.Equal((false, "Can't reach SHIP. Check the URL."), down);
+        Assert.Equal((false, "Can't reach SHIP. Check the URL.", (AdminError?)null), down);
+        _app.AssertNotLogged(Token);
+    }
+
+    [Fact]
+    public async Task Testing_another_connection_than_the_saved_one_asks_first_and_is_audited()
+    {
+        await SetUpAsync();
+        Directory.CreateDirectory(_app.Factory.SecretFilesPath);
+        var path = Path.Combine(_app.Factory.SecretFilesPath, "ship");
+        await File.WriteAllTextAsync(path, Token, Cancel);
+        var file = "file:" + path;
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+
+        async Task<(bool Ok, string Message, AdminError? Refused)> Test(ShipSettings form, string? token = SecretStore.Masked, bool confirmed = true)
+        {
+            await using var scope = _app.Factory.Services.CreateAsyncScope();
+            var call = AdminCall.ForPage(scope.ServiceProvider, admin);
+            return await ShipAdmin.TestAsync(confirmed ? Confirmed.Call(scope.ServiceProvider, admin) : call, form, token, Cancel);
+        }
+
+        // The saved connection: no question and no entry, whatever else the form changed.
+        Assert.True((await Test(Settings(s => s.ShowLink = true), confirmed: false)).Ok);
+        _app.Upstream.Requests.Clear();
+
+        // Another address, file or both: nothing is read, sent or written until it's confirmed.
+        Assert.NotNull((await Test(Settings(s => s.TokenFile = file), confirmed: false)).Refused);
+        Assert.NotNull((await Test(Settings(s => s.Url = "https://elsewhere.test"), Token, confirmed: false)).Refused);
+        Assert.Empty(_app.Upstream.Requests);
+        Assert.Empty(await _app.Factory.AuditAsync(ShipAdmin.TestAction));
+
+        // A token typed for the test isn't a saved secret, so there's nothing to write down.
+        Assert.Null((await Test(Settings(s => s.Url = "https://elsewhere.test"), Token)).Refused);
+        Assert.Empty(await _app.Factory.AuditAsync(ShipAdmin.TestAction));
+
+        Assert.True((await Test(Settings(s => s.TokenFile = file))).Ok);
+        Assert.Equal($"SHIP at http://ship.lan:8080/ship, not saved, with the metrics token from {file}",
+            Assert.Single(await _app.Factory.AuditAsync(ShipAdmin.TestAction)).Detail);
+
+        // With the file saved: another address needs it set again, and the stored token is another source.
+        await _app.SaveAsync(ShipSettings.Section, Settings(s => s.TokenFile = file));
+        _app.Upstream.Requests.Clear();
+        var moved = await Test(Settings(s => (s.Url, s.TokenFile) = ("https://elsewhere.test", file)));
+        Assert.Equal((false, HomePort.Web.Settings.CredentialBindings.ReenterFile("metrics token"), (AdminError?)null), moved);
+        Assert.Empty(_app.Upstream.Requests);
+        Assert.True((await Test(Settings())).Ok);
+        Assert.Contains(await _app.Factory.AuditAsync(ShipAdmin.TestAction), entry => entry.Detail!.EndsWith("with the stored metrics token", StringComparison.Ordinal));
         _app.AssertNotLogged(Token);
     }
 }

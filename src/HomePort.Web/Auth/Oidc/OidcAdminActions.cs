@@ -191,6 +191,11 @@ internal static class OidcAdminActions
                 return ReenterClientSecret;
             }
 
+            if (CredentialBindings.FileProblem(section, stored, submitted) is { } movedFile)
+            {
+                return movedFile;
+            }
+
             // The attribute mapping has its own page (User attributes); keep what that saved.
             submitted.Attributes = stored.Attributes;
             secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
@@ -208,7 +213,8 @@ internal static class OidcAdminActions
             await store.SaveAsync(section, submitted, cancellationToken);
             await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
             var time = services.GetRequiredService<TimeProvider>();
-            AdminAudit.Add(db, caller, time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty));
+            AdminAudit.Add(db, caller, time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
+                CredentialBindings.AuditWords(section, stored, submitted));
             if (submitted.LinkAdmins && !stored.LinkAdmins)
             {
                 AdminAudit.Add(db, caller, time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");

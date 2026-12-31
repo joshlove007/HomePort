@@ -38,6 +38,7 @@ internal static class ConfirmedChanges
         new("A tab that leads to a new site, connecting an app, and other sites the portal may show in a frame",
             "PAGE /admin/tabs", "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
             "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/portal", "PATCH /api/admin/v1/settings/portal"),
+        new("Where HomePort reads SHIP's metrics, and with which token", "PAGE /admin/homepage/ship"),
         new("The email server, and a CA certificate for the homepage apps", "PAGE /admin/email", "PATCH /api/admin/v1/settings/mail", "PAGE /admin/homepage", "POST /api/v2/certificate/custom"),
         new("Importing from Organizr, downloading or restoring a backup, and making an export", "PAGE /admin/import", "PAGE /admin/backups"),
         new("Keeping the audit log or the Logbook for a shorter time, turning off a security alert, or sending alerts somewhere else",
