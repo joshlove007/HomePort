@@ -71,3 +71,13 @@ docker logs low 2>&1 | grep "isn't allowed to open port 443" || fail "It doesn't
 echo "Without cap_add HomePort still starts, and says what's missing."
 docker rm -f low >/dev/null
 docker volume rm lowports >/dev/null
+
+# The same for ports from ASPNETCORE_URLS, without a network or a volume: a way to try a server without touching anything on it.
+docker run -d --name low --network none --no-healthcheck --memory 512m --user 1654:1654 --read-only --tmpfs /tmp \
+  --tmpfs /config:uid=1654,gid=1654,mode=0700 --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true \
+  --sysctl net.ipv4.ip_unprivileged_port_start=1024 -e "ASPNETCORE_URLS=http://127.0.0.1:8080;http://127.0.0.1:443;http://127.0.0.1:80" \
+  "${second[@]}" "$image" HomePort.Web.dll >/dev/null
+for _ in $(seq 45); do docker logs low 2>&1 | grep -q "Application started" && break; sleep 1; done
+docker logs low 2>&1 | grep -E "listening on: http://127.0.0.1:(443|80)$" | tee ports.txt
+[ "$(wc -l < ports.txt)" = 2 ] || fail "443 and 80 from ASPNETCORE_URLS don't open"
+docker rm -f low >/dev/null
