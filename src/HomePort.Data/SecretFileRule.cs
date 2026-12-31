@@ -117,9 +117,16 @@ public sealed class SecretFileRule
     }
 
     /// <summary>The text of the file <see cref="Find"/> returned, or null when it isn't a regular file with 1 to <see cref="MaxBytes"/> bytes.</summary>
-    internal static async Task<string?> ReadAsync(string path, CancellationToken cancellationToken, TimeSpan? openLimit = null)
+    internal static async Task<string?> ReadAsync(string path, CancellationToken cancellationToken)
     {
-        using var handle = await SecretFileHandle.OpenAsync(path, openLimit ?? OpenLimit, cancellationToken);
+        // Pipes and devices have no length: they aren't opened, since that could wait forever. What was opened is looked at
+        // again, in case it changed in between.
+        if (new FileInfo(path).Length is 0 or > MaxBytes)
+        {
+            return null;
+        }
+
+        using var handle = await SecretFileHandle.OpenAsync(path, OpenLimit, cancellationToken);
         if (handle is null || RandomAccess.GetLength(handle) is 0 or > MaxBytes)
         {
             return null;

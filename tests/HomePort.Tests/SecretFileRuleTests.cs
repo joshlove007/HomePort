@@ -315,11 +315,14 @@ public sealed class SecretFileRuleTests : IDisposable
             Assert.Equal(0, make.ExitCode);
         }
 
+        // A pipe that's there from the start isn't even opened; one swapped in later is.
+        Assert.Null(await SecretFileRule.ReadAsync(pipe, Ct));
+
         static int Threads() => System.Diagnostics.Process.GetCurrentProcess().Threads.Count;
         var before = Threads();
         for (var i = 0; i < 200; i++)
         {
-            await Assert.ThrowsAsync<TimeoutException>(() => SecretFileRule.ReadAsync(pipe, Ct, TimeSpan.FromMilliseconds(10)));
+            await Assert.ThrowsAsync<TimeoutException>(() => SecretFileHandle.OpenAsync(pipe, TimeSpan.FromMilliseconds(10), Ct));
         }
 
         // The tests beside this one start threads too, so not exactly one more.
@@ -328,7 +331,7 @@ public sealed class SecretFileRuleTests : IDisposable
         // Once a writer lets the open go on, it's seen for what it is, and a real file there is read again.
         await using (var writer = new FileStream(pipe, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
         {
-            Assert.Null(await SecretFileRule.ReadAsync(pipe, Ct, TimeSpan.FromSeconds(10)));
+            Assert.Null(await SecretFileHandle.OpenAsync(pipe, TimeSpan.FromSeconds(10), Ct));
         }
 
         File.Delete(pipe);

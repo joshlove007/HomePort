@@ -79,13 +79,15 @@ internal static class SecretFileHandle
         }
     }
 
+    // Where the system can't say what was opened, nothing is read.
     private static bool IsAt(SafeFileHandle handle, string path) =>
         OperatingSystem.IsLinux() ? string.Equals(new FileInfo($"/proc/self/fd/{handle.DangerousGetHandle()}").LinkTarget, path, StringComparison.Ordinal)
-        : !OperatingSystem.IsWindows() || string.Equals(FinalPath(handle), path, StringComparison.OrdinalIgnoreCase);
+        : OperatingSystem.IsWindows() && string.Equals(FinalPath(handle), path, StringComparison.OrdinalIgnoreCase);
 
     [SupportedOSPlatform("windows")]
     private static string? FinalPath(SafeFileHandle handle)
     {
+        // A network path (\\?\UNC\server\share) stays UNC\..., which is never the path of one of ours.
         const string Prefix = @"\\?\";
         var buffer = new char[32 * 1024];
         var length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
