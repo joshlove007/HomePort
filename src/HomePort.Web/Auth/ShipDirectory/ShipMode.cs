@@ -89,6 +89,13 @@ internal static class ShipMode
             ? issuer is not null && await IsShipAsync(db, providerId, issuer, cancellationToken)
             : provider.TrustProviderTwoFactor;
 
+    /// <summary>Whether a saved link is to SHIP, also one from an address it had before: the same links <see cref="ShipTies"/> goes by.</summary>
+    public static async Task<bool> HasShipLinkAsync(HomePortDb db, IEnumerable<ExternalLogin> links, CancellationToken cancellationToken)
+    {
+        var (address, providers) = (await AddressAsync(db, cancellationToken), await ProviderIdsAsync(db, cancellationToken));
+        return address is not null && links.Any(l => l.Issuer == address || l.Provider == OidcPresets.Ship || providers.Contains(l.Provider));
+    }
+
     /// <summary>The providers that point at the SHIP HomePort follows, the one people sign in through first. Empty while it's off.</summary>
     public static async Task<IReadOnlyList<string>> ProviderIdsAsync(HomePortDb db, CancellationToken cancellationToken) =>
         await AddressAsync(db, cancellationToken) is { } address ? await ProviderIdsAtAsync(db, address, cancellationToken) : [];
@@ -123,7 +130,7 @@ internal static class ShipMode
     public static async Task<string?> ProviderIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
         await ProviderIdsAsync(db, cancellationToken) is [var first, ..] ? first : null;
 
-    /// <summary>What to fix when nobody can sign in with SHIP because its address isn't the one HomePort follows, or null.</summary>
+    /// <summary>What to fix when nobody can sign in with SHIP, or null: it's switched off, or its address isn't the one HomePort follows.</summary>
     public static async Task<string?> AddressProblemAsync(HomePortDb db, CancellationToken cancellationToken) =>
         !await IsOnAsync(db, cancellationToken) ? null
             : await ProviderIdAsync(db, cancellationToken) is not null ? await SignInProblemAsync(db, (await AddressAsync(db, cancellationToken))!, cancellationToken)
