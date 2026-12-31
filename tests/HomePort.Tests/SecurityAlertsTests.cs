@@ -534,6 +534,27 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_try_that_ran_out_of_memory_is_a_failed_one()
+    {
+        await UseWebhookAsync();
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Memory check alert", "Synthetic", Now, "webhook-memory-check");
+        var tries = 0;
+        _fixture.Respond = request => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains(alert.Id.ToString(), StringComparison.Ordinal) &&
+            Interlocked.Increment(ref tries) == 1 ? throw new InsufficientMemoryException() : HttpStatusCode.OK;
+        try
+        {
+            await DeliverWithOwnSenderAsync(alert);
+        }
+        finally
+        {
+            _fixture.Respond = _ => HttpStatusCode.OK;
+        }
+
+        var delivery = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
+        Assert.Equal((true, 2), (delivery.Delivered, delivery.Attempts));
+    }
+
+    [Fact]
     public async Task A_failing_webhook_is_retried_then_audited_without_the_payload()
     {
         await UseWebhookAsync();
