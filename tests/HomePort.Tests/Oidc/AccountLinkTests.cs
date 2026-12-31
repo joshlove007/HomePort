@@ -309,6 +309,75 @@ public sealed partial class AccountLinkTests : IDisposable
         await StartAsync(client, password: null);
     }
 
+    [Fact]
+    public async Task Confirming_a_link_and_confirming_a_sensitive_action_never_count_for_each_other()
+    {
+        await _test.ConfigureAsync("synology", provider: p => p.TrustProviderTwoFactor = true);
+        await _test.ConfigureAsync();
+        var admin = await _test.AddUserAsync("ann", GroupLevels.Admin, change: u => u.PasswordHash = UserRules.HashPassword(u, Password));
+        await LinkInDatabaseAsync(admin, "synology", "sub-ann");
+        string[] twoSteps = ["pwd", "mfa"];
+
+        // To link: remembered for that, and a sensitive action still asks.
+        using (var client = await _test.SignedInClientAsync(admin))
+        {
+            using var confirmed = await ConfirmAsync(client, "synology", "sub-ann", amr: twoSteps);
+            Assert.Contains("You're confirmed.", await PageAsync(client, confirmed.Headers.Location!.OriginalString), StringComparison.Ordinal);
+            Assert.Null((await StatusAsync()).Counting);
+        }
+
+        await _test.WithDbAsync(db => db.Sessions.ExecuteDeleteAsync(Ct));
+
+        // A sensitive action: that's confirmed, and linking or unlinking still asks.
+        using (var client = await _test.SignedInClientAsync(admin))
+        {
+            using var confirmed = await ConfirmAsync(client, "synology", "sub-ann", amr: twoSteps, rd: OidcConfirm.DoneUrl(string.Empty, "synology", "a1"), signIns: false);
+            Assert.Contains("confirm=ok", confirmed.Headers.Location!.OriginalString, StringComparison.Ordinal);
+            Assert.NotNull((await StatusAsync()).Counting);
+            Assert.DoesNotContain("You're confirmed.", await PageAsync(client, Page + "?signin=link&provider=keycloak"), StringComparison.Ordinal);
+            foreach (var path in new[] { AccountLinkEndpoints.LinkPath, AccountLinkEndpoints.UnlinkPath })
+            {
+                using var asked = await PostAsync(client, path, provider: path == AccountLinkEndpoints.UnlinkPath ? "synology" : "keycloak");
+                Assert.Contains(path == AccountLinkEndpoints.UnlinkPath ? "signin=unlink" : "signin=link", asked.Headers.Location!.OriginalString, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Single(await LinksAsync());
+
+        async Task<StepUpStatus> StatusAsync()
+        {
+            var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(Ct));
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return await StepUp.StatusAsync(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, session), Ct);
+        }
+    }
+
+    [Fact]
+    public async Task A_confirmation_whose_cookie_is_gone_goes_back_to_where_it_started()
+    {
+        await _test.ConfigureAsync("synology", provider: p => p.TrustProviderTwoFactor = true);
+        await _test.ConfigureAsync();
+        var admin = await _test.AddUserAsync("ann", GroupLevels.Admin);
+        await LinkInDatabaseAsync(admin, "synology", "sub-ann");
+        using var client = await _test.SignedInClientAsync(admin);
+
+        foreach (var signIns in new[] { true, false })
+        {
+            using var start = await client.GetAsync(new Uri("/oidc/synology/confirm?rd=/account/security" + (signIns ? "&signins=1" : null), UriKind.Relative), Ct);
+            using (await CallbackAsync(client, start.Headers.Location!, "error=access_denied", "synology"))
+            {
+            }
+
+            using var again = await CallbackAsync(client, start.Headers.Location!, "error=access_denied", "synology");
+            var back = again.Headers.Location!.OriginalString;
+            Assert.StartsWith(signIns ? "/account/security?confirm=failed" : "/oidc/confirmed?", back, StringComparison.Ordinal);
+            if (signIns)
+            {
+                Assert.Contains("id=\"sign-ins-warning\"", await PageAsync(client, back), StringComparison.Ordinal);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(null, "select_account")]
     [InlineData("login", "login")]
@@ -456,10 +525,10 @@ public sealed partial class AccountLinkTests : IDisposable
     }
 
     // "Confirm with ..." on the section, as the person with this subject at the provider.
-    private async Task<HttpResponseMessage> ConfirmAsync(HttpClient client, string provider, string subject, string ask = AccountLinkEndpoints.AskLink, string[]? amr = null)
+    private async Task<HttpResponseMessage> ConfirmAsync(HttpClient client, string provider, string subject, string ask = AccountLinkEndpoints.AskLink, string[]? amr = null, string? rd = null, bool signIns = true)
     {
-        var back = Uri.EscapeDataString($"{Page}?signin={ask}&provider=keycloak#sign-ins");
-        using var start = await client.GetAsync(new Uri($"/oidc/{provider}/confirm?rd={back}&signins=1", UriKind.Relative), Ct);
+        var back = Uri.EscapeDataString(rd ?? $"{Page}?signin={ask}&provider=keycloak#sign-ins");
+        using var start = await client.GetAsync(new Uri($"/oidc/{provider}/confirm?rd={back}{(signIns ? "&signins=1" : null)}", UriKind.Relative), Ct);
         var authorize = start.Headers.Location!;
         Assert.StartsWith(FakeIdp.Issuer, authorize.OriginalString, StringComparison.Ordinal);
         var before = _test.Idp.Claims;

@@ -19,6 +19,9 @@ internal enum SecurityEvent
 
     /// <summary>A trusted API token changed its own items without approval.</summary>
     TrustedChange,
+
+    /// <summary>A certificate of HomePort's own was added or renewed.</summary>
+    Certificate,
     Test,
 }
 
@@ -64,6 +67,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.RiggingAlert => "rigging-alert",
         SecurityEvent.ShipAlert => "ship-alert",
         SecurityEvent.TrustedChange => "trusted-change",
+        SecurityEvent.Certificate => "certificate",
         _ => "test",
     };
 
@@ -81,6 +85,7 @@ internal sealed record SecurityAlert(
         SecurityEvent.RiggingAlert => "Rigging alert",
         SecurityEvent.ShipAlert => "SHIP alert",
         SecurityEvent.TrustedChange => "Change without approval",
+        SecurityEvent.Certificate => "Certificate",
         _ => "Test",
     };
 }

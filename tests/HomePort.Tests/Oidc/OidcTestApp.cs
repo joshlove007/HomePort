@@ -24,6 +24,8 @@ internal sealed class OidcTestApp : IDisposable
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
+            // Tests read SHIP themselves, when they say so.
+            services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
             services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
         }));
         App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
@@ -144,7 +146,12 @@ internal sealed class ShiftedTime : TimeProvider
 {
     public TimeSpan Offset { get; set; }
 
-    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset;
+    /// <summary>Somebody setting the clock: no time passes.</summary>
+    public TimeSpan ClockSet { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset + ClockSet;
+
+    public override long GetTimestamp() => base.GetTimestamp() + (long)(Offset.TotalSeconds * TimestampFrequency);
 }
 
 /// <summary>Lets a test act at the moment the app saves, for example to fail it or to race it.</summary>

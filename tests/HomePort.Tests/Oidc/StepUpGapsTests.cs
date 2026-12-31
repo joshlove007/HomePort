@@ -88,6 +88,29 @@ public sealed class StepUpGapsTests : IDisposable
     }
 
     [Fact]
+    public async Task Links_started_in_two_tabs_both_finish()
+    {
+        await _test.ConfigureAsync();
+        var person = await _test.AddUserAsync("sam", GroupLevels.User);
+        using var client = await _test.SignedInClientAsync(person);
+        var caller = await CallerAsync(person);
+        var started = new List<Uri>();
+        for (var i = 0; i < 2; i++)
+        {
+            var ticket = OidcLinkTickets.Issue(_test.App.Services.GetRequiredService<IMemoryCache>(), caller.SessionId!, await _test.StampAsync(person.Id), "keycloak");
+            using var start = await client.GetAsync(new Uri("oidc/keycloak/link?ticket=" + ticket, UriKind.Relative), Ct);
+            started.Add(start.Headers.Location!);
+        }
+
+        foreach (var authorizeUrl in started)
+        {
+            var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"];
+            using var back = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
+            Assert.StartsWith("/account/security?signin=review&provider=keycloak&ticket=", back.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void A_ticket_works_once_for_its_own_session_and_provider_and_in_order()
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());

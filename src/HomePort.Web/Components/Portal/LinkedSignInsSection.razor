@@ -206,7 +206,7 @@
                 "code" => "That code didn't work. Use the current code from your authenticator app. After several wrong ones, wait a few minutes.",
                 "password" => "That password isn't right. Nothing was changed.",
                 "wait" => "Too many wrong tries, or it couldn't be checked right now. Wait a few minutes and try again.",
-                _ => query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure ? StepUpField.Words(failure) : null,
+                _ => query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure ? OidcConfirm.Words(failure) : null,
             }
             : result switch
             {
@@ -214,6 +214,8 @@
                 AccountLinkEndpoints.LastConfirm when name is not null => $"{name} is your last way to confirm sensitive actions. Sign out and back in with it first, then unlink it.",
                 AccountLinkEndpoints.Unavailable => "That sign-in isn't available any more.",
                 AccountLinkEndpoints.Review when _found is null => "That link wasn't finished in time, or it's saved already. Start again if it isn't listed below.",
+                // Confirming lost its way back, so it's no longer known what for. The two-factor card on this page shows its own.
+                "" when query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure && !query.ContainsKey("homeport-2fa") => OidcConfirm.Words(failure),
                 _ => null,
             };
     }

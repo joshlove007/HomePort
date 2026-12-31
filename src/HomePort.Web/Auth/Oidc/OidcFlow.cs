@@ -57,12 +57,12 @@ internal static partial class OidcFlow
             throw new InvalidOperationException($"Discovery document missing: {missing}");
         }
 
-        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId) with
+        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
+            http.RequestServices.GetRequiredService<OidcSlots>().Next(http), confirm: options?.Confirm is not null, forSignIns: options?.ForSignIns == true) with
         {
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
             Confirm = options?.Confirm,
-            ForSignIns = options?.ForSignIns == true,
             LinkTicket = options?.LinkTicket,
         };
         pending.Save(http);
@@ -91,6 +91,11 @@ internal static partial class OidcFlow
         if (options?.MaxAge is { } maxAge)
         {
             parameters["max_age"] = maxAge.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (discovery.ClaimsParameterSupported == true)
+            {
+                // Asked for, not required: a provider may leave auth_time out, and the sign-in still works.
+                parameters["claims"] = """{"id_token":{"auth_time":null}}""";
+            }
         }
 
         if (options?.IdTokenHint is { } idTokenHint)
@@ -121,9 +126,9 @@ internal static partial class OidcFlow
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
         var query = http.Request.Query;
-        // Single use: whatever happens next, this attempt's state is gone.
-        var pending = OidcPending.Take(http);
         string code = query["code"].ToString(), state = query["state"].ToString();
+        // Single use: whatever happens next, this attempt's state is gone.
+        var pending = OidcPending.Take(http, state);
         var stateMatches = pending?.Matches(providerId, state) == true;
         // An expired cookie is refused on its own, so only fresh ones need recording as used.
         var expired = stateMatches && pending!.IsExpired(Now(http));
@@ -141,9 +146,15 @@ internal static partial class OidcFlow
         }
 
         // Confirming a sensitive action: errors included, it goes back to the page and never signs anyone in.
-        if (firstUse && pending!.Confirm is not null)
+        if (stateMatches && pending!.Confirm is not null)
         {
-            return await OidcConfirm.CompleteAsync(http, providerId, pending);
+            return firstUse ? await OidcConfirm.CompleteAsync(http, providerId, pending) : OidcConfirm.Unfinished(http, pending, expired);
+        }
+
+        // One whose cookie is gone (answered already, or too many started since): back to where confirming ends, to try again.
+        if (pending is null && OidcPending.IsConfirmation(state) && CurrentUser.From(http).SessionId is not null)
+        {
+            return OidcConfirm.Lost(http, providerId, OidcPending.IsForSignIns(state));
         }
 
         // A provider that doesn't know the prompt that lets people choose an account: once more without it.
