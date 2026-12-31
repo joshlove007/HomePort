@@ -99,6 +99,7 @@ internal static class ShipDirectoryAdmin
                     Locked = u.Locked,
                     LastSignIn = u.LastLogin,
                     AsksBack = u.Disabled && !following,
+                    OnlyPutBack = u.Disabled && !following && followed.GetValueOrDefault(u.Id) is { Added: true, BlockedReason: ShipReasons.TurnedOff },
                     BlockedByShip = u.Disabled && followed.GetValueOrDefault(u.Id)?.BlockedReason is not null,
                 }),
             ],

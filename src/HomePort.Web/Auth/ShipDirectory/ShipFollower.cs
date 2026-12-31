@@ -121,6 +121,9 @@ internal static class ShipFollower
         };
     }
 
+    /// <summary>Whether going from one level to another ends somebody's sessions: they sign in again, so the second step for a new Admin or Co-Admin is asked for.</summary>
+    public static bool EndsSessions(int from, int to) => to < from && to <= GroupLevels.CoAdmin;
+
     private static async Task<bool> AreTooManyAsync(HomePortDb db, int losses, int active, DateTime now, CancellationToken cancellationToken)
     {
         var longest = now - Limits[^1].Period;
@@ -287,9 +290,8 @@ internal static class ShipFollower
             user.GroupId = level;
             followed.LastLossAt = level > from && counts ? now : followed.LastLossAt;
             db.AuditLog.Add(AdminAudit.MappedGroup(user, from, level, Source, now));
-            if (level < from && level <= GroupLevels.CoAdmin)
+            if (EndsSessions(from, level))
             {
-                // They sign in again, so the second step for their new level is asked for.
                 await db.SaveChangesAsync(cancellationToken);
                 await UserRules.RevokeSessionsAsync(db, userId, now, cancellationToken);
                 await db.Entry(user).ReloadAsync(cancellationToken);

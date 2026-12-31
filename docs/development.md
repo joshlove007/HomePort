@@ -899,9 +899,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   when people sign in with SHIP. `PasswordSignIn.CheckPasswordAsync` treats it as an unknown name; only `LocalSignIn`
   signs it in, with limits of its own. Anything new that disables, demotes, links or matches accounts must leave it
   alone.
-- **Users and groups from SHIP** (`Auth/ShipDirectory`, preview only): `ShipFeed` reads a snapshot,
-  `ShipSnapshotBuilder` refuses anything incomplete, and `ShipPlanner` works out the changes without a database.
-  Nothing there writes an account. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
+- **Users and groups from SHIP** (`Auth/ShipDirectory`): `ShipFeed` reads a snapshot or the changes, `ShipSnapshotBuilder`
+  refuses anything incomplete, and `ShipSync` keeps the copy (`ShipCopy`) up to date every minute. `ShipPlanner` works out
+  what that means without a database. Only `ShipFollower` makes the accounts match, with its limits on losses, and only
+  `ShipSwitch` turns it on and off or approves what waits. What it must remember about an account is in `ShipAccount`;
+  a `BlockedReason` there means that SHIP disabled it, so disabling by hand clears it. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
   never takes the level away. `ShipMode` holds what's different for accounts while HomePort follows SHIP, and the words
   every refusal uses; pages show `Components/Admin/InShip.razor` where something is done in SHIP. `ShipAccountSignIn`
   finds the account at sign-in, by id only. `ShipTies` answers whose account it is and whether they can get in: ask it

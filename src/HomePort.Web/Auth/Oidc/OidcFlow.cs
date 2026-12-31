@@ -154,6 +154,13 @@ internal static partial class OidcFlow
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
+            if (firstUse && pending is { Retried: true } && query["error"] == "access_denied" &&
+                (await ShipMode.ProviderIdsAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)).Contains(providerId))
+            {
+                // HomePort asked SHIP for a second step, and this person has none there.
+                throw new OidcSignInException(OidcAssurance.NoSecondStepInShip(query["error_description"]));
+            }
+
             // Only show the provider's own words for a sign-in this browser started, so a crafted link can't put
             // arbitrary text on HomePort's page.
             throw new OidcSignInException(firstUse
@@ -312,6 +319,7 @@ internal static partial class OidcFlow
         }
 
         // The second step, judged on the group the person landed in after group mapping.
+        await ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
         var counts = await ShipMode.SecondStepCountsAsync(db, providerId, identity.Issuer, provider, cancellationToken);
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
@@ -319,9 +327,14 @@ internal static partial class OidcFlow
         var needsCodeAnswer = !(counts && proved) &&
                               (!provider.TrustProviderTwoFactor || linkingAdmin || OidcAssurance.Requires(provider.TwoFactor, group));
         var hasCode = needsCodeAnswer && user is not null && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
-        // Only SHIP signs people in while HomePort follows it, so its second step is enough whatever the switch says, and
-        // whoever has no HomePort code is asked for one there. Otherwise this is the switch itself.
-        provider.TrustProviderTwoFactor |= counts && (proved || !hasCode);
+        // Only SHIP signs people in while HomePort follows it, so its second step is enough whatever the switch says. Without
+        // one, whoever has a HomePort code is asked for that right away, since they may have none in SHIP, and only the
+        // others go back to SHIP for one. Otherwise this is the switch itself.
+        if (following && counts)
+        {
+            provider.TrustProviderTwoFactor = proved || !hasCode;
+        }
+
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
