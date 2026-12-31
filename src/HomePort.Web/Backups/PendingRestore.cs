@@ -483,7 +483,8 @@ internal static partial class PendingRestore
 
     /// <summary>
     /// Gives the archive's API tokens that never expire an end date: on a new server, which can't know what was revoked
-    /// after the export (<see cref="RestoredTokens"/>), one would otherwise work again for good. What still uses one has as long as a new service token gets, with the usual reminder before.
+    /// after the export (<see cref="RestoredTokens"/>), one would otherwise work again for good. What still uses
+    /// one has as long as a new service token gets, with the usual reminder before.
     /// </summary>
     private static void EndEndlessTokens(SqliteConnection connection, List<(string Type, string Name)> objects)
     {

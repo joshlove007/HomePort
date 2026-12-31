@@ -209,6 +209,7 @@ public sealed class RestoreApplyTests
                 await db.SaveChangesAsync(Ct);
             });
             var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            var clearedId = await before.QueryAsync(db => db.ApiTokens.Where(t => t.Name == "cleared").Select(t => t.Id).SingleAsync(Ct));
             await before.UpdateAsync(async db =>
             {
                 Task Change(string name, Action<ApiToken> change) => db.ApiTokens.SingleAsync(t => t.Name == name, Ct).ContinueWith(t => change(t.Result), Ct, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
@@ -225,7 +226,9 @@ public sealed class RestoreApplyTests
                 await db.SaveChangesAsync(Ct);
                 await db.Users.Where(u => u.Id == gone.Id).ExecuteDeleteAsync(Ct);
                 // The cleared one's number is used again, by another token.
-                db.ApiTokens.Add(Token("made later", owner));
+                var reused = Token("made later", owner);
+                reused.Id = clearedId;
+                db.ApiTokens.Add(reused);
                 await db.SaveChangesAsync(Ct);
             });
             await StageAsync(before, admin, archive);
