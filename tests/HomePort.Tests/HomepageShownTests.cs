@@ -35,6 +35,9 @@ public sealed class HomepageShownTests : IDisposable
 
         Assert.Contains("Add the homepage tab", await PageAsync(client, "/admin/homepage"), StringComparison.Ordinal);
         Assert.Contains("Add the homepage tab", await PageAsync(client, "/admin/homepage/pihole"), StringComparison.Ordinal);
+        // Nobody asked its app anything yet: a dash with words for a screen reader, not one of the four statuses.
+        Assert.Matches("Pi-hole</div>\\s*<span class=\"mud-text-secondary\" title=\"Not checked yet[^>]*><span aria-hidden=\"true\">(—|&#x2014;)</span><span class=\"hp-visually-hidden\">Not checked yet</span>",
+            await PageAsync(client, "/admin/homepage/pihole"));
         // A widget that's off isn't missed by anyone.
         Assert.DoesNotContain("Add the homepage tab", await PageAsync(client, "/admin/homepage/adguard"), StringComparison.Ordinal);
         var overview = await OverviewAsync(admin);

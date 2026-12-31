@@ -1809,8 +1809,8 @@ How it fits together:
   result with `<ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />`: it scrolls clear of the
   unsaved-changes bar, and a test of the saved settings also sets the widget's status.
 - **Status on the admin pages.** OK means the app answered the last time it was asked, by the homepage or by a test of
-  the saved settings (`WidgetHealth`). Until then, and again after its settings are saved, a widget says "Not checked
-  yet". One made of HomePort's own data overrides `ReadsAppAsync` with false and is OK at once.
+  the saved settings (`WidgetHealth`). Until then, and again after its settings are saved, a widget shows
+  a dash ("Not checked yet" on hover and to a screen reader). One made of HomePort's own data overrides `ReadsAppAsync` with false and is OK at once.
 - **Images.** `GET /api/v2/homepage/image?source=<type>&img=..&height=..&width=..&key=..[&type=..]` checks the gate of
   the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Height and
   width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
