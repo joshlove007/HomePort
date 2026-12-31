@@ -57,7 +57,8 @@ internal static partial class OidcFlow
             throw new InvalidOperationException($"Discovery document missing: {missing}");
         }
 
-        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId) with
+        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
+            http.RequestServices.GetRequiredService<OidcSlots>().Next(CurrentUser.From(http).SessionId), confirm: options?.Confirm is not null) with
         {
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
@@ -123,9 +124,9 @@ internal static partial class OidcFlow
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
         var query = http.Request.Query;
-        // Single use: whatever happens next, this attempt's state is gone.
-        var pending = OidcPending.Take(http);
         string code = query["code"].ToString(), state = query["state"].ToString();
+        // Single use: whatever happens next, this attempt's state is gone.
+        var pending = OidcPending.Take(http, state);
         var stateMatches = pending?.Matches(providerId, state) == true;
         // An expired cookie is refused on its own, so only fresh ones need recording as used.
         var expired = stateMatches && pending!.IsExpired(Now(http));
@@ -142,6 +143,12 @@ internal static partial class OidcFlow
         if (stateMatches && pending!.Confirm is not null)
         {
             return firstUse ? await OidcConfirm.CompleteAsync(http, providerId, pending) : OidcConfirm.Unfinished(http, pending, expired);
+        }
+
+        // One whose cookie is gone (answered already, or too many started since): back to where confirming ends, to try again.
+        if (pending is null && OidcPending.IsConfirmation(state) && CurrentUser.From(http).SessionId is not null)
+        {
+            return OidcConfirm.Lost(http, providerId);
         }
 
         if (!string.IsNullOrEmpty(query["error"]))

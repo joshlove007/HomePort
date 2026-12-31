@@ -226,7 +226,7 @@ public sealed class StepUpTests : IDisposable
         Assert.Equal("/oidc/confirmed?confirm=ok", done.Headers.Location!.OriginalString);
         var page = await _client!.GetStringAsync(done.Headers.Location, Ct);
         Assert.Contains("Close this tab and carry on", page, StringComparison.Ordinal);
-        Assert.Contains("/js/confirm-done.js\" data-result=\"ok\"", page, StringComparison.Ordinal);
+        Assert.Contains("/js/confirm-done.js\" data-result=\"ok\" data-page=\"\"", page, StringComparison.Ordinal);
 
         _test.Idp.Claims["amr"] = new[] { "pwd" };
         using var refused = await CallbackAsync(_client!, await StartConfirmAsync(_client!, OidcConfirm.DonePath));
@@ -234,12 +234,96 @@ public sealed class StepUpTests : IDisposable
         Assert.Contains("confirm a second step", await _client!.GetStringAsync(refused.Headers.Location, Ct), StringComparison.Ordinal);
 
         // Opened by hand, or with a word it doesn't know, it never says it worked, and shows only its own words.
-        foreach (var address in new[] { "/oidc/confirmed", "/oidc/confirmed?confirm=%22%3E%3Cb%3Eno" })
+        foreach (var address in new[] { "/oidc/confirmed", "/oidc/confirmed?confirm=%22%3E%3Cb%3Eno", "/oidc/confirmed?page=%22%3E%3Cb%3Eno&provider=%22%3E%3Cb%3Eno" })
         {
             var other = await _client!.GetStringAsync(new Uri(address, UriKind.Relative), Ct);
             Assert.Contains("work. Try again.", other, StringComparison.Ordinal);
             Assert.DoesNotContain("<b>no", other, StringComparison.Ordinal);
+            Assert.DoesNotContain("/confirm?rd", other, StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Two_confirmations_at_once_each_answer_their_own_form(bool firstFirst)
+    {
+        await SignedInAsync("pwd", "mfa");
+        var started = new[]
+        {
+            (Page: "aa", Url: await StartConfirmAsync(_client!, OidcConfirm.DoneUrl("", "keycloak", "aa"))),
+            (Page: "bb", Url: await StartConfirmAsync(_client!, OidcConfirm.DoneUrl("", "keycloak", "bb"))),
+        };
+
+        // The second to answer is told no, so both what worked and what didn't reach the right form.
+        foreach (var (page, url) in firstFirst ? started : started.Reverse())
+        {
+            var result = _test.Idp.Claims["amr"] is string[] and ["pwd"] ? "mfa" : OidcConfirm.Done;
+            using var back = await CallbackAsync(_client!, url);
+            Assert.Equal($"/oidc/confirmed?provider=keycloak&page={page}&confirm={result}", back.Headers.Location!.OriginalString);
+            Assert.Contains($"data-result=\"{result}\" data-page=\"{page}\"", await _client!.GetStringAsync(back.Headers.Location, Ct), StringComparison.Ordinal);
+            _test.Idp.Claims["amr"] = new[] { "pwd" };
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_sign_in_started_next_to_a_confirmation_keeps_out_of_its_way(bool confirmFirst)
+    {
+        await SignedInAsync("pwd", "mfa");
+        var confirm = await StartConfirmAsync(_client!, OidcConfirm.DoneUrl("", "keycloak", "aa"));
+        var signIn = await OidcTestApp.StartAsync(_client!);
+
+        if (confirmFirst)
+        {
+            using var confirmed = await CallbackAsync(_client!, confirm);
+            Assert.EndsWith("&confirm=ok", confirmed.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        }
+
+        using var signedIn = await CallbackAsync(_client!, signIn);
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        Assert.DoesNotContain("confirm", signedIn.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        if (!confirmFirst)
+        {
+            // Signing in made a new session, so the old one's confirmation counts for nothing and says so.
+            using var late = await CallbackAsync(_client!, confirm);
+            Assert.Equal("/oidc/confirmed?provider=keycloak&page=aa", late.Headers.Location!.OriginalString);
+            Assert.DoesNotContain(await _test.WithDbAsync(db => db.Sessions.ToListAsync(Ct)), s => s.ConfirmedAt is not null);
+        }
+    }
+
+    [Fact]
+    public async Task Only_the_newest_few_wait_and_an_answer_that_is_gone_offers_to_try_again()
+    {
+        await SignedInAsync("pwd", "mfa");
+        var cookies = new HashSet<string>();
+        var started = new List<Uri>();
+        for (var i = 0; i < OidcSlots.Count + 2; i++)
+        {
+            using var start = await _client!.GetAsync(new Uri("/oidc/keycloak/confirm?rd=" + Uri.EscapeDataString(OidcConfirm.DoneUrl("", "keycloak", "aa")), UriKind.Relative), Ct);
+            started.Add(start.Headers.Location!);
+            cookies.UnionWith(start.Headers.GetValues("Set-Cookie").Select(c => c.Split('=')[0]).Where(c => c.StartsWith(OidcPending.CookiePrefix, StringComparison.Ordinal)));
+        }
+
+        Assert.Equal(OidcSlots.Count, cookies.Count);
+        using (var gone = await CallbackAsync(_client!, started[1]))
+        {
+            Assert.Equal("/oidc/confirmed?provider=keycloak&confirm=failed", gone.Headers.Location!.OriginalString);
+            var page = WebUtility.HtmlDecode(await _client!.GetStringAsync(gone.Headers.Location, Ct));
+            Assert.Contains("href=\"/oidc/keycloak/confirm?rd=%2Foidc%2Fconfirmed%3Fprovider%3Dkeycloak\">Try again", page, StringComparison.Ordinal);
+        }
+
+        Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt);
+        foreach (var url in started.Skip(2))
+        {
+            using var back = await CallbackAsync(_client!, url);
+            Assert.EndsWith("&confirm=ok", back.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        }
+
+        // Answered twice: also back to where confirming ends.
+        using var twice = await CallbackAsync(_client!, started[^1]);
+        Assert.Equal("/oidc/confirmed?provider=keycloak&confirm=failed", twice.Headers.Location!.OriginalString);
     }
 
     [Fact]

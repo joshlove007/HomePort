@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.WebUtilities;
@@ -32,6 +33,13 @@ internal static partial class OidcConfirm
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
 
+    /// <summary>
+    /// <see cref="DonePath"/> for the form <paramref name="page"/> (an id it made up), which hears how it went there, with
+    /// what "Try again" needs. Starts with the path base.
+    /// </summary>
+    public static string DoneUrl(string pathBase, string providerId, string? page) =>
+        QueryHelpers.AddQueryString(pathBase + DonePath, new Dictionary<string, string?> { ["provider"] = providerId, ["page"] = page });
+
     /// <summary>What to tell the person when it didn't work.</summary>
     public static string Words(string result) => result switch
     {
@@ -45,9 +53,26 @@ internal static partial class OidcConfirm
     };
 
     /// <summary>The last page of a confirmation in a new tab.</summary>
-    public static IResult DonePage(string? result) => result == Done
-        ? OidcErrors.ConfirmedPage("Confirmed", "It's you", "Close this tab and carry on where you were.", failed: false, Done)
-        : OidcErrors.ConfirmedPage("Not confirmed", "That didn't work", $"{Words(result ?? string.Empty)} Close this tab to go back to where you were.", failed: true, result ?? "failed");
+    /// <remarks>Everything here comes from the address: it only picks HomePort's own words, and which form is told to look again.</remarks>
+    public static IResult DonePage(HttpContext http, string? result, string? page, string? providerId)
+    {
+        page = page is not null && PageId().IsMatch(page) ? page : null;
+        if (result == Done)
+        {
+            return OidcErrors.ConfirmedPage("Confirmed", "It's you", "Close this tab and carry on where you were.", retry: null, failed: false, Done, page);
+        }
+
+        // Asking again wouldn't help where this sign-in can't confirm at all.
+        var retry = result != "unavailable" && providerId is not null && OidcPresets.Find(providerId) is { } preset
+            ? "/" + Url(preset.Id, DoneUrl(http.Request.PathBase, preset.Id, page))
+            : null;
+        return OidcErrors.ConfirmedPage("Not confirmed", "That didn't work", $"{Words(result ?? string.Empty)} Or close this tab to go back to where you were.",
+            retry, failed: true, result ?? "failed", page);
+    }
+
+    /// <summary>An answer this browser no longer remembers starting: nothing is confirmed, and no form can be named.</summary>
+    public static IResult Lost(HttpContext http, string providerId) =>
+        Back(DoneUrl(http.Request.PathBase, providerId, null), "failed");
 
     /// <summary>An answer that came too late or was already used: back to the page, in the session that asked, with nothing changed.</summary>
     public static IResult Unfinished(HttpContext http, OidcPending pending, bool expired)
@@ -170,7 +195,7 @@ internal static partial class OidcConfirm
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);
-        return returnUrl == http.Request.PathBase + DonePath ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
+        return returnUrl.Split('?')[0] == http.Request.PathBase + DonePath ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
     }
 
     private static async Task<bool> MayUseAsync(HttpContext http, string providerId, int userId, string sessionId)
@@ -183,6 +208,9 @@ internal static partial class OidcConfirm
 
     private static IResult Back(string returnUrl, string result) =>
         Results.Redirect(QueryHelpers.AddQueryString(returnUrl, ResultParameter, result));
+
+    [GeneratedRegex("^[0-9a-f]{1,32}$")]
+    private static partial Regex PageId();
 
     private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcConfirm));
 

@@ -76,15 +76,20 @@ internal static partial class OidcErrors
     public static IResult ContinuePage(string title, string heading, string text, string url, string linkText) =>
         new ChromePage(title, heading, text, url, linkText, url);
 
-    /// <summary>Where confirming in a new tab ends: js/confirm-done.js tells the page that opened it <paramref name="result"/>.</summary>
-    public static IResult ConfirmedPage(string title, string heading, string message, bool failed, string result) =>
-        new ChromePage(title, heading, message, null, null, null) { Failed = failed, ConfirmResult = result };
+    /// <summary>
+    /// Where confirming in a new tab ends: js/confirm-done.js tells the form that opened it (<paramref name="page"/>)
+    /// <paramref name="result"/>. "Try again" goes to <paramref name="retry"/>, a path on HomePort.
+    /// </summary>
+    public static IResult ConfirmedPage(string title, string heading, string message, string? retry, bool failed, string result, string? page) =>
+        new ChromePage(title, heading, message, retry, "Try again", null) { Failed = failed, ConfirmResult = result, ConfirmPage = page };
 
     private sealed class ChromePage(string title, string heading, string message, string? link, string? linkText, string? refreshTo) : IResult
     {
         public bool Failed { get; init; } = refreshTo is null;
 
         public string? ConfirmResult { get; init; }
+
+        public string? ConfirmPage { get; init; }
 
         public async Task ExecuteAsync(HttpContext http)
         {
@@ -95,7 +100,7 @@ internal static partial class OidcErrors
             var linkHref = link?.StartsWith('/') == true ? root + link : link;
             var button = linkHref is null ? string.Empty : $"<a class=\"hp-button hp-signin-continue\" href=\"{encoder.Encode(linkHref)}\">{encoder.Encode(linkText!)}</a>";
             var confirmed = ConfirmResult is null ? string.Empty
-                : $"\n<script src=\"{encoder.Encode(root + "/js/confirm-done.js")}\" data-result=\"{encoder.Encode(ConfirmResult)}\"></script>";
+                : $"\n<script src=\"{encoder.Encode(root + "/js/confirm-done.js")}\" data-result=\"{encoder.Encode(ConfirmResult)}\" data-page=\"{encoder.Encode(ConfirmPage ?? string.Empty)}\"></script>";
             var refresh = refreshTo is null ? string.Empty : $"\n<meta http-equiv=\"refresh\" content=\"0;url={encoder.Encode(refreshTo)}\" />";
             var theme = themeChoice is null ? string.Empty : $" data-theme=\"{themeChoice}\"";
             var background = http.RequestServices.GetRequiredService<SigninBackground>();

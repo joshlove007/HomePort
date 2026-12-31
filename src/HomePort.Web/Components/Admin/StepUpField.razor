@@ -8,7 +8,7 @@
 @* How the signed-in person confirms a sensitive action: their single sign-on, a HomePort code, or (asking turned off)
    just a tick. It only shows and collects; FreshCode.CheckAsync decides on the server. Confirming with
    single sign-on opens a new tab, so what's filled in here stays (js/confirm.js). *@
-<div class="hp-stepup @Class">
+<div class="hp-stepup @Class" @ref="_root">
     @if (_status is { } status)
     {
         if (!status.Required || status.Counting is not null)
@@ -34,7 +34,7 @@
             foreach (var provider in status.CanConfirm)
             {
                 <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.VerifiedUser" Class="mr-2 mt-1"
-                           Href="@OidcConfirm.Url(provider.Id, DoneUrl)" Target="_blank" Rel="noopener">Confirm with @provider.Name</MudButton>
+                           Href="@OidcConfirm.Url(provider.Id, OidcConfirm.DoneUrl(PathBase, provider.Id, _page))" Target="_blank" Rel="noopener">Confirm with @provider.Name</MudButton>
             }
             if (status.CanConfirm.Count > 0)
             {
@@ -96,7 +96,12 @@
     private IJSObjectReference? _listener;
     private bool _disposed;
 
-    private string DoneUrl => new Uri(new Uri(Navigation.BaseUri), OidcConfirm.DonePath.TrimStart('/')).AbsolutePath;
+    private ElementReference _root;
+
+    // Names this form to the tab it opens, so another form that's open isn't told how it went here.
+    private readonly string _page = Guid.NewGuid().ToString("N");
+
+    private string PathBase => new Uri(Navigation.BaseUri).AbsolutePath.TrimEnd('/');
 
     protected override async Task OnInitializedAsync()
     {
@@ -181,7 +186,7 @@
         try
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", new Uri(new Uri(Navigation.BaseUri), Assets["js/confirm.js"]).ToString());
-            var listener = await module.InvokeAsync<IJSObjectReference>("listen", _self);
+            var listener = await module.InvokeAsync<IJSObjectReference>("listen", _root, _page, _self);
             if (_disposed)
             {
                 await StopAsync(listener);

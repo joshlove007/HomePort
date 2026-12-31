@@ -12,6 +12,7 @@ internal static class OidcSetup
     {
         builder.Services.AddSingleton<EntraCertificate>();
         builder.Services.AddSingleton<OidcConsumedStates>(services => new OidcConsumedStates(services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<OidcSlots>();
         builder.Services.AddSingleton<OidcRecheckAttempts>(_ => new OidcRecheckAttempts());
         builder.Services.AddSingleton<OidcLogoutReplay>(services => new OidcLogoutReplay(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<OidcRecentLogouts>(services => new OidcRecentLogouts(services.GetRequiredService<TimeProvider>()));
