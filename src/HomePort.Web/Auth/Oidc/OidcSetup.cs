@@ -12,12 +12,15 @@ internal static class OidcSetup
     {
         builder.Services.AddSingleton<EntraCertificate>();
         builder.Services.AddSingleton<OidcConsumedStates>(services => new OidcConsumedStates(services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<OidcSlots>();
+        builder.Services.AddSingleton(new OidcReturnUrls());
         builder.Services.AddSingleton<OidcRecheckAttempts>(_ => new OidcRecheckAttempts());
         builder.Services.AddSingleton<OidcLogoutReplay>(services => new OidcLogoutReplay(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<OidcRecentLogouts>(services => new OidcRecentLogouts(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<OidcLogoutLimiter>(services => new OidcLogoutLimiter(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddOidcHttp();
         ShipDirectory.ShipFeed.Add(builder.Services);
+        ShipDirectory.ShipSync.Add(builder.Services);
 
         var hooks = builder.SignInHooks();
         hooks.AddButtons(ButtonsAsync);

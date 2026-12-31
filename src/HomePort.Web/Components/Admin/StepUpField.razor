@@ -1,12 +1,14 @@
 @using HomePort.Web.Auth
 @using HomePort.Web.Auth.Oidc
-@using Microsoft.AspNetCore.WebUtilities
+@implements IAsyncDisposable
 @inject IServiceScopeFactory Scopes
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @* How the signed-in person confirms a sensitive action: their single sign-on, a HomePort code, or (asking turned off)
-   just a tick. It only shows and collects; FreshCode.CheckAsync decides on the server. *@
-<div class="hp-stepup @Class">
+   just a tick. It only shows and collects; FreshCode.CheckAsync decides on the server. Confirming with
+   single sign-on opens a new tab, so what's filled in here stays (js/confirm.js). *@
+<div class="hp-stepup @Class" @ref="_root">
     @if (_status is { } status)
     {
         if (!status.Required || status.Counting is not null)
@@ -32,7 +34,11 @@
             foreach (var provider in status.CanConfirm)
             {
                 <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.VerifiedUser" Class="mr-2 mt-1"
-                           OnClick="() => ConfirmWith(provider.Id)">Confirm with @provider.Name</MudButton>
+                           Href="@OidcConfirm.Url(provider.Id, OidcConfirm.DoneUrl(PathBase, provider.Id, _page))" Target="_blank" Rel="noopener">Confirm with @provider.Name</MudButton>
+            }
+            if (status.CanConfirm.Count > 0)
+            {
+                <MudText Typo="Typo.caption" Class="d-block mud-text-secondary mt-1">Opens in a new tab. What you filled in here stays.</MudText>
             }
             if (!status.HasCode && status.CanConfirm.Count == 0 && AllowWithoutFactor)
             {
@@ -86,11 +92,19 @@
     private StepUpStatus? _status;
     private bool _confirmed;
     private string? _failure;
+    private DotNetObjectReference<StepUpField>? _self;
+    private IJSObjectReference? _listener;
+    private bool _disposed;
+
+    private ElementReference _root;
+
+    // Names this form to the tab it opens, so another form that's open isn't told how it went here.
+    private readonly string _page = Guid.NewGuid().ToString("N");
+
+    private string PathBase => new Uri(Navigation.BaseUri).AbsolutePath.TrimEnd('/');
 
     protected override async Task OnInitializedAsync()
     {
-        var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
-        _failure = query.TryGetValue(OidcConfirm.ResultParameter, out var result) ? Words(result.ToString()) : null;
         // Not ready while loading, whatever an earlier field on the page said.
         await TellReadyAsync();
         await LoadAsync();
@@ -161,20 +175,72 @@
         return ReadyChanged.InvokeAsync(ready);
     }
 
-    // Back to this page afterwards.
-    private void ConfirmWith(string providerId)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        var here = new Uri(Navigation.GetUriWithQueryParameter(OidcConfirm.ResultParameter, (string?)null));
-        Navigation.NavigateTo(OidcConfirm.Url(providerId, here.PathAndQuery), forceLoad: true);
+        if (_self is not null || _status is not { Required: true, CanConfirm.Count: > 0 })
+        {
+            return;
+        }
+
+        _self = DotNetObjectReference.Create(this);
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", new Uri(new Uri(Navigation.BaseUri), Assets["js/confirm.js"]).ToString());
+            var listener = await module.InvokeAsync<IJSObjectReference>("listen", _root, _page, _self);
+            if (_disposed)
+            {
+                await StopAsync(listener);
+                return;
+            }
+
+            _listener = listener;
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+        }
     }
 
-    private static string Words(string result) => result switch
+    /// <summary>
+    /// The other tab finished (<paramref name="result"/>), or this page is shown again (null). Either way what counts comes
+    /// from the server; the word only picks what to say when it didn't work.
+    /// </summary>
+    [JSInvokable]
+    public async Task ConfirmedElsewhereAsync(string? result)
     {
-        "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
-        "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
-        "stale" => "Your provider didn't ask you to sign in again. Try once more.",
-        "cancelled" => "Confirming was cancelled.",
-        "unavailable" => "That sign-in can't confirm this.",
-        _ => "Confirming didn't work. Try again.",
-    };
+        if (_disposed || _status is not { Counting: null })
+        {
+            return;
+        }
+
+        if (result is not null)
+        {
+            _failure = result == OidcConfirm.Done ? null : OidcConfirm.Words(result);
+        }
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_listener is not null)
+        {
+            await StopAsync(_listener);
+        }
+
+        _self?.Dispose();
+    }
+
+    private static async Task StopAsync(IJSObjectReference listener)
+    {
+        try
+        {
+            await listener.InvokeVoidAsync("stop");
+            await listener.DisposeAsync();
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+        }
+    }
 }
