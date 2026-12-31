@@ -31,7 +31,7 @@ namespace HomePort.Tests.Https;
 /// HomePort's own https over real connections on 127.0.0.1, next to its http port on two addresses, as ASPNETCORE_URLS sets
 /// them for a container with an address of its own (docs/https.md).
 /// </summary>
-public sealed class EdgeTests : IAsyncDisposable
+public sealed partial class EdgeTests : IAsyncLifetime
 {
     private const string Portal = "portal.example.com";
     private const string App = "app.example.com";
@@ -48,6 +48,7 @@ public sealed class EdgeTests : IAsyncDisposable
     {
         _factory = new HomePortFactory
         {
+            TestServices = services => services.AddSingleton(new CertificateRoots([_made.Root])),
             Settings =
             [
                 ("environment", "Production"), ("urls", "http://127.0.0.1:0;http://127.0.0.2:0"), ("HomePort:PublicUrl", "https://" + Portal),
@@ -70,6 +71,9 @@ public sealed class EdgeTests : IAsyncDisposable
 
     private List<Uri> HttpPorts => [.. _factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
         .Select(address => new Uri(address)).Where(address => address.Port != _https && address.Port != _redirect)];
+
+    /// <summary>The first look at the saved settings, which would otherwise undo what a test sets without saving it.</summary>
+    public async ValueTask InitializeAsync() => await _factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
 
     public async ValueTask DisposeAsync()
     {
@@ -274,7 +278,7 @@ public sealed class EdgeTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_certificate_is_in_use_while_https_listens_and_the_last_one_stays()
+    public async Task A_certificate_is_in_use_while_https_listens_and_the_last_one_stays_while_its_the_way_in()
     {
         await AddCertificateAsync("wildcard", "*.example.com");
         await AddCertificateAsync("elsewhere", "other.example.net");
@@ -307,6 +311,7 @@ public sealed class EdgeTests : IAsyncDisposable
         Assert.Equal("wildcard", await InUseAsync());
 
         Assert.Null(await RemoveAsync("elsewhere"));
+        await SetAsync(HttpsState.On);
         Assert.Equal("certificates.last-one", await RemoveAsync("wildcard"));
         await SetAsync(HttpsState.Off);
         await UntilAsync(status => status == EdgeStatus.Closed);
@@ -895,7 +900,7 @@ public sealed class EdgeTests : IAsyncDisposable
         return shown();
     }
 
-    private HttpsSettings Settings(HttpsState state, string address = "127.0.0.1") => new() { State = state, Port = _https, RedirectPort = _redirect, Address = address };
+    private HttpsSettings Settings(HttpsState state, string address = "127.0.0.1") => new() { State = state, Port = _https, RedirectPort = _redirect, Address = address, LocalAddress = "192.168.1.10" };
 
     private async Task StartAsync()
     {

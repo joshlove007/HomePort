@@ -53,6 +53,8 @@ internal static partial class ActivityText
         ["address.reset"] = "went back to the Compose address and network settings",
         ["certificate.install"] = "added a certificate",
         ["certificate.renew"] = "renewed a certificate",
+        ["certificate.expiring"] = "warned that a certificate expires soon",
+        ["certificate.unusable"] = "found a certificate it can't use",
         ["certificate.chain"] = "changed a certificate's intermediates",
         ["certificate.request"] = "made a certificate signing request",
         ["certificate.request-cancel"] = "cancelled a certificate signing request",

@@ -386,7 +386,7 @@ internal sealed partial class PasswordSignIn(
 
         user.LastLogin = time.GetUtcNow().UtcDateTime;
         // The session's id goes with the entry, so the security alerts check this sign-in's own browser and network.
-        Audit(user, method == LocalAccount.Method ? LocalAccount.UsedAction : "signin.ok", $"method={method} ip={ClientIp(http)}", session.Id);
+        Audit(user, method == LocalAccount.Method ? LocalAccount.UsedAction : "signin.ok", $"method={method} ip={ClientIp(http)}{Https.EdgeRequests.LocalNote(http)}", session.Id);
         await db.SaveChangesAsync(cancellationToken);
         throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
         await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);

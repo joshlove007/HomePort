@@ -4,6 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
 
 namespace HomePort.Web.Certificates;
 
@@ -36,9 +37,6 @@ internal static partial class CertificatesAdmin
 
     private static readonly AdminError Changed = new(StatusCodes.Status409Conflict,
         "That changed while this page was open, so nothing was done. Check how it is now, then try again.", Code: ChangedCode);
-
-    private static readonly AdminError LastOne = new(StatusCodes.Status409Conflict,
-        "This is the last certificate HomePort can use, and its own HTTPS is on or being tested. Add another one first, or turn HTTPS off.", Code: "certificates.last-one");
 
     private static readonly AdminError CouldNotSave = new(StatusCodes.Status500InternalServerError,
         "The certificate couldn't be saved. Check that HomePort can write to its data folder, then try again.", Code: "certificates.not-saved");
@@ -271,7 +269,7 @@ internal static partial class CertificatesAdmin
         {
             Remove(call, settings, item);
             return null;
-        }, (settings, item) => LastOneAsync(call, settings, item, onlyPrevious: false, cancellationToken), cancellationToken);
+        }, (settings, item) => LastOneAsync(call, settings, [item.Current, item.Previous], null, cancellationToken), cancellationToken);
 
     /// <summary>Drops the certificate kept from before the last replacement, with its key, so nothing can fall back to it.</summary>
     public static Task<AdminError?> DropPreviousAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
@@ -284,26 +282,39 @@ internal static partial class CertificatesAdmin
 
             DropPrevious(call, settings, item, item.Previous);
             return null;
-        }, (settings, item) => LastOneAsync(call, settings, item, onlyPrevious: true, cancellationToken), cancellationToken);
+        }, (settings, item) => LastOneAsync(call, settings, [item.Previous], null, cancellationToken), cancellationToken);
 
     /// <summary>
-    /// Refuses to delete the last certificate HomePort can use while its own https is on, also only to test it. By the saved
-    /// setting, not by whether the port is open: a port that's taken for a moment mustn't let it through. One that can't be
-    /// used any more, because its key is gone, can always go.
+    /// Refuses to let go of the last valid certificate for HomePort's own public name while its https is on: nobody would get in
+    /// without a warning, and with HSTS not at all. When none is valid, the last one with a usable key stays, so there's one to
+    /// renew. Inside the write, so two at once can't both pass. By the saved setting, not by whether the port is open: a port
+    /// that's taken for a moment mustn't let it through. One whose key is gone can always go.
     /// </summary>
+    /// <param name="added">The names of a certificate that was just checked and comes in with the same change.</param>
     private static async Task<AdminError?> LastOneAsync(
-        AdminCall call, CertificateSettings settings, StoredCertificate item, bool onlyPrevious, CancellationToken cancellationToken)
+        AdminCall call, CertificateSettings settings, IReadOnlyList<CertificateVersion?> goes, IReadOnlyList<string>? added, CancellationToken cancellationToken)
     {
-        if (Https.HttpsSettings.Parse((await call.Db.Settings.FindAsync([Https.HttpsSettings.Section], cancellationToken))?.Json) is not { State: not Https.HttpsState.Off })
+        if (goes.All(version => version is null) || !await Https.HttpsSettings.IsOnAsync(call.Db, cancellationToken))
         {
             return null;
         }
 
-        var files = Files(call);
-        bool Usable(CertificateVersion? version) => version is not null && files.Check(version) is not null;
-        var goes = Usable(item.Previous) || (!onlyPrevious && Usable(item.Current));
-        var stays = (onlyPrevious && Usable(item.Current)) || settings.Items.Exists(other => other != item && (Usable(other.Current) || Usable(other.Previous)));
-        return goes && !stays ? LastOne : null;
+        var usable = UsableCertificates.Of(call.Services);
+        var stays = settings.Items.SelectMany(item => new[] { item.Current, item.Previous }).Where(version => version is not null && !goes.Contains(version)).ToList();
+        var names = await UsableCertificates.PublicNamesAsync(call.Db, call.Services.GetRequiredService<HomePortOptions>(), cancellationToken);
+        foreach (var name in names.Where(name => added is null || !CertificateNames.Covers(added, name)))
+        {
+            var isValid = goes.Any(version => usable.IsValid(version, name));
+            if (isValid ? !stays.Exists(version => usable.IsValid(version, name))
+                : goes.Any(version => usable.Covers(version, name)) && !stays.Exists(version => usable.Covers(version, name)))
+            {
+                return new AdminError(StatusCodes.Status409Conflict,
+                    $"This is the last {(isValid ? "valid certificate" : "certificate HomePort has")} for {name}, its own address, and HomePort's own HTTPS is on. Add another one for {name} first, or turn HTTPS off.",
+                    Code: "certificates.last-one");
+            }
+        }
+
+        return null;
     }
 
     private static void Remove(AdminCall call, CertificateSettings settings, StoredCertificate item)
@@ -447,6 +458,13 @@ internal static partial class CertificatesAdmin
         AdminCall call, CertificateSettings settings, StoredCertificate item, ReadCertificate certificate, string file, byte[]? key, CancellationToken cancellationToken)
     {
         var files = Files(call);
+        // The one before the current one goes, which may be the last for HomePort's own name when the newer ones have other names.
+        if (files.Check(item.Current ?? new CertificateVersion()) is not null &&
+            await LastOneAsync(call, settings, [item.Previous], certificate.Facts.Names, cancellationToken) is { } last)
+        {
+            return last;
+        }
+
         try
         {
             if (key is not null)

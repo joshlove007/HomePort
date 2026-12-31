@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Tests.Backups;
+using HomePort.Web.Address;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
@@ -169,20 +170,21 @@ public sealed class CertificatesApiTests : IDisposable
     }
 
     [Fact]
-    public async Task The_last_certificate_stays_while_https_is_on_or_tested()
+    public async Task The_last_valid_certificate_for_homeports_own_name_stays_while_https_is_on()
     {
         async Task HttpsAsync(HttpsState state) => await _factory.UpdateAsync(db =>
             new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = state }, Ct));
-        async Task<string> MakeAsync(string id)
+        async Task<string> MakeAsync(string id, params string[] names)
         {
-            var asked = await AskAsync(id);
-            return (await SendAsync(asked, _made.Answer(asked.Text("csr")))).ETag!;
+            var asked = await AskAsync(id, names: names.Length > 0 ? names : null);
+            var days = (int)(_clock.GetUtcNow() - DateTimeOffset.UtcNow).TotalDays;
+            return (await SendAsync(asked, _made.Answer(asked.Text("csr"), days: days + 90))).ETag!;
         }
 
         var last = (HttpStatusCode.Conflict, (string?)"certificates.last-one");
         await MakeAsync("wildcard");
         var etag = await MakeAsync("wildcard");
-        await HttpsAsync(HttpsState.Testing);
+        await HttpsAsync(HttpsState.On);
         Assert.Equal((HttpStatusCode.PreconditionFailed, "precondition-failed"), Of(await DeleteAsync("wildcard", "\"old\"")));
         Assert.Equal(last, Of(await DeleteAsync("wildcard", etag)));
         Assert.Equal(etag, (await GetAsync()).ETag);
@@ -208,9 +210,31 @@ public sealed class CertificatesApiTests : IDisposable
         Lose(stored.Previous!.File);
         Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("other", other)).Status);
 
+        // One for other names doesn't stand in for it, and can't push it out by being renewed over it either.
         etag = await MakeAsync("wildcard");
-        await HttpsAsync(HttpsState.Off);
-        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("wildcard", etag)).Status);
+        await MakeAsync("app", "app.example.com");
+        Assert.Equal(last, Of(await DeleteAsync("wildcard", etag)));
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("app", (await GetAsync("app")).ETag)).Status);
+        await MakeAsync("wildcard", "app.example.com");
+        var pushing = await AskAsync("wildcard", names: ["app.example.com"]);
+        Assert.Equal(last, Of(await SendAsync(pushing, _made.Answer(pushing.Text("csr")))));
+        Assert.Equal(last, Of(await DeleteAsync("wildcard/previous", (await GetAsync()).ETag)));
+
+        // Once it has expired it's kept as long as nothing else has the name, and a valid one takes over.
+        _clock.Advance(TimeSpan.FromDays(100));
+        _token = null;
+        Assert.Equal(last, Of(await DeleteAsync("wildcard", (await GetAsync()).ETag)));
+        await MakeAsync("other");
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("wildcard", (await GetAsync()).ETag)).Status);
+
+        // While going back is still being tried, https may be on again in a moment.
+        etag = (await GetAsync("other")).ETag;
+        await HttpsAsync(HttpsState.Testing);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section,
+            new AddressSettings { Pending = new PendingAddress { Id = "1", Until = _clock.GetUtcNow().UtcDateTime.AddMinutes(2), Sections = [new SectionBefore { Section = HttpsSettings.Section, Json = "{\"state\":\"On\"}" }] } }, Ct));
+        Assert.Equal(last, Of(await DeleteAsync("other", etag)));
+        await _factory.UpdateAsync(db => db.Settings.Where(s => s.Name == AddressSettings.Section).ExecuteDeleteAsync(Ct));
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("other", etag)).Status);
     }
 
     [Fact]

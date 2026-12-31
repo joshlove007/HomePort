@@ -324,6 +324,9 @@
         "host" => "That wasn't HomePort's new public address. Open it there and confirm again.",
         "https" => "HomePort didn't see that request as https. Undo this change, then set the public address together with your proxy under Trusted proxies.",
         "connection" => "Your browser was still using its old connection, which doesn't show that the new settings work. Close this tab, open HomePort in a new one and confirm there.",
+        "not-own-https" => "That came in through your reverse proxy, not over HomePort's own HTTPS, so HTTPS isn't what people get yet. Let HomePort's name lead to HomePort itself, then turn HTTPS on again.",
+        "own-https" => "That came in over HomePort's own HTTPS, which this change stops using as the way in. Open HomePort the way it should work from now on and confirm there.",
+        "certificate" => "HomePort has no valid certificate for its public address. Undo this change and add one on Certificates first.",
         "proxy" => "Your request came through a proxy that HomePort doesn't trust. Undo this change, then add the proxy's address under Trusted proxies.",
         _ => "Too late: that change was already undone. Nothing is waiting any more.",
     };

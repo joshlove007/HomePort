@@ -10,7 +10,11 @@ namespace HomePort.Web.Https;
 
 /// <summary>What the HTTPS page asks for; empty addresses mean none.</summary>
 /// <param name="Seen">The <see cref="HttpsSettings.Version"/> the page showed.</param>
-internal sealed record HttpsEdit(HttpsState State, int Port, int RedirectPort, string? Address, string? LocalAddress, string Seen);
+/// <param name="HasTunnel">Whether a tunnel or another proxy at home sends visitors here; null when nobody answered yet.</param>
+/// <param name="Tunnels">Its addresses.</param>
+/// <param name="OverIt">The page was opened at the public address, over HomePort's own https.</param>
+internal sealed record HttpsEdit(
+    HttpsState State, int Port, int RedirectPort, string? Address, string? LocalAddress, string Seen, bool? HasTunnel = null, string? Tunnels = null, bool OverIt = false);
 
 /// <summary>
 /// Every change to HomePort's own https, by an Admin on its page who confirmed it's them. Run it inside
@@ -21,6 +25,7 @@ internal static class HttpsAdmin
     public const string UpdateAction = "https.update";
     public const string ResetAction = "https.reset";
     public const string CodePurpose = "https-code";
+    public const int MaxTunnels = 20;
 
     public static async Task<AdminError?> SaveAsync(AdminCall call, HttpsEdit edit, string? requestHost, string? code, CancellationToken cancellationToken)
     {
@@ -43,7 +48,8 @@ internal static class HttpsAdmin
 
         var (address, addressProblem) = Parse(edit.Address);
         var (local, localProblem) = Parse(edit.LocalAddress);
-        var problem = Ports(call.Services, edit) ?? addressProblem ?? localProblem ??
+        var (tunnels, tunnelProblem) = TunnelsOf(edit);
+        var problem = Ports(call.Services, edit) ?? addressProblem ?? localProblem ?? tunnelProblem ??
             (address is null || address.ToString() == before.Address ? null : AddressProblem(call.Services, address)) ??
             (local is not null && (IPAddress.IsLoopback(local) || !AdminApi.SetupOptions.IsLocal(local))
                 ? "The server's address at home is a private one, like 192.168.1.10." : null);
@@ -54,19 +60,26 @@ internal static class HttpsAdmin
 
         var next = new HttpsSettings
         {
-            State = edit.State, Port = edit.Port, RedirectPort = edit.RedirectPort, Address = address?.ToString(), LocalAddress = local?.ToString(), Other = before.Other,
+            State = edit.State, Port = edit.Port, RedirectPort = edit.RedirectPort, Address = address?.ToString(), LocalAddress = local?.ToString(), Tunnels = tunnels, Other = before.Other,
         };
-        var detail = next.State == HttpsState.Off ? "off" : "testing";
+        if (next.State == HttpsState.On && await NotReadyAsync(call.Services, before, next, edit.OverIt, cancellationToken) is { } notReady)
+        {
+            return notReady;
+        }
+
+        var detail = next.State.ToString().ToLowerInvariant();
         detail += string.Create(CultureInfo.InvariantCulture, $", ports {next.Port} and {next.RedirectPort}");
         detail += next.Address is null ? string.Empty : $", only on {next.Address}, where the http port is closed";
+        detail += next.Tunnels is { Count: > 0 } hidden ? $", visitors from {string.Join(", ", hidden)} are unknown" : string.Empty;
 
         // Whatever closes a way in can lock out the very person who does it, or everybody, so that's tried like an address change:
-        // the http port on a chosen address, and https where it answers now.
+        // the http port on a chosen address, and https where it answers now. So is making https the way in, or not any more.
         var moves = next.Address != before.Address && address is not null;
-        if ((moves && !IPAddress.IsLoopback(address!)) || (before.State != HttpsState.Off && (next.State == HttpsState.Off || next.Port != before.Port || moves)))
+        var turns = next.State != before.State && (next.State == HttpsState.On || before.State == HttpsState.On);
+        if (turns || (moves && !IPAddress.IsLoopback(address!)) || (before.State != HttpsState.Off && (next.State == HttpsState.Off || next.Port != before.Port || moves)))
         {
             return await call.Services.GetRequiredService<AddressChanges>()
-                .TryAsync(call, HttpsSettings.Section, next, UpdateAction, detail, requestHost, code, checksConnection: false, cancellationToken);
+                .TryAsync(call, HttpsSettings.Section, next, UpdateAction, detail, requestHost, code, checksConnection: turns, cancellationToken);
         }
 
         if (await FreshCode.RequireAsync(call, code, CodePurpose, cancellationToken) is { } notThem)
@@ -77,6 +90,55 @@ internal static class HttpsAdmin
         AdminAudit.Add(call, UpdateAction, detail);
         await store.SaveAsync(HttpsSettings.Section, next, cancellationToken);
         return null;
+    }
+
+    // Turning it on changes nothing else at the same time, so what was tested is what people get.
+    private static async Task<AdminError?> NotReadyAsync(IServiceProvider services, HttpsSettings before, HttpsSettings next, bool overIt, CancellationToken cancellationToken)
+    {
+        if (next.Tunnels is null || next.Local is null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, next.Tunnels is null
+                ? "Say first whether a tunnel or another proxy on your network sends visitors here."
+                : "While HTTPS is on, HomePort needs this server's address at home: it's the way in when the name doesn't work.", Code: "validation");
+        }
+
+        if (before.State == HttpsState.On)
+        {
+            return null;
+        }
+
+        if (before.State == HttpsState.Off || (next.Port, next.RedirectPort, next.Address, next.LocalAddress) != (before.Port, before.RedirectPort, before.Address, before.LocalAddress))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Test HTTPS with these ports and addresses first, then turn it on.", Code: "https.not-tested");
+        }
+
+        var missing = (await HttpsReadiness.ReadAsync(services, before, overIt, cancellationToken)).Where(step => step is { Required: true, Done: false }).ToList();
+        return missing.Count == 0 ? null
+            : new AdminError(StatusCodes.Status409Conflict, $"HTTPS can't be turned on yet. {string.Join(" ", missing.Select(step => $"{step.Title}: {step.Help}"))}", Code: "https.not-ready");
+    }
+
+    private static (List<string>? Tunnels, string? Problem) TunnelsOf(HttpsEdit edit)
+    {
+        if (edit.HasTunnel != true)
+        {
+            return (edit.HasTunnel is null ? null : [], null);
+        }
+
+        var tunnels = new List<string>();
+        foreach (var text in (edit.Tunnels ?? string.Empty).Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var (address, problem) = Parse(text);
+            if (problem is not null)
+            {
+                return (null, problem);
+            }
+
+            tunnels.Add(address!.ToString());
+        }
+
+        return tunnels.Count == 0 ? (null, "Fill in the address the tunnel or proxy comes from. Test HTTPS and open a page through it: it's in the list of latest visitors.")
+            : tunnels.Count > MaxTunnels ? (null, $"That's more than {MaxTunnels} addresses.")
+            : ([.. tunnels.Distinct()], null);
     }
 
     /// <summary>

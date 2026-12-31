@@ -166,7 +166,7 @@ internal sealed partial class AddressChanges(
     {
         if (_pending is not { Change: { Extended: false, ChecksConnection: true } change } || change.Id == _undone ||
             !HttpMethods.IsGet(http.Request.Method) || !http.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase) ||
-            !AddressEndpoints.Reached(http, options, change))
+            !AddressEndpoints.Reached(http, options, change) || AddressEndpoints.SectionProblem(http, tried, change) is not null)
         {
             return;
         }

@@ -101,7 +101,7 @@ internal sealed partial class EdgeCertificates(
         if (name.Length == 0)
         {
             var peer = (handshake.Connection.RemoteEndPoint as IPEndPoint)?.Address;
-            var (client, _) = networks.Client(peer, settings.Bound, options.Address.Networks);
+            var (client, _) = networks.Client(peer, settings, options.Address.Networks);
             context = (client is not null && SetupOptions.IsLocal(client)) || (peer is not null && IPAddress.IsLoopback(HostNetworks.Plain(peer))) ? MakeUp(string.Empty, settings) : throw new AuthenticationException("No name was asked for.");
         }
         else if (!names.IsKnown(name))

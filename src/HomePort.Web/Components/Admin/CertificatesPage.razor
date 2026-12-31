@@ -386,11 +386,14 @@
     {
         Panel.Request when _target?.Item.Pending is not null => "This takes the place of the request that's waiting now: a certificate made from that one won't work any more.",
         Panel.Cancel => "HomePort deletes the request's private key. A certificate made from this request won't work any more.",
-        Panel.DropPrevious => "HomePort deletes its private key too, so it can't go back to it.",
+        Panel.DropPrevious when _target is { } target => "HomePort deletes its private key too, so it can't go back to it." + LosingWords(target, onlyPrevious: true),
         Panel.Remove when _target is { } target => "HomePort deletes its private key too. That can't be undone: to use it again you need your own copy." +
-            (target.UsedFor.Count > 0 ? $" It's the one for {CertificateNames.Shorten(target.UsedFor)}." : string.Empty),
+            (target.UsedFor.Count > 0 ? $" It's the one for {CertificateNames.Shorten(target.UsedFor)}." : string.Empty) + LosingWords(target, onlyPrevious: false),
         _ => null,
     };
+
+    private string LosingWords(CertificateStatus target, bool onlyPrevious) =>
+        _overview!.Losing(target, onlyPrevious, _now) is { Count: > 0 } names ? $" Nothing else is valid for {CertificateNames.Shorten(names)}, so browsers would warn there." : string.Empty;
 
     private protected override async Task LoadAsync()
     {

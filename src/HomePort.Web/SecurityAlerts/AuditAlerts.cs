@@ -182,6 +182,19 @@ internal static partial class AuditAlerts
                     $"{CertificateBy(entry)} replaced one of HomePort's certificates with a new one for the same names. The audit log has its fingerprint.",
                     entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case Certificates.CertificateWatch.UnusableAction:
+                // HomePort writes these itself: ids, host names and dates only.
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "HomePort can't use a certificate",
+                    $"{entry.Detail}. Add or replace it on Admin > Gate > Certificates.",
+                    entry.Time, "certificate-unusable:" + entry.Id.ToString(CultureInfo.InvariantCulture))
+                { Always = true });
+                break;
+            case Certificates.CertificateWatch.ExpiringAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "A HomePort certificate expires soon",
+                    $"{entry.Detail}. Replace it on Admin > Gate > Certificates before then, or browsers refuse to open HomePort there.",
+                    entry.Time, "certificate-expiring:" + entry.Id.ToString(CultureInfo.InvariantCulture))
+                { Always = true });
+                break;
             case SecurityAlertsAdmin.SourceOffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +

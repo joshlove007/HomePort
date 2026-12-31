@@ -27,6 +27,9 @@ public enum UnknownPeer
     /// <summary>It forwards other people but isn't a proxy HomePort knows: a tunnel or another reverse proxy at home.</summary>
     UnlistedProxy,
 
+    /// <summary>An Admin said it's a tunnel or proxy that sends others here without saying so (<see cref="HttpsSettings.Tunnels"/>).</summary>
+    Tunnel,
+
     /// <summary>HomePort couldn't read this machine's networks, so it can't tell.</summary>
     CannotTell,
 }
@@ -109,9 +112,9 @@ internal sealed class HostNetworks(TimeProvider time)
     }
 
     /// <summary>The visitor's address when <paramref name="peer"/> can be one, else why not.</summary>
-    /// <param name="bound">The only address https answers on, if one was chosen.</param>
-    public (IPAddress? Client, UnknownPeer? Why) Client(IPAddress? peer, IPAddress? bound, IReadOnlyList<IPNetwork> trustedProxies)
+    public (IPAddress? Client, UnknownPeer? Why) Client(IPAddress? peer, HttpsSettings settings, IReadOnlyList<IPNetwork> trustedProxies)
     {
+        var bound = settings.Bound;
         if (peer is null)
         {
             return (null, UnknownPeer.None);
@@ -121,6 +124,11 @@ internal sealed class HostNetworks(TimeProvider time)
         if (UntrustedProxyWarning.IsTrusted(address, trustedProxies))
         {
             return (null, UnknownPeer.TrustedProxy);
+        }
+
+        if (settings.IsTunnel(address))
+        {
+            return (null, UnknownPeer.Tunnel);
         }
 
         if (IPAddress.IsLoopback(address))

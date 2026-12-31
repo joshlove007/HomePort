@@ -5,7 +5,9 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Dock;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Certificates;
 using HomePort.Web.Hosting;
+using HomePort.Web.Https;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Address;
@@ -235,6 +237,18 @@ internal static class AddressRules
         if (domain != now.CookieDomain && !AddressSnapshot.SameDomain(domain, now.CookieDomain))
         {
             notes.Add("People stay signed in to HomePort. Apps that share its sign-in (Jellyfin, Plex, Seerr, an nginx gate) may ask them to sign in once more.");
+        }
+
+        if (origin != now.PortalOrigin && await HttpsSettings.IsOnAsync(db, cancellationToken))
+        {
+            if (host is null)
+            {
+                warnings.Add("HomePort's own HTTPS only answers to names it knows, so without a public address nobody gets in there.");
+            }
+            else if (!UsableCertificates.Of(services).HasValid(await store.GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken), host))
+            {
+                warnings.Add($"HomePort's own HTTPS is on, and there's no valid certificate for {host}: every browser would warn, or refuse to open it. Add one on Certificates first.");
+            }
         }
 
         foreach (var network in (values.TrustedProxyNetworks ?? []).Select(entry => (Text: entry, Network: IPNetwork.Parse(entry))))
