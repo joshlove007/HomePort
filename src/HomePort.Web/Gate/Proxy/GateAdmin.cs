@@ -251,7 +251,7 @@ internal static class GateAdmin
     /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
     /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
     /// visitors' cookies, learns who they are or stops checking the server's certificate. Who gets in, how it looks and
-    /// turning things off don't ask, and header rules for its answers have their own rule (<see cref="GateHeaderRules.NeedsProof"/>).
+    /// turning things off don't ask, and header rules have their own rule (<see cref="GateHeaderRules.NeedsProof"/>).
     /// </summary>
     internal static bool NeedsProof(HomePortDb db, GatedApp app)
     {

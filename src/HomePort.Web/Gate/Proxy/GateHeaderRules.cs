@@ -230,14 +230,38 @@ internal static partial class GateHeaderRules
     };
 
     /// <summary>
-    /// Whether an Admin confirms it's them for these rules (<see cref="GateAdmin.NeedsProof"/>): one for the app's answers is
-    /// new or changed, or one that set a protection is gone. Those answers decide what people's browsers load and where they go.
+    /// Whether an Admin confirms it's them for these rules (<see cref="GateAdmin.NeedsProof"/>): one is new, changed or
+    /// moved past another for the same header, or one that protected something is gone. They decide what the app is told, what
+    /// people's browsers load and where they go.
     /// </summary>
     public static bool NeedsProof(IReadOnlyList<GateHeaderRule> before, IReadOnlyList<GateHeaderRule> after)
     {
-        return after.Any(rule => rule.Direction == GateHeaderDirection.Response && !before.Any(old => Equal(old, rule))) ||
-            before.Any(rule => rule.Direction == GateHeaderDirection.Response && rule.Action != GateHeaderAction.Remove && Protections.Contains(rule.Name) &&
-                !after.Any(kept => Equal(kept, rule)));
+        return after.GroupBy(rule => (rule.Direction, rule.Name.ToUpperInvariant())).Any(header => !KeptInOrder(header)) ||
+            before.Any(rule => Protects(rule) && !after.Any(kept => Equal(kept, rule)));
+
+        // Whether these are all rules from before, in the order they had.
+        bool KeptInOrder(IEnumerable<GateHeaderRule> rules)
+        {
+            using var old = before.GetEnumerator();
+            foreach (var rule in rules)
+            {
+                do
+                {
+                    if (!old.MoveNext())
+                    {
+                        return false;
+                    }
+                }
+                while (!Equal(old.Current, rule));
+            }
+
+            return true;
+        }
+
+        // Taking a header out of requests keeps the app from getting what a visitor's browser sent.
+        static bool Protects(GateHeaderRule rule) => rule.Direction == GateHeaderDirection.Request
+            ? rule.Action == GateHeaderAction.Remove
+            : rule.Action != GateHeaderAction.Remove && Protections.Contains(rule.Name);
 
         static bool Equal(GateHeaderRule one, GateHeaderRule other) => Same([one], [other]);
     }
