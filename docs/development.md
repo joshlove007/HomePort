@@ -956,7 +956,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   host-bound HMAC. A different HTTP answer requires a new pairing, while a timeout or network failure pauses docking.
   `GateDockCors` answers exact status/badge preflights from the pairing snapshot, before gate access; actual GETs still
   follow the gate's access rule. Gate-generated `401`/`403` responses carry CORS only for the paired origin and path.
-  `GateDockSignin` redirects a gated iframe guest to a credential-free page on HomePort's own origin; its script listens
+  `GateDockSignin` answers a gated iframe without the app's cookie on HomePort's own origin: someone signed in goes on
+  through the host-only cookie handshake, a guest gets a credential-free page. Its script listens
   on `BroadcastChannel`/storage and reloads the app when the top-level sign-in returns to the docked tab.
 - **Pairing** (`DockPairing`, `DockConnect`). `state` is 32 random bytes, kept in memory as a SHA-256 hash for 10
   minutes with the admin, their session, HomePort's origin, the manifest and a copy of the tab being edited. The

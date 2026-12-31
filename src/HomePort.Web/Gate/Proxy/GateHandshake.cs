@@ -78,14 +78,26 @@ internal static class GateHandshake
             return Results.Redirect($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(self)}");
         }
 
+        var dock = query[DockReturnParameter].ToString();
+        var dockReturn = dock.Length is > 0 and <= 4000 && ReturnUrls.IsLocalPath(dock) ? dock : null;
+        // Another round won't help a loop, so the sign-in page says so instead.
+        return Results.Redirect(await CallbackUrlAsync(http, route, portal, sessionId, state, query["rd"].ToString(), dockReturn, cancellationToken) ?? SignInLoopUrl(route));
+    }
+
+    /// <summary>
+    /// A fresh code for this session and state, as the address on the app's host that redeems it; null when this session
+    /// loops on the app (<see cref="GateSignInLoops"/>).
+    /// </summary>
+    internal static async Task<string?> CallbackUrlAsync(HttpContext http, GateRoute route, Uri portal, string sessionId, string state, string? returnUrl,
+        string? dockReturn, CancellationToken cancellationToken)
+    {
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        // Back for another code within a minute of redeeming one: the host cookie didn't stick on the app's host. Once
-        // that's a loop, another round won't help, so the sign-in page says so instead.
+        // Back for another code within a minute of redeeming one: the host cookie didn't stick on the app's host.
         if (await db.GateHandshakeCodes.AnyAsync(c => c.SessionId == sessionId && c.AppId == route.Id && c.Used && c.Expires > now.UtcDateTime, cancellationToken) &&
             http.RequestServices.GetRequiredService<GateSignInLoops>().Note(route.Id, sessionId))
         {
-            return Results.Redirect(SignInLoopUrl(route));
+            return null;
         }
 
         var (nonce, expires) = await AddCodeAsync(http, route.Id, sessionId, cancellationToken);
@@ -94,10 +106,9 @@ internal static class GateHandshake
         // Always the app's host on HomePort's scheme and that scheme's default port: no port from a link or a Host header
         // can send the code to another service on the same host (cookies aren't port-scoped). rd only supplies the path.
         var origin = $"{portal.Scheme}://{route.Host}";
-        var path = CallbackPath(route, query["rd"].ToString());
-        var dock = query[DockReturnParameter].ToString();
-        var dockQuery = dock.Length is > 0 and <= 4000 && ReturnUrls.IsLocalPath(dock) ? $"&{DockReturnParameter}={Uri.EscapeDataString(dock)}" : string.Empty;
-        return Results.Redirect($"{origin}{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(path)}{dockQuery}");
+        var path = CallbackPath(route, returnUrl);
+        var dockQuery = dockReturn is null ? string.Empty : $"&{DockReturnParameter}={Uri.EscapeDataString(dockReturn)}";
+        return $"{origin}{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(path)}{dockQuery}";
     }
 
     /// <summary><c>/.homeport/handshake?code=&amp;rd=</c> on the app's host: redeems the code once and sets the host cookie.</summary>

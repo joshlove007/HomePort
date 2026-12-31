@@ -4,7 +4,8 @@
 @inject NavigationManager Navigation
 
 @* After a sign-in form post the browser lands here first. A form post may only redirect to HomePort itself
-   (Content-Security-Policy form-action 'self'), so returning to another protected host takes a fresh navigation. *@
+   (Content-Security-Policy form-action 'self', which covers every redirect that follows), so returning to another
+   protected host, or to a HomePort address that redirects to one, takes a fresh navigation. *@
 <PageTitle>Signed in · HomePort</PageTitle>
 
 @if (_target is not null)
@@ -15,8 +16,8 @@
 
     <section class="hp-card hp-signin">
         <h1>Signed in</h1>
-        <p class="hp-signin-intro">Taking you to @_host…</p>
-        <a class="hp-button hp-signin-continue" href="@_target">Continue to @_host</a>
+        <p class="hp-signin-intro">Taking you to @_where…</p>
+        <a class="hp-button hp-signin-continue" href="@_target">Continue to @_where</a>
     </section>
 }
 
@@ -30,24 +31,38 @@
     private string? ReturnUrl { get; set; }
 
     private string? _target;
-    private string? _host;
+    private string _where = "your app";
 
-    /// <summary>Where a sign-in form post redirects: straight to a local path, through this page for another host.</summary>
-    public static string AfterPost(string returnTo) =>
-        ReturnUrls.IsLocalPath(returnTo) ? returnTo : $"{Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}";
+    /// <summary>
+    /// Where a sign-in form post redirects: straight to a page of HomePort's, through this page for another host or an
+    /// address of HomePort's that redirects to one.
+    /// </summary>
+    public static string AfterPost(HttpRequest request, string returnTo)
+    {
+        var local = ReturnUrls.IsLocalPath(returnTo);
+        return local && !ReturnUrls.LeavesHomePort(request, returnTo)
+            ? ReturnUrls.PageOrHome(request, returnTo)
+            : $"{Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}";
+    }
 
     protected override async Task OnInitializedAsync()
     {
         // Checked again here: this page is reachable by anyone with any rd.
         var settings = await PasswordSignIn.GetSettingsAsync(HttpContext.RequestAborted);
         var target = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, settings, HttpContext.RequestAborted);
-        if (ReturnUrls.IsLocalPath(target))
+        var local = ReturnUrls.IsLocalPath(target);
+        if (local && !ReturnUrls.LeavesHomePort(HttpContext.Request, target))
         {
             Navigation.NavigateTo(target);
             return;
         }
 
         _target = target;
-        _host = new Uri(target).Host;
+        if (!local)
+        {
+            // The address named this host itself. For a HomePort address the page doesn't say which app it leads to:
+            // whoever opens it may not be signed in.
+            _where = new Uri(target).Host;
+        }
     }
 }
