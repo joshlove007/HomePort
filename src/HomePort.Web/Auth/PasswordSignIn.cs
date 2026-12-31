@@ -107,7 +107,8 @@ internal sealed partial class PasswordSignIn(
             return PasswordCheck.LockedOut;
         }
 
-        if (name.Length == 0 || string.IsNullOrEmpty(password))
+        // While HomePort follows SHIP only the Local account has a password here, the directory's included.
+        if (name.Length == 0 || string.IsNullOrEmpty(password) || (local?.IsLocalAccount != true && await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken)))
         {
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
@@ -126,6 +127,12 @@ internal sealed partial class PasswordSignIn(
         var directorySignIn = directory.UsedForSignIn && local?.DirectorySignInDisabled != true
             ? await ldap.SignInAsync(directory, loginName, password, cancellationToken)
             : null;
+        // The directory may have taken a while, and HomePort may follow SHIP by now: then its answer changes nothing here.
+        if (directorySignIn is not null && local?.IsLocalAccount != true && await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return await FailAsync(ip, account, local, settings, cancellationToken);
+        }
+
         if (directorySignIn?.Person is { } person)
         {
             DirectoryPhoto.Remember(http, person);
@@ -367,7 +374,8 @@ internal sealed partial class PasswordSignIn(
         // A password reset or "sign out everywhere" may have committed after the password or code was checked: re-read
         // the stamp now that the session exists, so whatever revoked sessions then can't have missed this one.
         var expectedStamp = requiredStamp ?? check.Stamp ?? user.SecurityStamp;
-        if (await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
+        if (await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp ||
+            !await ShipDirectory.ShipMode.MayFinishAsync(db, user, null, null, cancellationToken))
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);
@@ -602,7 +610,7 @@ internal sealed partial class PasswordSignIn(
         {
             return DirectoryOutcome.Refused;
         }
-        if (local.DirectorySignInDisabled)
+        if (local.DirectorySignInDisabled || await ShipDirectory.ShipMode.FollowsAsync(db, local, cancellationToken))
         {
             return DirectoryOutcome.Refused;
         }
@@ -732,6 +740,12 @@ internal sealed partial class PasswordSignIn(
         if (await db.Users.AnyAsync(u => u.Username == name, cancellationToken) || await LinkedUserAsync(issuer, subject, cancellationToken) is not null)
         {
             return (null, CreateOutcome.Raced);
+        }
+
+        // Looked at again inside the write: people come from SHIP only while HomePort follows it.
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return (null, CreateOutcome.Collision);
         }
 
         // The name or the address is another account's user name, principal name or address.

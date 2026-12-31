@@ -21,7 +21,7 @@
                           ReadOnly="@IsManaged(IdentityField.Username)" HelperText="@Help(IdentityField.Username, "What people sign in with, and what other apps see")"
                           Adornment="@LockAdornment(IdentityField.Username)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Username)" />
             <MudTextField @bind-Value="_form.PrincipalName" Label="Principal name" MaxLength="IdentityValues.PrincipalNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
-                          ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, "Optional long sign-in name, for example name@example.com")"
+                          ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, LevelFromShip ? "Optional long name, for example name@example.com. Not for signing in: they use SHIP" : "Optional long sign-in name, for example name@example.com")"
                           Adornment="@LockAdornment(IdentityField.PrincipalName)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.PrincipalName)" />
             @SkippedNotes(IdentityField.PrincipalName)
             <MudTextField @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" MaxLength="UserRules.EmailLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
@@ -41,8 +41,8 @@
                 <MudTextField @bind-Value="_form.Password" Label="Password" InputType="InputType.Password" Required="true" Variant="Variant.Outlined" Margin="Margin.Dense"
                               HelperText="@($"At least {PasswordDialog.MinimumLength} characters")" />
             }
-            <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="IsSelf"
-                       HelperText="@(IsSelf ? "You can't change your own group" : null)">
+            <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(IsSelf || LevelFromShip)"
+                       HelperText="@(LevelFromShip ? "From their groups in SHIP" : IsSelf ? "You can't change your own group" : null)">
                 @foreach (var group in Groups.Where(g => CallerIsAdmin || g.Id != GroupLevels.Admin || g.Id == Form.GroupId))
                 {
                     <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
@@ -55,7 +55,7 @@
             @if (!IsNew)
             {
                 <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (can't sign in until an admin unlocks it)" Color="Color.Warning" Disabled="IsSelf" />
-                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="Disabled (can't sign in at all)" Color="Color.Error" Disabled="IsSelf" />
+                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(BlockedReason is null ? "Disabled (can't sign in at all)" : $"Disabled. {Auth.ShipDirectory.ShipMode.Describe(BlockedReason)}")" Color="Color.Error" Disabled="@(IsSelf || (BlockedReason is not null && Form.Disabled))" />
             }
             @if (_surface is { } surface && _subject is not null)
             {
@@ -101,6 +101,14 @@
     /// </summary>
     [Parameter]
     public IReadOnlyDictionary<string, string> Managed { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>HomePort follows SHIP, so this person's level can't be changed here.</summary>
+    [Parameter]
+    public bool LevelFromShip { get; set; }
+
+    /// <summary>Why SHIP gives this account no access (<c>ShipReasons</c>), or null. It can't be turned on here then.</summary>
+    [Parameter]
+    public string? BlockedReason { get; set; }
 
     /// <summary>The account's <c>User.DirectoryObjectId</c>, shown read-only.</summary>
     [Parameter]

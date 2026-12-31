@@ -80,6 +80,7 @@ internal static class PasswordRecovery
     /// <summary>Recovery is switched on and email can carry links.</summary>
     public static async Task<bool> IsAvailableAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         (await services.GetRequiredService<SettingsStore>().GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken)).RecoveryEnabled &&
+        !await Auth.ShipDirectory.ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken) &&
         await services.GetRequiredService<Mailer>().CanSendLinksAsync(cancellationToken);
 
     /// <summary>
@@ -123,7 +124,7 @@ internal static class PasswordRecovery
         var time = services.GetRequiredService<TimeProvider>();
         var settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken);
         var linkBase = mailer.LinkBase(await mailer.GetSettingsAsync(cancellationToken));
-        if (!settings.RecoveryEnabled || linkBase is null)
+        if (!settings.RecoveryEnabled || linkBase is null || await Auth.ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
         {
             return;
         }
