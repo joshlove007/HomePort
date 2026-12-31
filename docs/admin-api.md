@@ -1172,6 +1172,9 @@ good for a `DELETE` until one of the first four changes.
   `PUT`. After a `412`, read it again and delete only if `previous.fingerprint` is still the compromised one.
 - **While HomePort's HTTPS is on, the last valid certificate for HomePort's own public name can't be deleted**: `409`
   `certificates.last-one`, and `detail` names that address.
+  - `name`: the address the rule protects, as a plain DNS name. While HomePort is being moved to another name it can be the
+    old or the new one. If both would lose their last certificate, it's the old one, and the next answer names the other.
+    `detail` names both then.
   - It covers the name with an exact DNS name, or with a wildcard for exactly one left-most label. The common name (CN) never
     counts.
   - It's valid when it's within its dates now, its chain still passes HomePort's rules, and HomePort has its key. HomePort
@@ -1199,7 +1202,7 @@ These come on top of the [common ones](#errors).
 | `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
 | `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
 | `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
-| `certificates.last-one` | 409 | The last valid certificate for HomePort's own public name, while HTTPS is on. For a `PUT`: keep or install one that covers that name under another `id`, then send the chain again. See [Delete a key](#delete-a-key). |
+| `certificates.last-one` | 409 | The last valid certificate for HomePort's own public name, while HTTPS is on. `name`: the address the rule protects. For a `PUT`: keep or install one that covers that name under another `id`, then send the chain again. See [Delete a key](#delete-a-key). |
 | `request.too-large` | 413 | The chain is over 64 KiB. |
 | `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
 | `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |

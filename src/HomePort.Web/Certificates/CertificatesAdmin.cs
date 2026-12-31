@@ -302,18 +302,29 @@ internal static partial class CertificatesAdmin
         var usable = UsableCertificates.Of(call.Services);
         var stays = settings.Items.SelectMany(item => new[] { item.Current, item.Previous }).Where(version => version is not null && !goes.Contains(version)).ToList();
         var names = await UsableCertificates.PublicNamesAsync(call.Db, call.Services.GetRequiredService<HomePortOptions>(), cancellationToken);
+        var lost = new List<(string Name, bool Valid)>();
         foreach (var name in names.Where(name => added is null || !CertificateNames.Covers(added, name)))
         {
             var isValid = goes.Any(version => usable.IsValid(version, name));
             if (isValid ? !stays.Exists(version => usable.IsValid(version, name))
                 : goes.Any(version => usable.Covers(version, name)) && !stays.Exists(version => usable.Covers(version, name)))
             {
-                var last = $"the last {(isValid ? "valid certificate" : "certificate HomePort has")} for {name}, its own address, and HomePort's own HTTPS is on";
-                var message = added is null
-                    ? $"This is {last}. Add another one for {name} first, or turn HTTPS off."
-                    : $"This would push out {last}. Keep or install a certificate that covers {name} under another id first, then send this one again.";
-                return new AdminError(StatusCodes.Status409Conflict, message, Code: "certificates.last-one") { Detail = message };
+                lost.Add((name, isValid));
             }
+        }
+
+        if (lost.Count > 0)
+        {
+            var both = string.Join(" and ", lost.Select(one => one.Name));
+            var last = $"the last {(lost.TrueForAll(one => one.Valid) ? "valid certificate" : "certificate HomePort has")} for {both}, " +
+                       $"{(lost.Count > 1 ? "its old and new address" : "its own address")}, and HomePort's own HTTPS is on";
+            var message = added is null
+                ? $"This is {last}. Add another one for {both} first, or turn HTTPS off."
+                : $"This would push out {last}. Keep or install a certificate that covers {both} under another id first, then send this one again.";
+            return new AdminError(StatusCodes.Status409Conflict, message, Code: "certificates.last-one")
+            {
+                Detail = message, Extra = new Dictionary<string, object?> { ["name"] = lost[0].Name },
+            };
         }
 
         return null;

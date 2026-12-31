@@ -23,13 +23,13 @@ internal sealed class UsableCertificates(CertificateFiles files, CertificateRoot
     public bool HasValid(CertificateSettings settings, string name) => settings.Items.Exists(item => IsValid(item.Current, name) || IsValid(item.Previous, name));
 
     /// <summary>
-    /// HomePort's own public name as saved, and the one before a change that may still be undone. Read inside the write that depends
+    /// HomePort's own public name as saved, after the one before a change that may still be undone. Read inside the write that depends
     /// on it, not from the values in use, which can be seconds behind.
     /// </summary>
     public static async Task<IReadOnlyList<string>> PublicNamesAsync(HomePortDb db, HomePortOptions options, CancellationToken cancellationToken)
     {
         var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
-        return [.. new[] { AddressSnapshot.From(options.Compose, settings).Snapshot.PublicUrl, settings.Pending?.OldPublicUrl }
+        return [.. new[] { settings.Pending?.OldPublicUrl, AddressSnapshot.From(options.Compose, settings).Snapshot.PublicUrl }
             .Select(url => Uri.TryCreate(url, UriKind.Absolute, out var portal) ? CertificateNames.Normalize(portal.IdnHost) : null).OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 }
