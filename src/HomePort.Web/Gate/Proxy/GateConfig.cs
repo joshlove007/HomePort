@@ -231,7 +231,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             return null;
         }
 
-        var name = GateSettings.NormalizeHostName(host.Host);
+        var name = GateSettings.NormalizeHostName(host.HostName());
         return name != PortalHost && snapshot.ByHost.TryGetValue(name, out var route) ? route : null;
     }
 
@@ -457,6 +457,12 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         GatedApp app, IReadOnlyList<IPNetwork> globalLan, string? portalOrigin, IReadOnlyList<string> homePortAncestors, long revision,
         IReadOnlyDictionary<string, string>? headerSecrets = null)
     {
+        if (app.Host.Contains("xn--", StringComparison.OrdinalIgnoreCase) && HostNames.Readable(GateSettings.NormalizeHostName(app.Host)) is null)
+        {
+            // Not the right way to write a name, so nobody gets there.
+            return null;
+        }
+
         if (!Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend))
         {
             return null;
@@ -514,7 +520,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         Order = RouteOrder,
         // No limit unless the app has one: uploads of any size stream through (Kestrel's default stops at 30 MB).
         MaxRequestBodySize = route.MaxRequestBodyBytes ?? -1,
-        Match = new RouteMatch { Hosts = [route.Host], Path = route.PathPrefix + "/{**catch-all}" },
+        // YARP refuses the xn-- form, and with it every other change.
+        Match = new RouteMatch { Hosts = [HostNames.Readable(route.Host) ?? route.Host], Path = route.PathPrefix + "/{**catch-all}" },
         Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
         Transforms = route.PathPrefix is { } prefix
             ?

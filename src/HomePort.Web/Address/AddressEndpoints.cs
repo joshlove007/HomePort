@@ -129,7 +129,7 @@ internal static class AddressEndpoints
     internal static string? Problem(HttpContext http, HomePortOptions options, PendingAddress pending)
     {
         var address = options.Address;
-        if (address.PortalHost is { } host && GateSettings.NormalizeHostName(http.Request.Host.Host) != host)
+        if (address.PortalHost is { } host && GateSettings.NormalizeHostName(http.Request.HostName()) != host)
         {
             return "host";
         }
@@ -160,7 +160,7 @@ internal static class AddressEndpoints
     /// </summary>
     internal static bool Reached(HttpContext http, HomePortOptions options, PendingAddress pending) =>
         Problem(http, options, pending) is null &&
-        (options.Address.PortalOrigin is not { } origin || OriginOf(http, http.Request.Host.Value) == origin || OriginOf(http, TrustedProxy.ForwardedHost(http)) == origin);
+        (options.Address.PortalOrigin is not { } origin || OriginOf(http, http.Request.Authority()) == origin || OriginOf(http, TrustedProxy.ForwardedHost(http)) == origin);
 
     private static string? OriginOf(HttpContext http, string? host) => host is null ? null : GateFramingRewrite.NormalizeOrigin($"{http.Request.Scheme}://{host}");
 

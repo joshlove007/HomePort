@@ -443,7 +443,7 @@
         _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
         _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
         _ldapCa = LdapCa.GetConnectionTrust();
-        _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).Host);
+        _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).HostName());
         await LoadBackgroundAsync();
         _saved.Take(CurrentForm!);
     }

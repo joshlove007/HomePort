@@ -4,6 +4,7 @@ using HomePort.Web.AdminApi;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 using HomePort.Web.Settings;
 
 namespace HomePort.Web.Mcp;
@@ -30,7 +31,7 @@ internal static class McpEndpoints
     {
         if (http.Request.Headers.Origin is { Count: > 0 } origin &&
             (!Uri.TryCreate(origin.ToString(), UriKind.Absolute, out var uri) ||
-             !string.Equals(uri.Host, http.Request.Host.Host, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(HostNames.Ascii(uri.Host), http.Request.HostName(), StringComparison.OrdinalIgnoreCase) ||
              uri.Port != (http.Request.Host.Port ?? (http.Request.IsHttps ? 443 : 80)) ||
              !string.Equals(uri.Scheme, http.Request.Scheme, StringComparison.OrdinalIgnoreCase)))
         {
