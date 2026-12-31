@@ -185,3 +185,45 @@ test('Dock headings mark only their English words, not the user-supplied tab nam
   const row = p.list.children.find(item => item.children?.[0]?.className === 'hp-palette-option');
   assert.equal(row.children[0].lang, 'und');
 });
+
+// The up/down dots of portal.js: a link's data-health and the words a screen reader hears.
+const dots = links => {
+  const document = new Element();
+  document.document = document;
+  document.documentElement = new Element();
+  document.visibilityState = 'visible';
+  document.getElementById = () => null;
+  document.querySelector = selector => selector === '.hp-portal' ? new Element() : null;
+  document.querySelectorAll = selector => selector === 'a[data-hp-health]' ? links : [];
+  let now = 0;
+  let answer = null;
+  let ask = null;
+  const context = vm.createContext({ document, location: { pathname: '/', hash: '' },
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {} }, AbortSignal: { timeout: () => null }, Date: { now: () => now },
+    setInterval: callback => { ask = callback; },
+    fetch: async () => { if (!answer) { throw new Error('no answer'); } return { ok: true, json: async () => answer }; } });
+  vm.runInContext(source('portal.js'), context);
+  return async states => { answer = states; now += 60000; await ask(); };
+};
+
+const dotLink = (id, offOnly) => {
+  const link = new Element();
+  const text = new Element();
+  text.dataset = { up: 'up', down: 'down', off: 'off', unknown: 'not known' };
+  link.dataset = { hpHealth: id, ...(offOnly ? { hpHealthOffOnly: '' } : {}) };
+  link.querySelector = () => text;
+  return { link, said: () => [link.dataset.health, text.textContent] };
+};
+
+test('a tab without the dot shows one only while its app is off, also when a check gets no answer', async () => {
+  const asked = dotLink('1', false);
+  const offOnly = dotLink('2', true);
+  const check = dots([asked.link, offOnly.link]);
+  await check({ 1: 'up', 2: 'off' });
+  assert.deepEqual([asked.said(), offOnly.said()], [['up', 'up'], ['off', 'off']]);
+  await check({ 1: 'up' });
+  assert.deepEqual(offOnly.said(), [undefined, '']);
+  await check(null);
+  assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
+});

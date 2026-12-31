@@ -152,7 +152,7 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
             db.GatedApps.Add(new GatedApp
             {
                 Host = host, BackendUrl = "http://192.168.0.40:8080/", Mode = GateMode.Lan, MinGroupId = GroupLevels.PowerUser, LanCidrs = ["10.0.0.0/8"],
-                HostOnlyCookie = true, Framing = GateFraming.OnlyHomePort, ExtraFrameAncestors = ["https://dash.example.com"], FixHttpRedirects = true,
+                HostOnlyCookie = true, Framing = GateFraming.OnlyHomePort, ExtraFrameAncestors = ["https://dash.example.com"], FixHttpRedirects = true, ShowOnStartPage = true,
                 InjectBar = true, ForwardCookies = GateCookieForwarding.OnlyNamed, CookieAllowList = ["SonarrAuth", "app_*"],
                 ActivityTimeoutSeconds = 1200, ConnectTimeoutSeconds = 20, MaxRequestBodyMegabytes = 4096,
                 PathRules = [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = 0 }],
@@ -167,7 +167,7 @@ public sealed class GateApiTests(GateApiFixture fixture) : IClassFixture<GateApi
         [
             "host", "upstream", "mode", "group", "lanNetworks", "signInPaths", "paths", "acceptAnyCertificate", "allowLocalBackend", "preserveHost",
             "hostOnlyCookie", "framing", "extraFrameAncestors", "fixHttpRedirects", "injectBar", "forwardCookies", "cookieAllowList",
-            "activityTimeoutSeconds", "connectTimeoutSeconds", "maxRequestBodyMegabytes", "enabled",
+            "activityTimeoutSeconds", "connectTimeoutSeconds", "maxRequestBodyMegabytes", "enabled", "showOnStartPage",
         ];
         var app = string.Join(", ", fields.Select(field => $"\"{field}\": {view.GetProperty(field).GetRawText()}"));
         using var preview = await SendAsync(HttpMethod.Post, "/import", token, $$"""{ "format": "homeport-gate/1.1", "apps": [{ {{app}} }] }""");

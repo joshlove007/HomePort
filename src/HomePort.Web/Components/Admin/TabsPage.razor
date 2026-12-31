@@ -73,6 +73,20 @@ else
                       Placeholder="Search tabs" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.Start"
                       AdornmentIcon="@Icons.Material.Filled.Search" Class="hp-list-search" aria-label="Search tabs" />
         <span class="hp-list-count" role="status">@CountText</span>
+        @{
+            var dots = TabDots.Checked(_tabs, Gate).ToLookup(t => t.Ping);
+            var (shown, hidden) = (dots[true].ToList(), dots[false].ToList());
+        }
+        @if (hidden.Count > 0)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MonitorHeart" OnClick="() => SetDotsAsync(hidden, true)">
+                @(shown.Count == 0 ? $"Show up/down dots on the {Count(hidden.Count, "tab")} the gate checks" : $"Show up/down dots on {Count(hidden.Count, "more tab")}")
+            </MudButton>
+        }
+        @if (shown.Count > 0)
+        {
+            <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => SetDotsAsync(shown, false)">Hide up/down dots on @Count(shown.Count, "tab")</MudButton>
+        }
     </div>
     @if (Searching && !_tabs.Any(Matches))
     {
@@ -519,6 +533,12 @@ else
         await db.SaveChangesAsync();
         return null;
     }, enabled ? $"{tab.Name} is in the menu" : $"{tab.Name} is hidden");
+
+    private Task SetDotsAsync(IReadOnlyList<Tab> tabs, bool on) => ChangeAsync(async (db, caller) =>
+    {
+        await TabDots.SetAsync(db, caller, Time, [.. tabs.Select(t => t.Id)], on, CancellationToken.None);
+        return null;
+    }, $"Up/down dots {(on ? "on" : "off")} for {Count(tabs.Count, "tab")}");
 
     private Task MakeDefaultAsync(Tab tab) => ChangeAsync(async (db, caller) =>
     {

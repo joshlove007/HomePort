@@ -102,6 +102,7 @@ internal static class TabsEndpoints
     {
         Reachability.Up => "up",
         Reachability.Down => "down",
+        Reachability.Off => "off",
         _ => "unknown",
     };
 

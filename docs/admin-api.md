@@ -445,7 +445,8 @@ A tab as read (and, without `id`, `order`, `owner`, `gatedAppId` and `docked`, a
 }
 ```
 
-- `ping`: show an up/down dot in the menu, from the gate's own check of the app; a tab the gate doesn't check shows none.
+- `ping`: show an up/down dot in the menu, from the gate's own check of the app; a tab the gate doesn't check shows none. While
+  the app is in maintenance it shows as off, whatever `ping` says.
   `pingUrl` is kept for Organizr-compatible clients, and nothing contacts it.
 - `opens`: `portal` (inside HomePort), `new-window`, `this-window` (with a HomePort bar) or `homeport-page`.
 - `categoryId` is the category's `categoryId` (what tabs point at), not its row `id`; `0` is none (Unsorted).
@@ -484,7 +485,7 @@ hp_curl -s https://homeport.example.com/api/admin/v1/tabs -X POST -H "Content-Ty
   --data '{ "name": "Sonarr", "url": "https://sonarr.example.com/", "image": "plugins/images/tabs/sonarr.png", "group": "Power User" }'
 ```
 
-Every change is audited (`tab.create`, `tab.update`, `tab.delete`, `tab.reorder`, `category.*`) with the token in `Via`.
+Every change is audited (`tab.create`, `tab.update`, `tab.delete`, `tab.reorder`, `category.*`; *Admin > Tabs* also writes `tab.dots` for the dots of all tabs at once) with the token in `Via`.
 The tab editor, the compatibility routes and this API share `TabsAdmin` for tab persistence; their validation and caller limits stay specific to each entry point.
 
 ## People and groups

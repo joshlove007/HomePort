@@ -49,6 +49,9 @@ internal sealed class GateImportApp
     /// <summary>Headers to add, set or remove, in order; <c>[]</c> clears them. Any change is High risk.</summary>
     public List<GateImportHeader>? HeaderRules { get; set; }
 
+    /// <summary>Show the app on the start page or in the menu (<see cref="GatedApp.ShowOnStartPage"/>).</summary>
+    public bool? ShowOnStartPage { get; set; }
+
     /// <summary>
     /// The owner's own id for the app (a Rigging app id); <c>""</c> clears it. Only a token limited to one owner sets it
     /// (<see cref="AdminCall.MaySetOwnerRef"/>); not part of an import file people write. <c>null</c> clears it too, so
@@ -75,7 +78,7 @@ internal sealed class GateImportApp
             ("identityHeaders", IdentityHeaders is not null),
             ("cookieAllowList", CookieAllowList is not null), ("activityTimeoutSeconds", ActivityTimeoutSeconds is not null),
             ("connectTimeoutSeconds", ConnectTimeoutSeconds is not null), ("maxRequestBodyMegabytes", MaxRequestBodyMegabytes is not null),
-            ("headerRules", HeaderRules is not null),
+            ("headerRules", HeaderRules is not null), ("showOnStartPage", ShowOnStartPage is not null),
         ];
         return fields.Where(field => field.Set).Select(field => field.Name);
     }
@@ -421,6 +424,7 @@ internal static class GateImport
         form.Enabled = item.Enabled ?? form.Enabled;
         form.HostOnlyCookie = item.HostOnlyCookie ?? form.HostOnlyCookie;
         form.FixHttpRedirects = item.FixHttpRedirects ?? form.FixHttpRedirects;
+        form.ShowOnStartPage = item.ShowOnStartPage ?? form.ShowOnStartPage;
         form.SendIdentityHeaders = item.IdentityHeaders ?? form.SendIdentityHeaders;
         form.InjectBar = item.InjectBar ?? form.InjectBar;
         form.ActivityTimeoutSeconds = item.ActivityTimeoutSeconds ?? form.ActivityTimeoutSeconds;
@@ -833,6 +837,7 @@ internal static class GateImport
             nameof(GatedApp.Framing) => $"showing inside HomePort: {FramingName(app.Framing)}",
             nameof(GatedApp.ExtraFrameAncestors) => $"other sites allowed to embed it: {(app.ExtraFrameAncestors.Count == 0 ? "none" : string.Join(", ", app.ExtraFrameAncestors))}",
             nameof(GatedApp.FixHttpRedirects) => app.FixHttpRedirects ? "fixes http:// redirects" : "leaves http:// redirects",
+            nameof(GatedApp.ShowOnStartPage) => app.ShowOnStartPage ? "shown on the start page" : "not on the start page",
             nameof(GatedApp.SendIdentityHeaders) => app.SendIdentityHeaders ? "tells the app who's signed in" : "doesn't tell the app who's signed in",
             nameof(GatedApp.InjectBar) => app.InjectBar ? "HomePort bar on" : "HomePort bar off",
             nameof(GatedApp.ForwardCookies) => app.ForwardCookies == GateCookieForwarding.OnlyNamed ? "only the named cookies reach the app" : "all cookies reach the app",
