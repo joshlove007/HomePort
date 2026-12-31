@@ -219,6 +219,7 @@ internal static class GateImport
         var changes = new List<GateImportChange>();
         var settings = new SettingsStore(db, time);
         string? lanChange = null;
+        var needsProof = false;
         if (file.LanNetworks is { } lanList)
         {
             var lan = lanList.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
@@ -235,6 +236,7 @@ internal static class GateImport
             {
                 if (!(gate.LanNetworks ?? []).SequenceEqual(lan, StringComparer.Ordinal))
                 {
+                    needsProof = GateRules.AddsNetworks(lan, gate.LanNetworks);
                     gate.LanNetworks = lan;
                     await settings.SaveAsync(GateSettings.Section, gate);
                     lanChange = $"The gate's LAN networks become {(lan.Count == 0 ? "none" : string.Join(", ", lan))}.";
@@ -250,7 +252,6 @@ internal static class GateImport
         var userIds = users.Select(u => u.Id).ToHashSet();
         var groupIds = groups.Select(g => g.Id).ToHashSet();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var needsProof = false;
         foreach (var (item, index) in (file.Apps ?? []).Select((item, index) => (item, index)))
         {
             var label = string.IsNullOrWhiteSpace(item.Host) ? $"apps[{index}]" : item.Host.Trim();

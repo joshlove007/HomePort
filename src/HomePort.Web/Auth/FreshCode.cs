@@ -159,7 +159,7 @@ internal sealed class Confirmation(string? code)
             return null;
         }
 
-        (var refused, _covers) = await Oidc.SignInProof.PassAsync(call, group, code, purpose, need, cancellationToken);
+        (var refused, _covers) = await Oidc.SignInProof.PassAsync(call, group, code, purpose, need, cancellationToken, justNow: true);
         (_need, Asked) = (need, refused?.Ask);
         return refused;
     }

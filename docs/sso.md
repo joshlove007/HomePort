@@ -623,8 +623,9 @@ You confirm with:
 - a HomePort code if you have one (a recovery code works too, but not for new recovery codes), or single sign-on with a
   second step that counts;
 - else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session;
-- with none of these (you only ever signed in with Plex, say), a sign-in of the last 10 minutes does on HomePort's pages, but not
-  where a second step is needed. Otherwise HomePort refuses the change. Set up a HomePort code at Account › Security, or use the
+- with none of these (you only ever signed in with Plex, say), a sign-in of the last 10 minutes does for the settings pages while
+  **A password isn't enough for what can do most** is off. Otherwise HomePort refuses the change. Set up a HomePort code
+  at Account › Security, or use the
   [`admin` command](admin-cli.md) on the server.
 
 In the APIs a session's call sends `currentPassword` or `code` along when it has to confirm. A code works once.
@@ -662,7 +663,7 @@ The page lists what's in each group. In more detail:
 - **Connecting an app through the Dock**, and **Approve again**, before the app is asked; and taking an update that moves
   the app's page. **Check for updates** doesn't ask.
 - **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for
-  **Forward auth**, a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
+  **Forward auth**, another **LAN network** for the gate (who's on it gets in without signing in), a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
 - **Recovery & sign-up** when it lets more people do something, and **Admin or Co-Admin as the group new accounts start in**.
 - **What's written down**: a shorter time to keep the audit log or the Logbook, a later warning about a silent Logbook
   source, turning off a security alert or where alerts go, sending them to another webhook or ntfy address, another

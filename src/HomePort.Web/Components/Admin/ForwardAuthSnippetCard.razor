@@ -1,0 +1,144 @@
+@inherits AdminPage
+@using HomePort.Web.Auth
+@using HomePort.Web.Gate
+@using HomePort.Web.Gate.Proxy
+@using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Hosting.HomePortOptions Options
+@inject GateConfig Config
+
+@* The proxy configuration for one app, made from the settings (ForwardAuthSnippet). Changes and saves nothing. *@
+<MudCard Outlined="true">
+    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Configuration for your proxy</MudText></MudCardHeader>
+    <MudCardContent>
+        <MudText Class="mb-2">Pick your proxy and an app, then paste the result into the proxy's configuration.</MudText>
+        <MudGrid Spacing="3">
+            <MudItem xs="12" sm="6">
+                <MudSelect T="ForwardAuthProxy" @bind-Value="_proxy" Label="Your proxy">
+                    <MudSelectItem Value="ForwardAuthProxy.Nginx">nginx</MudSelectItem>
+                    <MudSelectItem Value="ForwardAuthProxy.NginxProxyManager">Nginx Proxy Manager</MudSelectItem>
+                    <MudSelectItem Value="ForwardAuthProxy.Traefik">Traefik</MudSelectItem>
+                    <MudSelectItem Value="ForwardAuthProxy.Caddy">Caddy</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSelect T="int" @bind-Value="_appId" Label="App" HelperText="@(App is null ? "Lets in a group you choose." : "Goes by the app's rules on Admin > Gate.")">
+                    @foreach (var app in _apps)
+                    {
+                        <MudSelectItem Value="app.Id">@app.Host</MudSelectItem>
+                    }
+                    <MudSelectItem Value="0">Another app</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            @if (App is null)
+            {
+                <MudItem xs="12" sm="6">
+                    <MudTextField T="string" Immediate="true" @bind-Value="_host" Label="The app's host name" Placeholder="sonarr.example.com" MaxLength="253" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="int" @bind-Value="_group" Label="Who gets in">
+                        @foreach (var (id, label) in _groups)
+                        {
+                            <MudSelectItem Value="id">@label</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                @if (_proxy != ForwardAuthProxy.NginxProxyManager)
+                {
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" Immediate="true" @bind-Value="_backend" Label="Where the app listens" Placeholder="http://192.168.1.10:8989" MaxLength="2000" />
+                    </MudItem>
+                }
+            }
+            <MudItem xs="12" sm="6">
+                <MudTextField T="string" Immediate="true" @bind-Value="_homePort" Label="HomePort's address for the proxy" Placeholder="@ForwardAuthSnippet.DefaultHomePort" MaxLength="2000"
+                              HelperText="As the proxy reaches it, not the public address." />
+            </MudItem>
+        </MudGrid>
+
+        @if (Snippet is { Text: { } text })
+        {
+            <pre id="hp-proxy-snippet" class="hp-proxy-snippet mt-4" tabindex="0" role="region" aria-label="The configuration"><code>@text</code></pre>
+            <CopyButton For="hp-proxy-snippet" Label="Copy" />
+            @if (_proxy == ForwardAuthProxy.NginxProxyManager)
+            {
+                <MudText Class="mt-3">
+                    It goes in the proxy host's Advanced tab. Leave Custom locations empty, Cache Assets off and the Access List on Publicly Accessible:
+                    they'd skip the check or stop working. <MudLink Href="@AdminPageShell.DocsUrl("forward-auth.md#nginx-proxy-manager")" Target="_blank">Why</MudLink>
+                </MudText>
+            }
+            @if (Notes(_host).ToList() is { Count: > 0 } notes)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mt-3" id="hp-proxy-snippet-notes">
+                    Before it works:
+                    <ul class="hp-proxy-snippet-notes">
+                        @foreach (var note in notes)
+                        {
+                            <li>@note</li>
+                        }
+                    </ul>
+                </MudAlert>
+            }
+        }
+        else
+        {
+            <MudText Class="mud-text-secondary mt-4" role="status" id="hp-proxy-snippet-problem">@Snippet.Problem</MudText>
+        }
+    </MudCardContent>
+</MudCard>
+
+@code {
+    /// <summary>The protected hosts as saved: people are only sent back to those after signing in.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Protected { get; set; } = [];
+
+    private List<GatedApp> _apps = [];
+    private IReadOnlyList<(int Id, string Label)> _groups = [];
+    private ForwardAuthProxy _proxy;
+    private int _appId;
+    private int _group = GroupLevels.User;
+    private string? _host;
+    private string? _backend;
+    private string? _homePort = ForwardAuthSnippet.DefaultHomePort;
+
+    private GatedApp? App => _apps.Find(app => app.Id == _appId);
+
+    private (string? Text, string? Problem) Snippet => ForwardAuthSnippet.Build(_proxy,
+        App is { } app ? new(app.Host, null, app.BackendUrl, app.AcceptAnyCertificate) : new(_host, _group, _proxy == ForwardAuthProxy.NginxProxyManager ? null : _backend), _homePort);
+
+    private protected override async Task LoadAsync()
+    {
+        // Path-mode apps share HomePort's own host, which only its own gate can serve.
+        _apps = await ReadAsync(db => db.GatedApps.AsNoTracking().Where(a => a.Enabled && a.PathPrefix == null).OrderBy(a => a.Host).ToListAsync());
+        _groups = GroupLabels.Choices(await ReadAsync(db => db.Groups.AsNoTracking().ToListAsync()));
+        _appId = _apps.FirstOrDefault()?.Id ?? 0;
+    }
+
+    private IEnumerable<string> Notes(string? typed)
+    {
+        var host = GateSettings.NormalizeHostName(App?.Host ?? typed ?? string.Empty);
+        if (Config.SharedCookieDomain is not { } domain)
+        {
+            yield return "HomePort takes everyone for a guest, because its sign-in cookie isn't shared with your apps. Set the cookie domain on Address and network, and leave \"Keep the Organizr cookie on this host only\" off on Admin > Sign-in.";
+        }
+        else if (!ReturnUrls.HostMatches(host, "*." + domain.TrimStart('.')) && host != domain.TrimStart('.'))
+        {
+            yield return $"HomePort's sign-in cookie only reaches hosts under {domain.TrimStart('.')}, so on {host} everyone is a guest.";
+        }
+
+        if (string.IsNullOrWhiteSpace(Options.PublicUrl))
+        {
+            yield return "HomePort doesn't know its public address, so sign-in links may not work. Set it on Address and network.";
+        }
+
+        if (!Protected.Any(pattern => ReturnUrls.HostMatches(host, pattern)))
+        {
+            yield return $"After signing in, people aren't sent back to {host}. Add it to Protected hosts below and save.";
+        }
+
+        if (Options.TrustedProxyNetworks.Count == 0)
+        {
+            yield return "HomePort only trusts a proxy on the same machine. If yours runs elsewhere or in a container, add its address on Address and network" +
+                (App is null ? "." : ", or nobody gets in.");
+        }
+    }
+}

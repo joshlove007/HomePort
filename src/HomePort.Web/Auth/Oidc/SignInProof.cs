@@ -338,12 +338,15 @@ internal static class SignInProof
         AdminCall call, ConfirmGroup group, string? code, string purpose, CancellationToken cancellationToken, ConfirmNeed need = ConfirmNeed.Any) =>
         (await PassAsync(call, group, code, purpose, need, cancellationToken)).Refused;
 
-    /// <summary>As <see cref="RequireAsync"/>, with what that covers for the rest of the same change: a fresh confirmation covers all of it.</summary>
+    /// <summary>
+    /// As <see cref="RequireAsync"/>, with what that covers for the rest of the same change: a fresh confirmation covers all of
+    /// it. <paramref name="justNow"/> is for changes to the settings (<see cref="ConfirmAsk.JustNow"/>).
+    /// </summary>
     public static async Task<(AdminError? Refused, ConfirmChoice? Covers)> PassAsync(
-        AdminCall call, ConfirmGroup group, string? code, string purpose, ConfirmNeed need, CancellationToken cancellationToken)
+        AdminCall call, ConfirmGroup group, string? code, string purpose, ConfirmNeed need, CancellationToken cancellationToken, bool justNow = false)
     {
         var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
-        var result = await RequireAsync(call, settings, settings.ChoiceFor(group), new ConfirmAsk(group, need), code, purpose, cancellationToken);
+        var result = await RequireAsync(call, settings, settings.ChoiceFor(group), new ConfirmAsk(group, need, justNow), code, purpose, cancellationToken);
         if (result.Refused is null)
         {
             UsedUp(call.Services, call.Caller);
@@ -543,8 +546,7 @@ internal static class SignInProof
             return (null, ConfirmChoice.Follow);
         }
 
-        // Only somebody with nothing to confirm with passes by a sign-in just now.
-        var offer = await OfferForPageAsync(call.Services, call.Caller, user, settings, ask.Need, cancellationToken);
+        var offer = await OfferForPageAsync(call.Services, call.Caller, user, settings, ask.Need, ask.JustNow, cancellationToken);
         if (offer.Confirmed)
         {
             return (null, ConfirmChoice.EveryTime);
@@ -567,7 +569,8 @@ internal static class SignInProof
 
     /// <summary>What the box on a page asks for (<c>ConfirmBox</c>); only for showing it.</summary>
     /// <returns>Null when the session has ended.</returns>
-    public static async Task<SignInProofOffer?> OfferForPageAsync(IServiceProvider services, CurrentUser caller, ConfirmNeed need, CancellationToken cancellationToken)
+    public static async Task<SignInProofOffer?> OfferForPageAsync(
+        IServiceProvider services, CurrentUser caller, ConfirmNeed need, CancellationToken cancellationToken, bool justNow = false)
     {
         if (await FindUserAsync(services, caller, cancellationToken) is not { } user)
         {
@@ -578,14 +581,15 @@ internal static class SignInProof
         return await RememberedAsync(services, caller.SessionId!, user, cancellationToken) is { } fresh &&
                await CountsAsync(services, caller.SessionId!, user, fresh.How, settings, need, cancellationToken)
             ? SignInProofOffer.None with { Confirmed = true, Remembered = fresh }
-            : await OfferForPageAsync(services, caller, user, settings, need, cancellationToken);
+            : await OfferForPageAsync(services, caller, user, settings, need, justNow, cancellationToken);
     }
 
     private static async Task<SignInProofOffer> OfferForPageAsync(
-        IServiceProvider services, CurrentUser caller, User user, StepUpSettings settings, ConfirmNeed need, CancellationToken cancellationToken)
+        IServiceProvider services, CurrentUser caller, User user, StepUpSettings settings, ConfirmNeed need, bool justNow, CancellationToken cancellationToken)
     {
-        // What's remembered was looked at already, and didn't do.
-        var offer = await OfferAsync(services, caller, user, justNow: true, cancellationToken, remembered: false);
+        // What's remembered was looked at already, and didn't do. A sign-in just now shows nobody confirmed anything, so it only
+        // does for the settings, for somebody with nothing else, and while an Admin turned the second step off.
+        var offer = await OfferAsync(services, caller, user, justNow && !settings.Required, cancellationToken, remembered: false);
         return need == ConfirmNeed.SecondStep && settings.Required && !offer.SecondStep
             ? SignInProofOffer.None with { SecondStep = true, Following = offer.Following }
             : offer with { Password = offer.Password && !(need == ConfirmNeed.SecondStep && settings.Required) };

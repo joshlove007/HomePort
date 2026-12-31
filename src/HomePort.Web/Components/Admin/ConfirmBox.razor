@@ -188,7 +188,7 @@
     {
         var caller = CurrentUser.From((await AuthenticationState).User);
         await using var scope = Scopes.CreateAsyncScope();
-        var offer = await SignInProof.OfferForPageAsync(scope.ServiceProvider, caller, Ask.Need, CancellationToken.None);
+        var offer = await SignInProof.OfferForPageAsync(scope.ServiceProvider, caller, Ask.Need, CancellationToken.None, Ask.JustNow);
         if (offer is { Confirmed: true })
         {
             Close();

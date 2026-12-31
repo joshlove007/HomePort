@@ -39,7 +39,8 @@ internal enum ConfirmNeed
 }
 
 /// <summary>What a refusal that only means "confirm it's you first" asks for, so a page can (<c>ConfirmBox</c>).</summary>
-internal sealed record ConfirmAsk(ConfirmGroup Group, ConfirmNeed Need);
+/// <param name="JustNow">With nothing to confirm with, a sign-in just now does, while <see cref="StepUpSettings.Required"/> is off.</param>
+internal sealed record ConfirmAsk(ConfirmGroup Group, ConfirmNeed Need, bool JustNow = false);
 
 /// <summary>One thing that asks the person to confirm it's them, in words for Admins, and the pages and routes it's done with.</summary>
 internal sealed record ConfirmedChange(string What, params string[] Routes);
@@ -86,7 +87,8 @@ internal static class ConfirmedChanges
         new(ConfirmGroup.Addresses, "Addresses, certificates and the gate", ConfirmChoice.Follow,
             [
                 new("HomePort's address, https and certificates", "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates"),
-                new("Where gate apps lead and what HomePort sends them, and forward auth", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PAGE /admin/forward-auth"),
+                new("Where gate apps lead and what HomePort sends them, more networks that count as the LAN, and forward auth",
+                    "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PUT /api/admin/v1/gate/settings", "PAGE /admin/forward-auth"),
             ]),
         new(ConfirmGroup.Apps, "Tabs and apps", ConfirmChoice.Follow,
             [

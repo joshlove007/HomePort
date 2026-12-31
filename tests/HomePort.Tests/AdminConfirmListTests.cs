@@ -35,8 +35,6 @@ public sealed partial class AdminConfirmListTests
         "POST /api/admin/v1/plans", "POST /api/admin/v1/plans/{id}/cancel",
         // Only takes something away.
         "DELETE /api/admin/v1/tokens", "DELETE /api/admin/v1/tokens/{id:int}", "DELETE /api/admin/v1/gate/apps/{id:int}", "DELETE /api/v2/backup/{filename}", "DELETE /api/v2/log/{number?}",
-        // Whether the gate runs and which networks are at home, never where an app leads.
-        "PUT /api/admin/v1/gate/settings",
         // How often backups are made and how many are kept. Only a token needs admin:high to have fewer.
         "PATCH /api/admin/v1/settings/backups",
         // Looks, order, words and ordinary groups. A stored secret stays masked and with its address.

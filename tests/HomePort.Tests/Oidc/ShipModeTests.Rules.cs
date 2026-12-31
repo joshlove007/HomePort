@@ -483,7 +483,10 @@ public sealed partial class ShipModeTests
         using var old = await BackAsync(client, await StartConfirmAsync());
         Assert.Contains("confirm=stale", old.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.Equal(OidcTimeFault.ClockBehind, await TimeFaultAsync());
-        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.ConfirmedProvider != null, Ct)));
+        // None of that confirmed anything. The other browser's sign-in had its second step, so it counts from then, as a sign-in.
+        var sessions = await _test.WithDbAsync(db => db.Sessions.OrderBy(s => s.AuthTime != null).Select(s => s.ConfirmedProvider).ToListAsync(Ct));
+        Assert.Null(sessions[0]);
+        Assert.StartsWith("in:ship#", sessions[1], StringComparison.Ordinal);
 
         _test.Idp.Clock = default;
 

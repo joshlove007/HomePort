@@ -44,9 +44,17 @@ internal static class Confirmed
         await SignInProof.RecordAsync(scope.ServiceProvider, caller.SessionId!, user, SignInProof.ByPassword, null, cancellationToken);
     }
 
+    /// <summary>The hours are over, so the next change asks again.</summary>
+    public static async Task HoursAreOverAsync(IServiceProvider services, int userId, CancellationToken cancellationToken)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<HomePortDb>().Sessions.Where(s => s.UserId == userId && s.ConfirmedAt != null)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ConfirmedAt, DateTime.UtcNow.AddDays(-2)), cancellationToken);
+    }
+
     /// <summary>The person just signed in again at a provider, without a second step.</summary>
-    public static void WithProvider(IServiceProvider services, string sessionId, string stamp, string provider, string issuer) =>
-        SignInProof.Keep(services, sessionId, new SignInProof.FreshSignIn(stamp, SignInProof.WithSignIn + provider, issuer));
+    public static void WithProvider(IServiceProvider services, string sessionId, string stamp, string provider, string issuer, bool forOwn = false) =>
+        SignInProof.Keep(services, sessionId, new SignInProof.FreshSignIn(stamp, SignInProof.WithSignIn + provider, issuer, forOwn));
 
     /// <summary>For a test about something else, whose change may ask: the person has confirmed it's them.</summary>
     public static Task<AdminError?> Done(CancellationToken cancellationToken) => Task.FromResult<AdminError?>(null);
