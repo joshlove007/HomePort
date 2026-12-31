@@ -27,7 +27,11 @@ public sealed class ImportEntryPointTests : IClassFixture<HomePortFactory>
         using var denied = await coAdmin.GetAsync(new Uri("/admin/import", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
-        Assert.Contains("Import from Organizr", await allowed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        var html = await allowed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("Import from Organizr", html, StringComparison.Ordinal);
+        // What it replaces is said before anything is uploaded.
+        Assert.Contains("that one replaces HomePort's", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+        Assert.Contains("people imported before follow Organizr again", html, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
