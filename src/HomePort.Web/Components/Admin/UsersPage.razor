@@ -262,7 +262,8 @@
         _shipAddress = await ReadAsync(db => ShipMode.AddressAsync(db, CancellationToken.None));
         _shipProblem = await ReadAsync(db => ShipMode.AddressProblemAsync(db, CancellationToken.None));
         var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None)) : null;
-        var ship = _following ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
+        // Nobody gets in with SHIP while the page says why not.
+        var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
         _blocked = _following
             ? await ReadAsync(db => db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).ToDictionaryAsync(a => a.UserId, a => a.BlockedReason!))
             : [];

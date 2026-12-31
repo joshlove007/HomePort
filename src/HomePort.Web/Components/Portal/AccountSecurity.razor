@@ -55,7 +55,7 @@
             }
             else
             {
-                <span class="hp-pill">@(_offer == PasswordChangeOffer.Directory ? "Managed by your directory" : "Not used")</span>
+                <span class="hp-pill">@(_following ? "Managed in SHIP" : _offer == PasswordChangeOffer.Directory ? "Managed by your directory" : "Not used")</span>
             }
         </div>
 
@@ -94,7 +94,11 @@
         else
         {
             <p>
-                @if (_offer == PasswordChangeOffer.Directory)
+                @if (_following)
+                {
+                    @:You sign in with your SHIP password, so it's changed in SHIP, not in HomePort.
+                }
+                else if (_offer == PasswordChangeOffer.Directory)
                 {
                     @:Your password is your organization's directory (LDAP or Active Directory) password, so it's changed there, not in HomePort.
                 }
