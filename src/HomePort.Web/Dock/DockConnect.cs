@@ -46,12 +46,6 @@ internal static class DockConnect
             return new(null, refusal);
         }
 
-        var gate = await DockGate.ReadAsync(services, url, host, cancellationToken);
-        if (gate.App is not null && gate.Problem is { } problem)
-        {
-            return new(null, problem) { GateProblem = true };
-        }
-
         if (!services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
         {
             return new(null, FrameCheckGate.LimitMessage);
@@ -63,7 +57,14 @@ internal static class DockConnect
             result = new(null, $"This app speaks Dock version {string.Join(", ", manifest.SupportedVersions)}, and HomePort speaks version 1.");
         }
 
-        Audit(services, admin, "tab.dock.manifest", $"Dock manifest from {Target(url)}: {(result.Value is null ? "refused" : "ok")}");
+        // Only for an app that can dock at all: nobody should change settings for one that can't. One that doesn't allow
+        // gated docking is shown, with that as the reason (DockGate.Refusal).
+        if (result.Value is { HostGateAllowed: true } gated && await DockGate.ReadAsync(services, new Uri(gated.Origin), host, cancellationToken) is { App: not null, Problem: { } problem } gate)
+        {
+            result = new(null, problem) { GateProblem = true, GateFixes = gate.Fixes.Count == 0 ? null : new(new Uri(gated.Origin), gated.Name, gate.Fixes) };
+        }
+
+        Audit(services, admin, "tab.dock.manifest", $"Dock manifest from {Target(url)}: {(result.Value is null && !result.GateProblem ? "refused" : "ok")}");
         await db.SaveChangesAsync(cancellationToken);
         return result;
     }

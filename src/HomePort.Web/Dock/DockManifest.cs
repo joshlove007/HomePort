@@ -10,13 +10,22 @@ public sealed record DockSection(string Id, string Label, string Path, string? R
 public sealed record DockLink(string Rel, string Path, string? Label);
 
 /// <summary>A small page of the app a host can show inside its own pages (protocol 1.1 §8.3).</summary>
-public sealed record DockSurface(string Name, string Path, int MinHeight, IReadOnlyList<string> Subjects);
+public sealed record DockSurface(string Name, string Path, int MinHeight, IReadOnlyList<string> Subjects)
+{
+    /// <summary>The subject kind this surface takes whether it lists it or not (protocol §8.3), and that no other surface takes.</summary>
+    internal static string? OwnSubject(string name) => name switch
+    {
+        "admin.user" => "user",
+        "admin.group" => "group",
+        _ => null,
+    };
+}
 
 /// <summary>
-/// The app's own pages for managing people and groups (protocol 1.4 §11.5), as templates: <c>{id}</c> stands for an
-/// objectGUID. Links only: the app decides what somebody may do there.
+/// The app's own pages for managing people and groups, and for connecting another app to it (protocol 1.4 §11.5), as
+/// templates: <c>{id}</c> stands for an objectGUID. Links only: the app decides what somebody may do there.
 /// </summary>
-public sealed record DockManage(string? User = null, string? Group = null, string? NewUser = null, string? NewGroup = null)
+public sealed record DockManage(string? User = null, string? Group = null, string? NewUser = null, string? NewGroup = null, string? ConnectApp = null)
 {
     internal const string Id = "{id}";
 
@@ -100,14 +109,17 @@ public sealed class DockManifest
     public string EmbedUrl => Origin + EmbedPath;
 
     /// <summary>Parses and checks <paramref name="json"/> for the app on <paramref name="origin"/>; null with the problems when it fails.</summary>
-    public static DockManifest? Parse(string json, string origin, out IReadOnlyList<string> errors, string? baseAddress = null)
+    public static DockManifest? Parse(string json, string origin, out IReadOnlyList<string> errors, string? baseAddress = null) =>
+        Parse(json, origin, out errors, baseAddress, stored: false);
+
+    private static DockManifest? Parse(string json, string origin, out IReadOnlyList<string> errors, string? baseAddress, bool stored)
     {
         var problems = new List<string>();
         errors = problems;
         try
         {
             using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
-            var reader = new Reader(origin, problems);
+            var reader = new Reader(origin, problems, stored);
             var manifest = reader.Manifest(document.RootElement, json, baseAddress);
             return problems.Count == 0 ? manifest : null;
         }
@@ -124,11 +136,14 @@ public sealed class DockManifest
         }
     }
 
-    /// <summary>A snapshot HomePort stored itself: parsed the same way, null if it somehow no longer passes.</summary>
-    public static DockManifest? FromSnapshot(string json, string origin) => Parse(json, origin, out _);
+    /// <summary>
+    /// A snapshot HomePort stored itself: parsed the same way, null if it somehow no longer passes. An app docked before
+    /// 1.4 may have had a <c>manage</c> of its own, which was ignored then, so here a wrong one still is.
+    /// </summary>
+    public static DockManifest? FromSnapshot(string json, string origin) => Parse(json, origin, out _, null, stored: true);
 
     /// <summary>Walks the JSON, collecting every problem with where it is.</summary>
-    private sealed class Reader(string origin, List<string> problems)
+    private sealed class Reader(string origin, List<string> problems, bool stored)
     {
         public DockManifest? Manifest(JsonElement root, string json, string? baseAddress)
         {
@@ -291,27 +306,45 @@ public sealed class DockManifest
                 {
                     problems.Add($"{at}.subjects must list lowercase tokens.");
                 }
+                // "group" anywhere else is ignored like a kind HomePort doesn't know, as it was before 1.4.
                 subjects = subjects.Where(s => s is "user" or "container" or "project" or "hostname").ToList();
                 if (subjects.Contains("user") && entry.Name != "admin.user" || entry.Name.StartsWith("account.", StringComparison.Ordinal) && subjects.Count > 0)
                 {
                     problems.Add($"{at}.subjects may only list user for admin.user; account surfaces take none.");
                 }
                 if (entry.Name.StartsWith("account.", StringComparison.Ordinal) && entry.Name is not ("account.profile" or "account.security") ||
-                    entry.Name.StartsWith("admin.", StringComparison.Ordinal) && entry.Name != "admin.user")
+                    entry.Name.StartsWith("admin.", StringComparison.Ordinal) && DockSurface.OwnSubject(entry.Name) is null)
                 {
                     continue;
                 }
+
+                if (DockSurface.OwnSubject(entry.Name) is { } own && !subjects.Contains(own))
+                {
+                    subjects.Add(own);
+                }
+
                 list.Add(new DockSurface(entry.Name, Path(entry.Value, $"{at}.path", required: true) ?? "/", Integer(entry.Value, $"{at}.minHeight", 0, 2000) ?? 80, subjects));
             }
 
             return list;
         }
 
-        // A bad entry never refuses the manifest: it's as if it weren't there.
+        // A bad entry never refuses the manifest: it's as if it weren't there. A manage that isn't an object, or has too
+        // many entries, does (§11.4).
         private DockManage Manage(JsonElement root)
         {
-            if (!root.TryGetProperty("manage", out var manage) || manage.ValueKind != JsonValueKind.Object)
+            if (!root.TryGetProperty("manage", out var manage))
             {
+                return new DockManage();
+            }
+
+            if (manage.ValueKind != JsonValueKind.Object || manage.EnumerateObject().Count() > 8)
+            {
+                if (!stored)
+                {
+                    problems.Add("manage must be an object with at most 8 entries.");
+                }
+
                 return new DockManage();
             }
 
@@ -320,7 +353,7 @@ public sealed class DockManifest
                 !text.Contains('#', StringComparison.Ordinal) && text.Split(DockManage.Id).Length == (takesId ? 2 : 1) &&
                 DockRules.Path(text.Replace(DockManage.Id, "00000000-0000-0000-0000-000000000001", StringComparison.Ordinal), origin) is not null ? text : null;
 
-            return new DockManage(Link("user", true), Link("group", true), Link("users/new", false), Link("groups/new", false));
+            return new DockManage(Link("user", true), Link("group", true), Link("users/new", false), Link("groups/new", false), Link("apps/connect", false));
         }
 
         private DockIcon Icon(JsonElement item, string at)

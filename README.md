@@ -210,9 +210,13 @@ share the same Active Directory and Entra tenant, and HomePort's "Forgot passwor
 
 ## Building
 
-Requires the .NET 11 SDK.
+Requires the .NET 11 SDK. The look HomePort shares with its sibling apps comes from
+[OwnWaters](https://github.com/joshlove007/OwnWaters) as a git submodule, so clone with it (in a clone you already have,
+run `git submodule update --init`):
 
 ```bash
+git clone --recurse-submodules https://github.com/joshlove007/HomePort.git
+cd HomePort
 dotnet build HomePort.slnx
 dotnet test --solution HomePort.slnx
 dotnet run --project src/HomePort.Web

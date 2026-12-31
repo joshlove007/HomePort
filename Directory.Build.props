@@ -13,6 +13,9 @@
     <Product>HomePort (Homepage Portal)</Product>
     <Copyright>Copyright (c) Josh Lovelace</Copyright>
     <RepositoryUrl>https://github.com/joshlove007/HomePort</RepositoryUrl>
+    <!-- HomePort's commit in an image build, which has no .git. Not SourceRevisionId itself on the command line: that would
+         reach the shared library's projects too, and they'd carry HomePort's commit as theirs. -->
+    <SourceRevisionId Condition="'$(HomePortRevision)' != ''">$(HomePortRevision)</SourceRevisionId>
     <!-- packages.lock.json in every project: CI caches NuGet packages by them. Commit them when a restore changes them. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>

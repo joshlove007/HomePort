@@ -1,15 +1,15 @@
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Dock
 
-@* SHIP's card for one person, right in HomePort's list. SHIP decides what the admin may do there. *@
+@* SHIP's card for one person or group, right in HomePort's list. SHIP decides what the admin may do there. *@
 <MudDialog>
     <DialogContent>
-        <DockSurfaceFrame View="Card" Title="@($"{Card.TabName}: {Name}")" Subject="@Subject" Back="users" />
+        <DockSurfaceFrame View="Card" Title="@($"{Card.TabName}: {Name}")" Subject="@Subject" SubjectKind="@Kind" Back="@(Kind == "group" ? "groups" : "users")" />
     </DialogContent>
     <DialogActions>
         @if (Edit is not null)
         {
-            <MudButton Href="@Edit.Href" data-hp-ship="@Subject" data-enhance-nav="false">Details and groups</MudButton>
+            <MudButton Href="@Edit.Href" data-hp-ship="@Subject" data-enhance-nav="false">@(Kind == "group" ? "Edit and members" : "Details and groups")</MudButton>
         }
         <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="() => Dialog.Close()">Done</MudButton>
     </DialogActions>
@@ -25,11 +25,15 @@
     [Parameter, EditorRequired]
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>Their id in SHIP.</summary>
+    /// <summary><c>user</c> or <c>group</c>: what <see cref="Subject"/> is.</summary>
+    [Parameter]
+    public string Kind { get; set; } = "user";
+
+    /// <summary>Its id in SHIP.</summary>
     [Parameter, EditorRequired]
     public string Subject { get; set; } = string.Empty;
 
-    /// <summary>Their own page in SHIP's tab.</summary>
+    /// <summary>Its own page in SHIP's tab.</summary>
     [Parameter]
     public ShipLink? Edit { get; set; }
 }
