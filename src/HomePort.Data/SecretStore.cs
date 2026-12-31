@@ -94,9 +94,24 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     /// <summary>Whether a submitted value leaves the stored secret as it is: null or <see cref="IsMasked"/>.</summary>
     public static bool KeepsStored([NotNullWhen(false)] string? submitted) => submitted is null || IsMasked(submitted);
 
+    // Keys and tokens an app or provider made, by how their names end (docs/development.md "Secrets").
+    private static readonly string[] MadeSecrets = ["apiKey", "ApiKey", "token", "Token", "clientSecret", "webhookSecret", ".secretKey", ".publicKey"];
+
+    // Pi-hole 5 has a token here, Pi-hole 6 a password.
+    private const string MayBePassword = "homepage.pihole.token";
+
+    /// <summary>
+    /// <paramref name="submitted"/> as it's stored under <paramref name="name"/>: without the spaces and line breaks that came along
+    /// when a key or token was pasted. A password, and a secret HomePort doesn't know, stays as typed: a space can be part of it.
+    /// </summary>
+    [return: NotNullIfNotNull(nameof(submitted))]
+    public static string? Cleaned(string name, string? submitted) =>
+        name != MayBePassword && !name.StartsWith("unmapped.", StringComparison.Ordinal) &&
+        Array.Exists(MadeSecrets, end => name.EndsWith(end, StringComparison.Ordinal)) ? submitted?.Trim() : submitted;
+
     /// <summary>
     /// Applies a value submitted from a form or the API: null or <see cref="Masked"/> (<see cref="IsMasked"/>) leaves the
-    /// secret as it is, an empty string removes it, anything else replaces it.
+    /// secret as it is, an empty string removes it, anything else replaces it, <see cref="Cleaned"/>.
     /// </summary>
     public async Task ApplyAsync(string name, string? submitted, CancellationToken cancellationToken = default)
     {
@@ -105,6 +120,7 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
             return;
         }
 
+        submitted = Cleaned(name, submitted);
         if (submitted.Length == 0)
         {
             await RemoveAsync(name, cancellationToken);

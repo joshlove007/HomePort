@@ -1005,7 +1005,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         var (admin, tab) = await SetUpAsync("Api Tab " + Suffix(), gateOn: true, lan: false, wildcard: true);
         Assert.Null((await SyncAsync(admin, tab.Id, new AppAddressRequest())).Error);
         using var coAdmin = await Factory.SignedInClientAsync(await Factory.AddUserAsync("api-co-" + Suffix(), GroupLevels.CoAdmin));
-        using var asAdmin = await Factory.SignedInClientAsync((await ReadAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id!.Value, Cancel)))!);
+        using var asAdmin = await Confirmed.ClientAsync(Factory, (await ReadAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id!.Value, Cancel)))!);
 
         // A co-admin may neither delete it nor change how it opens or who sees it.
         using (var refused = await coAdmin.DeleteAsync(new Uri($"/api/v2/tabs/{tab.Id}", UriKind.Relative), Cancel))

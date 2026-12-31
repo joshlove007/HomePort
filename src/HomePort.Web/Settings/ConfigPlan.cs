@@ -90,7 +90,7 @@ internal sealed class ConfigPlan
 
     private AdminError? AddSecret(string key, string name, JsonNode? value)
     {
-        var text = ConfigUpdate.Text(value);
+        var text = SecretStore.Cleaned(name, ConfigUpdate.Text(value));
         if (SecretStore.IsMasked(text))
         {
             return null;

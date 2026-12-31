@@ -707,6 +707,34 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_pasted_signing_secret_and_token_are_checked_and_stored_without_the_spaces_around_them()
+    {
+        await UseSettingsAsync();
+        var admin = await SignedInAdminAsync("alerts-paste-admin", GroupLevels.Admin);
+        Assert.Null(await SaveAsync(admin, s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), new(WebhookUrl, $" {WebhookSecret}\n", "synthetic_topic_kept_0123", $"{NtfyToken} ")));
+        Assert.Equal((WebhookSecret, NtfyToken), (await GetSecretAsync(SecurityAlertSettings.WebhookSecretName), await GetSecretAsync(SecurityAlertSettings.NtfyTokenName)));
+
+        // Too short without the spaces, and nothing but spaces is no secret at all.
+        Assert.NotNull(await SaveAsync(admin, s => s.Webhook.Enabled = true, new(SecretStore.Masked, "short".PadRight(40), SecretStore.Masked, SecretStore.Masked)));
+        Assert.NotNull(await SaveAsync(admin, s => s.Webhook.Enabled = true, new(SecretStore.Masked, new string(' ', 40), SecretStore.Masked, SecretStore.Masked)));
+        Assert.Equal(WebhookSecret, await GetSecretAsync(SecurityAlertSettings.WebhookSecretName));
+    }
+
+    [Fact]
+    public async Task The_page_says_when_a_stored_secret_has_spaces_around_it_without_showing_it()
+    {
+        await UseWebhookAsync();
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("alerts-page-spaces", GroupLevels.Admin));
+        const string Hint = "has a space at its start or end";
+        Assert.DoesNotContain(Hint, await client.GetStringAsync(new Uri("/admin/security-alerts", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+        await SetSecretAsync(SecurityAlertSettings.WebhookSecretName, WebhookSecret + " ");
+        var html = await client.GetStringAsync(new Uri("/admin/security-alerts", UriKind.Relative), Ct);
+        Assert.Contains(Hint, html, StringComparison.Ordinal);
+        Assert.DoesNotContain(WebhookSecret, html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_channel_that_is_off_keeps_its_saved_secrets_and_server_whatever_was_typed()
     {
         await UseSettingsAsync();

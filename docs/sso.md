@@ -557,6 +557,9 @@ What changes who can sign in asks for this whether **Ask for a second factor** i
 - else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session.
   **Confirm with your password** and **Confirm with {provider}** open a new tab, so what you filled in stays. It counts for
   10 minutes, in that session only;
+- a code given for a setting counts for the same 10 minutes in that session, so adding several tabs takes one code.
+  A new code each time: approving a High-risk plan, and what takes a second step on an [API token](api-tokens.md)
+  (`admin:high`, `certificates:write`, never expiring, Apply without approval). In the APIs every call sends its own;
 - with none of these (you only ever signed in with Plex, say) you can't go on. Sign out and in again, then set up a
   HomePort code at Account › Security within 10 minutes, or use the [`admin` command](admin-cli.md) on the server. While
   **Ask for a second factor** is off, a sign-in of the last 10 minutes is enough for the sign-in settings.
@@ -583,9 +586,15 @@ its 10 minutes:
 - **Admin › App sign-on** for Jellyfin and Seerr, which get people's passwords when they sign in.
 - **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
   address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending
-  it the identity headers, accepting any certificate from it, a new or changed header rule for its answers, or taking away
-  one that sets a protection (such as `Strict-Transport-Security`). Its name, icon, order and who gets in don't ask, nor
-  does turning something off.
+  it the identity headers, accepting any certificate from it, or any change to its header rules (a new one, one changed,
+  taken away or moved). Its name, icon, order and who gets in don't ask, nor does turning something off.
+- **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
+  listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead
+  of `https`. HomePort's own address, a gated app's and what another tab already leads to don't ask, whatever the path. A
+  [variable](spec/api/tabs.md#url-variables) in the host part always asks, and an address with a user name in it
+  (`https://name@host`) is refused. A token that may write tabs isn't asked, and the sites it adds count as known:
+  whoever gave it that right decided it. HomePort looks at the address only. It can't tell when a page on a known site
+  sends people on, or when many people share one host.
 - **Connecting an app through the Dock**, and **Approve again**, before the app is asked; and taking an update that moves
   the app's page. **Check for updates** doesn't ask.
 - **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for
@@ -599,7 +608,7 @@ its 10 minutes:
   on the error page repeats the link.
 
 **Accounts and tokens.** Single sign-on counts for 10 minutes at most, or as long as you set if that's shorter, and a
-password or a fresh sign-in covers one change:
+password, a code or a fresh sign-in covers one change:
 
 - **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). While **Ask for a
   second factor** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use

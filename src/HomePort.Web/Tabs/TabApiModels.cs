@@ -62,6 +62,11 @@ internal sealed class TabBody
     public string? ReferrerPolicy { get; set; }
     public string? OwnerRef { get; set; }
 
+    /// <summary>A signed-in person confirming it's them (<see cref="Auth.Oidc.SignInProof.ForCallAsync"/>); a token never needs it.</summary>
+    public string? CurrentPassword { get; set; }
+
+    public string? Code { get; set; }
+
     /// <summary>
     /// Copies the fields that were sent onto <paramref name="tab"/>. Returns what can't be read, by field; the tab rules
     /// (<see cref="TabRules"/>) check the result afterwards. <paramref name="groups"/> lets a group be given by name.
