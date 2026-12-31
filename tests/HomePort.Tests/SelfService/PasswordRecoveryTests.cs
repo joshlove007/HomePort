@@ -134,6 +134,20 @@ public sealed partial class PasswordRecoveryTests : IClassFixture<SelfServiceFix
     }
 
     [Fact]
+    public async Task The_local_account_never_gets_a_reset_link()
+    {
+        await UseDefaultsAsync();
+        var local = await _fixture.AddUserAsync("reset-local", Password, email: "reset-local@example.test", change: u => u.IsLocalAccount = true);
+        await _fixture.Signin.WithScopeAsync(async services =>
+        {
+            await PasswordRecovery.ProcessAsync(services, "reset-local", "192.0.2.9", Cancel);
+            return 0;
+        });
+        Assert.Empty(await TokensAsync(local.Id));
+        Assert.DoesNotContain(_fixture.Smtp.Messages, m => m.To == "reset-local@example.test");
+    }
+
+    [Fact]
     public async Task A_principal_name_or_any_address_finds_the_account_and_the_link_goes_to_every_address_separately()
     {
         await UseDefaultsAsync();
