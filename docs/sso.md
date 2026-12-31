@@ -379,7 +379,8 @@ reads again, up to three times.
   signs nobody in, and neither does its second step count. Sessions from another provider end when it's turned on.
 - A second step done at SHIP is enough, so HomePort's own code isn't asked as well, whatever **Trust the provider's
   two-factor** says. When somebody needs one and SHIP didn't confirm it, whoever has a HomePort code is asked for that.
-  Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
+  Somebody who lost their authenticator app can choose **Use SHIP's second step instead** there: SHIP asks them to sign
+  in again with it, and only that same person with a second step gets in. Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
   Somebody who has no second step in SHIP either is told to set one up there.
 - A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
   names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.

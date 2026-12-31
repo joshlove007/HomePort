@@ -91,6 +91,164 @@ public sealed partial class ShipModeTests
         Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
     }
 
+    // Signed in at SHIP with a password only, so HomePort asks for the code.
+    private async Task<(User User, string Secret)> AtTheCodeAsync(HttpClient client, string name = "alex")
+    {
+        var id = Ship.Person(name);
+        var user = await _test.AddUserAsync(name, GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        var secret = Totp.NewSecret();
+        await SetSecretAsync(PasswordSignIn.TotpSecretName(user.Id), secret);
+        await StartAsync(p => p.TwoFactor = OidcProviderSettings.TwoFactorAdmins);
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), name, null);
+        await PasswordOnlyAsync(client);
+        return (user, secret);
+    }
+
+    private async Task PasswordOnlyAsync(HttpClient client)
+    {
+        _test.Idp.Claims.Remove("acr");
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var response = await _test.SignInAsync(client, OidcPresets.Ship);
+        Assert.Contains($"{OidcTwoStep.QueryFlag}=1", response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
+    private static readonly Uri CodePage = new($"/signin?{OidcTwoStep.QueryFlag}=1", UriKind.Relative);
+
+    private static async Task<Uri> AskShipInsteadAsync(HttpClient client)
+    {
+        Assert.Contains($"href=\"{OidcShipStep.Path}\"", await client.GetStringAsync(CodePage, Ct), StringComparison.Ordinal);
+        using var start = await client.GetAsync(new Uri(OidcShipStep.Path, UriKind.Relative), Ct);
+        return start.Headers.Location!;
+    }
+
+    [Fact]
+    public async Task Ships_second_step_can_stand_in_for_a_lost_homeport_code()
+    {
+        using var client = _test.Client();
+        var (user, _) = await AtTheCodeAsync(client);
+
+        var authorize = await AskShipInsteadAsync(client);
+        var asked = QueryHelpers.ParseQuery(authorize.Query);
+        Assert.Equal(("mfa", "login", "0"), (asked["acr_values"].ToString(), asked["prompt"].ToString(), asked["max_age"].ToString()));
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+
+        _test.Idp.Claims["acr"] = "mfa";
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
+        using var done = await BackAsync(client, authorize);
+
+        Assert.Equal((user.Id, OidcAssurance.ByProvider), await _test.WithDbAsync(db => db.Sessions.Select(s => new ValueTuple<int, string?>(s.UserId, s.SecondFactor)).SingleAsync(Ct)));
+        // The code step that waited is over.
+        Assert.Equal(0, _test.App.Services.GetRequiredService<TwoFactorPending>().Count);
+    }
+
+    [Theory]
+    [InlineData("password only")]
+    [InlineData("somebody else")]
+    [InlineData("an older sign-in")]
+    [InlineData("SHIP says no")]
+    [InlineData("turned off meanwhile")]
+    public async Task Without_ships_proof_for_the_same_person_the_code_is_still_needed(string answer)
+    {
+        var other = Ship.Person("sam");
+        await _test.AddUserAsync("sam", GroupLevels.Admin, change: u => u.DirectoryObjectId = other);
+        using var client = _test.Client();
+        var (_, secret) = await AtTheCodeAsync(client);
+        var authorize = await AskShipInsteadAsync(client);
+        if (answer == "somebody else")
+        {
+            _test.Idp.Claims = FakeIdp.Person(other.ToString(), "sam", null);
+        }
+
+        if (answer != "password only")
+        {
+            _test.Idp.Claims["acr"] = "mfa";
+        }
+
+        if (answer == "an older sign-in")
+        {
+            _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddMinutes(-10).ToUnixTimeSeconds();
+        }
+
+        if (answer == "turned off meanwhile")
+        {
+            await SetAsync(on: false);
+        }
+
+        using var back = answer == "SHIP says no" ? await DeniedAsync(client, authorize, "Set up <two-step> first.") : await BackAsync(client, authorize);
+
+        // A page, not a trip back to SHIP or to the code.
+        Assert.Null(back.Headers.Location);
+        var raw = await back.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain("<two-step>", raw, StringComparison.Ordinal);
+        var page = WebUtility.HtmlDecode(raw);
+        Assert.Contains("recovery codes", page, StringComparison.Ordinal);
+        Assert.Contains("the Local account", page, StringComparison.Ordinal);
+        Assert.Equal(answer == "SHIP says no", page.Contains("SHIP says: \"Set up <two-step> first.\"", StringComparison.Ordinal));
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+        if (answer == "turned off meanwhile")
+        {
+            return;
+        }
+
+        // The code step still waits, and takes the code.
+        await PostCodeAsync(client, Totp.Code(secret, Totp.StepAt(_test.Time.GetUtcNow())));
+        Assert.Equal(OidcAssurance.ByHomePort, await _test.WithDbAsync(db => db.Sessions.Select(s => s.SecondFactor).SingleAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_ship_that_cant_be_asked_says_whats_left()
+    {
+        using var client = _test.Client();
+        _test.Idp.Discovery["acr_values_supported"] = new[] { "pwd" };
+        await AtTheCodeAsync(client);
+        using var response = await client.GetAsync(new Uri(OidcShipStep.Path, UriKind.Relative), Ct);
+        Assert.Null(response.Headers.Location);
+        Assert.Contains("Updating SHIP", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        // Nobody waiting for a code: there's nothing to stand in for.
+        using var stranger = _test.Client();
+        using var none = await stranger.GetAsync(new Uri(OidcShipStep.Path, UriKind.Relative), Ct);
+        Assert.Equal("/signin", none.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task Going_through_ship_gives_no_new_tries_for_wrong_codes()
+    {
+        using var client = _test.Client();
+        var (_, secret) = await AtTheCodeAsync(client);
+        for (var i = 0; i < 4; i++)
+        {
+            await PostCodeAsync(client, WrongCode(secret));
+        }
+
+        var authorize = await AskShipInsteadAsync(client);
+        _test.Idp.Claims["acr"] = "mfa";
+        using (await BackAsync(client, authorize))
+        {
+        }
+
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
+
+        using var again = _test.Client();
+        await PasswordOnlyAsync(again);
+        Assert.Contains("Too many attempts", await PostCodeAsync(again, WrongCode(secret)), StringComparison.Ordinal);
+    }
+
+    private string WrongCode(string secret)
+    {
+        var step = Totp.StepAt(_test.Time.GetUtcNow());
+        var accepted = Enumerable.Range(-3, 7).Select(offset => Totp.Code(secret, step + offset)).ToHashSet();
+        return Enumerable.Range(0, 1000).Select(n => n.ToString("D6", System.Globalization.CultureInfo.InvariantCulture)).First(c => !accepted.Contains(c));
+    }
+
+    private static async Task<string> PostCodeAsync(HttpClient client, string code)
+    {
+        var html = await client.GetStringAsync(CodePage, Ct);
+        var key = System.Text.RegularExpressions.Regex.Match(html, "name=\"PendingKey\" value=\"([^\"]+)\"").Groups[1].Value;
+        using var posted = await SigninFixture.PostFormAsync(client, "203.0.113.7", CodePage, html, "signin-2fa", ("PendingKey", key), ("Code", code));
+        return await posted.Content.ReadAsStringAsync(Ct);
+    }
+
     [Theory]
     [InlineData("", true)]
     [InlineData("", false)]

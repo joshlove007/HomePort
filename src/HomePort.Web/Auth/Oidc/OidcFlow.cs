@@ -64,6 +64,8 @@ internal static partial class OidcFlow
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
             Confirm = options?.Confirm,
+            SecondStepFor = options?.SecondStepFor,
+            SecondStepKey = options?.SecondStepKey,
         };
         pending.Save(http);
 
@@ -154,6 +156,11 @@ internal static partial class OidcFlow
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
+            if (firstUse && pending!.SecondStepFor is not null)
+            {
+                return OidcShipStep.Refused(http, providerId, query["error_description"]);
+            }
+
             if (firstUse && pending is { Retried: true } && query["error"] == "access_denied" &&
                 (await ShipMode.ProviderIdsAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)).Contains(providerId))
             {
@@ -256,6 +263,12 @@ internal static partial class OidcFlow
         // While HomePort follows SHIP, SHIP's directory says who has an account, their names and their level, not this token.
         var following = await ShipMode.IsOnAsync(db, cancellationToken);
         updateGroups &= !following;
+        if (pending.SecondStepFor is not null && !following)
+        {
+            // Turned off meanwhile: before anything is linked or made for whoever this is.
+            return OidcShipStep.Refused(http, providerId, null);
+        }
+
         var user = following
             ? await ShipAccountSignIn.FindAsync(services, db, providerId, identity, now, cancellationToken)
             : await OidcAccounts.FindOrLinkAsync(
@@ -263,6 +276,15 @@ internal static partial class OidcFlow
         if (following)
         {
             await services.GetRequiredService<ShipRoles>().RememberAsync(user!.Id, identity.Issuer, claims, cancellationToken);
+        }
+
+        // Asked in place of a HomePort code: only that person, signed in at SHIP just now with a second step, gets in with it.
+        // Anything else is refused here, so it never leads to the code step again or back to SHIP.
+        if (pending.SecondStepFor is { } secondStepFor &&
+            !await OidcShipStep.IsProvedAsync(db, pending, secondStepFor, user, provider, redeemed, cancellationToken))
+        {
+            await AuditAsync(db, now, secondStepFor, null, "signin.oidc-refused", $"{providerId} didn't confirm a second step for this account, asked in place of the HomePort code", cancellationToken);
+            return OidcShipStep.Refused(http, providerId, null);
         }
 
         var stamp = user?.SecurityStamp;
@@ -363,6 +385,11 @@ internal static partial class OidcFlow
         if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp!, cancellationToken))
         {
             throw new OidcSignInException(EndedWhileFinishing);
+        }
+
+        if (pending.SecondStepKey is { } answered)
+        {
+            services.GetRequiredService<TwoFactorPending>().Remove(answered);
         }
 
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
@@ -612,7 +639,7 @@ internal static partial class OidcFlow
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
 internal sealed record OidcStartOptions(
     string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
-    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false)
+    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false, int? SecondStepFor = null, string? SecondStepKey = null)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";

@@ -28,7 +28,7 @@ internal static partial class OidcConfirm
     public const string AuditAction = "stepup.confirm";
 
     // As the ID token checks allow.
-    private static readonly TimeSpan Skew = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan Skew = TimeSpan.FromMinutes(2);
 
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
