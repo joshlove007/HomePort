@@ -65,7 +65,10 @@ you to [confirm it's you](sso.md#confirming-sensitive-actions). A stolen token l
   size (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, IPv6 `fc00::/7`, link-local and loopback). Public ones can be at
   most a `/24` for IPv4 or a `/48` for IPv6, so that even ten of them cover only a few places. Anything else counts as
   public, `100.64.0.0/10` (carrier NAT, Tailscale) included: list the device's own address there. IPv4 addresses
-  written as IPv6 (`::ffff:203.0.113.0/120`) follow the IPv4 limit;
+  written as IPv6 (`::ffff:203.0.113.0/120`) follow the IPv4 limit, and Teredo addresses (`2001::/32`) can't be
+  used at all. List the service's **single address** (`172.20.0.5/32`), not the whole Docker network or loopback range:
+  behind a proxy that doesn't send the client's address, or a published port that hides it, callers from the internet
+  can look like the Docker gateway or loopback, and a wide range would let them all in;
 - it can't have [Apply without approval](#apply-without-approval) or `admin:high`. While one is on, the other is refused,
   whichever comes second.
 
