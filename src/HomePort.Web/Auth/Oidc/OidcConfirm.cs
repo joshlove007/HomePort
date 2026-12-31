@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.WebUtilities;
@@ -9,13 +10,20 @@ namespace HomePort.Web.Auth.Oidc;
 /// "Confirm with &lt;provider&gt;" for a sensitive action: the signed-in person signs in at the provider again
 /// (<c>prompt=login</c>, <c>max_age=0</c>), and only if it comes back as an identity already theirs, with a second
 /// step, is this session's proof updated (<see cref="Session.ConfirmedAt"/>). It never signs anyone in, links anything or
-/// changes groups. The outcome travels back to the page in <c>?confirm=</c>.
+/// changes groups. The outcome travels back to the page in <c>?confirm=</c>. Admin pages open it in a new tab that ends on
+/// <see cref="DonePath"/>, so what's half filled in stays; that page tells them it's done (js/confirm-done.js).
 /// </summary>
 internal static partial class OidcConfirm
 {
     public const string Path = "/oidc/{provider}/confirm";
 
     public const string ResultParameter = "confirm";
+
+    /// <summary>Where a confirmation opened in a new tab ends.</summary>
+    public const string DonePath = "/oidc/confirmed";
+
+    /// <summary>The result <see cref="DonePath"/> gets when it worked; other pages come back without one then.</summary>
+    public const string Done = "ok";
 
     public const string AuditAction = "stepup.confirm";
 
@@ -24,6 +32,56 @@ internal static partial class OidcConfirm
 
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
+
+    /// <summary>
+    /// <see cref="DonePath"/> for the form <paramref name="page"/> (an id it made up), which hears how it went there, with
+    /// what "Try again" needs. Starts with the path base.
+    /// </summary>
+    public static string DoneUrl(string pathBase, string providerId, string? page) =>
+        QueryHelpers.AddQueryString(pathBase + DonePath, new Dictionary<string, string?> { ["provider"] = providerId, ["page"] = page });
+
+    /// <summary>What to tell the person when it didn't work.</summary>
+    public static string Words(string result) => result switch
+    {
+        "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
+        "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
+        "stale" => "Your provider didn't ask you to sign in again. Try once more.",
+        "cancelled" => "Confirming was cancelled.",
+        "unavailable" => "That sign-in can't confirm this.",
+        "expired" => "Confirming took longer than 10 minutes. Try again.",
+        _ => "Confirming didn't work. Try again.",
+    };
+
+    /// <summary>The last page of a confirmation in a new tab.</summary>
+    /// <remarks>Everything here comes from the address: it only picks HomePort's own words, and which form is told to look again.</remarks>
+    public static IResult DonePage(HttpContext http, string? result, string? page, string? providerId)
+    {
+        page = page is not null && PageId().IsMatch(page) ? page : null;
+        if (result == Done)
+        {
+            return OidcErrors.ConfirmedPage("Confirmed", "It's you", "Close this tab and carry on where you were.", retry: null, failed: false, Done, page);
+        }
+
+        // Asking again wouldn't help where this sign-in can't confirm at all.
+        var retry = result != "unavailable" && providerId is not null && OidcPresets.Find(providerId) is { } preset
+            ? "/" + Url(preset.Id, DoneUrl(http.Request.PathBase, preset.Id, page))
+            : null;
+        return OidcErrors.ConfirmedPage("Not confirmed", "That didn't work", $"{Words(result ?? string.Empty)} Or close this tab to go back to where you were.",
+            retry, failed: true, result ?? "failed", page);
+    }
+
+    /// <summary>An answer this browser no longer remembers starting: nothing is confirmed, and no form can be named.</summary>
+    public static IResult Lost(HttpContext http, string providerId) =>
+        Back(DoneUrl(http.Request.PathBase, providerId, null), "failed");
+
+    /// <summary>An answer that came too late or was already used: back to the page, in the session that asked, with nothing changed.</summary>
+    public static IResult Unfinished(HttpContext http, OidcPending pending, bool expired)
+    {
+        var returnUrl = pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString();
+        return CurrentUser.From(http).SessionId is { } sessionId && SessionConsole.Handle(sessionId) == pending.Confirm
+            ? Back(returnUrl, expired ? "expired" : "failed")
+            : Results.Redirect(returnUrl);
+    }
 
     public static async Task<IResult> StartAsync(HttpContext http, string providerId, string? rd)
     {
@@ -133,11 +191,11 @@ internal static partial class OidcConfirm
             UserId = userId,
             Username = caller.Username,
             Action = AuditAction,
-            Detail = $"Confirmed it's them with {providerId}",
+            Detail = $"Confirmed it's them with {providerId}{(info.AuthTime is null ? " (it didn't say when they signed in there)" : null)}",
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);
-        return Results.Redirect(returnUrl);
+        return returnUrl.Split('?')[0] == http.Request.PathBase + DonePath ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
     }
 
     private static async Task<bool> MayUseAsync(HttpContext http, string providerId, int userId, string sessionId)
@@ -150,6 +208,9 @@ internal static partial class OidcConfirm
 
     private static IResult Back(string returnUrl, string result) =>
         Results.Redirect(QueryHelpers.AddQueryString(returnUrl, ResultParameter, result));
+
+    [GeneratedRegex("^[0-9a-f]{1,32}$")]
+    private static partial Regex PageId();
 
     private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcConfirm));
 
