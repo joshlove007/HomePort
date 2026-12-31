@@ -629,6 +629,18 @@ test('open goes to the docked tab at a checked path, and a surface sends nothing
   assert.equal(host.of('location').length, 0);
 });
 
+test('a page a card opens leads back to the list the card was on', () => {
+  const surface = new FakeSurface('admin.user', 'theme surfaces', GUID);
+  surface.dataset.dockBack = 'users';
+  const host = page(surface);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+
+  host.receive({ dock: 1, type: 'dock:open', path: `/admin/users/${GUID}` }, { source: surface.frame.contentWindow });
+
+  same(host.assigned, [`/tab/SHIP?at=${encodeURIComponent(`/admin/users/${GUID}`)}&back=users`]);
+  same(host.of('open').length, 1);
+});
+
 test('a surface that never says hello gives way to its link', () => {
   const surface = new FakeSurface('account.profile');
   const host = page(surface);

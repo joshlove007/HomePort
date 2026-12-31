@@ -288,6 +288,27 @@ again, up to three times.
 The page also lists what would stop working, such as signing in with a HomePort password and API tokens whose owner
 would no longer be an Admin. Saving the levels writes each level and its group, before and after, to the audit log.
 
+### SHIP's pages and cards in HomePort
+
+While HomePort takes its people from SHIP, **Admin > Users** and **Admin > Groups** stay the place to look, and what you
+do there happens in SHIP:
+
+- Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
+  card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
+- **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
+  a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
+- People in SHIP who have no HomePort account are listed below the accounts.
+- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
+  SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
+
+When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
+for that long. The page says **Checking with SHIP** until then.
+
+The buttons are for people SHIP called an admin at their latest sign-in with SHIP. If you just became one, or HomePort
+was just switched to SHIP, sign in with SHIP again. That only decides which buttons show: SHIP checks everybody itself.
+An older SHIP says less about its pages, and HomePort then leaves those buttons out. If SHIP was docked before it had
+these pages, open its tab in **Admin > Tabs** and press **Check for updates**.
+
 ### The Local account
 
 One emergency Admin that can always sign in, also when SHIP is down or set up wrong. Set it up under **Admin → Single

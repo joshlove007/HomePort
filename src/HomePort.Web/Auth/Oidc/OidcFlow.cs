@@ -253,6 +253,11 @@ internal static partial class OidcFlow
             ? await ShipAccountSignIn.FindAsync(services, db, providerId, identity, now, cancellationToken)
             : await OidcAccounts.FindOrLinkAsync(
             db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken);
+        if (following)
+        {
+            await ShipRoles.RememberAsync(db, user!.Id, claims, cancellationToken);
+        }
+
         var stamp = user?.SecurityStamp;
         // A first sign-in makes its account only once it has passed its second step; until then this is what it would make.
         var newAccount = user is null ? await OidcAccounts.NewAccountAsync(db, settings, name, accountIdentity, redeemed.MappedGroup, now, cancellationToken) : null;

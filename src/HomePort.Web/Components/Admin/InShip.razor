@@ -1,9 +1,13 @@
-@* Says that something is done in SHIP while HomePort follows it, with the way there (ShipMode.AddressAsync). Shows nothing otherwise. *@
+@using HomePort.Web.Dock
+
+@* Says that something is done in SHIP while HomePort follows it, with the way there (ShipMode.AddressAsync, or its tab
+   when the page knows it). Shows nothing otherwise. *@
 @if (Address is not null)
 {
+    var link = Ship?.Home ?? new ShipLink(Address, true);
     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4">
         @ChildContent
-        <MudLink Href="@Address" Target="_blank" rel="noopener">Open SHIP</MudLink>
+        <MudLink Href="@link.Href" Target="@link.Target" rel="@link.Rel" data-enhance-nav="false">Open SHIP</MudLink>
     </MudAlert>
 }
 
@@ -11,6 +15,9 @@
     [Parameter]
     [EditorRequired]
     public string? Address { get; set; }
+
+    [Parameter]
+    public ShipDock? Ship { get; set; }
 
     [Parameter]
     public RenderFragment? ChildContent { get; set; }

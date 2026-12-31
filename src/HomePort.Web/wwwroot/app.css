@@ -1594,6 +1594,31 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   position: relative;
 }
 
+/* The way back to the admin list that opened a docked app's page. Its own row, so nothing covers the app. */
+.hp-pane-back {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hp-border);
+  background: var(--hp-bg);
+  color: var(--hp-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hp-pane-back:hover {
+  text-decoration: underline;
+}
+
+.hp-pane-back svg {
+  width: 20px;
+  height: 20px;
+}
+
 .hp-pane-loading,
 .hp-pane-failed {
   display: none;

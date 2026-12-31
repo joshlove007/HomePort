@@ -1102,6 +1102,20 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
 
+### SHIP's pages while HomePort follows it
+
+`ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,
+else links and the `admin.user` card for the caller. The addresses come from the manifest's `manage` object
+(`DockManage`, Dock protocol §11.5). For a docked SHIP that's the approved snapshot, otherwise `ShipManifests` asks SHIP
+and keeps the answer 10 minutes. A page SHIP doesn't offer is null, so leave its button out.
+
+- Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
+  (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back.
+- Read SHIP because of something a person did only through `ShipRefresh.RequestAsync()`. It merges requests into at most
+  one read every 2 seconds, and a request made during a read gets another read after it.
+- `ShipRoles` remembers who SHIP called an admin (`ship_roles`) at their latest sign-in. It only hides buttons. Never
+  use it to allow anything.
+
 ### Iframe security
 
 Each iframe tab has a preset, `Tabs.IframeSecurity`, that decides its pane's `sandbox`, `allow` and `referrerpolicy`
