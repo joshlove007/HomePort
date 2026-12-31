@@ -10,6 +10,23 @@ public sealed class BookmarkRulesTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData("", "https://example.com", "plex", "#123456", "#fff", "Name was not supplied")]
+    [InlineData("Docs", "", "plex", "#123456", "#fff", "Address was not supplied")]
+    [InlineData("Docs", "example", "plex", "#123456", "#fff", "Address must be an http or https address")]
+    [InlineData("Docs", "https://example.com", "", "#123456", "#fff", "Icon was not supplied")]
+    [InlineData("Docs", "https://example.com", "plex", "red", "#fff", "Background colour is invalid")]
+    [InlineData("Docs", "https://example.com", "plex", "#123456", null, "Text colour was not supplied")]
+    public async Task The_admin_page_names_the_fields_as_it_labels_them(string name, string url, string image, string? background, string? text, string expected)
+    {
+        using var factory = new HomePortFactory();
+        var bookmark = new Bookmark { Name = name, Url = url, Image = image, BackgroundColor = background, TextColor = text, GroupId = GroupLevels.User };
+
+        var error = await factory.QueryAsync(db => BookmarkRules.ValidateAsync(db, bookmark, BookmarkRules.Words.Page, Cancel));
+
+        Assert.Equal(expected, error?.Message);
+    }
+
     [Fact]
     public void A_second_drop_builds_on_the_first_before_it_is_saved()
     {

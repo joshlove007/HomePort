@@ -4,8 +4,11 @@ using HomePort.Web.Plugins.Invites;
 
 namespace HomePort.Web.SelfService;
 
-/// <summary>A link under the sign-in form. <see cref="External"/> ones follow the "open in a new tab" setting.</summary>
-internal sealed record SignInLink(string Href, string Text, bool External);
+/// <summary>
+/// A link under the sign-in form. <see cref="External"/> ones follow the "open in a new tab" setting. <see cref="ResetsPassword"/>
+/// marks "Forgot password?": without one the page says whom to ask.
+/// </summary>
+internal sealed record SignInLink(string Href, string Text, bool External, bool ResetsPassword = false);
 
 /// <summary>
 /// The sign-in page's "Forgot password?", "Forgot username?", "Create account" and "Have an invite code?" links, in that order. Forgot password
@@ -28,8 +31,8 @@ internal static class SelfServiceLinks
         var resetText = string.IsNullOrWhiteSpace(signin.ResetText) ? "Forgot password?" : signin.ResetText;
         var usernameText = string.IsNullOrWhiteSpace(signin.ForgotUsernameText) ? "Forgot username?" : signin.ForgotUsernameText;
         var registerText = string.IsNullOrWhiteSpace(signin.RegisterText) ? "Create account" : signin.RegisterText;
-        var reset = await PasswordRecovery.IsAvailableAsync(services, cancellationToken) ? new SignInLink("/signin/recover", resetText, false)
-            : (PasswordRecovery.ExternalResetLink(signin) ?? portal.ForgotLink) is { } resetUrl ? new SignInLink(resetUrl, resetText, true)
+        var reset = await PasswordRecovery.IsAvailableAsync(services, cancellationToken) ? new SignInLink("/signin/recover", resetText, false, ResetsPassword: true)
+            : (PasswordRecovery.ExternalResetLink(signin) ?? portal.ForgotLink) is { } resetUrl ? new SignInLink(resetUrl, resetText, true, ResetsPassword: true)
             : null;
         var username = SafeLink(signin.ForgotUsernameUrl) is { } usernameUrl ? new SignInLink(usernameUrl, usernameText, true) : null;
         var register = SafeLink(signin.RegisterUrl) is { } registerUrl ? new SignInLink(registerUrl, registerText, true)

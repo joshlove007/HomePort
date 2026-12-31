@@ -85,6 +85,29 @@ public sealed class AccountPagesTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Signing_out_other_sessions_is_only_offered_when_there_are_any()
+    {
+        var user = await _factory.AddUserAsync("account-one-session", GroupLevels.User);
+        using var client = await _factory.SignedInClientAsync(user);
+        var path = new Uri("/account/sessions", UriKind.Relative);
+
+        Assert.DoesNotContain("Sign out other sessions", await client.GetStringAsync(path, Ct), StringComparison.Ordinal);
+
+        // One from Organizr that ran out isn't listed, but a re-import could bring it back.
+        await _factory.UpdateAsync(async db =>
+        {
+            var now = DateTime.UtcNow;
+            db.Sessions.Add(new Session
+            {
+                Id = HomePort.Import.OrganizrImport.ImportedSessionPrefix + "ran-out", UserId = user.Id, Created = now.AddDays(-9), Expires = now.AddDays(-1), LastSeen = now.AddDays(-2),
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Contains("Sign out other sessions", await client.GetStringAsync(path, Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task This_device_is_listed_even_behind_more_recently_used_sessions_than_the_list_shows()
     {
         var user = await _factory.AddUserAsync("account-many-sessions", GroupLevels.User);

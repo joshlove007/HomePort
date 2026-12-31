@@ -70,7 +70,7 @@ who may use it.
 
 Organizr routes: `GET /api/v2/plugins/chat/settings` (Co-Admin), `GET` and `POST /api/v2/plugins/chat/message`
 (`CHAT-Auth-include`; post takes `message`). Rows: `id`, `username` (the display name at the time), `gravatar` (the
-author's picture), `uid` (their user id), `date`, `ip` (null) and `message`.
+author's picture; null for a Gravatar one while Gravatar is off on *Admin > Profiles*), `uid` (their user id), `date`, `ip` (null) and `message`.
 
 ## Health checks
 

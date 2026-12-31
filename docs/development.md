@@ -1328,6 +1328,9 @@ exactly) so moving between the portal and admin feels like one app.
   `upload-`, which is how sync tells them apart); admins set the rules on `/admin/profiles` (Profile pictures). While sync is on, an
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
+  Gravatar has a switch (`AvatarSettings.Gravatar`): off on a new install, on where it was never saved
+  (`HomePort.Data/NewInstallDefaults.cs`). Never send `users.Image` out as it is: go through `PortalMenu.AvatarUrl` or
+  `Users/Avatars/Gravatar.cs`, which leave a Gravatar address out while it's off.
 
 ### Status colours
 
@@ -2165,6 +2168,9 @@ an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads und
 - Never commit secrets, tokens, real user data or anything from a real Organizr install, not even in tests.
 - Integration keys and tokens go through `SecretStore` (Data Protection, purpose `HomePort.Secrets`). A setting can
   instead hold `file:/run/secrets/<name>`; `SecretStore.ResolveAsync` then reads that file and nothing is stored.
+  `SecretFileRule` decides which files count (one folder, `HomePort__SecretFileFolder`). A new setting that takes one
+  asks `ProblemWithChange(saved, submitted)` before it saves and puts `<SecretFileNote>` under its field; never open the
+  path yourself. Tests put their files in `HomePortFactory.SecretFilesPath`.
 - Name a feature's secrets `<section>.<name>` after its settings section, for example `ldap.bindPassword` or
   `plex.token`.
 - Secret fields are write-only in the UI and API: they can be replaced, never read back. Show `***Secure***`

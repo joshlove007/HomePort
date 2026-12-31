@@ -23,11 +23,15 @@
     <section class="hp-account-card" aria-labelledby="sessions-heading">
         <div class="hp-account-card-head">
             <h2 id="sessions-heading">@(_sessions.Count == 1 ? "1 session" : $"{_sessions.Count} sessions")</h2>
-            @* Always offered: it also ends sessions that ran out but could come back with a later Organizr re-import. *@
+            @* Also there for sessions that ran out but could come back with a later Organizr re-import: it ends those too. And
+               while it's being posted, or Blazor wouldn't run it. *@
+            @if (_hasOthers || HttpMethods.IsPost(HttpContext.Request.Method))
+            {
             <form method="post" @formname="session-others" @onsubmit="RevokeOthersAsync" data-enhance="false">
                 <AntiforgeryToken />
                 <button type="submit" class="hp-account-button">Sign out other sessions</button>
             </form>
+            }
         </div>
 
         @* One form, one button per session: the button's value names the session (an opaque handle, never its id). The
@@ -115,6 +119,7 @@
     private string? Revoke { get; set; }
 
     private List<SessionRow> _sessions = [];
+    private bool _hasOthers;
     private string? _message;
     private string? _error;
 
@@ -127,10 +132,13 @@
     protected override Task OnInitializedAsync() => LoadAsync();
 
     // This device first (pinned by the query, before its limit), then the most recently used.
-    private async Task LoadAsync() =>
+    private async Task LoadAsync()
+    {
         _sessions = Caller.Id is { } id
             ? await SessionConsole.ListAsync(Db, id, Caller.SessionId, Now, Aborted)
             : [];
+        _hasOthers = _sessions.Any(session => !session.Current) || (Caller.Id is { } owner && await SessionConsole.HasImportedAsync(Db, owner, Aborted));
+    }
 
     private async Task RevokeAsync()
     {

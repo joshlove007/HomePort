@@ -115,6 +115,22 @@ set (the gate page, the app editor, an [import](#importing-gate-rules), the admi
 - **A public network wider than `/16` (IPv6: `/32`) is refused** too, with a note that LAN lists are for your own
   networks. A public range of your own (an office's `/24`, a VPS address) is fine.
 
+**Add my current network** under the gate's list shows the network your browser is on, such as `192.168.1.0/24`
+(IPv6: `fd12:3456:789a:1::/64`), and puts it in the field; nothing changes until you save. HomePort only offers a private
+network it can be sure of. There's no suggestion, and the page says why, when it sees:
+
+- a public address (you're away from home, or a router hides yours). An IPv6 address from your provider is public too;
+- your proxy, because it sends no `X-Forwarded-For`, isn't trusted, or has another proxy or a tunnel in front of it;
+- a router's or Docker's gateway (addresses ending in `.1` or `.254`), an address of the server itself, or a range that
+  Docker, Podman and clusters hand out (all of `172.16.0.0/12`);
+- a Tailscale or CGNAT address (`100.64.0.0/10`), or one a device gave itself (`169.254.0.0/16`, `fe80::/10`).
+
+If you know your home network, type it. To be sure visitors from the internet don't pass for people at home, open this page
+once from outside (a phone on mobile data): it should say you're at a public address, not at one on that network.
+
+Saving another network, or a wider one, asks an Admin to [confirm it's you](sso.md#what-else-asks-for-it), on the page, in
+an import and in the admin API (send `code` or `currentPassword`; tokens have their own rules). Taking one away doesn't.
+
 A list saved before these rules keeps working as it is, and HomePort starts as usual: the gate page shows a warning
 next to the gate's list, or above the apps for an app's own list, naming the entries to remove. Until you do, saving
 other changes still works; only adding a new entry like them is refused.
@@ -1368,7 +1384,7 @@ session). Answers are JSON; errors are problem details with a stable `code`; eac
 | `DELETE /api/admin/v1/gate/apps/{id}` | `gate:write` | Deletes the app as the editor does (an app made for a tab gives the tab its own address back, opening in a new window). Takes `If-Match`; answers `204`. |
 | `GET /api/admin/v1/gate/health` | `gate:read` | `gateOn`, and per app `health`: `status` (`up`, `down`, or `unknown` before the first check), `statusCode`, `problem`, `checked`, and `served` (the gate routes it now). |
 | `GET /api/admin/v1/gate/settings` | `gate:read` | `proxyEnabled`, `active` (on and usable), `lanNetworks`, `appDomain`, and, read-only from the environment, `portalHost`, `additionalHosts`, `unknownHosts` and `accessLog`. |
-| `PUT /api/admin/v1/gate/settings` | `gate:write`, High risk | `proxyEnabled` and/or `lanNetworks` (the whole list); a field left out stays. |
+| `PUT /api/admin/v1/gate/settings` | `gate:write`, High risk | `proxyEnabled` and/or `lanNetworks` (the whole list); a field left out stays. A person who adds a network [confirms it's them](sso.md#what-else-asks-for-it). |
 | `POST /api/admin/v1/gate/import?preview=true` | `gate:write` | The [import](#importing-gate-rules), body = the file (either format). `preview=true` (the default) changes nothing; `preview=false` applies it and takes an `Idempotency-Key`. Answers `changes` (`host`, `action` `Add`, `Update` or `No change`, `details`, `changesAccess`: the change is High risk, as below), `lanChange`, `highRisk` and `errors`; any error and nothing is imported. |
 
 What the API refuses, as the editor does:
