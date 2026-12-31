@@ -714,7 +714,10 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Contains(">(down)</span>", page, StringComparison.Ordinal);
         Assert.Equal("up", states.RootElement.GetProperty(Id(up)).GetString());
         Assert.Equal("down", states.RootElement.GetProperty(Id(down)).GetString());
-        foreach (var none in new[] { off, elsewhere, disabled, admins, port, scheme, refused, offLan })
+        // Turned off on Admin > Gate: nothing checks it, and the menu says it's off.
+        Assert.Contains($"data-hp-health=\"{disabled.Id}\" data-health=\"disabled\"", page, StringComparison.Ordinal);
+        Assert.Equal("disabled", states.RootElement.GetProperty(Id(disabled)).GetString());
+        foreach (var none in new[] { off, elsewhere, admins, port, scheme, refused, offLan })
         {
             Assert.DoesNotContain($"data-hp-health=\"{none.Id}\"", page, StringComparison.Ordinal);
             Assert.False(states.RootElement.TryGetProperty(Id(none), out _));
