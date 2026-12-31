@@ -106,11 +106,11 @@ internal sealed record BackupRow(string Name, long Size, DateTime Created, Backu
 /// <summary>Lists the backups with their notes and keeps only the newest <see cref="BackupSettings.KeepLast"/>.</summary>
 internal static class BackupCatalog
 {
-    /// <summary>Newest first (<see cref="DatabaseBackups.List(HomePortDb)"/>).</summary>
+    /// <summary>Newest first (<see cref="DatabaseBackups.List(HomePortDb)"/>), each with the time in its name: copying the data folder resets file times.</summary>
     public static List<BackupRow> List(HomePortDb db)
     {
         var folder = DatabaseBackups.Folder(db);
-        var rows = DatabaseBackups.List(db).Select(file => new BackupRow(file.Name, file.Size, file.Created, BackupNote.Read(Path.Combine(folder, file.Name)))).ToList();
+        var rows = DatabaseBackups.List(db).Select(file => new BackupRow(file.Name, file.Size, Stamp(file.Name) ?? file.Created, BackupNote.Read(Path.Combine(folder, file.Name)))).ToList();
         var safetyCopy = rows.FindIndex(row => row.Note.Kind == BackupNote.BeforeRestore);
         if (safetyCopy >= 0)
         {

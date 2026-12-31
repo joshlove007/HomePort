@@ -17,6 +17,8 @@ internal static partial class AuditRedaction
             return string.Empty;
         }
 
+        // HomePort's own number for a restore, which finds its entry again after a crash: no secret, and no use to a reader.
+        text = RestoreNumber().Replace(text, "Restore: ");
         text = UrlCredentials().Replace(text, "://" + Mask + "@");
         text = CookieHeader().Replace(text, match => match.Groups["name"].Value + match.Groups["separator"].Value + Mask);
         // Before the named values: in "Authorization: Bearer <token>" that rule would only take the word "Bearer".
@@ -27,6 +29,10 @@ internal static partial class AuditRedaction
     }
 
     public static bool LooksSecret(string? text) => !string.IsNullOrEmpty(text) && Redact(text) != text;
+
+    // BackupsAdmin.AuditOutcomeAsync
+    [GeneratedRegex(@"\ARestore [0-9a-f]{32}: ", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex RestoreNumber();
 
     // https://user:password@host, also with no user name (https://:password@host)
     [GeneratedRegex(@"://[^/\s:@]*:[^/\s@]+@", RegexOptions.None, matchTimeoutMilliseconds: 1000)]

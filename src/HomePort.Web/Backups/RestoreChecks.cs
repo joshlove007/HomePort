@@ -1,5 +1,7 @@
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
@@ -27,6 +29,12 @@ internal sealed record RestorePreview(
 internal sealed record RehearsalReport(
     IReadOnlyList<string> Problems, IReadOnlyList<string> Notes, int MigrationsApplied, int SecretsReadable, int SecretsTotal)
 {
+    /// <summary>The Local account's name in it, or null when it has none.</summary>
+    public string? LocalAccount { get; init; }
+
+    /// <summary>Whether HomePort takes its people from SHIP in it.</summary>
+    public bool FollowsShip { get; init; }
+
     public bool Passed => Problems.Count == 0;
 }
 
@@ -95,6 +103,50 @@ internal static class RestoreChecks
     }
 
     /// <summary>
+    /// Step 1 for a backup in the list, which is a database and nothing else: copies it to
+    /// <see cref="RestoreUpload.ExtractedPath"/>, so the retention deleting it meanwhile doesn't matter, and reads what it
+    /// holds. One from a newer HomePort is previewed only, like an archive.
+    /// </summary>
+    public static RestorePreview OpenBackup(RestoreUpload upload, string path, IReadOnlyCollection<string> knownMigrations)
+    {
+        upload.Reset();
+        try
+        {
+            var name = Path.GetFileName(path);
+            var copy = DatabaseIn(upload);
+            PrivateDirectory.Ensure(upload.ExtractedPath);
+            PrivateDirectory.Ensure(Path.GetDirectoryName(copy)!);
+            File.Copy(path, copy);
+            DatabaseFacts facts;
+            try
+            {
+                facts = DatabaseFacts.Read(copy);
+            }
+            catch (SqliteException)
+            {
+                throw new BackupArchiveException("This backup can't be read; it may be damaged.");
+            }
+
+            var (age, pending) = facts.Compare(knownMigrations);
+            var preview = new RestorePreview(
+                BackupCatalog.Stamp(name) ?? File.GetLastWriteTimeUtc(path), BackupNote.Read(path).Version ?? string.Empty, facts.Latest, age, pending,
+                IncludesKeyRing: false, facts.Counts, Images: 0, Certificates: 0);
+            if (!preview.CanRestore)
+            {
+                BackupFolders.TryDelete(upload.ExtractedPath);
+            }
+
+            (upload.Preview, upload.Backup) = (preview, name);
+            return preview;
+        }
+        catch
+        {
+            upload.Reset();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Restores the archive's database into a throwaway folder, brings it up to date with this install's migrations,
     /// checks it and reads it the way HomePort does, then deletes the folder. Nothing of the live install changes.
     /// </summary>
@@ -111,6 +163,7 @@ internal static class RestoreChecks
         var folder = BackupFolders.Claim(dataPath, "rehearsal-");
         PrivateDirectory.Ensure(folder);
         var (readable, total) = (0, 0);
+        var (localAccount, followsShip) = ((string?)null, false);
         try
         {
             var path = Path.Combine(folder, DatabaseSetup.DatabaseFileName);
@@ -149,6 +202,12 @@ internal static class RestoreChecks
                     {
                         notes.Add("The archive has no enabled Admin account. Use the admin command to make one after the restore.");
                     }
+
+                    if (problems.Count == 0)
+                    {
+                        localAccount = (await LocalAccount.FindAsync(db, cancellationToken))?.Username;
+                        followsShip = await ShipMode.IsOnAsync(db, cancellationToken);
+                    }
                 }
             }
 
@@ -164,7 +223,11 @@ internal static class RestoreChecks
             BackupFolders.Release(folder);
         }
 
-        var report = new RehearsalReport(problems, notes, problems.Count == 0 ? preview.PendingMigrations : 0, readable, total);
+        var report = new RehearsalReport(problems, notes, problems.Count == 0 ? preview.PendingMigrations : 0, readable, total)
+        {
+            LocalAccount = localAccount,
+            FollowsShip = followsShip,
+        };
         upload.Rehearsal = report;
         return report;
     }

@@ -44,11 +44,14 @@
                 <div class="hp-backup-alert">
                     <div>
                         <strong>Restart HomePort to finish the restore.</strong>
-                        The archive made <LocalTime Focusable="false" Value="pending.ArchiveCreated" /> is staged
+                        @(pending.Backup is null ? "The archive" : "The backup") made <LocalTime Focusable="false" Value="pending.ArchiveCreated" /> is staged
                         (by @(pending.StagedBy ?? "an admin"), <LocalTime Focusable="false" Value="pending.Staged" />). At the next start HomePort keeps a copy of the
-                        current database in the list below, swaps in the archive's files and everyone signs in again. Until then nothing has changed.
+                        current database in the list below, swaps in the staged one and everyone signs in again. Until then nothing has changed.
                     </div>
-                    <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CancelStagedAsync" Disabled="_busy">Cancel restore</MudButton>
+                    <div class="hp-backup-pending-actions">
+                        <RestartHomePort Size="Size.Small" Disabled="_busy" Unsaved="_form.IsDirty" Also="@RestoreAtRestart" />
+                        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="CancelStagedAsync" Disabled="_busy">Cancel restore</MudButton>
+                    </div>
                 </div>
             </MudAlert>
         }
@@ -58,7 +61,7 @@
             <MudAlert Severity="@(outcome.Applied ? Severity.Success : Severity.Error)" Class="mb-4">
                 @if (outcome.Applied)
                 {
-                    <text>HomePort was restored at this start from the archive made <LocalTime Focusable="false" Value="restored.ArchiveCreated" />.
+                    <text>HomePort was restored at this start from the @(restored.Backup is null ? "archive" : "backup") made <LocalTime Focusable="false" Value="restored.ArchiveCreated" />.
                         @(outcome.SafetyBackup is { } copy ? $"The database from before is {copy}." : null)</text>
                     @foreach (var warning in outcome.Warnings)
                     {
@@ -90,6 +93,11 @@
                         </CardHeaderContent>
                     </MudCardHeader>
                     <MudCardContent>
+                        @if (_rowProblem is not null)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3" ShowCloseIcon="true" CloseIconClicked="() => _rowProblem = null">@_rowProblem</MudAlert>
+                        }
+
                         @if (_rows.Count == 0)
                         {
                             <EmptyState Icon="@Icons.Material.Outlined.Backup" Text="No backups yet. Back up now, or turn on a schedule below." />
@@ -109,6 +117,10 @@
                                             }@Describe(row)</div>
                                         </div>
                                         <div class="hp-list-actions">
+                                            @if (_checking == row.Name)
+                                            {
+                                                <span role="status" class="hp-list-sub">Checking…</span>
+                                            }
                                             @if (_download is { } download && download.Name == row.Name)
                                             {
                                                 <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Size="Size.Small" Class="hp-primary-action"
@@ -121,6 +133,7 @@
                                             }
                                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {row.Name}")" Dense="true"
                                                      AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                                                <MudMenuItem Icon="@Icons.Material.Outlined.SettingsBackupRestore" Disabled="_busy" OnClick="() => RestoreRowAsync(row)">Restore…</MudMenuItem>
                                                 <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Class="hp-menu-danger" OnClick="() => DeleteAsync(row)">Delete…</MudMenuItem>
                                             </MudMenu>
                                         </div>
@@ -308,11 +321,23 @@
                                 @if (_pending is not null)
                                 {
                                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
-                                        A restore is staged. Restart HomePort to finish it, or cancel it at the top of this page.
+                                        A restore is staged. Restart HomePort to finish it, or cancel it, at the top of this page.
                                     </MudAlert>
                                 }
                             </li>
                         </ol>
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6" HtmlTag="h2">Restart</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">HomePort stops, and whatever runs it (Docker, for example) starts it again.</MudText>
+                        </CardHeaderContent>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        <RestartHomePort Disabled="_busy" Unsaved="_form.IsDirty" Also="@(_pending is null ? null : RestoreAtRestart)" />
                     </MudCardContent>
                 </MudCard>
             </MudStack>
@@ -330,6 +355,8 @@
     [Inject]
     private RestoreOutcomes Outcomes { get; set; } = default!;
 
+    private const string RestoreAtRestart = "The staged restore happens then, and everyone signs in again.";
+
     private readonly BackupSettingsForm _form = new();
     private List<BackupRow>? _rows;
     private PendingRestoreMarker? _pending;
@@ -342,6 +369,8 @@
     private string? _exportProblem;
     private ExportReady? _export;
     private (string Name, string Ticket)? _download;
+    private string? _rowProblem;
+    private string? _checking;
     private RestoreUpload? _upload;
     private string? _uploadName;
     private string? _restorePassphrase;
@@ -416,6 +445,60 @@
                 return ticket is not null;
             });
     });
+
+    // The same steps as for an archive (open, rehearse, stage), with one question at the end: it needs no passphrase.
+    private Task RestoreRowAsync(BackupRow row) => RunAsync(async () =>
+    {
+        _rowProblem = null;
+        _checking = row.Name;
+        StateHasChanged();
+        using var upload = new RestoreUpload(Options.ResolvedDataPath);
+        RehearsalReport? report;
+        AdminError? error;
+        try
+        {
+            (report, error) = await InScopeAsync(services => BackupsAdmin.PrepareBackupAsync(services, Caller, upload, row.Name, CancellationToken.None));
+        }
+        finally
+        {
+            _checking = null;
+        }
+
+        if (error is not null || report is not { Passed: true })
+        {
+            _rowProblem = error?.Message ?? $"{row.Name} can't be restored: {string.Join(" ", report!.Problems)}";
+            await RefreshAsync();
+            return;
+        }
+
+        StateHasChanged();
+        await AskToStageAsync(upload, "Restore this backup?",
+            "At the next start HomePort replaces its database with this backup. A copy of today's is kept first. Uploaded images and certificates aren't in it, so they stay as they are now.");
+        await RefreshAsync();
+    });
+
+    private async Task<bool> AskToStageAsync(RestoreUpload upload, string title, string message)
+    {
+        var effects = await InScopeAsync(services => BackupsAdmin.EffectsAsync(services, upload, CancellationToken.None));
+        return await ConfirmYouDialog.AskAsync(Dialogs, title, message, "Restore at next start", async code =>
+        {
+            var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, upload, code, CancellationToken.None));
+            await ReportAsync(error, "Restore staged: restart HomePort to finish");
+            return error is null;
+        }, details: Losses(effects, upload.Rehearsal!.Notes));
+    }
+
+    private static RenderFragment Losses(IReadOnlyList<RestoreEffect> effects, IReadOnlyList<string> notes) =>
+        @<ul class="hp-backup-notes">
+            @foreach (var effect in effects)
+            {
+                <li class="@(effect.Warn ? "hp-backup-refused" : null)">@effect.Text</li>
+            }
+            @foreach (var note in notes)
+            {
+                <li>@note</li>
+            }
+        </ul>;
 
     private Task DeleteAsync(BackupRow row) => RunAsync(async () =>
     {
@@ -538,14 +621,8 @@
 
     private Task StageAsync() => RunAsync(async () =>
     {
-        if (await ConfirmYouDialog.AskAsync(Dialogs, "Restore this archive?",
-            "At the next start HomePort replaces its database, uploaded images and certificates with the archive's: its accounts and passwords count from then on. A copy of the current database is kept first, and everyone has to sign in again.",
-            "Restore at next start", async code =>
-            {
-                var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, _upload!, code, CancellationToken.None));
-                await ReportAsync(error, "Restore staged: restart HomePort to finish");
-                return error is null;
-            }))
+        if (await AskToStageAsync(_upload!, "Restore this archive?",
+            "At the next start HomePort replaces its database, uploaded images and certificates with the archive's: its accounts and passwords count from then on. A copy of the current database is kept first."))
         {
             _upload?.Dispose();
             _upload = null;

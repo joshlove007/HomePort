@@ -3,6 +3,7 @@
     <DialogContent>
         <MudStack Spacing="3">
             <MudText>@Message</MudText>
+            @Details
             <StepUpField SignIn="@(!ForSettings)" ForSettings="ForSettings" @ref="_field" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
         </MudStack>
     </DialogContent>
@@ -19,6 +20,10 @@
     [Parameter, EditorRequired]
     public string Message { get; set; } = string.Empty;
 
+    /// <summary>More to know before saying yes, under the message.</summary>
+    [Parameter]
+    public RenderFragment? Details { get; set; }
+
     /// <summary>The confirming button's label.</summary>
     [Parameter, EditorRequired]
     public string Yes { get; set; } = string.Empty;
@@ -32,9 +37,10 @@
     public Func<string?, Task<bool>> Save { get; set; } = default!;
 
     /// <summary>Asks <paramref name="message"/> and runs <paramref name="save"/> with the code typed, if any; true once it worked.</summary>
-    public static async Task<bool> AskAsync(IDialogService dialogs, string title, string message, string yes, Func<string?, Task<bool>> save, bool forSettings = false)
+    public static async Task<bool> AskAsync(IDialogService dialogs, string title, string message, string yes, Func<string?, Task<bool>> save, bool forSettings = false,
+        RenderFragment? details = null)
     {
-        var parameters = new DialogParameters<ConfirmYouDialog> { { d => d.Message, message }, { d => d.Yes, yes }, { d => d.Save, save }, { d => d.ForSettings, forSettings } };
+        var parameters = new DialogParameters<ConfirmYouDialog> { { d => d.Message, message }, { d => d.Yes, yes }, { d => d.Save, save }, { d => d.ForSettings, forSettings }, { d => d.Details, details } };
         var dialog = await dialogs.ShowAsync<ConfirmYouDialog>(title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, BackdropClick = false });
         return await dialog.Result is { Canceled: false };
     }

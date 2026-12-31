@@ -244,9 +244,9 @@ internal static class BackupsAdmin
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "Type the archive's passphrase."));
         }
 
-        if (!services.GetRequiredService<RequestLimits>().TryHit($"restore-open:{admin.Id!.Value.ToString(CultureInfo.InvariantCulture)}", OpensPerWindow, MaintenanceCompatEndpoints.BackupWindow))
+        if (!MayOpen(services, admin))
         {
-            return (null, new AdminError(StatusCodes.Status429TooManyRequests, "Too many tries. Wait a few minutes before trying again."));
+            return (null, TooManyOpens);
         }
 
         var db = services.GetRequiredService<HomePortDb>();
@@ -274,6 +274,70 @@ internal static class BackupsAdmin
         await db.SaveChangesAsync(cancellationToken);
         return (preview, null);
     }
+
+    /// <summary>
+    /// Steps 1 and 2 for a backup in the list: copies it, reads what it holds and rehearses restoring it. Step 3 is
+    /// <see cref="StageAsync"/>, as for an uploaded archive.
+    /// </summary>
+    public static async Task<(RehearsalReport? Report, AdminError? Error)> PrepareBackupAsync(
+        IServiceProvider services, CurrentUser caller, RestoreUpload upload, string name, CancellationToken cancellationToken)
+    {
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return (null, AdminsOnly);
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        if (DatabaseBackups.Find(db, name) is not { } path)
+        {
+            return (null, new AdminError(StatusCodes.Status404NotFound, "That backup isn't there any more."));
+        }
+
+        if (!MayOpen(services, admin))
+        {
+            return (null, TooManyOpens);
+        }
+
+        var time = services.GetRequiredService<TimeProvider>();
+        var known = db.Database.GetMigrations().ToList();
+        RestorePreview preview;
+        try
+        {
+            preview = await Task.Run(() => RestoreChecks.OpenBackup(upload, path, known), cancellationToken);
+        }
+        catch (BackupArchiveException exception)
+        {
+            AdminAudit.Add(db, admin, time, "database.restore.rejected", $"Backup {name}: {exception.Message}");
+            await db.SaveChangesAsync(cancellationToken);
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, exception.Message));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return (null, new AdminError(StatusCodes.Status500InternalServerError, "The backup couldn't be copied to check it. Check the free space in the data folder."));
+        }
+
+        if (!preview.CanRestore)
+        {
+            AdminAudit.Add(db, admin, time, "database.restore.rejected", $"Backup {name}, schema {preview.Migration ?? "none"} ({preview.Age.ToString().ToLowerInvariant()})");
+            await db.SaveChangesAsync(cancellationToken);
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, preview.Age == SchemaAge.Newer
+                ? $"This backup is from a newer HomePort{(preview.HomePortVersion.Length > 0 ? $" ({preview.HomePortVersion})" : null)}, so it can't be restored here. Update HomePort first."
+                : "There's no HomePort database in this backup, so it can't be restored."));
+        }
+
+        return await RehearseAsync(services, admin, upload, cancellationToken);
+    }
+
+    /// <summary>What restoring <paramref name="upload"/> would change, for the question before it's staged. Only after a rehearsal that passed.</summary>
+    public static async Task<IReadOnlyList<RestoreEffect>> EffectsAsync(IServiceProvider services, RestoreUpload upload, CancellationToken cancellationToken) =>
+        upload is { Preview: { } preview, Rehearsal: { Passed: true } report }
+            ? await RestoreEffects.ListAsync(services.GetRequiredService<HomePortDb>(), preview, report, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, cancellationToken)
+            : [];
+
+    private static readonly AdminError TooManyOpens = new(StatusCodes.Status429TooManyRequests, "Too many tries. Wait a few minutes before trying again.");
+
+    private static bool MayOpen(IServiceProvider services, CurrentUser admin) =>
+        services.GetRequiredService<RequestLimits>().TryHit($"restore-open:{admin.Id!.Value.ToString(CultureInfo.InvariantCulture)}", OpensPerWindow, MaintenanceCompatEndpoints.BackupWindow);
 
     /// <summary>Step 2: restores into a throwaway folder, migrates and checks it there.</summary>
     public static async Task<(RehearsalReport? Report, AdminError? Error)> RehearseAsync(
@@ -365,7 +429,9 @@ internal static class BackupsAdmin
         }
 
         AdminAudit.Add(db, admin, time, "database.restore.staged",
-            $"Archive made {Stamp(marker.ArchiveCreated)}, {(marker.IncludesKeyRing ? "with" : "without")} the key ring; applies at the next start");
+            marker.Backup is { } backup
+                ? $"Backup {backup}, made {Stamp(marker.ArchiveCreated)}; applies at the next start"
+                : $"Archive made {Stamp(marker.ArchiveCreated)}, {(marker.IncludesKeyRing ? "with" : "without")} the key ring; applies at the next start");
         await db.SaveChangesAsync(cancellationToken);
         return (marker, null);
     }
@@ -423,9 +489,10 @@ internal static class BackupsAdmin
             return;
         }
 
+        var source = marker.Backup is { } backup ? $"backup {backup}" : "archive";
         var detail = prefix + (outcome.Applied
-            ? $"archive made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}; the database before it is {outcome.SafetyBackup ?? "not kept (there was none)"}"
-            : $"archive made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}: {outcome.Problem}");
+            ? $"{source} made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}; the database before it is {outcome.SafetyBackup ?? "not kept (there was none)"}"
+            : $"{source} made {Stamp(marker.ArchiveCreated)}, staged by {marker.StagedBy ?? "an admin"}: {outcome.Problem}");
         if (outcome.Warnings.Count > 0)
         {
             detail += " " + string.Join(" ", outcome.Warnings);

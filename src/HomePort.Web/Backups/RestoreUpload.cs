@@ -3,8 +3,8 @@ using System.Collections.Concurrent;
 namespace HomePort.Web.Backups;
 
 /// <summary>
-/// One restore in progress on the admin page: the uploaded archive (still encrypted) and, once its passphrase was
-/// checked, the files from it, in an owner-only folder <c>backup-work/upload-&lt;id&gt;</c>. The page holds it while it
+/// One restore in progress on the admin page: the uploaded archive (still encrypted), or a copy of a backup in the list,
+/// and, once it was checked, the files from it, in an owner-only folder <c>backup-work/upload-&lt;id&gt;</c>. The page holds it while it
 /// is open (a lease, so the clean-up of abandoned uploads leaves it alone) and deletes it when it goes away; staging the
 /// restore moves the files out.
 /// </summary>
@@ -29,6 +29,9 @@ internal sealed class RestoreUpload : IDisposable
 
     public bool HasArchive => File.Exists(ArchivePath);
 
+    /// <summary>The backup from the list this restores (RestoreChecks.OpenBackup), or null for an uploaded archive.</summary>
+    public string? Backup { get; set; }
+
     /// <summary>Set once the archive was opened and checked; the files are in <see cref="ExtractedPath"/>.</summary>
     public RestorePreview? Preview { get; set; }
 
@@ -49,6 +52,7 @@ internal sealed class RestoreUpload : IDisposable
     {
         Preview = null;
         Rehearsal = null;
+        Backup = null;
         BackupFolders.TryDelete(ExtractedPath);
     }
 

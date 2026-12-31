@@ -189,3 +189,51 @@
     padding-left: 36px;
   }
 }
+
+.hp-backup-alert > .hp-backup-pending-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Waiting for HomePort to restart (RestartHomePort.razor, js/restart.js). */
+/* The page's own "connection lost" strip and its Reload button would only be in the way. */
+body:has(.hp-restart[data-state]) .hp-reconnect {
+  display: none;
+}
+
+.hp-restart {
+  outline: none;
+  margin: auto;
+  width: min(32rem, calc(100vw - 32px));
+  padding: 24px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+  color: var(--mud-palette-text-primary);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.hp-restart::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.hp-restart h2 {
+  margin: 0 0 12px;
+  font-size: 1.25rem;
+}
+
+.hp-restart p,
+.hp-restart ul {
+  margin: 0 0 8px;
+}
+
+.hp-restart ul {
+  padding-left: 20px;
+}
+
+.hp-restart [hidden] {
+  display: none;
+}
