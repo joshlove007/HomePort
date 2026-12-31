@@ -546,6 +546,7 @@ Microsoft doesn't promise it for `max_age`). HomePort also asks for it in the `c
 discovery document says it reads that. Without it HomePort can't tell a new sign-in from one the provider still
 remembered, so someone at your unlocked browser could confirm without your password. The audit log then says the
 provider didn't say when they signed in. To close that gap, make the provider send `auth_time`.
+A time more than 60 seconds in the future counts as none, because then the provider's clock is wrong.
 While HomePort follows SHIP it is required: SHIP always sends it, so an answer without it confirms nothing.
 
 Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,

@@ -291,7 +291,7 @@ internal static partial class OidcFlow
         // Asked in place of a HomePort code: only that person, signed in at SHIP just now with a second step, gets in with it.
         // Anything else is refused here, so it never leads to the code step again or back to SHIP.
         if (pending.SecondStepFor is { } secondStepFor &&
-            !await OidcShipStep.IsProvedAsync(db, pending, secondStepFor, user, provider, redeemed, cancellationToken))
+            !await OidcShipStep.IsProvedAsync(db, pending, secondStepFor, user, provider, redeemed, now, cancellationToken))
         {
             await AuditAsync(db, now, secondStepFor, null, "signin.oidc-refused", $"{providerId} didn't confirm a second step for this account, asked in place of the HomePort code", cancellationToken);
             return OidcShipStep.Refused(http, pending, null);
@@ -370,7 +370,7 @@ internal static partial class OidcFlow
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
-            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null);
+            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null, now);
         switch (step)
         {
             case TwoFactorStep.RetryAtProvider:

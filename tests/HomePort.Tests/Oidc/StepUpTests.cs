@@ -205,6 +205,22 @@ public sealed class StepUpTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sign_in_time_in_the_future_counts_as_none()
+    {
+        var future = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+        _test.Idp.Claims["auth_time"] = future;
+        await SignedInAsync("pwd", "mfa");
+        Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).AuthTime);
+
+        using var back = await CallbackAsync(_client!, await StartConfirmAsync(_client!));
+
+        Assert.Equal("/admin/plans/pl_1", back.Headers.Location!.OriginalString);
+        var confirmed = (await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt;
+        Assert.InRange(confirmed!.Value, DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddSeconds(5));
+        Assert.Contains("didn't say when", await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcConfirm.AuditAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_confirmation_that_took_too_long_goes_back_to_the_page_and_changes_nothing()
     {
         await SignedInAsync("pwd", "mfa");

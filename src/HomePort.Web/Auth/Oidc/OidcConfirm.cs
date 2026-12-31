@@ -192,8 +192,8 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "account");
         }
 
-        var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null, now.UtcDateTime);
         var started = DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs);
         // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed. SHIP always
         // reports it, so the one HomePort follows has to; others may leave it out.

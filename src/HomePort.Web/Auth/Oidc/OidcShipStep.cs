@@ -72,7 +72,7 @@ internal static partial class OidcShipStep
 
     /// <summary>Whether SHIP's answer is about account <paramref name="userId"/>, fresh, and proves a second step.</summary>
     public static async Task<bool> IsProvedAsync(
-        HomePortDb db, OidcPending pending, int userId, User? user, OidcProviderSettings provider, OidcFlow.Redeemed redeemed, CancellationToken cancellationToken)
+        HomePortDb db, OidcPending pending, int userId, User? user, OidcProviderSettings provider, OidcFlow.Redeemed redeemed, DateTime now, CancellationToken cancellationToken)
     {
         if (user?.Id != userId || !await ShipMode.IsShipAsync(db, pending.Provider, redeemed.Identity.Issuer, cancellationToken))
         {
@@ -81,8 +81,8 @@ internal static partial class OidcShipStep
 
         await ShipMode.UseSecondStepAcrAsync(db, pending.Provider, provider, cancellationToken);
         // This stands in for the HomePort code, so it has to be certain that they signed in just now: asked with max_age, SHIP
-        // always says when (auth_time), and an answer that doesn't, or dates it before this began, isn't good enough.
-        var signedInAt = OidcSessionInfo.From(pending.Provider, redeemed.IdClaims, null, null).AuthTime;
+        // always says when (auth_time), and an answer that doesn't, or dates it before this began or in the future, isn't good enough.
+        var signedInAt = OidcSessionInfo.From(pending.Provider, redeemed.IdClaims, null, null, now).AuthTime;
         return OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr) &&
             signedInAt >= (DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs) - OidcConfirm.Skew).UtcDateTime;
     }

@@ -146,6 +146,7 @@ public sealed partial class ShipModeTests
     [InlineData("somebody else")]
     [InlineData("an older sign-in")]
     [InlineData("no sign-in time")]
+    [InlineData("a sign-in in the future")]
     [InlineData("SHIP says no")]
     [InlineData("turned off meanwhile")]
     public async Task Without_ships_proof_for_the_same_person_the_code_is_still_needed(string answer)
@@ -173,6 +174,11 @@ public sealed partial class ShipModeTests
         if (answer == "an older sign-in")
         {
             _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddMinutes(-10).ToUnixTimeSeconds();
+        }
+
+        if (answer == "a sign-in in the future")
+        {
+            _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddSeconds(90).ToUnixTimeSeconds();
         }
 
         if (answer == "turned off meanwhile")
@@ -418,7 +424,13 @@ public sealed partial class ShipModeTests
         Assert.Contains("confirm=stale", undated.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.Null(await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
 
-        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
+        // Neither does one from the future. A clock that's a little ahead is fine.
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddSeconds(90).ToUnixTimeSeconds();
+        using var ahead = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=stale", ahead.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Null(await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddSeconds(50).ToUnixTimeSeconds();
         using var done = await BackAsync(client, await StartConfirmAsync());
         Assert.Equal(OidcPresets.Ship, await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
     }
