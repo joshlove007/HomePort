@@ -39,7 +39,7 @@
   };
   const sectionsOf = pane => live.get(pane) || { items: manifestSections(pane), current: null };
 
-  // --- Sections, after the open tab's name: up to 4 inline, the rest under More (on phones, all under the menu) -----
+  // --- Sections, after the open tab's name: every one that fits, the rest under More (on phones, all under the menu) ---
   const link = (pane, item, current, className) => {
     const a = document.createElement('a');
     a.className = className;
@@ -86,10 +86,10 @@
     // Only the inline strip clips (the More menu hangs below the header, so the nav itself can't).
     const strip = document.createElement('span');
     strip.className = 'hp-dock-strip';
-    items.slice(0, 4).forEach(item => strip.append(link(pane, item, current, 'hp-dock-link')));
+    items.forEach(item => strip.append(link(pane, item, current, 'hp-dock-link')));
     nav.append(strip);
     const more = document.createElement('details');
-    more.className = items.length > 4 ? 'hp-dock-more' : 'hp-dock-more hp-dock-more-narrow';
+    more.className = 'hp-dock-more hp-dock-more-narrow';
     more.dataset.hpPopup = '';
     const summary = document.createElement('summary');
     summary.className = 'hp-dock-summary';
@@ -102,7 +102,7 @@
     summary.append(wide, narrow);
     const panel = document.createElement('div');
     panel.className = 'hp-usermenu-panel hp-dock-menu';
-    items.forEach((item, index) => panel.append(link(pane, item, current, index < 4 ? 'hp-dock-menu-link hp-dock-inline-too' : 'hp-dock-menu-link')));
+    items.forEach(item => panel.append(link(pane, item, current, 'hp-dock-menu-link hp-dock-inline-too')));
     more.append(summary, panel);
     nav.append(more);
     fit();
@@ -121,7 +121,7 @@
       a.classList.remove('hp-dock-overflow');
       listed[i]?.classList.remove('hp-dock-shown');
     });
-    more?.classList.toggle('hp-dock-more-narrow', listed.length <= inline.length);
+    more?.classList.add('hp-dock-more-narrow');
     for (let i = inline.length - 1; i >= 0 && strip && strip.scrollWidth > strip.clientWidth; i--) {
       inline[i].classList.add('hp-dock-overflow');
       listed[i]?.classList.add('hp-dock-shown');
@@ -129,6 +129,8 @@
     }
   };
   window.addEventListener('resize', fit);
+  // The web font is wider or narrower than the fallback the links were first measured in.
+  document.fonts?.ready.then(fit);
 
   nav?.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target.closest('a[data-hp-dock-path]') : null;
