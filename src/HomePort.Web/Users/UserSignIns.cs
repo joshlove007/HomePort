@@ -18,7 +18,10 @@ internal static class UserSignIns
     public const string AdminOnly = "Only Admins can change how someone signs in.";
 
     /// <summary>The links <see cref="RemoveLinksAsync"/> removed, and whether the account can still sign in another way.</summary>
-    internal sealed record Removal(int Removed, bool CanStillSignIn);
+    /// <param name="Removed">How many links went.</param>
+    /// <param name="CanStillSignIn">Whether there is another way in.</param>
+    /// <param name="ComesBack">HomePort follows SHIP and knows the person another way, so their next sign-in links it again.</param>
+    internal sealed record Removal(int Removed, bool CanStillSignIn, bool ComesBack = false);
 
     /// <summary>Turns off the user's two-factor sign-in (<see cref="TwoFactorReset"/>), for a lost phone.</summary>
     public static async Task<AdminError?> ResetTwoFactorAsync(IServiceProvider services, CurrentUser caller, int userId, CancellationToken cancellationToken)
@@ -138,7 +141,8 @@ internal static class UserSignIns
         var links = (await db.ExternalLogins.Where(l => l.UserId == userId).ToListAsync(cancellationToken))
             .Where(l => provider is null ? ExternalLoginKinds.IsSso(l.Provider) : l.Provider == provider)
             .ToList();
-        var canStillSignIn = await SignInMethods.HasAnyAsync(services, user, [.. links.Select(l => l.Id)], files, cancellationToken);
+        var canStillSignIn = await SignInMethods.HasAnyAsync(
+            services, user, [.. links.Select(l => l.Id)], withoutDirectoryId: links.Count > 0 && provider == DirectoryIdentity.Provider, files, cancellationToken);
         if (links.Count > 0 && caller.Id == userId && !canStillSignIn)
         {
             return (null, new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.LastSignInMethod));
@@ -165,7 +169,8 @@ internal static class UserSignIns
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return (new Removal(links.Count, canStillSignIn), null);
+        var comesBack = canStillSignIn && links.Any(l => ExternalLoginKinds.IsSso(l.Provider)) && await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken);
+        return (new Removal(links.Count, canStillSignIn, comesBack), null);
     }
 
     private static AdminError NotAdmin => new(StatusCodes.Status403Forbidden, AdminOnly);

@@ -64,19 +64,48 @@ internal static class ShipMode
 
     /// <summary>
     /// Whether a sign-in that passed its checks may still start a session: the mode may have been turned on while somebody
-    /// was typing a code. <paramref name="providerId"/> is null for a password.
+    /// was typing a code. <paramref name="providerId"/> and <paramref name="issuer"/> are null for a password.
     /// </summary>
-    public static async Task<bool> MayFinishAsync(HomePortDb db, User user, string? providerId, CancellationToken cancellationToken) =>
+    public static async Task<bool> MayFinishAsync(HomePortDb db, User user, string? providerId, string? issuer, CancellationToken cancellationToken) =>
         !await FollowsAsync(db, user, cancellationToken) ||
-        (providerId is not null && await IsShipAsync(db, providerId, cancellationToken));
+        (providerId is not null && issuer is not null && await IsShipAsync(db, providerId, issuer, cancellationToken));
 
-    /// <summary>Whether <paramref name="providerId"/> is the SHIP that HomePort follows now.</summary>
-    public static async Task<bool> IsShipAsync(HomePortDb db, string providerId, CancellationToken cancellationToken) =>
-        await IsOnAsync(db, cancellationToken) && await ProviderIdAsync(db, new SettingsStore(db, TimeProvider.System), cancellationToken) == providerId;
+    /// <summary>
+    /// Whether a token of <paramref name="providerId"/> that says it's from <paramref name="issuer"/> is from the SHIP that
+    /// HomePort follows. The saved address decides, exactly, and never what a provider is called: the ids are all that
+    /// counts at sign-in, and only that SHIP may say them.
+    /// </summary>
+    public static async Task<bool> IsShipAsync(HomePortDb db, string providerId, string issuer, CancellationToken cancellationToken) =>
+        string.Equals(await AddressAsync(db, cancellationToken), issuer, StringComparison.Ordinal) &&
+        (await ProviderIdsAsync(db, cancellationToken)).Contains(providerId);
 
-    /// <summary>The provider people sign in with SHIP through, or null when it isn't set up.</summary>
-    public static async Task<string?> ProviderIdAsync(HomePortDb db, SettingsStore store, CancellationToken cancellationToken) =>
-        ShipSignIn.Find(await OidcConfig.LoadAsync(store, cancellationToken), await ShipSignIn.AddressesAsync(db, store, cancellationToken))?.Id;
+    /// <summary>The providers that point at the SHIP HomePort follows, the one people sign in through first. Empty while it's off.</summary>
+    public static async Task<IReadOnlyList<string>> ProviderIdsAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        if (await AddressAsync(db, cancellationToken) is not { } address || !Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery))
+        {
+            return [];
+        }
+
+        var config = await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
+        return
+        [
+            .. OidcPresets.All.Select(preset => (preset.Id, Settings: config.GetProvider(preset.Id), Url: preset.DiscoveryUrlFor(config.GetProvider(preset.Id))))
+                .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId) && Uri.TryCreate(p.Url, UriKind.Absolute, out var url) && url == discovery)
+                .OrderByDescending(p => p.Settings.Enabled).ThenByDescending(p => p.Id == OidcPresets.Ship)
+                .Select(p => p.Id),
+        ];
+    }
+
+    /// <summary>The provider people sign in with SHIP through, or null when none points at the SHIP HomePort follows.</summary>
+    public static async Task<string?> ProviderIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        (await ProviderIdsAsync(db, cancellationToken)).FirstOrDefault();
+
+    /// <summary>What to fix when nobody can sign in with SHIP because its address isn't the one HomePort follows, or null.</summary>
+    public static async Task<string?> AddressProblemAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        !await IsOnAsync(db, cancellationToken) || await ProviderIdAsync(db, cancellationToken) is not null ? null
+            : $"HomePort follows SHIP at {await AddressAsync(db, cancellationToken) ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
+              "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
 
     /// <summary>Why SHIP blocked an account, for the Users page.</summary>
     public static string Describe(string reason) => reason switch

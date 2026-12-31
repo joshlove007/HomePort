@@ -273,7 +273,7 @@ else
         if (await ShipMode.IsOnAsync(Db, Aborted))
         {
             _following = true;
-            var ship = await ShipMode.ProviderIdAsync(Db, HttpContext.RequestServices.GetRequiredService<SettingsStore>(), Aborted);
+            var ship = await ShipMode.ProviderIdAsync(Db, Aborted);
             _buttons = [.. _buttons.Where(b => b.Key == $"oidc:{ship}")];
             (_layout, _showLocal, _links) = (SigninSettings.LayoutSsoOnly, false, [.. _links, new(LocalAccount.SignInPath, "Local account", false)]);
             autoRedirect = ship is not null && Local != "1" && autoRedirect?.StartsWith(OidcFlow.AuthorizePath(ship), StringComparison.Ordinal) == true ? autoRedirect : null;
