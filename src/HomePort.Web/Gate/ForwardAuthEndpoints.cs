@@ -230,7 +230,7 @@ internal static class ForwardAuthEndpoints
         }
 
         // As in the gate: the Organizr cookie is SameSite=None, so on a request another site's page made only HomePort's own counts.
-        var crossSite = http.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
+        var crossSite = GateRules.IsCrossSite(http.Request, route.Host, http.RequestServices.GetRequiredService<GateConfig>().SharedCookieDomain);
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, cancellationToken);
         signedIn = caller.UserId is null ? null : caller.Username;
         var allowed = GateRules.IsAllowed(route, caller, access);

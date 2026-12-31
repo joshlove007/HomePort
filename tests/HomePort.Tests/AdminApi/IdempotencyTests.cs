@@ -51,7 +51,7 @@ public sealed class IdempotencyTests
             host._app.Use((http, next) =>
             {
                 var token = http.Request.Headers["X-Token"].ToString();
-                http.User = AgentAuth.PrincipalFor(new ApiTokenAuth.Caller(int.Parse(token, System.Globalization.CultureInfo.InvariantCulture), "t", [AgentScopes.ConfigApply]) { OwnerId = 1, OwnerName = "josh" });
+                http.User = AgentAuth.PrincipalFor(new ApiTokenAuth.Caller(int.Parse(token, System.Globalization.CultureInfo.InvariantCulture), "t", [AgentScopes.ConfigApply]) { OwnerId = 1, OwnerName = "alex" });
                 if (http.Request.Headers.ContainsKey("X-Drop"))
                 {
                     http.Response.Body = new DroppedStream();

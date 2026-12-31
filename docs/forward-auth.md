@@ -274,7 +274,7 @@ doesn't proxy anything here.
   send it: for someone allowed, not in **No sign-in** mode (unless a path rule asked them to sign in), and never with
   **Send who's signed in** off for the app.
 - **The caller** is read as on the other checks, except that the Organizr-compatible cookie doesn't count on a request
-  another site's page made (`Sec-Fetch-Site: cross-site`), as in the gate. The app's **Host-only cookie** setting doesn't
+  another site's page made (`Sec-Fetch-Site: cross-site`, or without that header another site's `Origin`), as in the gate. The app's **Host-only cookie** setting doesn't
   apply: only HomePort's own gate can set a cookie on the app's host.
 
 The snippets above change in one place:
@@ -323,7 +323,7 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   HomePort's sign-in page, `<HomePort>/signin?rd=<original URL>`, which brings people back after signing in. The original
   URL comes from a trusted proxy's forwarded headers and is only included for protected hosts.
 
-### Josh's organizr-gate
+### The owner's organizr-gate
 
 The nginx gate in front of the NAS apps (docs/spec/compatibility.md §A item 11) works against HomePort without changes
 to its config:

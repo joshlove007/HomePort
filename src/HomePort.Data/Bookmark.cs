@@ -30,4 +30,7 @@ public sealed class Bookmark
 
     [MaxLength(50)]
     public string? TextColor { get; set; }
+
+    /// <summary>The same values in a row of its own, for a page that changes what it shows before it's saved.</summary>
+    public Bookmark Copy() => (Bookmark)MemberwiseClone();
 }

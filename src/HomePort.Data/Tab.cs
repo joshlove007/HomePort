@@ -124,4 +124,7 @@ public sealed class Tab
     /// <summary>The owner's own name for it, for example a Rigging app id. Null for HomePort's own tabs.</summary>
     [MaxLength(100)]
     public string? OwnerRef { get; set; }
+
+    /// <summary>The same values in a row of its own, for a page that changes what it shows before it's saved.</summary>
+    public Tab Copy() => (Tab)MemberwiseClone();
 }

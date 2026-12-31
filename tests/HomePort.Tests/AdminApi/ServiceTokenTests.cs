@@ -31,7 +31,7 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
         var http = new DefaultHttpContext
         {
             RequestServices = scope.ServiceProvider,
-            User = AgentAuth.PrincipalFor(new ApiTokenAuth.Caller(41, "Rigging on nas for josh", scopes) { OwnerId = 1, OwnerName = "josh", Kind = ApiToken.KindService, OwnerScope = ownerScope }),
+            User = AgentAuth.PrincipalFor(new ApiTokenAuth.Caller(41, "Rigging on nas for alex", scopes) { OwnerId = 1, OwnerName = "alex", Kind = ApiToken.KindService, OwnerScope = ownerScope }),
         };
         return AgentAuth.CallFor(http);
     }
@@ -39,7 +39,7 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task A_service_token_is_named_for_its_admin_and_must_say_whose_items_it_changes()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
         var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
 
@@ -81,7 +81,7 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
         await using var scope = _factory.Services.CreateAsyncScope();
         var planOnly = CallFor(scope, "rigging", AgentScopes.Read, AgentScopes.ConfigPlan)!;
         var applier = CallFor(scope, null, AgentScopes.ConfigPlan, AgentScopes.ConfigApply, AgentScopes.AdminHigh)!;
-        var person = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(1, "josh", GroupLevels.Admin, "s"));
+        var person = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(1, "alex", GroupLevels.Admin, "s"));
 
         var tabsOnly = PlanRules.New(planOnly, "pl_1", "hash", AdminRisk.Normal, TimeSpan.FromHours(1));
         Assert.True(tabsOnly.PlanOnly);
@@ -95,14 +95,14 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
         Assert.False(applier.MayApprove);
         Assert.True(person.MayApprove);
         Assert.True(AdminCall.ForCommandLine(scope.ServiceProvider).MayApprove);
-        Assert.False(new AdminCall(scope.ServiceProvider, new CurrentUser(1, "josh", GroupLevels.Admin, null), AdminVia.SetupToken).MayApprove);
-        Assert.False(new AdminCall(scope.ServiceProvider, new CurrentUser(1, "josh", GroupLevels.Admin, "s"), new AdminVia(AdminVia.Api)).MayApprove);
+        Assert.False(new AdminCall(scope.ServiceProvider, new CurrentUser(1, "alex", GroupLevels.Admin, null), AdminVia.SetupToken).MayApprove);
+        Assert.False(new AdminCall(scope.ServiceProvider, new CurrentUser(1, "alex", GroupLevels.Admin, "s"), new AdminVia(AdminVia.Api)).MayApprove);
     }
 
     [Fact]
     public async Task SHIP_can_own_items_of_its_own()
     {
-        var owner = await _factory.AddUserAsync(Unique("josh"), GroupLevels.Admin);
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
         var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
         Assert.Null((await ApiTokensAdmin.CreateAsync(page, Service("ship", AgentScopes.Read), Cancel)).Error);

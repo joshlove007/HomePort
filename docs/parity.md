@@ -39,8 +39,8 @@ The first run builds the fork image (a minute or two); later runs reuse it and t
    nothing is swept. Containers started from other hosts or users of the same Docker engine are never touched, and
    neither is anything else. Leftovers from before a reboot need the manual command in step 6.
 2. **Starts two Organizr containers**, published on `127.0.0.1` only, on a port Docker picks (the harness refuses 8091,
-   Josh's dev container, and never talks to the NAS):
-   - **Fork**: Josh's fork at the commit the spec pins, `2853c1385ac6cc0532756faa0af5b47e34636866`. The fork has no
+   the owner's dev container, and never talks to the NAS):
+   - **Fork**: The owner's fork at the commit the spec pins, `2853c1385ac6cc0532756faa0af5b47e34636866`. The fork has no
      Dockerfile of its own; it runs on the official image with its own code. The harness builds
      `homeport-parity/organizr-fork:2853c13` with BuildKit's `ADD https://github.com/joshlove007/Organizr.git#<commit>`,
      so the tree comes straight from the Git URL, and swaps it into the web root before installing. Nobody reads it

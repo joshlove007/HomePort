@@ -110,7 +110,7 @@ public sealed class StepUpTests : IDisposable
     [Fact]
     public async Task Asking_for_less_needs_confirming_and_is_recorded()
     {
-        var admin = await _test.AddUserAsync("josh", GroupLevels.Admin);
+        var admin = await _test.AddUserAsync("alex", GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(admin);
         var session = await SessionAsync();
         var off = new StepUpSettings { Required = false };

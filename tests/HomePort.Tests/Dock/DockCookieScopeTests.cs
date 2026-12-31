@@ -135,7 +135,7 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
     }
 
     [Theory]
-    [InlineData("homepage.josh-nas.com", "ship.josh-nas.com", true)]
+    [InlineData("homepage.example.com", "ship.example.com", true)]
     [InlineData("homepage.example.co.uk", "ship.example.co.uk", true)]
     [InlineData("example.co.uk", "other.co.uk", false)]
     [InlineData("homepage.example.com", "ship.example.net", false)]

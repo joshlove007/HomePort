@@ -204,6 +204,25 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_homeport_page_needs_a_web_address_to_become_an_app_tab()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigApply);
+        var tab = new Tab { Name = Unique("page"), Url = "api/v2/page/homepage", Image = "x.png", Type = TabType.Internal, Enabled = true, GroupId = GroupLevels.User };
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var refused = await SendAsync(HttpMethod.Patch, $"/tabs/{tab.Id}", token, """{ "opens": "portal" }""");
+        using var moved = await SendAsync(HttpMethod.Patch, $"/tabs/{tab.Id}", token, """{ "opens": "portal", "url": "https://page.example.com/" }""");
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        Assert.Equal(TabRules.AddressMessage, (await ProblemAsync(refused)).GetProperty("title").GetString());
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+    }
+
+    [Fact]
     public async Task A_retried_create_with_the_same_idempotency_key_makes_one_tab()
     {
         var (token, _) = await AgentAsync(AgentScopes.ConfigApply);
@@ -293,7 +312,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     public async Task A_token_limited_to_rigging_changes_only_riggings_tabs_and_categories()
     {
         var (rigging, _) = await ServiceTokenAsync(AgentScopes.Read, AgentScopes.ConfigApply);
-        var (josh, _) = await AgentAsync(AgentScopes.ConfigApply);
+        var (alex, _) = await AgentAsync(AgentScopes.ConfigApply);
         var name = Unique("rigging-app");
 
         using var created = await SendAsync(HttpMethod.Post, "/tabs", rigging, $$"""{ "name": "{{name}}", "url": "https://app.example.com/", "image": "x.png", "ownerRef": "app-9" }""");
@@ -305,7 +324,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
         using var category = await SendAsync(HttpMethod.Post, "/categories", rigging, $$"""{ "name": "{{Unique("Rigging")}}", "image": "x.png", "ownerRef": "group-1" }""");
         var mediaId = await Factory.QueryAsync(db => db.Categories.Where(c => c.Name == "Media").Select(c => c.Id).SingleAsync(Cancel));
         using var notYourCategory = await SendAsync(HttpMethod.Patch, $"/categories/{mediaId}", rigging, """{ "image": "y.png" }""");
-        using var homePortRef = await SendAsync(HttpMethod.Post, "/tabs", josh, $$"""{ "name": "{{Unique("ref")}}", "url": "https://x.example.com/", "image": "x.png", "ownerRef": "x" }""");
+        using var homePortRef = await SendAsync(HttpMethod.Post, "/tabs", alex, $$"""{ "name": "{{Unique("ref")}}", "url": "https://x.example.com/", "image": "x.png", "ownerRef": "x" }""");
 
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         Assert.Equal(("rigging", "app-9"), (mine.GetProperty("owner").GetString(), mine.GetProperty("ownerRef").GetString()));

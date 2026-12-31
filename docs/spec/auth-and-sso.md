@@ -45,7 +45,7 @@ call is answered with a plain HTML page containing `blacklistedMessage` (no JSON
 |---|---|
 | `internal` | bcrypt check against the local `users` row matched by username **or** email (case-insensitive). |
 | `external` | Only the backend named by `authBackend`. |
-| `both` | Backend first; if it does not accept, fall back to the local bcrypt check. (Josh's setup: `authBackend = ldap`, `authType = both`.) |
+| `both` | Backend first; if it does not accept, fall back to the local bcrypt check. (The owner's setup: `authBackend = ldap`, `authType = both`.) |
 
 `authBackend` values: `ldap` (MVP), `plex`, `jellyfin`, `emby_local`, `emby_connect`, `emby_all`,
 `ftp` (all Later). The username is lower-cased before any check unless the backend is an Emby one.
@@ -213,7 +213,7 @@ percent-encoded (RFC 3986 style).
   servegame.com, servehalflife.com, servehttp.com, serveirc.com, serveminecraft.net, servemp3.com,
   servepics.com, servequake.com, sytes.net, viewdns.net, webhop.me, zapto.org`.
 
-Josh's case: portal at `homepage.<domain>` -> cookies on `.<domain>` and `homepage.<domain>`, so every
+The owner's case: portal at `homepage.<domain>` -> cookies on `.<domain>` and `homepage.<domain>`, so every
 `*.<domain>` app (and the nginx gate) receives the session cookie. HomePort SHOULD make the cookie
 domain an explicit setting with this derivation as the default.
 
@@ -280,7 +280,7 @@ Provider specifics:
 | `zitadel` | `openid,profile,email,urn:zitadel:iam:org:project:roles` | `urn:zitadel:iam:org:project:roles` | Claim is an object; its keys are the role names. |
 
 **Redirect URI** to register at the IdP: `<portal base URL>api/v2/oidc/<provider>/callback`, base URL
-= scheme (https if `X-Forwarded-Proto: https` or TLS) + `SERVER_NAME`/Host + path up to `/api`. Josh's
+= scheme (https if `X-Forwarded-Proto: https` or TLS) + `SERVER_NAME`/Host + path up to `/api`. The owner's
 Entra registration therefore points at `https://homepage.<domain>/api/v2/oidc/entra/callback` –
 HomePort must serve that exact path.
 
@@ -346,7 +346,7 @@ Discovery documents are cached per browser session for 1 h.
 * Login-page extra links: see §2.9.
 * Secret-expiry warning: admins see a warning when an enabled provider's `<P>ClientSecretExpires` is
   within 30 days (`/launch` -> `settings.misc.oidcSecretExpiry`).
-* Josh's setup to reproduce: Entra enabled, layout `sso_first` (assumed), local LDAP form behind the
+* The owner's setup to reproduce: Entra enabled, layout `sso_first` (assumed), local LDAP form behind the
   toggle.
 
 ### 6.4 Logout
@@ -370,7 +370,7 @@ land on the parent domain and the portal host.
   what Plex Web reads – so this only helps when Plex Web is served from the **same origin** as the
   portal (e.g. `homepage.<domain>/plex/` reverse-proxied) or when a bridge script reads the cookie.
 * LDAP and OIDC sign-ins produce **no** Plex token, so no Plex SSO happens for them (open question
-  for Josh – see README).
+  for the owner – see README).
 
 ### 7.2 Jellyfin (`ssoJellyfin`, MVP)
 

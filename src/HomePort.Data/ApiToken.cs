@@ -15,7 +15,7 @@ public sealed class ApiToken
 
     /// <summary>
     /// What it's for, as the admin wrote it ("NAS secret rotation"), at most 60 characters. An agent token's name is
-    /// "&lt;agent&gt; for &lt;admin&gt;" ("Claude Code on josh-pc for josh"), which can be longer.
+    /// "&lt;agent&gt; for &lt;admin&gt;" ("Claude Code on my-pc for alex"), which can be longer.
     /// </summary>
     [MaxLength(130)]
     public required string Name { get; set; }
@@ -30,7 +30,7 @@ public sealed class ApiToken
 
     public const string KindService = "service";
 
-    /// <summary>For an agent or service token, what runs it ("Claude Code on josh-pc", "Rigging on nas"); null for a script token.</summary>
+    /// <summary>For an agent or service token, what runs it ("Claude Code on my-pc", "Rigging on nas"); null for a script token.</summary>
     [MaxLength(60)]
     public string? AgentName { get; set; }
 

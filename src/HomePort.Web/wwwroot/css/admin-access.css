@@ -190,14 +190,22 @@
   }
 }
 
-/* In a card, a long address is cut short instead of making the card, and its buttons, wider than the screen. */
+/* In a card, and next to the admin menu on a small laptop, a long address wraps: it stays readable without a mouse and
+   doesn't push the row's actions off the screen. */
+@media (max-width: 1279.98px) {
+  .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
 @media (max-width: 959.98px) {
   .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
     max-width: min(60vw, 20rem);
   }
 }
 
-/* Next to the admin menu on a small laptop: closer columns, and a long address is cut short (its title has it all). */
+/* Next to the admin menu on a small laptop: closer columns. */
 @media (min-width: 960px) and (max-width: 1279.98px) {
   .hp-access-table .mud-table-cell {
     padding-right: 8px;
