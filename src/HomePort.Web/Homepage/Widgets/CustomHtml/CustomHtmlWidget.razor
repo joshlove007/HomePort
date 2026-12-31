@@ -28,7 +28,12 @@
     private bool _allowScripts;
     private int _height = new CustomHtmlSettings().EffectiveHeight;
 
-    protected override async Task OnInitializedAsync()
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override Task OnInitializedAsync() => PageReads.InTurnAsync(HttpContext, ReadAsync);
+
+    private async Task ReadAsync()
     {
         var settings = await Settings.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(Block));
         _allowScripts = settings.AllowScripts;

@@ -1,3 +1,8 @@
+@* The layout and the page read the same request's database context, so they start once this has read what it needs. *@
+@if (!_ready)
+{
+    return;
+}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -58,6 +63,8 @@
         <div id="components-reconnect-modal" class="hp-reconnect" role="status" aria-live="polite">
             <span data-hp-when="lost">Connection to HomePort lost. Reconnecting…</span>
             <span data-hp-when="stuck">HomePort restarted or the connection is blocked. Reload to carry on (changes you haven't saved on this page will be lost).</span>
+            <span data-hp-when="moved">The change closed this page's address. Open HomePort at the other one to confirm it.</span>
+            <a data-hp-when="moved" data-hp-moved data-enhance-nav="false" hidden></a>
             <span data-hp-when="paused">This page was paused.</span>
             <button type="button" data-hp-when="paused" data-hp-resume>Resume</button>
             <button type="button" data-hp-reload>Reload</button>
@@ -89,6 +96,7 @@
 
     private IReadOnlyList<HomePort.Web.Components.Portal.QuickSwitcherEntry> _adminSwitcher = [];
     private string _theme = Layout.HeaderTheme.System;
+    private bool _ready;
     private bool _failed;
     private bool _pwa = true;
     private string? _pwaOrigin;
@@ -112,5 +120,7 @@
             _adminSwitcher = await Layout.AdminSwitcher.ForRequestAsync(HttpContext);
             _theme = Layout.HeaderTheme.From(HttpContext);
         }
+
+        _ready = true;
     }
 }

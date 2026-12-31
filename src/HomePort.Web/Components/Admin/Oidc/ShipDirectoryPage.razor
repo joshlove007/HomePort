@@ -198,7 +198,7 @@
             {
                 <MudPaper Outlined="true" Class="pa-4 mt-4">
                     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">These groups will decide who is an Admin, so saving needs a second factor.</MudText>
-                    <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                    <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
                 </MudPaper>
             }
             <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(_confirmReady && _snapshot is not null)" OnSave="SaveAsync" OnDiscard="Discard" />
@@ -647,7 +647,7 @@
                 else
                 {
                     <MudText Typo="Typo.body2" Class="mb-2">@Summary(plan) @SignedOutText HomePort makes a backup first, and you can turn this off again.</MudText>
-                    <StepUpField AllowWithoutFactor="true" @ref="_onField" @bind-Ready="_onReady" ConfirmLabel="Yes, follow SHIP" />
+                    <StepUpField ForSettings="true" @ref="_onField" @bind-Ready="_onReady" ConfirmLabel="Yes, follow SHIP" />
                     <div class="d-flex gap-2 mt-3">
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="TurnOnAsync" Disabled="@(_busy || !_onReady)">Turn on now</MudButton>
                         <MudButton OnClick="() => _turningOn = false" Disabled="_busy">Cancel</MudButton>
@@ -731,7 +731,7 @@
                     }
                     @if (_approved.Count > 0)
                     {
-                        <StepUpField AllowWithoutFactor="true" @ref="_approveField" @bind-Ready="_approveReady" ConfirmLabel="Yes, go ahead" />
+                        <StepUpField ForSettings="true" @ref="_approveField" @bind-Ready="_approveReady" ConfirmLabel="Yes, go ahead" />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="ApproveAsync" Disabled="@(_busy || !_approveReady)">Go ahead with the ticked ones</MudButton>
                     }
                 </MudCardContent>
@@ -776,7 +776,7 @@
                             }
                         }
                     }
-                    <StepUpField AllowWithoutFactor="true" @ref="_offField" @bind-Ready="_offReady" ConfirmLabel="Yes, stop following SHIP" />
+                    <StepUpField ForSettings="true" @ref="_offField" @bind-Ready="_offReady" ConfirmLabel="Yes, stop following SHIP" />
                     <div class="d-flex gap-2 mt-3">
                         <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="TurnOffAsync" Disabled="@(_busy || !_offReady)">Turn off now</MudButton>
                         <MudButton OnClick="() => _turningOff = false" Disabled="_busy">Cancel</MudButton>

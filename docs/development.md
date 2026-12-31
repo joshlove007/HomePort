@@ -251,6 +251,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   emailed once it's committed (`HomePortDb.OnCommit`). So that the check can't be walked around, the compat
   `PUT /api/v2/users/{id}` asks the same of anyone changing their own user name, password or primary address
   (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
+- **Confirming it's you** for who can sign in (`Auth/Oidc/SignInProof.cs`): `RequireAsync` or `GuardAsync` for a change to
+  an account or token on a page, `Confirmation` for the sign-in settings, `ForApiAsync` then `StillAsync` in an API. The
+  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match.
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
@@ -1095,12 +1098,35 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
   (every one that fits, the rest under More, which is marked when the open section is there; when they don't all fit
   with their icons, the icons in the bar go first, and stay in the menu; at 700px and below one menu, whose button is
-  the app's name), the badge on
+  the app's name; the same sections sent again only move the mark, so the keyboard's place stays, and the last
+  page's sections stay for up to 4 seconds while an app's next page hasn't sent its own), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
   under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
+
+### SHIP's pages while HomePort follows it
+
+`ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,
+else links and the `admin.user` card for the caller. The addresses come from the manifest's `manage` object
+(`DockManage`, Dock protocol §11.5). For a docked SHIP that's the approved snapshot, and nothing for somebody who can't
+open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHIP behind the page when that's older than
+10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
+button out.
+
+- Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
+  (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back.
+- Read SHIP because of something a person did only through `ShipRefresh.RequestAsync(person)`. It merges requests into at
+  most one read every 2 seconds, and a request made during a read gets another read after it. While SHIP is failing, only
+  `person: true` (somebody came back to the page) tries before the next read is due.
+- `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
+  only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
+  server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
+  `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
+  Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be
+  saved is logged and counts as unknown.
 
 ### Iframe security
 

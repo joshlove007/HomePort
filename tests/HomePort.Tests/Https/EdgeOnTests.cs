@@ -214,6 +214,89 @@ public sealed partial class EdgeTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_address_an_admin_gets_in_from_cant_become_a_tunnel(bool on)
+    {
+        await AddCertificateAsync("wildcard", "*.example.com");
+        await StartAsync();
+        await SignInAtHomeAsync();
+        await SetAsync(on ? HttpsState.On : HttpsState.Testing);
+        await UntilAsync(status => status is { Https: true, Redirect: true });
+        var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false }, Ct));
+        var before = await SavedAsync();
+        var edit = new HttpsEdit(HttpsState.On, _https, _redirect, before.Address, before.LocalAddress, before.Version(), HasTunnel: true, Tunnels: "192.168.1.20 " + AtHome, OverIt: true);
+
+        // Turned on together with it, or added later. The mapped spelling is the same address.
+        Assert.Equal("https.tunnel-is-home", (await SaveAsync(admin, edit))?.Code);
+        Assert.Equal("https.tunnel-is-home", (await SaveAsync(admin, edit with { Tunnels = "::ffff:" + AtHome }))?.Code);
+        Assert.Equal("https.tunnel-is-you", (await SaveAsync(admin, edit with { Tunnels = "192.168.1.20", You = "192.168.1.20" }))?.Code);
+
+        // The router, only once that's ticked, and not for another address than the one that was ticked.
+        foreach (var router in new[] { "192.168.1.1", "192.168.1.254" })
+        {
+            Assert.Equal("https.tunnel-is-router", (await SaveAsync(admin, edit with { Tunnels = router }))?.Code);
+            Assert.Equal("https.tunnel-is-router", (await SaveAsync(admin, edit with { Tunnels = router, RouterAccepted = "192.168.1.2" }))?.Code);
+        }
+
+        Assert.Equal(before.Version(), (await SavedAsync()).Version());
+        Assert.Null(await SaveAsync(admin, edit with { Tunnels = "192.168.1.20 192.168.1.1", RouterAccepted = "192.168.1.1", You = "192.168.1.30" }));
+        Assert.Equal(["192.168.1.20", "192.168.1.1"], (await SavedAsync()).Tunnels!);
+
+        // The way in is still there.
+        using var client = Client(out _);
+        using var home = await client.SendAsync(Get(Portal, "/signin", host: Home, peer: AtHome), Ct);
+        Assert.Equal(HttpStatusCode.OK, home.StatusCode);
+    }
+
+    [Fact]
+    public async Task It_says_so_when_the_way_in_at_home_is_gone()
+    {
+        await StartAsync();
+        await SignInAtHomeAsync();
+        await _factory.UpdateAsync(db => db.AuditLog.Where(e => e.Action == LocalAccount.UsedAction).ExecuteUpdateAsync(e => e.SetProperty(x => x.Time, DateTime.UtcNow.AddDays(-60)), Ct));
+        Assert.Null(await LostAsync(_ => { }));
+        Assert.Contains("192.168.1.77", await LostAsync(settings => settings.LocalAddress = "192.168.1.77"), StringComparison.Ordinal);
+        Assert.NotNull(await LostAsync(settings => settings.Tunnels = [AtHome]));
+        Assert.Null(await LostAsync(settings => (settings.State, settings.Tunnels) = (HttpsState.Testing, [AtHome])));
+
+        // The last one that's known, however long ago.
+        var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
+        await SetAsync(HttpsState.On);
+        var saved = await SavedAsync();
+        Assert.Equal("https.tunnel-is-home", (await SaveAsync(admin, new HttpsEdit(HttpsState.On, saved.Port, saved.RedirectPort, saved.Address, saved.LocalAddress, saved.Version(), HasTunnel: true, Tunnels: AtHome)))?.Code);
+
+        async Task<string?> LostAsync(Action<HttpsSettings> change)
+        {
+            var settings = await SavedAsync();
+            settings.State = HttpsState.On;
+            change(settings);
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return await HttpsReadiness.LostWayInAsync(scope.ServiceProvider, settings, Ct);
+        }
+    }
+
+    [Fact]
+    public async Task The_public_address_stays_an_https_one_while_https_is_on()
+    {
+        await AddCertificateAsync("wildcard", "*.example.com");
+        async Task<bool> RefusedAsync(string url)
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var check = await AddressRules.CheckAsync(scope.ServiceProvider, _factory.Services.GetRequiredService<HomePortOptions>(), new AddressValues { PublicUrl = url }, Portal, null, Ct);
+            return check.Errors.TryGetValue(AddressRules.PublicUrlField, out var error) && error.Contains("Turn HTTPS off first", StringComparison.Ordinal);
+        }
+
+        Assert.False(await RefusedAsync("http://" + Portal));
+        await SetAsync(HttpsState.On);
+        Assert.True(await RefusedAsync("http://" + Portal));
+        Assert.True(await RefusedAsync("http://home.example.com"));
+        Assert.True(await RefusedAsync(string.Empty));
+        Assert.False(await RefusedAsync("https://home.example.com"));
+    }
+
     [Fact]
     public async Task A_certificate_that_runs_out_or_cant_be_used_is_said_once_while_https_is_on()
     {

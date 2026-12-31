@@ -49,7 +49,29 @@
                 {
                     <MudAlert Severity="Severity.Warning" id="hp-https-waiting">
                         The change is in use, but undoes itself unless you confirm that HomePort still works.
-                        <MudLink Href="@AddressEndpoints.PagePath">Confirm or undo it</MudLink>
+                        @if (_wayIn is null)
+                        {
+                            <MudLink Href="@AddressEndpoints.PagePath">Confirm or undo it</MudLink>
+                        }
+                        else if (_wayIn.Url is { } url)
+                        {
+                            @* js/reconnect.js offers this link too, once this page has lost its connection. *@
+                            <span data-hp-next>
+                                <strong>@Stays(_wayIn, "This page stops working in a moment.")</strong> To confirm or undo it, open
+                                <a class="mud-typography mud-link mud-primary-text mud-link-underline-always" href="@(url + AddressEndpoints.PagePath)" data-enhance-nav="false">@url</a> @_wayIn.Words
+                            </span>
+                        }
+                        else
+                        {
+                            <span data-hp-next><strong>@Stays(_wayIn, "This page stops working in a moment.")</strong> To confirm or undo it, open @_wayIn.Words</span>
+                        }
+                    </MudAlert>
+                }
+                @if (_lost is not null)
+                {
+                    <MudAlert Severity="Severity.Error" id="hp-https-lost">
+                        <strong>There's no way in left at home for when the name or its certificate breaks.</strong> HomePort knows of no Admin who can sign in at this
+                        server's own address now. @_lost
                     </MudAlert>
                 }
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-state">
@@ -128,6 +150,14 @@
                         {
                             <MudTextField T="string" @bind-Value="_tunnels" Immediate="true" Label="Where it comes from" Placeholder="192.168.1.20" Class="mt-3" Disabled="Locked"
                                           HelperText="Its addresses, also the IPv6 ones. Whoever comes from there is unknown to HomePort and never counts as at home. Open a page through it to find its address under Latest visitors." />
+                            @if (Routers is { } routers)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3" id="hp-https-router">
+                                    <strong>@routers</strong> looks like your router. Everybody who comes in through it then counts as unknown, also people at home.
+                                    <MudCheckBox T="bool" Value="@(_routerAccepted == routers)" ValueChanged="@(yes => _routerAccepted = yes ? routers : null)" Color="Color.Primary" Dense="true"
+                                                 Disabled="Locked" Label="Yes, count everybody who comes through it as unknown" />
+                                </MudAlert>
+                            }
                         }
                     </MudPaper>
                 }
@@ -173,6 +203,17 @@
                                 @(_state == HttpsState.On && _saved.State != HttpsState.On
                                     ? $"HomePort goes back to testing after two minutes unless you confirm, over its own HTTPS at {Options.PublicUrl}, that it works."
                                     : "Turning HTTPS off, or changing its port or address, undoes itself after two minutes unless you confirm that you can still open HomePort.")
+                            </MudText>
+                        }
+                        @if (Next is { } next)
+                        {
+                            <MudText Typo="Typo.body2" Class="mb-3" id="hp-https-next">
+                                <strong>@Stays(next, "This page stops working then.")</strong> To confirm, open
+                                @if (next.Url is not null)
+                                {
+                                    <strong>@($"{next.Url} ")</strong>
+                                }
+                                @next.Words
                             </MudText>
                         }
                         <StepUpField @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
@@ -271,13 +312,34 @@
                                     {
                                         <MudText Typo="Typo.body2" Class="mt-3">
                                             With an address of its own on the same network interface as the server's, HomePort can't reach these any more. On another
-                                            interface it can. If your server has only one, use Docker's gateway @(report.Gateway is { } gateway ? $"({gateway}) " : null)instead of the server's address.
+                                            interface it can. If your server has only one, use the gateway of HomePort's Docker network instead of the server's address.
+                                        </MudText>
+                                        <MudText Typo="Typo.body2" Class="mt-2" id="hp-https-gateway">
+                                            @if (report.Gateway is { } gateway)
+                                            {
+                                                <strong>@($"Docker's gateway: {gateway}")</strong>
+                                                @(report.Assumed
+                                                    ? ", assumed. It's the network's first address, where Docker usually puts it, and something on your server answers there."
+                                                    : ". Something on your server answers there.")
+                                            }
+                                            else
+                                            {
+                                                <strong>HomePort can't tell which address is Docker's gateway.</strong>
+                                                @(report.Tried.Count > 0 ? $" It tried {string.Join(" and ", report.Tried)}, and nothing there shows that it's your server." : null)
+                                                <text> On the server, <code>docker network inspect</code> with the network's name shows it as "Gateway".</text>
+                                            }
                                         </MudText>
                                         @if (report.ExtraHosts.Count > 0)
                                         {
                                             <MudText Typo="Typo.body2" Class="mt-2">For the names, add this to HomePort in Compose:</MudText>
                                             <pre class="hp-certificate-pem" tabindex="0">extra_hosts:
 @string.Join('\n', report.ExtraHosts.Select(line => "  - " + line))</pre>
+                                        }
+                                        @foreach (var (host, missing) in report.Partly)
+                                        {
+                                            <MudText Typo="Typo.body2" Class="mt-2">
+                                                <strong>@host</strong> isn't in a line for Compose, because it doesn't answer at @report.Gateway at port @string.Join(", ", missing), which HomePort also uses.
+                                            </MudText>
                                         }
                                     }
                                 }
@@ -304,12 +366,15 @@
     private IReadOnlyList<HttpsStep> _steps = [];
     private bool? _hasTunnel;
     private string? _tunnels;
+    private string? _routerAccepted;
+    private string? _lost;
     private HttpsState _state;
     private int _port;
     private int _redirectPort;
     private string _address = string.Empty;
     private string? _localAddress;
     private bool _waiting;
+    private HttpsWayIn? _wayIn;
     private bool _busy;
     private bool _ready;
     private int _attempt;
@@ -336,6 +401,18 @@
 
     private bool Dirty => _saved is { } saved && (_state != saved.State || _hasTunnel != HasTunnel(saved) || (_hasTunnel == true && (_tunnels ?? string.Empty).Trim() != TunnelText(saved)) || _port != saved.Port || _redirectPort != saved.RedirectPort ||
         _address != (saved.Address ?? string.Empty) || (_address.Length == 0 && (_localAddress ?? string.Empty).Trim() != (saved.LocalAddress ?? string.Empty)));
+
+    private static string Stays(HttpsWayIn way, string closes) => way.Closes ? closes : "This can't be confirmed over the HTTPS that stops being the way in.";
+
+    private string? LocalToSave => _address.Length == 0 ? _localAddress : _address == _saved!.Address ? _saved.LocalAddress : null;
+
+    // New ones that look like the router, for which the Admin has to tick that it's meant.
+    private string? Routers => _hasTunnel == true
+        ? HttpsAdmin.RoutersIn(Services, _tunnels, string.IsNullOrWhiteSpace(LocalToSave) ? _address : LocalToSave, _saved!.Tunnels) : null;
+
+    // Where HomePort is opened after what's filled in now is saved, when that isn't here.
+    private HttpsWayIn? Next => HttpsWayIn.After(_saved!, new HttpsSettings { State = _state, Port = _port, Address = _address.Length == 0 ? null : _address },
+        new Uri(Navigation.BaseUri), You?.Door, Options.PublicUrl, Options.Address.PortalHost, Listeners.OtherPorts);
 
     private (AdminStatus Status, string Label) Badge =>
         _saved!.State == HttpsState.Off ? (AdminStatus.Off, "Off")
@@ -376,7 +453,7 @@
         _waiting = pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true;
         (_state, _port, _redirectPort) = (_saved.State, _saved.Port, _saved.RedirectPort);
         (_address, _localAddress) = (_saved.Address ?? string.Empty, _saved.LocalAddress);
-        (_hasTunnel, _tunnels) = (HasTunnel(_saved), TunnelText(_saved));
+        (_hasTunnel, _tunnels, _routerAccepted) = (HasTunnel(_saved), TunnelText(_saved), null);
         _choices = [.. HttpsAdmin.Choices(Services).Concat(_saved.Address is { } chosen ? [chosen] : []).Distinct()];
         _status = Listeners.Status;
         _latest = Visitors.Latest();
@@ -389,14 +466,21 @@
 
     private async Task ReadStepsAsync()
     {
-        if (_saved!.State != HttpsState.Testing)
+        var saved = _saved!;
+        if (saved.State == HttpsState.Off)
         {
-            _steps = [];
+            (_steps, _lost) = ([], null);
             return;
         }
 
         await using var scope = Scopes.CreateAsyncScope();
-        _steps = await HttpsReadiness.ReadAsync(scope.ServiceProvider, _saved, OverIt, CancellationToken.None);
+        if (saved.State == HttpsState.On)
+        {
+            (_steps, _lost) = ([], await HttpsReadiness.LostWayInAsync(scope.ServiceProvider, saved, CancellationToken.None));
+            return;
+        }
+
+        (_steps, _lost) = (await HttpsReadiness.ReadAsync(scope.ServiceProvider, saved, OverIt, CancellationToken.None), null);
     }
 
     // Only shown as an example: the Admin decides.
@@ -409,13 +493,13 @@
         try
         {
             var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
-            var local = _address.Length == 0 ? _localAddress : _address == _saved!.Address ? _saved.LocalAddress : null;
-            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, local, _saved!.Version(), _hasTunnel, _tunnels, OverIt);
-            var host = new Uri(Navigation.BaseUri).IdnHost;
+            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, LocalToSave, _saved!.Version(), _hasTunnel, _tunnels, OverIt, You?.Address, _routerAccepted);
+            var (host, wayIn) = (new Uri(Navigation.BaseUri).IdnHost, Next);
             if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
             {
                 await Changing.RefreshAsync();
                 await LoadAsync();
+                _wayIn = _waiting ? wayIn : null;
             }
         }
         finally
@@ -450,7 +534,7 @@
                 outgoing = await OutgoingCheck.ListAsync(scope.ServiceProvider, gone);
             }
 
-            (_report, _checkedServer) = (await Outgoing.RunAsync(outgoing, server, gone), server.Count > 0);
+            (_report, _checkedServer) = (await Outgoing.RunAsync(outgoing, server, _saved?.Bound, gone), server.Count > 0);
         }
         catch (OperationCanceledException) when (gone.IsCancellationRequested)
         {
@@ -478,6 +562,7 @@
         if (_waiting && !_busy)
         {
             await LoadAsync();
+            _wayIn = _waiting ? _wayIn : null;
             StateHasChanged();
         }
     });

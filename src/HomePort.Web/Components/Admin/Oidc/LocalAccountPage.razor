@@ -80,7 +80,7 @@
                     else
                     {
                         <MudText Typo="Typo.body2" Class="mb-2">This deletes @account.Username for good. Confirm it's you.</MudText>
-                        <StepUpField AllowWithoutFactor="true" @ref="_deleteField" @bind-Ready="_deleteReady" ConfirmLabel="Yes, delete the Local account" />
+                        <StepUpField SignIn="true" @ref="_deleteField" @bind-Ready="_deleteReady" ConfirmLabel="Yes, delete the Local account" />
                         <div class="d-flex gap-2 mt-3">
                             <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="DeleteAsync" Disabled="@(_busy || !_deleteReady)">Delete the Local account</MudButton>
                             <MudButton OnClick="() => _deleting = false" Disabled="_busy">Cancel</MudButton>
@@ -114,7 +114,7 @@
                         <MudTextField @bind-Value="_code" Immediate="true" Label="Code from the app" MaxLength="8" InputMode="InputMode.numeric" UserAttributes="@Autocomplete("off")" />
                         <div>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">This account is an Admin, so confirm it's you with your own second factor.</MudText>
-                            <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                            <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
                         </div>
                     </MudStack>
                 </MudCardContent>

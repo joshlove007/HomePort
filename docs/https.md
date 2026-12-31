@@ -67,7 +67,10 @@ lets people at home in without a password doesn't take them for one.
 **A tunnel that sends nothing about its visitors** can't be told from a person at home. So the page asks: "Does a tunnel or
 another proxy on your network send visitors here?" Say yes and fill in the addresses it comes from, also the IPv6 ones, and
 everybody from there is unknown. To find them, open a page through the tunnel while testing and look under Latest visitors.
-This only goes for HomePort's own HTTPS. A tunnel can also use the **http port**, as a
+An address that you use HomePort from yourself, or that an Admin signed in from at [the server's own address](#turning-it-on), is
+refused: nobody there would get in at that address any more, which is the way in when the name breaks. Run the tunnel on another
+device then. For an address that looks like your router's, the page asks you to tick that you mean it, because everybody who comes in through it
+becomes unknown, also people at home. This only goes for HomePort's own HTTPS. A tunnel can also use the **http port**, as a
 [trusted proxy](deploy.md#address-and-network): when it says who its visitors are, HomePort then knows their real addresses.
 
 The HTTPS page shows what HomePort sees for you and for the latest visitors, and why someone is unknown. The API has the
@@ -189,10 +192,14 @@ HomePort's http port stays open for a proxy or tunnel that uses it, as before.
 
 - An [alert](#alerts-about-certificates) goes out before a certificate expires, and when one can't be used.
 - The last valid certificate for HomePort's own public name [can't be removed](certificates.md#replace-or-remove).
-- Moving HomePort to a name without a valid certificate gives a warning first.
+- Moving HomePort to a name without a valid certificate gives a warning first. Its public address has to stay an `https://` one;
+  turn HTTPS off before you change that.
+- The page says in red when no Admin is known who can still sign in at the server's own address, for example because that address
+  changed, or their account did.
 
 **Going back** to testing or off works the same way: it undoes itself unless you confirm, and the confirmation has to come in
-another way than over HomePort's own HTTPS. So your old proxy has to work first. Browsers that were told to insist on
+another way than over HomePort's own HTTPS. The page names the address to open. So your old proxy has to work first, and the
+name has to lead to it again. Browsers that were told to insist on
 HTTPS keep doing that for up to 30 days, so the old way needs HTTPS with a valid certificate too.
 
 ## Moving from another reverse proxy
@@ -230,6 +237,9 @@ came in by. So they undo themselves after two minutes unless you confirm on Admi
 opens. Only a new connection counts for that. HomePort ends those on a port that closes at once. The others
 close when nothing is using them, so nobody's download or app is cut off there.
 
+When the change closes the address you have the page open at, the page says so before you save, and names the address to
+open next. After saving it links there. Leave it alone and it comes back by itself once the change is undone.
+
 **Locked out anyway?** On the server:
 
 ```bash
@@ -243,13 +253,22 @@ HomePort notices within seconds. If `ASPNETCORE_URLS` limits the http port, that
 
 Try this on the HTTPS page before the container gets an address of its own, and again after. Fill in the server's own addresses,
 all of them if it has more than one network interface, and choose **Check now**. HomePort opens a connection to the enabled
-apps of the gate, the homepage's widgets and calendar feeds, the directory, single sign-on, mail, the plugins and the security alerts,
+apps of the gate, the widgets and calendar feeds that are on, the directory, single sign-on, mail, the plugins and the security alerts,
 and closes it again. It shows:
 
 - what can't be reached now, and why;
 - what is **on this server**, by address or by a name that leads there. That's what stops when both share a network
   interface;
-- whether each of those also answers at Docker's gateway, and the `extra_hosts` lines for the names.
+- whether each of those also answers at Docker's gateway, and the `extra_hosts` lines for the names that do.
+
+**Docker's gateway** is the server, as seen from HomePort's Docker network. A container with an address of its own often has no
+route that names it, because its default route goes to your router. HomePort then assumes the first address of the Docker network, says so, and only
+suggests it when something of yours on the server really answers there. An answer at a port that routers use too, such as 443,
+doesn't count for that. If HomePort can't tell, look it up on the server:
+
+```bash
+docker network inspect homeport --format '{{(index .IPAM.Config 0).Gateway}}'
+```
 
 An app that answers here can still refuse HomePort for another reason, such as its certificate: the check only connects.
 It doesn't look at apps that people's browsers open directly, such as tabs that aren't in the gate, or at sites on the internet

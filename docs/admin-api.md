@@ -520,7 +520,7 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | `DELETE /users/{id}` | `users`, High | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |
 | `DELETE /users/{id}/sessions` | `users` (High for an Admin or Co-Admin) | Sign the account out everywhere. `204`. |
-| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. Takes `Idempotency-Key`. |
+| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. The body is optional. Takes `Idempotency-Key`; a refusal isn't kept under it. |
 | `POST /groups` | `users`, High | `{ "name", "image", "default" }`: a group at the next free level. Takes `Idempotency-Key`. |
 | `PATCH /groups/{id}` | `users` (High to rename) | Rename it, change its image, or `"default": true` to make it the group new accounts start in. Takes `If-Match`. |
 | `DELETE /groups/{id}` | `users` | Delete a custom group nobody is in. Takes `If-Match`. `204`. |
@@ -544,6 +544,13 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   or of any Admin or Co-Admin, whatever its scopes (`403`, `auth.not-for-tokens`): whoever holds it could sign in as
   them. A signed-in person can't do either to their own account here (`409`): Account > Security asks for the current
   password or a code first.
+- **Confirming it's you** ([what asks for it](sso.md#what-else-asks-for-it)): a session sends `currentPassword`, or `code`
+  from the authenticator app for someone who has one, in the body of `PATCH /users/{id}` when it changes an Admin's or
+  Co-Admin's user name, email addresses or principal name, of `PUT /users/{id}/password` and `POST /users/{id}/reset-2fa`
+  for another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **Ask for a second factor** is on,
+  that's done on the Users page: `403` `auth.confirm-on-page`). Without it: `403` `stepup.confirm`, with what to send, or
+  the address where someone who only uses single sign-on signs in again first. Not right: `403` `stepup.password` or
+  `stepup.code`; too many wrong ones: `429` `stepup.limit`. A token never sends these.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 

@@ -241,11 +241,12 @@ internal static class AddressRules
 
         if (origin != now.PortalOrigin && await HttpsSettings.IsOnAsync(db, cancellationToken))
         {
-            if (host is null)
+            if (url?.Scheme != Uri.UriSchemeHttps)
             {
-                warnings.Add("HomePort's own HTTPS only answers to names it knows, so without a public address nobody gets in there.");
+                // Its port for plain http sends people to the public address, so that would have nowhere to go.
+                errors.TryAdd(PublicUrlField, "HomePort's own HTTPS is on, and it's the way in to this address, so it has to start with https://. Turn HTTPS off first, on Gate > HTTPS.");
             }
-            else if (!UsableCertificates.Of(services).HasValid(await store.GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken), host))
+            else if (!UsableCertificates.Of(services).HasValid(await store.GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken), host!))
             {
                 warnings.Add($"HomePort's own HTTPS is on, and there's no valid certificate for {host}: every browser would warn, or refuse to open it. Add one on Certificates first.");
             }

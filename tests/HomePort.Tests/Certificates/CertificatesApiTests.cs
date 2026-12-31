@@ -661,7 +661,7 @@ public sealed class CertificatesApiTests : IDisposable
     {
         var admin = await _factory.QueryAsync(db => db.Users.FirstOrDefaultAsync(u => u.Username == "alex", Ct)) ?? await _factory.AddUserAsync("alex", GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
-        var call = new AdminCall(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null), via);
+        var call = new AdminCall(scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, admin), via);
         return await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest("script", 30, scopes.Length == 0 ? [AgentScopes.CertificatesWrite] : scopes)
         {
             Kind = kind,

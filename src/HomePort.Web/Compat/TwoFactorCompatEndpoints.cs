@@ -58,7 +58,9 @@ internal static class TwoFactorCompatEndpoints
             return OrganizrResponse.NotAuthorized();
         }
 
-        if (!limits.TryHit($"2fa-setup:{user.Id.ToString(CultureInfo.InvariantCulture)}", SetupsPerHour, TimeSpan.FromHours(1)))
+        // Only a confirmed set-up counts; wrong passwords have the sign-in's own limit.
+        var limit = $"2fa-setup:{user.Id.ToString(CultureInfo.InvariantCulture)}";
+        if (limits.IsLimited(limit, SetupsPerHour, TimeSpan.FromHours(1)))
         {
             return TooMany();
         }
@@ -72,7 +74,12 @@ internal static class TwoFactorCompatEndpoints
         var (stamp, problem) = await SignInProof.CheckAsync(http, caller, code: null, (await CompatBody.ReadAsync(http.Request)).Text("current_password"));
         if (stamp is null)
         {
-            return await NotConfirmedAsync(http, caller, problem, cancellationToken);
+            return (await SignInProof.RefusalAsync(http, caller, problem, "setting up 2FA", "code", "current_password", justNow: true)).ToCompatResult();
+        }
+
+        if (!limits.TryHit(limit, SetupsPerHour, TimeSpan.FromHours(1)))
+        {
+            return TooMany();
         }
 
         var secret = Totp.NewSecret();
@@ -297,34 +304,6 @@ internal static class TwoFactorCompatEndpoints
 
     private static IResult UnsupportedType() =>
         OrganizrResponse.Error("Only google (TOTP) 2FA is supported", StatusCodes.Status422UnprocessableEntity);
-
-    /// <summary>What to send, or do first, to confirm it's them.</summary>
-    private static async Task<IResult> NotConfirmedAsync(HttpContext http, CurrentUser caller, SignInProofProblem problem, CancellationToken cancellationToken)
-    {
-        if (problem == SignInProofProblem.WrongPassword)
-        {
-            return OrganizrResponse.Error("current_password isn't right. Nothing was changed.", StatusCodes.Status403Forbidden);
-        }
-
-        if (problem == SignInProofProblem.Wait)
-        {
-            return OrganizrResponse.Error("Too many wrong passwords, or it couldn't be checked right now. Try again in a few minutes.", StatusCodes.Status429TooManyRequests);
-        }
-
-        var offer = await SignInProof.OfferAsync(http.RequestServices, caller, cancellationToken);
-        var ways = offer.Providers
-            .Select(p => $"open {http.Request.PathBase}/oidc/{p.Id}/confirm?{OidcConfirm.SignInsParameter}=1 in this session to sign in with {p.Name} again, then send this again within 5 minutes")
-            .ToList();
-        if (offer.Password)
-        {
-            ways.Insert(0, "send your password as current_password");
-        }
-
-        return OrganizrResponse.Error(
-            "Confirm it's you before setting up 2FA: " +
-            (ways.Count > 0 ? string.Join(", or ", ways) : $"sign out and in again, then send this again within {SignInProof.JustNow.TotalMinutes.ToString(CultureInfo.InvariantCulture)} minutes") + ".",
-            StatusCodes.Status403Forbidden);
-    }
 
     private static IResult AlreadyOn() => OrganizrResponse.Error("2FA is already enabled", StatusCodes.Status409Conflict);
 

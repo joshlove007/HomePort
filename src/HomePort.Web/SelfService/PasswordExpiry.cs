@@ -81,7 +81,7 @@ internal static class PasswordExpiry
     /// The reminder for the signed-in session of <paramref name="http"/>, or null: no expiry known for this sign-in, not
     /// due yet, or closed for this session (the dismiss cookie). Read for the portal's announcement bar.
     /// </summary>
-    public static async Task<PasswordReminder?> ReminderAsync(HttpContext http, DateTime now)
+    public static async Task<PasswordReminder?> ReminderAsync(HttpContext http, IServiceProvider services, DateTime now)
     {
         if (CurrentUser.From(http).SessionId is not { } sessionId)
         {
@@ -94,7 +94,6 @@ internal static class PasswordExpiry
             return null;
         }
 
-        var services = http.RequestServices;
         // Only an Active Directory sign-in, or a single sign-on that says when (SHIP), has one; everyone else stops here.
         var expires = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)

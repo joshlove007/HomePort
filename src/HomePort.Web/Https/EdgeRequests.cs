@@ -200,9 +200,14 @@ internal static class EdgeRequests
             return AnswerAsync(http, StatusCodes.Status404NotFound, "Not found\n");
         }
 
-        if (settings.State != HttpsState.On || !Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) || portal.Scheme != Uri.UriSchemeHttps)
+        if (settings.State != HttpsState.On)
         {
             return AnswerAsync(http, StatusCodes.Status503ServiceUnavailable, "HomePort is testing https here. This port doesn't send anyone to it yet.\n");
+        }
+
+        if (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) || portal.Scheme != Uri.UriSchemeHttps)
+        {
+            return AnswerAsync(http, StatusCodes.Status503ServiceUnavailable, "HomePort's public address isn't an https one, so this port has nowhere to send anyone.\n");
         }
 
         http.Response.Headers.Location = UriHelper.BuildAbsolute(

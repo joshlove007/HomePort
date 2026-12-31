@@ -93,6 +93,7 @@ public sealed class OidcEndpointTests : IDisposable
 
         // An admin's link carries the ticket the page gives once it's confirmed (OidcLinkTickets).
         var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(Ct));
+        SignInProof.RememberPassword(_test.App.Services, session, admin.SecurityStamp);
         var (link, _) = await OidcLinkTickets.StartAsync(_test.Scopes, new CurrentUser(admin.Id, admin.Username, admin.GroupId, session), "keycloak", null, "/admin/oidc", Ct);
         using var start = await signedIn.GetAsync(new Uri(link!, UriKind.Relative), Ct);
         var authorizeUrl = start.Headers.Location!;

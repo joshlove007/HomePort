@@ -13,8 +13,11 @@ namespace HomePort.Web.Https;
 /// <param name="HasTunnel">Whether a tunnel or another proxy at home sends visitors here; null when nobody answered yet.</param>
 /// <param name="Tunnels">Its addresses.</param>
 /// <param name="OverIt">The page was opened at the public address, over HomePort's own https.</param>
+/// <param name="You">The Admin's own address, when HomePort knows it.</param>
+/// <param name="RouterAccepted">What <see cref="HttpsAdmin.RoutersIn"/> gave for <paramref name="Tunnels"/>, when the Admin ticked that it's meant.</param>
 internal sealed record HttpsEdit(
-    HttpsState State, int Port, int RedirectPort, string? Address, string? LocalAddress, string Seen, bool? HasTunnel = null, string? Tunnels = null, bool OverIt = false);
+    HttpsState State, int Port, int RedirectPort, string? Address, string? LocalAddress, string Seen, bool? HasTunnel = null, string? Tunnels = null, bool OverIt = false,
+    string? You = null, string? RouterAccepted = null);
 
 /// <summary>
 /// Every change to HomePort's own https, by an Admin on its page who confirmed it's them. Run it inside
@@ -62,6 +65,11 @@ internal static class HttpsAdmin
         {
             State = edit.State, Port = edit.Port, RedirectPort = edit.RedirectPort, Address = address?.ToString(), LocalAddress = local?.ToString(), Tunnels = tunnels, Other = before.Other,
         };
+        if (await TunnelRefusedAsync(call.Services, before, next, edit, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
         if (next.State == HttpsState.On && await NotReadyAsync(call.Services, before, next, edit.OverIt, cancellationToken) is { } notReady)
         {
             return notReady;
@@ -112,10 +120,64 @@ internal static class HttpsAdmin
             return new AdminError(StatusCodes.Status409Conflict, "Test HTTPS with these ports and addresses first, then turn it on.", Code: "https.not-tested");
         }
 
-        var missing = (await HttpsReadiness.ReadAsync(services, before, overIt, cancellationToken)).Where(step => step is { Required: true, Done: false }).ToList();
+        // With the new tunnels: a sign-in from one of those is no way in any more.
+        var missing = (await HttpsReadiness.ReadAsync(services, next, overIt, cancellationToken)).Where(step => step is { Required: true, Done: false }).ToList();
         return missing.Count == 0 ? null
             : new AdminError(StatusCodes.Status409Conflict, $"HTTPS can't be turned on yet. {string.Join(" ", missing.Select(step => $"{step.Title}: {step.Help}"))}", Code: "https.not-ready");
     }
+
+    // Everybody from a tunnel is unknown, and the server's own address answers nobody unknown. So an address that an Admin gets
+    // in from can't become one: that would close the way in that's left when the name or its certificate breaks.
+    private static async Task<AdminError?> TunnelRefusedAsync(IServiceProvider services, HttpsSettings before, HttpsSettings next, HttpsEdit edit, CancellationToken cancellationToken)
+    {
+        var added = (next.Tunnels ?? []).Except(before.Tunnels ?? []).ToHashSet();
+        if (added.Count == 0)
+        {
+            return null;
+        }
+
+        const string Instead = "Run it on another device, or let it use HomePort's http port and add it under Trusted proxies on Address and network.";
+        if (IPAddress.TryParse(edit.You, out var you) && HostNetworks.Plain(you).ToString() is var here && added.Contains(here))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                $"You're using HomePort from {here} now. As a tunnel's address, nobody there could sign in at this server's own address any more, which is the way in when the name doesn't work. " +
+                $"If you came in through the tunnel, open this page without it and add the address then. If the tunnel runs on this device: {char.ToLowerInvariant(Instead[0])}{Instead[1..]}", Code: "https.tunnel-is-you");
+        }
+
+        var recent = await HttpsReadiness.HomeSignInsAsync(services, before, HttpsReadiness.SignInCounts, cancellationToken);
+        var ever = before.State == HttpsState.On ? await HttpsReadiness.HomeSignInsAsync(services, before, null, cancellationToken) : [];
+        if ((recent.FirstOrDefault(signIn => added.Contains(signIn.From.ToString())) ??
+             (ever is [var last, ..] && ever.All(signIn => added.Contains(signIn.From.ToString())) ? last : null)) is { } proof)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                $"{proof.Username} signed in at this server's own address from {proof.From}. That's the way in when the name doesn't work, and it stops for a tunnel's address. {Instead}", Code: "https.tunnel-is-home");
+        }
+
+        return RoutersIn(services, edit.Tunnels, next.LocalAddress ?? next.Address, before.Tunnels) is { } routers && routers != edit.RouterAccepted
+            ? new AdminError(StatusCodes.Status422UnprocessableEntity,
+                $"{routers} looks like your router. Everybody who comes in through it then counts as unknown, also people at home. Tick that you want this, or take it out.", Code: "https.tunnel-is-router")
+            : null;
+    }
+
+    /// <summary>
+    /// The new addresses in <paramref name="tunnels"/>, as typed, that look like a router's, or null. The route table only shows a
+    /// container's own, so the usual ones next to the server's address at home count too.
+    /// </summary>
+    /// <param name="home">The server's address at home.</param>
+    /// <param name="saved">The tunnels that are saved already.</param>
+    public static string? RoutersIn(IServiceProvider services, string? tunnels, string? home, IReadOnlyList<string>? saved)
+    {
+        var facts = services.GetRequiredService<HostNetworks>().Facts;
+        var near = Parse(home).Address is { AddressFamily: System.Net.Sockets.AddressFamily.InterNetwork } at ? HostNetworks.NetworkOf(at, 24) : (IPNetwork?)null;
+        var routers = Split(tunnels).Select(text => Parse(text).Address).OfType<IPAddress>().Distinct()
+            .Where(address => saved?.Contains(address.ToString()) != true &&
+                (facts?.Gateways.Contains(address) == true || facts?.Own.Any(own => address.Equals(HostNetworks.First(own.Network))) == true ||
+                 (near?.Contains(address) == true && address.GetAddressBytes()[3] is 1 or 254)))
+            .Select(address => address.ToString()).ToList();
+        return routers.Count == 0 ? null : string.Join(", ", routers);
+    }
+
+    private static string[] Split(string? tunnels) => (tunnels ?? string.Empty).Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries);
 
     private static (List<string>? Tunnels, string? Problem) TunnelsOf(HttpsEdit edit)
     {
@@ -125,7 +187,7 @@ internal static class HttpsAdmin
         }
 
         var tunnels = new List<string>();
-        foreach (var text in (edit.Tunnels ?? string.Empty).Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        foreach (var text in Split(edit.Tunnels))
         {
             var (address, problem) = Parse(text);
             if (problem is not null)

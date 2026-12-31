@@ -41,7 +41,7 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
     {
         var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
-        var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+        var page = Confirmed.Page(scope.ServiceProvider, owner);
 
         var (created, error) = await ApiTokensAdmin.CreateAsync(page, Service("rigging", AgentScopes.Read, AgentScopes.ConfigPlan), Cancel);
 
@@ -104,7 +104,7 @@ public sealed class ServiceTokenTests : IClassFixture<HomePortFactory>
     {
         var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
-        var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+        var page = Confirmed.Page(scope.ServiceProvider, owner);
         Assert.Null((await ApiTokensAdmin.CreateAsync(page, Service("ship", AgentScopes.Read), Cancel)).Error);
         var ship = CallFor(scope, "ship", AgentScopes.Read)!;
         Assert.Null(ship.MayChange(ItemOwner.Ship));
