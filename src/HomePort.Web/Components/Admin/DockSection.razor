@@ -31,9 +31,13 @@
                 <div class="mt-1">
                     @if (PublicSuffixList.Default.SharedParent(new Uri(dock.Origin).HostName(), HostName) is { } parent)
                     {
-                        <text>This app and HomePort are both under @parent, which many people share. </text>
+                        <text>This app and HomePort are both under @parent, which many people share. Browsers treat them as different sites,</text>
                     }
-                    Browsers treat them as different sites, so people may need "Open in a new window" to sign in. To fix that, put both under one domain of your own, with https.
+                    else
+                    {
+                        <text>Browsers treat this app and HomePort as different sites,</text>
+                    }
+                    so people may need "Open in a new window" to sign in. To fix that, put both under one domain of your own, with https.
                 </div>
             }
             @if (dock.Gated)
@@ -194,7 +198,7 @@
                     else
                     {
                         <text>@manifest.Name needs to share a site with HomePort (such as https://home.example.com and https://ship.example.com) to sign people in here.
-                        Browsers treat @manifest.Origin and @HostOrigin as different sites, so people will need "Open in a new window" to sign in.</text>
+                        Browsers treat <span class="hp-dock-origin">@manifest.Origin</span> and <span class="hp-dock-origin">@HostOrigin</span> as different sites, so people will need "Open in a new window" to sign in.</text>
                     }
                 </MudAlert>
                 <MudCheckBox T="bool" @bind-Value="_otherSiteAccepted" Dense="true" Color="Color.Primary" Label="@($"Dock {manifest.Name} anyway")" />
