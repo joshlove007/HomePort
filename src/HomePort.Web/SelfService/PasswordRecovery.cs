@@ -124,7 +124,7 @@ internal static class PasswordRecovery
         var time = services.GetRequiredService<TimeProvider>();
         var settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken);
         var linkBase = mailer.LinkBase(await mailer.GetSettingsAsync(cancellationToken));
-        if (!settings.RecoveryEnabled || linkBase is null)
+        if (!settings.RecoveryEnabled || linkBase is null || await Auth.ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
         {
             return;
         }

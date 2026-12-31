@@ -571,6 +571,12 @@ internal static class AdminCommands
         }
 
         var preset = OidcPresets.Find(command.Provider)!;
+        // Linking to SHIP by hand is how an Admin settles whose account it is.
+        if (!await Auth.ShipDirectory.ShipMode.MayFinishAsync(db, user, preset.Id, CancellationToken.None))
+        {
+            return Outcome.Refused(Auth.ShipDirectory.ShipMode.OnlyShip);
+        }
+
         var subject = command.Subject!;
         var config = await OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None);
         var name = preset.NameFor(config.GetProvider(preset.Id));

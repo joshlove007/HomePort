@@ -78,6 +78,13 @@ internal static class UserSignIns
         {
             return NotFound;
         }
+
+        // It would forget the directory id, which may be what ties the account to its person in SHIP.
+        if (await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, Auth.ShipDirectory.ShipMode.OnlyShip, Code: Auth.ShipDirectory.ShipMode.Code);
+        }
+
         if (user.DirectorySignInDisabled && user.AuthSource == UserRules.LocalSource &&
             !await db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == DirectoryIdentity.Provider, cancellationToken))
         {

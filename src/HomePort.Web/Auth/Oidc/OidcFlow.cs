@@ -296,6 +296,8 @@ internal static partial class OidcFlow
 
         // The second step, judged on the group the person landed in after group mapping.
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
+        // Only SHIP signs people in then, so its word is enough and HomePort's own code isn't asked as well.
+        provider.TrustProviderTwoFactor |= following && proved;
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
         // Linking an admin always asks for their HomePort code when they have one, unless the provider proved a second step.
         var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) &&
@@ -367,6 +369,12 @@ internal static partial class OidcFlow
         var provider = config.GetProvider(info.ProviderId);
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
+        // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
+        if (!await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, cancellationToken))
+        {
+            throw new OidcSignInException(EndedWhileFinishing);
+        }
+
         var (group, stamp) = await OidcAccounts.RefreshAsync(
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut,

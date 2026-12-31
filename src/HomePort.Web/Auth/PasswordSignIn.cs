@@ -368,7 +368,8 @@ internal sealed partial class PasswordSignIn(
         // A password reset or "sign out everywhere" may have committed after the password or code was checked: re-read
         // the stamp now that the session exists, so whatever revoked sessions then can't have missed this one.
         var expectedStamp = requiredStamp ?? check.Stamp ?? user.SecurityStamp;
-        if (await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
+        if (await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp ||
+            !await ShipDirectory.ShipMode.MayFinishAsync(db, user, null, cancellationToken))
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);

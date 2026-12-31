@@ -33,6 +33,8 @@ internal static class ShipMode
 
     public static readonly AdminError KeepLocalAccount = Refused("The Local account is the way in when SHIP can't be reached. It can only be deleted while HomePort doesn't take its people from SHIP.");
 
+    public const string OnlyShip = "While HomePort takes its people from SHIP, they only sign in with SHIP, so this wouldn't change anything. Change how they sign in once that's off.";
+
     public const string NoImport = "HomePort takes its people from SHIP, so an import can't add or change accounts. Turn that off first (Single sign-on, Users and groups from SHIP).";
 
     public static async Task<bool> IsOnAsync(HomePortDb db, CancellationToken cancellationToken) =>
@@ -55,6 +57,22 @@ internal static class ShipMode
         : user.IsLocalAccount ? KeepLocalAccount
         : await db.ShipAccounts.AnyAsync(a => a.UserId == user.Id && a.ShipId != null && a.BlockedReason == null, cancellationToken) ? DeleteInShip
         : null;
+
+    /// <summary>Where "do this in SHIP" leads (SHIP's address), or null when HomePort doesn't follow it. Pages show it with <c>InShip</c>.</summary>
+    public static async Task<string?> AddressAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        await new SettingsStore(db, TimeProvider.System).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken) is { On: true } settings ? settings.Issuer : null;
+
+    /// <summary>
+    /// Whether a sign-in that passed its checks may still start a session: the mode may have been turned on while somebody
+    /// was typing a code. <paramref name="providerId"/> is null for a password.
+    /// </summary>
+    public static async Task<bool> MayFinishAsync(HomePortDb db, User user, string? providerId, CancellationToken cancellationToken) =>
+        !await FollowsAsync(db, user, cancellationToken) ||
+        (providerId is not null && await IsShipAsync(db, providerId, cancellationToken));
+
+    /// <summary>Whether <paramref name="providerId"/> is the SHIP that HomePort follows now.</summary>
+    public static async Task<bool> IsShipAsync(HomePortDb db, string providerId, CancellationToken cancellationToken) =>
+        await IsOnAsync(db, cancellationToken) && await ProviderIdAsync(db, new SettingsStore(db, TimeProvider.System), cancellationToken) == providerId;
 
     /// <summary>The provider people sign in with SHIP through, or null when it isn't set up.</summary>
     public static async Task<string?> ProviderIdAsync(HomePortDb db, SettingsStore store, CancellationToken cancellationToken) =>
