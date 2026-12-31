@@ -35,6 +35,10 @@
                 @if (rule.Action != GateHeaderAction.Remove)
                 {
                     <div class="hp-gate-header-value">
+                        @if (NeedsValue(rule))
+                        {
+                            <StatusBadge Status="AdminStatus.NeedsSetup" />
+                        }
                         <MudTextField T="string" Immediate="true" Label="@(rule.Secret ? "Secret value" : "Value")" Value="rule.Value" ValueChanged="value => ChangeAsync(() => rule.Value = value)"
                                       InputType="@(rule.Secret ? InputType.Password : InputType.Text)" autocomplete="@(rule.Secret ? "new-password" : "off")"
                                       MaxLength="GateHeaderRules.MaxValueLength" HelperText="@ValueHelp(rule)" />
@@ -169,12 +173,15 @@
         }
     });
 
+    // Nobody typed the secret yet, or HomePort can't read the stored one any more (GatePage empties it).
+    internal static bool NeedsValue(GateHeaderRule rule) => rule.Secret && string.IsNullOrEmpty(rule.Value);
+
     private static string Named(GateHeaderRule rule) => string.IsNullOrWhiteSpace(rule.Name) ? "this header" : rule.Name;
 
     private static string ValueHelp(GateHeaderRule rule) =>
         rule.Secret
             ? SecretStore.IsMasked(rule.Value) ? "Stored. Type a new value to replace it."
-              : string.IsNullOrEmpty(rule.Value) ? "The rule does nothing until it has a value." : string.Empty
+              : NeedsValue(rule) ? "Type the value. Until then the app doesn't get this header, not even the browser's own." : string.Empty
             : rule.Direction == GateHeaderDirection.Request && HomePort.Web.Admin.Audit.AuditRedaction.LooksSecret(rule.Name + ": x")
                 ? "This looks like a password or key: tick Secret so it isn't stored or shown as plain text." : string.Empty;
 }

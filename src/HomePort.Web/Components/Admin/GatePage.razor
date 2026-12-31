@@ -214,6 +214,9 @@
     private GateSettings? _gate;
     private List<Tab> _framedTabs = [];
     private List<(int Id, string Name)> _groups = [];
+
+    // The header rules' secrets that can still be read, by key (never their values).
+    private HashSet<string> _readableSecrets = [];
     private Dictionary<int, string> _users = [];
 
 
@@ -301,6 +304,11 @@
             return (apps, groups, users, framedTabs, await new SettingsStore(db, Time).GetAsync<GateSettings>(GateSettings.Section));
         });
 
+        await using (var scope = Scopes.CreateAsyncScope())
+        {
+            _readableSecrets = [.. (await GateHeaderRules.ReadSecretsAsync(scope.ServiceProvider.GetRequiredService<SecretStore>(), _apps, CancellationToken.None)).Keys];
+        }
+
         // Another change (an app saved, the gate turned on, Refresh) keeps what was typed in the settings card, read now,
         // after the database read, so typing while it ran counts too. Saving or discarding the settings replaces it.
         _settings.Load(gate, keepEdits: !_replaceSettings);
@@ -385,6 +393,10 @@
     {
         _editedId = app?.Id;
         _form = app is null ? new GateAppForm() : GateAdmin.ToForm(app, _users.Keys.ToHashSet(), _groups.Select(g => g.Id).ToHashSet());
+        if (app is not null)
+        {
+            GateHeaderRules.ShowUnreadable(_form.HeaderRules, app.HeaderRules, _readableSecrets);
+        }
     }
 
     private void CloseEditor()

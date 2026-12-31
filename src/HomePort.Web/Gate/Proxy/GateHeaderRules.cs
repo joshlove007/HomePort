@@ -24,7 +24,10 @@ internal sealed class GateRouteHeader(GateHeaderDirection direction, GateHeaderA
 
     public bool Secret { get; } = secret;
 
-    /// <summary>A secret nobody typed yet, or one that can't be decrypted any more: the rule does nothing.</summary>
+    /// <summary>
+    /// A secret nobody typed yet, one that can't be decrypted any more, or a stored value the gate can't use: the rule sends
+    /// nothing. To the app, the browser's own header of that name is taken away all the same.
+    /// </summary>
     public bool NeedsValue => Action != GateHeaderAction.Remove && Value is null;
 }
 
@@ -242,6 +245,18 @@ internal static partial class GateHeaderRules
             Value = !rule.Secret ? rule.Value : rule.SecretKey is null ? null : SecretStore.Masked,
         })];
 
+    /// <summary>
+    /// Empties the value of each rule in <paramref name="form"/> whose stored secret isn't in <paramref name="readable"/>, so
+    /// the editor asks for it. Saved without typing it, the stored one stays, in case the key ring comes back.
+    /// </summary>
+    public static void ShowUnreadable(IReadOnlyList<GateHeaderRule> form, IReadOnlyList<GateHeaderRule> stored, IReadOnlySet<string> readable)
+    {
+        foreach (var (shown, _) in form.Zip(stored).Where(pair => pair.Second.SecretKey is { } key && !readable.Contains(key)))
+        {
+            shown.Value = null;
+        }
+    }
+
     private static string SecretName(string key) => SecretPrefix + key;
 
     /// <summary>Stores what <see cref="Parse"/> found, once the rules themselves are saved (same transaction).</summary>
@@ -280,7 +295,8 @@ internal static partial class GateHeaderRules
 
     /// <summary>
     /// The stored rules as the gate applies them. Everything is checked again, so a row edited by hand, restored from a
-    /// backup or saved before a name was refused can't get past <see cref="Refusal"/>: such a rule is left out.
+    /// backup or saved before a name was refused can't get past <see cref="Refusal"/>: such a rule is left out. One whose
+    /// value can't be used stays, without a value (<see cref="GateRouteHeader.NeedsValue"/>).
     /// </summary>
     public static IReadOnlyList<GateRouteHeader> Compile(IReadOnlyList<GateHeaderRule> rules, IReadOnlyDictionary<string, string>? secrets)
     {
@@ -290,10 +306,14 @@ internal static partial class GateHeaderRules
             var remove = rule.Action == GateHeaderAction.Remove;
             var value = remove ? null : rule.Secret ? rule.SecretKey is { } key ? secrets?.GetValueOrDefault(key) : null : rule.Value;
             if (!Enum.IsDefined(rule.Direction) || !Enum.IsDefined(rule.Action) || Refusal(rule.Name) is not null ||
-                (rule.Secret && rule.Direction == GateHeaderDirection.Response) ||
-                (!remove && !rule.Secret && string.IsNullOrEmpty(value)) || (value is not null && ValueProblem(value, rule.Secret) is not null))
+                (rule.Secret && rule.Direction == GateHeaderDirection.Response))
             {
                 continue;
+            }
+
+            if (string.IsNullOrEmpty(value) || ValueProblem(value, rule.Secret) is not null)
+            {
+                value = null;
             }
 
             compiled.Add(new GateRouteHeader(rule.Direction, rule.Action, rule.Name, value, rule.Secret));
@@ -302,12 +322,21 @@ internal static partial class GateHeaderRules
         return compiled;
     }
 
-    /// <summary>Applies the request rules; the gate's own request changes come first, so a rule sees what the app would have got.</summary>
+    /// <summary>
+    /// Applies the request rules; the gate's own request changes come first, so a rule sees what the app would have got. A
+    /// secret's header only ever comes from its rule, whatever the rule does and also while its value is missing, so the
+    /// browser's own is taken away first.
+    /// </summary>
     public static void ApplyRequest(RequestTransformContext context, GateRoute route)
     {
+        foreach (var rule in route.Headers.Where(rule => rule.Direction == GateHeaderDirection.Request && (rule.Secret || rule.NeedsValue)))
+        {
+            RequestTransform.RemoveHeader(context, rule.Name);
+        }
+
         foreach (var rule in route.Headers)
         {
-            if (rule.Direction != GateHeaderDirection.Request || rule.NeedsValue)
+            if (rule.Direction != GateHeaderDirection.Request)
             {
                 continue;
             }
@@ -382,7 +411,7 @@ internal static partial class GateHeaderRules
 
             if (rule.NeedsValue)
             {
-                return $"{where}: skips {rule.Name}, because its secret value isn't there. Type it in the app's settings.";
+                return $"{where}: {(rule.Direction == GateHeaderDirection.Request ? "removes" : "skips")} {rule.Name}, because the rule has no value it can use. Type it in the app's settings.";
             }
 
             if (rule.Direction == GateHeaderDirection.Response && IsHsts(rule.Name) && !https)

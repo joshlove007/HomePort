@@ -41,7 +41,7 @@ internal static class DockStatus
                 Possible(manifest, host) && (services is null || await DockGate.CurrentAsync(services, app, cancellationToken) is null))
             {
                 var signIn = manifest.Links.FirstOrDefault(link => link.Rel == "signin")?.Path ?? manifest.EmbedPath;
-                return new DockStatusSource(tab.Name, app.Origin, app.Origin + path, app.Origin + signIn);
+                return new DockStatusSource(tab.Name, app.Origin, app.Origin + path, DockRules.Standalone(app.Origin + signIn));
             }
         }
 

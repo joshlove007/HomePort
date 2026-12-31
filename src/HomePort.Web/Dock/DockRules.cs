@@ -34,6 +34,25 @@ internal static partial class DockRules
         return resolved.AbsolutePath + resolved.Query;
     }
 
+    /// <summary>
+    /// <paramref name="url"/> on a docked app for opening outside its tab: with <c>dock_standalone=1</c>, so an app that
+    /// sends direct visits back to its tab leaves this one alone (protocol §9.1). dock-host.js has the same.
+    /// </summary>
+    public static string Standalone(string url)
+    {
+        var fragment = url.IndexOf('#', StringComparison.Ordinal);
+        var address = fragment < 0 ? url : url[..fragment];
+        var query = address.IndexOf('?', StringComparison.Ordinal);
+        if (query >= 0 && address[(query + 1)..].Split('&').Contains(StandaloneParameter, StringComparer.Ordinal))
+        {
+            return url;
+        }
+
+        return $"{address}{(query < 0 ? '?' : '&')}{StandaloneParameter}{(fragment < 0 ? null : url[fragment..])}";
+    }
+
+    private const string StandaloneParameter = "dock_standalone=1";
+
     /// <summary><c>scheme://host[:port]</c>, lowercase, default port left out (the form origins are compared in).</summary>
     public static string Origin(Uri uri) => Hosting.SecurityHeaders.Origin(uri);
 
