@@ -1,0 +1,510 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.AdminApi;
+using HomePort.Web.ApiTokens;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.SecurityAlerts;
+using HomePort.Web.SelfService;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.AdminApi;
+
+// How people sign in: a scope of its own, admin:high for what decides who gets in, and what no token may do.
+public sealed partial class SettingsApiTests
+{
+    private const string Sso = "single-sign-on";
+    private const string Generic = "single-sign-on/generic";
+
+    private const string ProviderSetUp = """
+        {"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com/.well-known/openid-configuration","clientAuth":"secret","clientSecret":"made-up","changesWhoSignsIn":true}
+        """;
+
+    private const string DirectorySetUp = """
+        {"hosts":["ldaps://dc.example.com"],"useSsl":true,"baseDn":"dc=example,dc=com","bindUsername":"lookup","bindPassword":"made-up","enabled":true,"mode":"both"}
+        """;
+
+    private static readonly string[] SignInScopes = [AgentScopes.Read, AgentScopes.SigninWrite, AgentScopes.SecretsWrite];
+
+    [Theory]
+    [InlineData("sign-in", """{"title":"Welcome","rememberMeDays":3,"returnHosts":["app.example.com","*.example.net"]}""", "rememberMeDays", "3")]
+    [InlineData("directory", DirectorySetUp, "bindPasswordSet", "True")]
+    [InlineData("directory-groups", """{"enabled":true,"mappings":{"Staff":4},"denyWhenNoMatch":true}""", "denyWhenNoMatch", "True")]
+    [InlineData(Sso, """{"autoCreateUsers":false,"groupMappings":{"staff":4}}""", "groupMappings", """{"staff":4}""")]
+    [InlineData(Generic, ProviderSetUp, "clientSecretSet", "True")]
+    [InlineData("recovery", """{"registration":"password","registrationPassword":"made-up"}""", "registration", "password")]
+    public async Task A_sign_in_change_sets_only_what_it_names_and_is_audited_with_the_token(string area, string body, string field, string expected)
+    {
+        var (token, id, _) = await SignInTokenAsync(high: true);
+        var (before, etag) = await GetAsync(area, token);
+
+        using var response = await PatchAsync(area, token, body, etag);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("made-up", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        var (after, newTag) = await GetAsync(area, token);
+        Assert.Equal(response.Headers.ETag!.ToString(), newTag);
+        Assert.Equal(expected, after.GetProperty(field).ToString());
+        var sent = JsonElement.Parse(body).EnumerateObject().Select(f => f.Name).ToHashSet();
+        Assert.All(before.EnumerateObject().Where(f => !sent.Contains(f.Name) && !f.Name.EndsWith("Set", StringComparison.Ordinal)),
+            f => Assert.Equal(f.Value.ToString(), after.GetProperty(f.Name).ToString()));
+
+        // The token and the fields' names, never a value; everything else it wrote says it came from the API too.
+        var entry = Assert.Single(await _factory.AuditAsync(SignInChanges.ByTokenAction));
+        Assert.Equal($"api:{id}", entry.Via);
+        Assert.StartsWith($"API token {id} 'sign-in script': {area} ", entry.Detail, StringComparison.Ordinal);
+        Assert.All(sent.Except(["changesWhoSignsIn"]), name => Assert.Contains($"{area} {name}", entry.Detail, StringComparison.Ordinal));
+        var all = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().ToListAsync(Cancel));
+        Assert.All(all, a => Assert.Equal($"api:{id}", a.Via));
+        Assert.All(all, a => Assert.False(a.Detail!.Contains("made-up", StringComparison.Ordinal) || a.Detail.Contains("example", StringComparison.Ordinal)));
+
+        using var again = await PatchAsync(area, token, body, newTag);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal(area is "directory" or Generic or "recovery" ? 2 : 1, (await _factory.AuditAsync(SignInChanges.ByTokenAction)).Count);
+    }
+
+    [Theory]
+    [InlineData("sign-in")]
+    [InlineData("directory")]
+    [InlineData("directory-groups")]
+    [InlineData(Sso)]
+    [InlineData(Generic)]
+    [InlineData("recovery")]
+    public async Task Sign_in_settings_need_their_own_scope_and_an_admin(string area)
+    {
+        var all = await TokenAsync(GroupLevels.Admin, [.. Everything, AgentScopes.ConfigPlan]);
+        var (_, etag) = await GetAsync(area, all);
+        using var refused = await PatchAsync(area, all, """{"enabled":true}""", etag);
+        await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.scope");
+
+        // An agent's token with the scope in its row doesn't work at all.
+        using var agent = await SendAsync(HttpMethod.Get, area, await TokenAsync(GroupLevels.Admin, SignInScopes));
+        Assert.Equal(HttpStatusCode.Unauthorized, agent.StatusCode);
+
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("co-" + area.Replace('/', '-'), GroupLevels.CoAdmin));
+        using var coAdmin = await client.GetAsync(Url(area), Cancel);
+        Assert.Equal(HttpStatusCode.Forbidden, coAdmin.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("sign-in", """{"maxLoginAttempts":50}""")]
+    [InlineData("sign-in", """{"lockoutMs":1}""")]
+    [InlineData("sign-in", """{"rememberMeDays":300}""")]
+    [InlineData("sign-in", """{"returnHosts":["*.example.com"]}""")]
+    [InlineData("sign-in", """{"resetUrl":"https://reset.example.com"}""")]
+    [InlineData("directory", """{"hosts":["ldaps://dc.example.com"]}""")]
+    [InlineData("directory-groups", """{"enabled":true,"mappings":{"Staff":1}}""")]
+    [InlineData(Sso, """{"enabled":true}""")]
+    [InlineData(Sso, """{"groupMappings":{"staff":0},"enabled":true}""")]
+    [InlineData(Generic, """{"name":"Id"}""")]
+    [InlineData(Generic, """{"clientId":"other"}""")]
+    [InlineData("recovery", """{"registration":"open"}""")]
+    [InlineData("recovery", """{"recoveryForAdmins":true}""")]
+    public async Task What_decides_who_gets_in_needs_admin_high(string area, string body)
+    {
+        var (token, _, _) = await SignInTokenAsync(high: false);
+        var (_, etag) = await GetAsync(area, token);
+
+        using var refused = await PatchAsync(area, token, body, etag);
+
+        await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.high-risk");
+        Assert.Equal(etag, (await GetAsync(area, token)).ETag);
+        Assert.Empty(await _factory.AuditAsync(SignInChanges.ByTokenAction));
+    }
+
+    [Theory]
+    [InlineData("sign-in", """{"layout":"classic","title":"Hello","text":"Hi","resetText":"Lost it?","newTab":false}""")]
+    [InlineData("directory-groups", """{"mappings":{"Staff":4}}""")]
+    [InlineData(Sso, """{"autoRedirect":true,"autoRedirectProvider":"generic"}""")]
+    [InlineData("recovery", """{"recoveryText":"Ask at the desk","passwordExpiryNoticeDays":7,"recoveryEnabled":false}""")]
+    public async Task What_lets_nobody_new_in_doesnt_need_admin_high(string area, string body)
+    {
+        var (token, _, _) = await SignInTokenAsync(high: false);
+
+        using var response = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("sign-in", """{"title":"x","layout":"wheel"}""", "layout")]
+    [InlineData("sign-in", """{"title":"x","rememberMeDays":0}""", "rememberMeDays")]
+    [InlineData("sign-in", """{"title":"x","maxLoginAttempts":0}""", "maxLoginAttempts")]
+    [InlineData("sign-in", """{"title":"x","lockoutMs":-1}""", "lockoutMs")]
+    [InlineData("sign-in", """{"title":"x","resetUrl":"javascript:alert(1)"}""", "resetUrl")]
+    [InlineData("sign-in", """{"title":"x","registerUrl":"https://alex:pw@example.com"}""", "registerUrl")]
+    [InlineData("sign-in", """{"title":"x","returnHosts":["https://app.example.com"]}""", "returnHosts")]
+    [InlineData("sign-in", """{"title":"x","returnHosts":["*"]}""", "returnHosts")]
+    [InlineData("sign-in", """{"title":"x","returnHosts":[null]}""", "returnHosts")]
+    [InlineData("directory", """{"enabled":true,"mode":"some"}""", "mode")]
+    [InlineData("directory", """{"enabled":true,"directoryType":null}""", "directoryType")]
+    [InlineData("directory", """{"enabled":true,"hosts":["https://dc.example.com"]}""", "hosts")]
+    [InlineData("directory", """{"enabled":true,"hosts":["ldaps://alex:pw@dc.example.com"]}""", "hosts")]
+    [InlineData("directory", """{"enabled":true,"bindPasswordSet":true}""", "bindPasswordSet")]
+    [InlineData("directory", """{"bindPassword":null}""", "bindPassword")]
+    [InlineData("directory-groups", """{"enabled":true,"mappings":{"Staff":4242}}""", null)]
+    [InlineData(Sso, """{"autoCreateUsers":false,"groupMappings":{"staff":4242}}""", "groupMappings")]
+    [InlineData(Sso, """{"autoCreateUsers":false,"groupMappings":{"staff":4,"STAFF":3}}""", "groupMappings")]
+    [InlineData(Sso, """{"autoCreateUsers":false,"defaultGroupId":4242}""", "defaultGroupId")]
+    [InlineData(Sso, """{"autoCreateUsers":false,"groupMappingMode":"best"}""", "groupMappingMode")]
+    [InlineData(Sso, """{"autoRedirect":true,"autoRedirectProvider":"nobody"}""", "autoRedirectProvider")]
+    [InlineData(Generic, """{"enabled":true,"discoveryUrl":"http://id.example.com"}""", "discoveryUrl")]
+    [InlineData(Generic, """{"enabled":true,"twoFactor":"some"}""", "twoFactor")]
+    [InlineData(Generic, """{"enabled":true,"updateGroupsOnLogin":null}""", "updateGroupsOnLogin")]
+    [InlineData(Generic, """{"enabled":true,"recheckHours":-1}""", "recheckHours")]
+    [InlineData(Generic, """{"enabled":true,"clientSecretExpires":"soon"}""", "clientSecretExpires")]
+    [InlineData(Generic, """{"changesWhoSignsIn":true,"enabled":true,"clientAuth":"certificate"}""", null)]
+    [InlineData("recovery", """{"recoveryText":"x","registration":"some"}""", null)]
+    [InlineData("recovery", """{"recoveryText":"x","registrationGroupId":1}""", null)]
+    [InlineData("recovery", """{"recoveryText":"x","passwordPortalUrl":"http://portal.example.com"}""", null)]
+    [InlineData("recovery", """{"recoveryText":"x","registrationPassword":"made-up"}""", "registrationPassword")]
+    public async Task One_wrong_sign_in_field_saves_nothing(string area, string body, string? field)
+    {
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        var (_, etag) = await GetAsync(area, token);
+
+        using var refused = await PatchAsync(area, token, body, etag);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        if (field is not null)
+        {
+            Assert.Equal(field, Assert.Single((await ReadAsync(refused)).GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        Assert.Equal(etag, (await GetAsync(area, token)).ETag);
+    }
+
+    [Fact]
+    public async Task Where_a_provider_points_needs_a_flag_and_its_secret_again()
+    {
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        // A new provider.
+        var (_, etag) = await GetAsync(Generic, token);
+        using var unasked = await PatchAsync(Generic, token, ProviderSetUp.Replace(",\"changesWhoSignsIn\":true", string.Empty, StringComparison.Ordinal), etag);
+        Assert.Contains("Single sign-on", (await AssertRefusedAsync(unasked, HttpStatusCode.Conflict, "signin.changes-who-signs-in")).GetProperty("title").GetString(), StringComparison.Ordinal);
+        using var saved = await PatchAsync(Generic, token, ProviderSetUp, etag);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+
+        // Another address, tenant or client.
+        etag = saved.Headers.ETag!.ToString();
+        foreach (var body in new[] { """{"discoveryUrl":"https://other.example.com/.well-known/openid-configuration"}""", """{"clientId":"other"}""", """{"tenantId":"other"}""" })
+        {
+            using var moved = await PatchAsync(Generic, token, body, etag);
+            await AssertRefusedAsync(moved, HttpStatusCode.Conflict, "signin.changes-who-signs-in");
+        }
+
+        // The stored secret never goes to another address.
+        const string Move = """{"discoveryUrl":"https://other.example.com/.well-known/openid-configuration","changesWhoSignsIn":true""";
+        using var kept = await PatchAsync(Generic, token, Move + "}", etag);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, kept.StatusCode);
+        using var sentAgain = await PatchAsync(Generic, token, Move + ""","clientSecret":"another"}""", etag);
+        Assert.Equal(HttpStatusCode.OK, sentAgain.StatusCode);
+        Assert.Equal("another", await SecretAsync(OidcProviderSettings.SecretName("generic")));
+
+        // Its name isn't about that, and switching single sign-on on with it is.
+        using var name = await PatchAsync(Generic, token, """{"name":"Id"}""", sentAgain.Headers.ETag!.ToString());
+        Assert.Equal(HttpStatusCode.OK, name.StatusCode);
+        var (_, global) = await GetAsync(Sso, token);
+        using var on = await PatchAsync(Sso, token, """{"enabled":true}""", global);
+        await AssertRefusedAsync(on, HttpStatusCode.Conflict, "signin.changes-who-signs-in");
+        using var meant = await PatchAsync(Sso, token, """{"enabled":true,"changesWhoSignsIn":true}""", global);
+        Assert.Equal(HttpStatusCode.OK, meant.StatusCode);
+    }
+
+    [Fact]
+    public async Task Giving_people_admin_rights_has_to_be_meant()
+    {
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        foreach (var (area, body, who) in new[]
+        {
+            (Sso, """{"groupMappingMode":"highest_privilege"}""", "\"owners\""),
+            // Taking an ordinary mapping away leaves only the Admin one for somebody in both.
+            (Sso, """{"groupMappings":{"owners":0}}""", "\"owners\""),
+            (Sso, """{"defaultGroupId":1}""", "Co-Admin"),
+            (Generic, """{"groupMappings":{"others":0}}""", "\"others\""),
+            (Generic, """{"linkAdmins":true}""", "can sign in as them"),
+            ("directory-groups", """{"mappings":{"Staff":0}}""", "\"Staff\""),
+            ("directory-groups", """{"defaultGroupId":1}""", "no mapping matches"),
+            // The mapping was there already, and counts now.
+            ("directory", """{"enabled":true}""", "\"Staff\""),
+        })
+        {
+            await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
+            await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappingMode":"lowest_privilege","updateGroupsOnLogin":true,"groupMappings":{"owners":0,"friends":4}}""");
+            await SaveRawAsync(LdapSettings.Section, """{"hosts":["ldaps://dc.example.com"],"mode":"both","groups":{"enabled":true,"mappings":{"Staff":1}}}""");
+            var (_, etag) = await GetAsync(area, token);
+            using var refused = await PatchAsync(area, token, body, etag);
+            Assert.Contains(who, (await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "signin.gives-admin-rights")).GetProperty("title").GetString(), StringComparison.Ordinal);
+            Assert.Equal(etag, (await GetAsync(area, token)).ETag);
+            using var meant = await PatchAsync(area, token, body[..^1] + ""","giveAdminRights":true}""", etag);
+            Assert.Equal(HttpStatusCode.OK, meant.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task No_token_makes_the_directorys_connection_less_safe()
+    {
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        // A new directory without TLS, or without checking its certificate.
+        var (_, none) = await GetAsync("directory", token);
+        foreach (var body in new[] { """{"hosts":["dc.example.com"]}""", """{"hosts":["ldaps://dc.example.com"],"useSsl":true,"verifyCertificate":false}""" })
+        {
+            using var open = await PatchAsync("directory", token, body, none);
+            await AssertRefusedAsync(open, HttpStatusCode.Forbidden, "auth.not-for-tokens");
+        }
+
+        using var saved = await PatchAsync("directory", token, DirectorySetUp, none);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var etag = saved.Headers.ETag!.ToString();
+        foreach (var body in new[]
+        {
+            """{"verifyCertificate":false,"bindPassword":"made-up"}""",
+            """{"useSsl":false,"hosts":["ldap://dc.example.com"],"bindPassword":"made-up"}""",
+        })
+        {
+            using var weaker = await PatchAsync("directory", token, body, etag);
+            await AssertRefusedAsync(weaker, HttpStatusCode.Forbidden, "auth.not-for-tokens");
+        }
+
+        // Another server: the stored password stays with the old one, so it's sent again in the same change.
+        using var kept = await PatchAsync("directory", token, """{"hosts":["ldaps://other.example.com"]}""", etag);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, kept.StatusCode);
+        using var moved = await PatchAsync("directory", token, """{"hosts":["ldaps://other.example.com"],"bindPassword":"another"}""", etag);
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        Assert.Equal("another", await SecretAsync(LdapSettings.BindPasswordSecret));
+
+        // One a person saved without TLS doesn't start to check passwords because of a token.
+        await SaveRawAsync(LdapSettings.Section, """{"hosts":["dc.example.com"],"mode":"both"}""");
+        using var on = await PatchAsync("directory", token, """{"enabled":true}""", (await GetAsync("directory", token)).ETag);
+        await AssertRefusedAsync(on, HttpStatusCode.Forbidden, "auth.not-for-tokens");
+    }
+
+    [Theory]
+    [InlineData("""{"clientSecretFile":"file:/run/secrets/other"}""")]
+    [InlineData("""{"trustProviderTwoFactor":false}""")]
+    [InlineData("""{"twoFactorAcr":"mfa"}""")]
+    [InlineData("""{"discoveryUrl":"https://other.example.com","changesWhoSignsIn":true}""")]
+    public async Task Some_of_a_provider_is_only_for_a_person(string body)
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"),
+            """{"clientId":"homeport","discoveryUrl":"https://id.example.com","clientSecretFile":"file:/run/secrets/one"}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        using var refused = await PatchAsync(Generic, token, body, (await GetAsync(Generic, token)).ETag);
+
+        await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.not-for-tokens");
+    }
+
+    [Fact]
+    public async Task A_provider_the_sign_in_page_goes_straight_to_stays_usable()
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"autoRedirect":true,"autoRedirectProvider":"generic"}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        foreach (var (area, body) in new[]
+        {
+            (Generic, """{"enabled":false}"""), (Generic, """{"clientId":"","changesWhoSignsIn":true}"""), (Generic, """{"discoveryUrl":"","changesWhoSignsIn":true}"""),
+            (Sso, """{"autoRedirectProvider":"google"}"""),
+        })
+        {
+            using var refused = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+            Assert.Contains("autoRedirect", (await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "signin.redirect-depends")).GetProperty("title").GetString(), StringComparison.Ordinal);
+        }
+
+        using var first = await PatchAsync(Sso, token, """{"autoRedirect":false}""", (await GetAsync(Sso, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        using var then = await PatchAsync(Generic, token, """{"enabled":false}""", (await GetAsync(Generic, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, then.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_SHIP_HomePort_follows_stays_a_way_in()
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("ship"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://ship.example.com/.well-known/openid-configuration"}""");
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
+        await _factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = true, Issuer = "https://ship.example.com" }, Cancel);
+        });
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        foreach (var (area, body) in new[]
+        {
+            (Sso, """{"enabled":false}"""), ("single-sign-on/ship", """{"enabled":false}"""),
+            ("single-sign-on/ship", """{"discoveryUrl":"https://other.example.com/.well-known/openid-configuration","changesWhoSignsIn":true}"""),
+        })
+        {
+            using var refused = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+            await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "signin.ship-depends");
+        }
+    }
+
+    [Fact]
+    public async Task The_last_admins_way_in_stays()
+    {
+        // The token's Admin signs in with a HomePort password only, which "external" ends.
+        var (token, _, owner) = await SignInTokenAsync(high: true);
+        await _factory.UpdateAsync(async db =>
+        {
+            var saved = await db.Users.SingleAsync(u => u.Id == owner.Id, Cancel);
+            saved.PasswordHash = LocalPasswords.Hash(saved, "correct horse battery");
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var refused = await PatchAsync("directory", token, DirectorySetUp.Replace("\"both\"", "\"external\"", StringComparison.Ordinal), (await GetAsync("directory", token)).ETag);
+
+        await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "signin.no-admin-left");
+    }
+
+    [Theory]
+    [InlineData("second step", HttpStatusCode.Forbidden)]
+    [InlineData("group", HttpStatusCode.Unauthorized)]
+    [InlineData("disabled", HttpStatusCode.Unauthorized)]
+    [InlineData("locked", HttpStatusCode.Unauthorized)]
+    public async Task Writing_ends_with_the_next_request_when_its_admin_changes(string what, HttpStatusCode status)
+    {
+        var (token, _, owner) = await SignInTokenAsync(high: true);
+        var (_, etag) = await GetAsync("sign-in", token);
+        await _factory.UpdateAsync(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == owner.Id, Cancel);
+            (user.GroupId, user.Disabled, user.Locked) = (what == "group" ? GroupLevels.CoAdmin : user.GroupId, what == "disabled", what == "locked");
+            db.Secrets.RemoveRange(db.Secrets.Where(s => what == "second step" && s.Name == PasswordSignIn.TotpSecretName(owner.Id)));
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var refused = await PatchAsync("sign-in", token, """{"title":"Hello"}""", etag);
+
+        Assert.Equal(status, refused.StatusCode);
+        if (status == HttpStatusCode.Forbidden)
+        {
+            Assert.Equal("auth.owner-second-step", (await ReadAsync(refused)).GetProperty("code").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Every_change_by_a_token_alerts_the_admins_whatever_is_switched_off()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var raised = new List<SecurityAlert>();
+        var scan = new ScanContext(scope.ServiceProvider.GetRequiredService<HomePortDb>(), new SecurityAlertSettings(), new FailedSignInCounter(), raised.Add, new SecurityAlertState());
+        foreach (var token in new[] { "api:7", "api:8" })
+        {
+            await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Action = SignInChanges.ByTokenAction, Detail = "API token 7 'made-up name': sign-in title", Username = "alex", Via = token, Time = DateTime.UtcNow }, Cancel);
+        }
+
+        Assert.Equal(2, raised.Select(alert => alert.ThrottleKey).Distinct().Count());
+        Assert.All(raised, alert =>
+        {
+            Assert.True(alert.Always);
+            Assert.Contains("alex", alert.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("made-up", alert.Text, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task A_token_without_read_hears_nothing_about_the_rest()
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"name":"Private name","clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappingMode":"lowest_privilege","groupMappings":{"private-owners":0,"friends":4}}""");
+        var (reader, _, _) = await SignInTokenAsync(high: false);
+        var (writer, _, _) = await SignInTokenAsync(high: true, AgentScopes.SigninWrite);
+
+        using var rights = await PatchAsync(Sso, writer, """{"groupMappingMode":"highest_privilege"}""", (await GetAsync(Sso, reader)).ETag);
+        Assert.DoesNotContain("private", (await AssertRefusedAsync(rights, HttpStatusCode.Conflict, "signin.gives-admin-rights")).ToString(), StringComparison.OrdinalIgnoreCase);
+        using var who = await PatchAsync(Generic, writer, """{"clientId":"other"}""", (await GetAsync(Generic, reader)).ETag);
+        Assert.DoesNotContain("private", (await AssertRefusedAsync(who, HttpStatusCode.Conflict, "signin.changes-who-signs-in")).ToString(), StringComparison.OrdinalIgnoreCase);
+        using var secret = await PatchAsync(Generic, writer, """{"clientSecret":"made-up"}""", (await GetAsync(Generic, reader)).ETag);
+        await AssertRefusedAsync(secret, HttpStatusCode.Forbidden, "auth.scope");
+    }
+
+    [Fact]
+    public async Task An_address_with_a_login_in_it_is_shown_without_and_kept()
+    {
+        await SaveRawAsync("signin", """{"resetUrl":"https://alex:private@reset.example.com/a","registerUrl":"https://example.com/@join"}""");
+        var (token, _, _) = await SignInTokenAsync(high: false);
+        var (view, etag) = await GetAsync("sign-in", token);
+        Assert.Equal(("https://reset.example.com/a", "https://example.com/@join"), (view.GetProperty("resetUrl").GetString(), view.GetProperty("registerUrl").GetString()));
+
+        using var saved = await PatchAsync("sign-in", token, """{"title":"Hello","resetUrl":"https://reset.example.com/a"}""", etag);
+
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("alex:private@", await RawAsync("signin"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_person_confirms_the_same_changes_as_on_the_page()
+    {
+        const string Password = "correct horse battery";
+        var user = await _factory.AddUserAsync("sign-in-admin", GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            var saved = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+            saved.PasswordHash = LocalPasswords.Hash(saved, Password);
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var client = await _factory.SignedInClientAsync(user);
+
+        async Task<(HttpStatusCode Status, string? Code)> SendAsync(string area, string body)
+        {
+            using var read = await client.GetAsync(Url(area), Cancel);
+            using var request = new HttpRequestMessage(HttpMethod.Patch, Url(area)) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            request.Headers.TryAddWithoutValidation("If-Match", read.Headers.ETag!.ToString());
+            await AntiforgeryAsync(client, request);
+            using var response = await client.SendAsync(request, Cancel);
+            return (response.StatusCode, (await ReadAsync(response)).TryGetProperty("code", out var code) ? code.GetString() : null);
+        }
+
+        foreach (var (area, body) in new[]
+        {
+            ("sign-in", """{"maxLoginAttempts":9}"""), ("directory", """{"baseDn":"dc=example,dc=com"}"""), ("directory-groups", """{"enabled":true,"mappings":{"Staff":1},"giveAdminRights":true}"""),
+            (Sso, """{"autoCreateUsers":false}"""), (Generic, """{"name":"Id"}"""), ("recovery", """{"registration":"open"}"""),
+        })
+        {
+            Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), await SendAsync(area, body));
+            Assert.Equal((HttpStatusCode.OK, null), await SendAsync(area, body[..^1] + $$""","currentPassword":"{{Password}}"}"""));
+        }
+
+        // What nobody is asked for on the page either, and no entry about a token.
+        Assert.Equal((HttpStatusCode.OK, null), await SendAsync("sign-in", """{"title":"Hello"}"""));
+        Assert.Empty(await _factory.AuditAsync(SignInChanges.ByTokenAction));
+    }
+
+    private static async Task<JsonElement> AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        var problem = await ReadAsync(response);
+        Assert.Equal((status, code), (response.StatusCode, problem.GetProperty("code").GetString()));
+        return problem;
+    }
+
+    /// <summary>A script's token as the API tokens page makes one: its Admin has two-factor sign-in.</summary>
+    private async Task<(string Token, int Id, User Owner)> SignInTokenAsync(bool high, params string[] scopes)
+    {
+        var owner = await _factory.AddUserAsync("sign-in-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(owner.Id), Totp.NewSecret(), Cancel);
+        }
+
+        var token = ApiTokenRules.Generate();
+        var row = new ApiToken
+        {
+            Name = "sign-in script", Kind = ApiToken.KindScript, TokenHash = ApiToken.HashOf(token),
+            Scopes = ApiTokenScopes.Format([.. scopes.Length > 0 ? scopes : SignInScopes, .. high ? new[] { AgentScopes.AdminHigh } : []]),
+            UserId = owner.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1),
+        };
+        await _factory.UpdateAsync(async db =>
+        {
+            db.ApiTokens.Add(row);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return (token, row.Id, owner);
+    }
+}

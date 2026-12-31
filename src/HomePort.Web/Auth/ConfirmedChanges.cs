@@ -13,7 +13,7 @@ internal static class ConfirmedChanges
     public static IReadOnlyList<ConfirmedChange> SecondStep { get; } =
     [
         new("Approving a High-risk plan", "PAGE /admin/plans/{Id}"),
-        new("API tokens that may do a lot: admin:high, certificates:write, never expiring, Apply without approval", "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}"),
+        new("API tokens that may do a lot: admin:high, certificates:write, signin:write, never expiring, Apply without approval", "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}"),
         new("HomePort's address, https and certificates", "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates"),
     ];
 
@@ -21,15 +21,16 @@ internal static class ConfirmedChanges
     public static IReadOnlyList<ConfirmedChange> Always { get; } =
     [
         new("Loosening the settings on this card, how passwords are checked, the directory, how long sessions last, where the sign-in page's links lead, and a new Organizr API key",
-            "PAGE /admin/signin", "PUT /api/v2/config"),
-        new("Directory groups that make people Admins or Co-Admins", "PAGE /admin/signin/directory-groups"),
-        new("Single sign-on: its providers, who it lets in, and following SHIP", "PAGE /admin/oidc", "PAGE /admin/oidc/{Provider}", "PAGE /admin/oidc/ship/setup", "PAGE /admin/oidc/ship/people"),
+            "PAGE /admin/signin", "PUT /api/v2/config", "PATCH /api/admin/v1/settings/sign-in", "PATCH /api/admin/v1/settings/directory"),
+        new("Directory groups that make people Admins or Co-Admins, or let more people sign in", "PAGE /admin/signin/directory-groups", "PATCH /api/admin/v1/settings/directory-groups"),
+        new("Single sign-on: its providers, who it lets in, and following SHIP", "PAGE /admin/oidc", "PAGE /admin/oidc/{Provider}", "PAGE /admin/oidc/ship/setup", "PAGE /admin/oidc/ship/people",
+            "PATCH /api/admin/v1/settings/single-sign-on", "PATCH /api/admin/v1/settings/single-sign-on/{provider}"),
         new("The Local account, its recovery codes included", "PAGE /admin/oidc/ship/local-account"),
         new("Making someone an Admin or Co-Admin, and an Admin's or Co-Admin's name, email addresses, password, two-factor sign-in and linked sign-ins",
             "PAGE /admin/users", "POST /admin/users/{id:int}/reset-2fa", "POST /api/admin/v1/users", "PATCH /api/admin/v1/users/{id:int}", "PUT /api/admin/v1/users/{id:int}/password",
             "POST /api/admin/v1/users/{id:int}/reset-2fa", "POST /api/v2/users", "PUT /api/v2/users/{id:int}"),
         new("An Admin group as the one new accounts start in", "PAGE /admin/groups", "PATCH /api/admin/v1/groups/{id:int}", "PUT /api/v2/groups/{id:int}"),
-        new("Recovery and sign-up that let more people do something", "PAGE /admin/recovery"),
+        new("Recovery and sign-up that let more people do something", "PAGE /admin/recovery", "PATCH /api/admin/v1/settings/recovery"),
         new("User attributes", "PAGE /admin/profiles", "PAGE /admin/user-attributes"),
         new("Every other API token: making it, extending it, or giving it more", "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}"),
         new("App sign-on for Jellyfin and Seerr", "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr"),
