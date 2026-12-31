@@ -998,9 +998,11 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   (`DockRules.Standalone`, `HomePortDock.standalone`), so an app that sends direct visits back to its tab leaves that one
   alone: the header's and the pane's Open in a new window, the same in Admin > Tabs and the tab editor, and the sign-in
   link for account status. Links an admin typed in or that point at an app some other way go through `DockApps.Outside`,
-  which adds it when the address is on a docked app's origin: new-window tabs, bookmarks, the SHIP card, "Opens at" in the
+  which adds it when the address is on a docked app's origin: new-window tabs (in the HomePort bar's launcher
+  too), bookmarks, the SHIP and Monitorr cards, "Opens at" in the
   tab editor, a logbook entry's "In the app", and the sign-in, password and account links, in emails too. A new link
-  needs it too. The other homepage cards link to apps that don't speak Dock and don't use it. The frame never gets it, nor does the pairing page.
+  needs it too. The other homepage cards link to apps that don't speak Dock and don't use it, and neither do links written
+  inside an announcement or custom HTML: those are the author's text. The frame never gets it, nor does the pairing page.
 - **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
   people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
