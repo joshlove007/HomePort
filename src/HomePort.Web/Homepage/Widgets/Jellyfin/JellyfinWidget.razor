@@ -1,5 +1,5 @@
 @attribute [HomepageWidget(Type, "Jellyfin", Order = 29, RefreshSeconds = 0, EnabledKey = "homepageJellyfinEnabled",
-    SettingsPage = SettingsPagePath, Description = "Now playing and recently added from a Jellyfin server (the one single sign-on uses).")]
+    AlsoReads = [HomePort.Web.Sso.Jellyfin.JellyfinSsoSettings.Section], SettingsPage = SettingsPagePath, Description = "Now playing and recently added from a Jellyfin server (the one single sign-on uses).")]
 @inherits HomepageWidgetComponent
 @using HomePort.Web.Homepage.Widgets.MediaServer
 

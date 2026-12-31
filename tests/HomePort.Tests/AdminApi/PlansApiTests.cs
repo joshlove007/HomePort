@@ -51,7 +51,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         using var tooMany = await PostAsync(planner, JsonSerializer.Serialize(new { steps = Enumerable.Repeat(new { op = "tab.delete", id = tab }, 51) }));
         using var gate = await PostAsync(planner, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { enabled = false } }));
         using var noName = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }, new { op = "tab.create", body = new { url = "https://x.example.com/" } }));
-        using var badHost = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { url = "https://app-.bücher.example/" } }));
+        using var badHost = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { url = "https://xn--ü.example/" } }));
         using var staleRead = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, ifMatch = "\"old\"", body = new { ping = true } }));
         using var normal = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }));
         using var high = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { group = "Guest" } }));
@@ -696,7 +696,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         });
         var (admin, _) = await AdminAsync(withTwoFactor: false);
 
-        var outcome = await ApproveAsync(admin, id, null);
+        // Normal risk, but its tab leads to a site no tab has yet.
+        Assert.Equal("stepup.needs-2fa", (await ApproveAsync(admin, id, null)).Error?.Code);
+        var outcome = await ApproveAsync(admin, id, Confirmed.Again(Factory.Services, admin));
 
         Assert.True(outcome.Applied, outcome.Message);
         Assert.Equal(category, await Factory.QueryAsync(db =>

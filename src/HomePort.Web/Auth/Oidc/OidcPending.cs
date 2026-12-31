@@ -50,6 +50,12 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>With <see cref="Confirm"/>: to change how they sign in (<see cref="SignInProof"/>), not for a sensitive action.</summary>
     public bool ForSignIns { get; init; }
 
+    /// <summary>Set when this asks SHIP for a second step in place of a HomePort code (<see cref="OidcShipStep"/>): the account that code was for.</summary>
+    public int? SecondStepFor { get; init; }
+
+    /// <summary>With <see cref="SecondStepFor"/>: the waiting code step (<see cref="TwoFactorPending"/>), which ends when this gets them in.</summary>
+    public string? SecondStepKey { get; init; }
+
     /// <summary>When this attempt began, in milliseconds (<see cref="Created"/> is whole seconds): a logout from then on ends it.</summary>
     public long StartedMs { get; init; }
 

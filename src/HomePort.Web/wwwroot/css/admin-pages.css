@@ -551,6 +551,11 @@
   margin-left: auto;
 }
 
+/* Test connection's answer, scrolled into view clear of the header and the bar above (HomePortFocus.reveal). */
+.hp-test-result {
+  scroll-margin: 88px 0 104px;
+}
+
 @keyframes hp-unsaved-in {
   from {
     opacity: 0;

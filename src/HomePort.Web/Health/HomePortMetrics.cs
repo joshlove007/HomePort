@@ -59,6 +59,9 @@ internal static class HomePortMetrics
         var due = await CredentialReminders.FindAsync(db, services.GetRequiredService<HomepageWidgets>(), now, cancellationToken);
         var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
         var update = services.GetRequiredService<UpdateCheck>().Notice;
+        var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, cancellationToken);
+        var widgetsOn = await db.HomepageItems.AsNoTracking().Where(item => item.Enabled).Select(item => item.Type).Distinct().ToListAsync(cancellationToken);
+        var loads = services.GetRequiredService<WidgetHealth>().Snapshot();
         using var process = Process.GetCurrentProcess();
 
         var text = new StringBuilder();
@@ -76,8 +79,8 @@ internal static class HomePortMetrics
         Gauge(text, "homeport_gated_apps_enabled", "Apps behind the built-in gate.", gatedApps);
         Gauge(text, "homeport_api_tokens_active", "API tokens that haven't expired or been revoked.", tokens);
         Gauge(text, "homeport_credentials_due", "API tokens about to expire and stored credentials a year old (see the admin Overview).", due.Count);
-        Gauge(text, "homeport_homepage_widgets_failing", "Homepage widgets whose latest data load failed.",
-            services.GetRequiredService<WidgetHealth>().Snapshot().Count(load => load.Value.Failing));
+        Gauge(text, "homeport_homepage_widgets_failing", "Homepage widgets that are on and whose latest data load with the settings they have now failed.",
+            widgetsOn.Count(type => loads.GetValueOrDefault(type)?.LoadFailingWith(prints.GetValueOrDefault(type)) == true));
         Gauge(text, "homeport_security_alerts_pending", "Security alerts waiting to be delivered.", services.GetRequiredService<SecurityAlertSender>().Pending().Count);
         Gauge(text, "homeport_update_available", "1 when Docker Hub has a newer HomePort image than this one (checked daily).", update is null ? 0 : 1);
         Gauge(text, "homeport_database_size_bytes", "The database file and its write-ahead log.", AdminOverview.DatabaseBytes(databasePath));

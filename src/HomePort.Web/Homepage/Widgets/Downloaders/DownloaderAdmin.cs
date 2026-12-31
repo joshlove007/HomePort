@@ -50,6 +50,8 @@ internal static class DownloaderAdmin
             return invalid;
         }
 
+        secret = SecretStore.Cleaned(app.SecretName, secret);
+
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
         var secrets = services.GetRequiredService<SecretStore>();
@@ -133,6 +135,7 @@ internal static class DownloaderAdmin
             return (false, $"Enter the {app.Title} URL first.");
         }
 
+        secret = SecretStore.Cleaned(app.SecretName, secret);
         if (KeepsSecret(secret))
         {
             // The connection the credential was saved for and the credential itself from one snapshot, so a save in
@@ -225,7 +228,7 @@ internal static class DownloaderAdmin
 
         if (connection && (Username(settings)?.Length ?? 0) > MaxUsernameLength)
         {
-            return AdminError.Invalid("Username");
+            return AdminError.Invalid("User name");
         }
 
         if (settings is RTorrentSettings rtorrent)

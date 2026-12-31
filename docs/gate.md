@@ -39,16 +39,16 @@ and for every path rule (`On your LAN (192.168.0.0/24): anyone, no sign-in · El
 in · /admin: Admins only, signed in, even on your LAN`). It asks the gate's own rules what each path needs, so it says
 what the gate does. Where the gate is stricter than those lines, the summary says so too: another letter case of a
 rule's path (`/api in another letter case (/API): ...`) and paths a backend might read more than one way (with
-`%`-escapes, `\`, `;`, `//` or a part ending in a dot) get every answer that could apply. The table shows the same summary as the tooltip of an app's Mode. Escape, Cancel or a click beside
+`%`-escapes, `\`, `;`, `//` or a part ending in a dot) get every answer that could apply. The table shows the same summary as the tooltip of an app's **Sign-in**. Escape, Cancel or a click beside
 the panel closes it, asking first if something changed; focus goes back to the button that opened it.
 
 | Field | Meaning |
 | --- | --- |
-| Host | The public host name people open, `sonarr.example.com`. One app per host. |
-| Backend URL | Where the app really runs, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**, and so does a name that resolves to one: the gate, its health check and the address test won't connect to it without the tick. |
+| Web address | The public host name people open, `sonarr.example.com`. One app per host. |
+| Where the app listens | The app's own address on your network, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**, and so does a name that resolves to one: the gate, its health check and the address test won't connect to it without the tick. |
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
-| Mode | **Sign-in everywhere**, **LAN skips sign-in**, **LAN only (no sign-in, refuse others)**, **Sign-in on some paths** or **No sign-in, HomePort only routes** (`gate`, `lan`, `lan-only`, `paths` and `open` in an [import file](#importing-gate-rules)), below. |
-| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in (every group but Guest, 999, which only gets in through the allow lists). The editor shows them by name ("Users and above", "Anyone signed in"), never by number. A new app starts at anyone signed in (the tab editor's apps follow their tab's group instead); the summary under **Who gets in** says who that lets in where (LAN clients the mode lets through, open or public paths and path rules with a group of their own don't use it), so pick the group the app is meant for. Imported apps take the group their file gives. |
+| Sign-in | **Everyone signs in**, **No sign-in at home, sign-in from outside**, **Only from home, no sign-in**, **Sign-in only on some paths** or **Anyone on the internet, no sign-in** (`gate`, `lan`, `lan-only`, `paths` and `open` in an [import file](#importing-gate-rules)), below. |
+| Who gets in | The highest group allowed: 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in (every group but Guest, 999, which only gets in through the allow lists). The editor shows them by name ("Users and above", "Anyone signed in"), never by number. A new app starts at anyone signed in (the tab editor's apps follow their tab's group instead); the summary under **Who gets in** says who that lets in where (LAN clients the mode lets through, open or public paths and path rules with a group of their own don't use it), so pick the group the app is meant for. Imported apps take the group their file gives. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
 | LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). Only your own networks are accepted, see [LAN networks](#lan-networks). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
@@ -70,24 +70,24 @@ the panel closes it, asking first if something changed; focus goes back to the b
 
 ### Modes
 
-- **gate** (Sign-in everywhere): every request needs someone signed in and allowed.
-- **lan** (LAN skips sign-in): clients on a LAN network pass without signing in; everyone else as in `gate`. The client address is the
+- **gate** (Everyone signs in): every request needs someone signed in and allowed.
+- **lan** (No sign-in at home, sign-in from outside): clients on a LAN network pass without signing in; everyone else as in `gate`. The client address is the
   connection's, or the `X-Forwarded-For` entry a trusted proxy added. A forwarded header from anyone else is ignored,
   and a trusted proxy's own address never counts as LAN: when a trusted proxy sends no usable `X-Forwarded-For`, the
   client is unknown and has to sign in. IPv4 networks and addresses may also be written in IPv6 form
   (`::ffff:192.168.0.0/120`); they match IPv4 clients either way. A network that covers more than a home network
   (`0.0.0.0/0`, `0.0.0.0/1`, a big public range) isn't accepted as a LAN, see [LAN networks](#lan-networks).
-- **lan-only** (LAN only): only clients on a LAN network reach the app, without signing in; everyone else gets a plain `403`
+- **lan-only** (Only from home, no sign-in): only clients on a LAN network reach the app, without signing in; everyone else gets a plain `403`
   "Only on the local network" page (a bare `403` for anything but a browser asking for a page), never a sign-in
   redirect, signed in or not. For tools that should never be reachable from the internet, like FlareSolverr. The
   client address is worked out exactly as for `lan`: a forwarded header from an untrusted address is ignored, and a
   trusted proxy that names no client is refused. Off the LAN nothing of the app answers, not even the gate's own
   `/.homeport/` paths or the maintenance page. The app or the gate needs at least one LAN network.
-- **paths** (Sign-in on some paths): only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
+- **paths** (Sign-in only on some paths): only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
   encoded slash, a backslash, `//`, a `;` parameter, `.` or `..` segments, trailing dots or spaces) counts as
   protected.
-- **open** (No sign-in, HomePort only routes): everyone reaches the app, signed in or not, on the LAN or off it. For
+- **open** (Anyone on the internet, no sign-in): everyone reaches the app, signed in or not, on the LAN or off it. For
   apps with a sign-in of their own that you want behind HomePort's address anyway (Jellyfin, Immich, Plex, a camera
   page). The app is never told who someone is: no `Remote-*` headers, even for someone signed in to HomePort. Everything
   else still applies: HomePort's credential cookies are dropped both ways, the framing rewrite, the redirect fix, the
@@ -95,9 +95,9 @@ the panel closes it, asking first if something changed; focus goes back to the b
   browser that is signed in to HomePort in to Jellyfin's web page (someone who isn't just sees Jellyfin's own sign-in;
   HomePort never asks them to sign in). [Path rules](#path-rules) can put paths behind sign-in
   (`/admin`), and on those paths the signed-in, allowed user is named to the app as in `gate` mode. The editor shows a
-  warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident. Saving an app
+  warning under the mode, and the apps table marks it **no sign-in** in amber, so it isn't picked by accident. Saving an app
   in this mode (new, or switched to it) asks you to confirm that anyone can reach it, and raises the "An app was made
-  public" [security alert](#security-alerts). So does **Sign-in on some paths** (`paths`), which leaves everything but
+  public" [security alert](#security-alerts). So does **Sign-in only on some paths** (`paths`), which leaves everything but
   those paths open, unless one of them is `/`.
 
 ### LAN networks
@@ -126,10 +126,10 @@ made the change: the gate page, the tab editor, the admin API, an import or an a
 an API has no dialog). Both follow the "An app or a path of one was made public" switch on Admin > Security alerts.
 
 - **An app was made public: tv.example.com** (audited as `gate.app.public`): a new app that is public, or an app that
-  becomes so: No sign-in, or Sign-in on some paths without `/`.
+  becomes so: Anyone on the internet, no sign-in, or Sign-in only on some paths without `/`.
 - **A path on tv.example.com was made public: /api** (audited as `gate.app.public-paths`): a save that leaves a path
   reachable without signing in that wasn't before, while the app as a whole doesn't become public: a
-  [path rule](#path-rules) added or changed to **Public**, or a sign-in rule or **Sign-in on some paths** entry
+  [path rule](#path-rules) added or changed to **Public**, or a sign-in rule or **Sign-in only on some paths** entry
   dropped. HomePort asks the gate's own rules about each path a rule or the paths mode names, before and after the
   save, so a new spelling counts (rules match case), while a rule under a path that was already public, a rule on an
   app that already was public everywhere, and rules on a `lan-only` app (they never reach past the LAN) don't alert.
@@ -257,7 +257,7 @@ limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads rea
 ### Header rules
 
 Under **Advanced** in an app's editor. Each rule works on requests **to the app** or on its answers **to the browser**, and
-rules run from top to bottom, up to 30 an app:
+rules run from top to bottom, up to 30 an app. Any change to them asks you to [confirm it's you](sso.md#what-else-asks-for-it):
 
 - **Set** replaces the header, or adds it if it isn't there; **Add** keeps what's there and adds another; **Remove** takes
   it away.
@@ -684,7 +684,7 @@ own, the **Address and HomePort bar** section has the rest:
   app on the gate (then it offers the next free one, `jellyfin-2`); and that the name itself reaches this HomePort
   (below). It shows the address it will get, and for a saved one, a link to open it.
 - **Who can reach it** (an address of its own only): **People who see the tab, signed in to HomePort**
-  (recommended), or **Let the app sign people in itself** (mode *No sign-in, HomePort only routes*): no HomePort sign-in, so
+  (recommended), or **Let the app sign people in itself** (*Anyone on the internet, no sign-in* on Admin > Gate): no HomePort sign-in, so
   anyone on the internet reaches the app's own sign-in page. The editor marks that choice with an amber **Public**
   chip, and **Save** asks you to confirm it and raises the "An app was made public" security alert. Only for apps with a
   strong sign-in of their own (two-factor, no default admin account). An app whose mode was
@@ -712,7 +712,7 @@ Then **Save**. HomePort (only for an Admin, since it changes the gate):
   say where the app runs, since the gate puts every request's path after the backend's: enter it in "**Where it really
   runs**" (in the same section, also how to change it later), with a base path only if the app has one; the tab then
   opens the app's start page on its new address. The backend can't be the app's new address itself. People must sign
-  in (mode *Sign in required*; LAN networks only matter if you switch the app to a LAN mode), the **highest group
+  in (*Everyone signs in*; LAN networks only matter if you switch the app to a LAN mode), the **highest group
   allowed is the tab's** (so the same people see the tab and get through; a tab for guests lets anyone signed in
   through), and the bar is the one chosen in the editor (it starts at the default on **Admin > Gate > App addresses**,
   the pill unless you change it). A subdomain signs people in with the [host-only cookie](#host-only-cookie) handshake,
@@ -1120,12 +1120,12 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 
 | Feature | Over forward auth | Notes |
 | --- | --- | --- |
-| Sign-in everywhere (`gate`) | Yes | `?group=N`, or `?app=auto` for the app's group and allow lists. |
-| LAN skips sign-in (`lan`) | Yes | `?app=auto`. The client is the trusted proxy's `X-Forwarded-For` entry; a proxy that names nobody, or isn't trusted, never counts as the LAN. |
-| LAN only (`lan-only`) | Yes | `?app=auto` answers `403` off the LAN, signed in or not, never a sign-in link. |
-| Sign-in on some paths (`paths`) | Yes | `?app=auto`, by the proxy's `X-Forwarded-Uri` or `X-Original-URI`. |
-| No sign-in (`open`) | Yes | `?app=auto` answers `200` and names nobody, or leave forward auth off for the app. |
-| Group (highest group allowed) | Yes | `?group=N` or `?app=auto`. |
+| Everyone signs in (`gate`) | Yes | `?group=N`, or `?app=auto` for the app's group and allow lists. |
+| No sign-in at home, sign-in from outside (`lan`) | Yes | `?app=auto`. The client is the trusted proxy's `X-Forwarded-For` entry; a proxy that names nobody, or isn't trusted, never counts as the LAN. |
+| Only from home, no sign-in (`lan-only`) | Yes | `?app=auto` answers `403` off the LAN, signed in or not, never a sign-in link. |
+| Sign-in only on some paths (`paths`) | Yes | `?app=auto`, by the proxy's `X-Forwarded-Uri` or `X-Original-URI`. |
+| Anyone on the internet, no sign-in (`open`) | Yes | `?app=auto` answers `200` and names nobody, or leave forward auth off for the app. |
+| Who gets in (the highest group allowed) | Yes | `?group=N` or `?app=auto`. |
 | Also allow users / groups | Yes | `?app=auto` only. |
 | LAN networks (the app's or the gate's) | Yes | `?app=auto` only. |
 | Path rules (sign-in, public, LAN only, same as the app) | Yes | `?app=auto` only. Without a usable page from the proxy (none, two that disagree, not a path, `.` or `..` segments), every rule applies at once. |
@@ -1191,7 +1191,7 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
   "apps": [
     {
       "host": "vault.example.com",        // required: the public host name
-      "upstream": "http://192.168.0.21:80", // required for a new app: the backend URL
+      "upstream": "http://192.168.0.21:80", // required for a new app: where the app listens
       "mode": "lan",                      // gate | lan | lan-only | paths | open
       "group": "User",                    // a number (0-998), a group's name, or "anyone signed in"
       "allowUsers": ["alice"],            // user names let in above the group

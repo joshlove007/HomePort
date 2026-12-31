@@ -55,7 +55,8 @@ internal enum SignInProofProblem
 /// While HomePort follows SHIP, the provider is that SHIP and nobody else, and there's no password. The Local account is as ever.
 /// A fresh sign-in at a provider, or a password given at <see cref="PagePath"/>, is remembered here for <see cref="JustNow"/>,
 /// bound to the session and the account's security stamp. A change to an account or a token uses it up; the sign-in settings,
-/// a page with several saves, don't.
+/// a page with several saves, don't. A HomePort code given for those settings counts in the same way
+/// (<see cref="CodeCounts"/>), but only on the admin pages and never where each time takes a new one.
 /// <para>
 /// What Admins do on the admin pages and in the admin API leaves the last one out (<c>justNow: false</c>): they need something
 /// to confirm with. On the pages (<see cref="RequireAsync"/>) their second step counts as for any sensitive action
@@ -78,7 +79,7 @@ internal static class SignInProof
         "Otherwise set up two-factor sign-in under Account > Security within 10 minutes. The admin command on the server works too.";
 
     /// <summary>As <see cref="NothingYet"/>, while HomePort follows SHIP: a password or a new code doesn't help then.</summary>
-    public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here.";
+    public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here. When SHIP is down, use the Local account at " + LocalAccount.SignInPath + ".";
 
     // The provider a remembered password has.
     private const string ByPassword = "password";
@@ -163,15 +164,32 @@ internal static class SignInProof
         CheckOnPageAsync(call, code, purpose, cancellationToken);
 
     /// <summary>The work <see cref="RequireAndKeepAsync"/> was for is done.</summary>
-    public static void UsedUp(IServiceProvider services, CurrentUser caller) =>
-        services.GetRequiredService<IMemoryCache>().Remove(Key(caller.SessionId!));
+    public static void UsedUp(IServiceProvider services, CurrentUser caller)
+    {
+        var cache = services.GetRequiredService<IMemoryCache>();
+        cache.Remove(Key(caller.SessionId!));
+        cache.Remove(CodeKey(caller.SessionId!));
+    }
+
+    /// <summary>The person just gave a right code for a setting.</summary>
+    public static void RememberCode(AdminCall call, string stamp)
+    {
+        if (call.Via.Kind == AdminVia.Ui && call.Caller.SessionId is { } sessionId)
+        {
+            call.Services.GetRequiredService<IMemoryCache>().Set(CodeKey(sessionId), stamp, JustNow);
+        }
+    }
+
+    /// <summary>Whether a code given in this session within <see cref="JustNow"/> still counts for an account with this security stamp.</summary>
+    public static bool CodeCounts(IServiceProvider services, CurrentUser caller, string? stamp) =>
+        caller.SessionId is { } sessionId && services.GetRequiredService<IMemoryCache>().TryGetValue(CodeKey(sessionId), out string? given) && given == stamp;
 
     /// <summary>
     /// For the sign-in settings (<see cref="Confirmation"/>): as <see cref="RequireAsync"/>, but what's remembered counts for
-    /// the next save too, and single sign-on as long as an Admin set.
+    /// the next save too, and single sign-on as long as an Admin set. With <paramref name="newCode"/> an earlier code doesn't.
     /// </summary>
-    public static Task<AdminError?> RequireForSettingsAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken) =>
-        CheckOnPageAsync(call, code, purpose, cancellationToken, forSettings: true);
+    public static Task<AdminError?> RequireForSettingsAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken, bool newCode = false) =>
+        CheckOnPageAsync(call, code, purpose, cancellationToken, forSettings: true, newCode);
 
     /// <summary>
     /// Whether <paramref name="refusal"/> only means that nobody has confirmed it's them yet, so a page can ask and try again
@@ -198,12 +216,23 @@ internal static class SignInProof
 
     /// <summary>
     /// As <see cref="RequireAsync"/>, for what a password alone doesn't do while sensitive actions are confirmed: then it takes
-    /// a second step (<see cref="FreshCode"/>), at most <see cref="JustNow"/> old.
+    /// a second step (<see cref="FreshCode"/>), at most <see cref="JustNow"/> old. A code is a new one each time.
     /// </summary>
-    public static async Task<AdminError?> RequireSecondStepAsync(AdminCall call, User owner, string? code, string purpose, CancellationToken cancellationToken) =>
-        (await StepUp.SettingsAsync(call.Services, cancellationToken)).Required
-            ? FreshCode.Refusal(await FreshCode.CheckAsync(call, owner, code, purpose, cancellationToken, JustNow))
-            : await RequireAsync(call, code, purpose, cancellationToken);
+    public static async Task<AdminError?> RequireSecondStepAsync(AdminCall call, User owner, string? code, string purpose, CancellationToken cancellationToken)
+    {
+        if ((await StepUp.SettingsAsync(call.Services, cancellationToken)).Required)
+        {
+            return FreshCode.Refusal(await FreshCode.CheckAsync(call, owner, code, purpose, cancellationToken, JustNow));
+        }
+
+        var error = await CheckOnPageAsync(call, code, purpose, cancellationToken, newCode: true);
+        if (error is null)
+        {
+            Forget(call);
+        }
+
+        return error;
+    }
 
     /// <summary>The refusal under the action's own codes: <c>stepup.code</c> as <c>token.high-code</c>, say.</summary>
     public static AdminError? Named(this AdminError? refusal, string prefix) =>
@@ -283,7 +312,7 @@ internal static class SignInProof
 
     // For the sign-in settings, single sign-on counts as long as an Admin set, and while no second step is asked for, someone
     // with nothing else needs only a sign-in just now, as for setting up their own code.
-    private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken, bool forSettings = false)
+    private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken, bool forSettings = false, bool newCode = false)
     {
         if (call.IsToken || await FindUserAsync(call.Services, call.Caller, cancellationToken) is not { } user)
         {
@@ -304,7 +333,18 @@ internal static class SignInProof
 
         if (status.HasCode)
         {
-            return FreshCode.Refusal(await FreshCode.CheckCodeAsync(call, user, code, purpose, cancellationToken));
+            if (!newCode && call.Via.Kind == AdminVia.Ui && CodeCounts(call.Services, call.Caller, user.SecurityStamp))
+            {
+                return null;
+            }
+
+            var result = await FreshCode.CheckCodeAsync(call, user, code, purpose, cancellationToken);
+            if (result == FreshCodeResult.Ok && forSettings && !newCode)
+            {
+                RememberCode(call, user.SecurityStamp);
+            }
+
+            return FreshCode.Refusal(result);
         }
 
         var offer = await OfferAsync(call.Services, call.Caller, user, justNow, cancellationToken);
@@ -389,4 +429,6 @@ internal static class SignInProof
     private sealed record FreshSignIn(string Stamp, string Provider, string Issuer);
 
     private static string Key(string sessionId) => "sign-in-proof:" + sessionId;
+
+    private static string CodeKey(string sessionId) => "sign-in-proof-code:" + sessionId;
 }

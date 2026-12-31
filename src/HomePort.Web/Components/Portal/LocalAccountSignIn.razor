@@ -22,7 +22,7 @@
                maxlength="@PasswordSignIn.MaxNameLength" required @attributes="@FormError.Attributes(_error, "local-username", first: true)" />
         <label for="local-password">Password</label>
         <input id="local-password" name="Password" type="password" autocomplete="current-password" maxlength="@PasswordSignIn.MaxPasswordLength" required />
-        <label for="local-code">Code from your authenticator app</label>
+        <label for="local-code">Two-factor code</label>
         <input id="local-code" class="hp-signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="local-code-hint" required />
         <p id="local-code-hint" class="hp-signin-hint">Lost your phone? Enter one of your recovery codes instead.</p>
         <button type="submit" class="hp-button">Sign in</button>

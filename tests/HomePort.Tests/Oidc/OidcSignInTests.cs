@@ -35,6 +35,22 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task A_provider_counts_as_tried_from_a_sign_in_until_its_settings_change()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.Claims["email_verified"] = true;
+        using var client = _test.Client();
+        Assert.Empty(await _test.WithDbAsync(db => OidcTried.ReadAsync(db, Ct)));
+
+        using var response = await _test.SignInAsync(client);
+        Assert.Equal(["keycloak"], await _test.WithDbAsync(db => OidcTried.ReadAsync(db, Ct)));
+
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        await _test.ConfigureAsync(provider: p => p.ClientId = "another-client");
+        Assert.Empty(await _test.WithDbAsync(db => OidcTried.ReadAsync(db, Ct)));
+    }
+
+    [Fact]
     public async Task A_first_sign_in_creates_the_user_links_the_subject_and_starts_a_session()
     {
         await _test.ConfigureAsync();

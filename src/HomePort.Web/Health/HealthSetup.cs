@@ -1,3 +1,4 @@
+using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
@@ -21,6 +22,7 @@ internal static class HealthSetup
         builder.Services.AddHealthChecks()
             .AddCheck<DatabaseReadyCheck>("database", tags: [ReadyTag], timeout: TimeSpan.FromSeconds(10));
 
+        builder.Services.AddSingleton<AppRestart>();
         builder.Services.AddHttpClient(UpdateCheck.ClientName, http =>
         {
             http.Timeout = TimeSpan.FromSeconds(15);
@@ -36,7 +38,16 @@ internal static class HealthSetup
     {
         // Liveness never touches the database: a slow disk shouldn't get the container restarted.
         app.MapHealthChecks(LivePath, new HealthCheckOptions { Predicate = _ => false });
-        app.MapHealthChecks(ReadyPath, new HealthCheckOptions { Predicate = IsReadyCheck });
+        app.MapHealthChecks(ReadyPath, new HealthCheckOptions
+        {
+            Predicate = IsReadyCheck,
+            ResponseWriter = (http, report) =>
+            {
+                http.Response.Headers[AppRestart.InstanceHeader] = http.RequestServices.GetRequiredService<AppRestart>().Instance;
+                http.Response.ContentType = "text/plain";
+                return http.Response.WriteAsync(report.Status.ToString());
+            },
+        });
         app.MapGet(HomePortMetrics.Path, HomePortMetrics.GetAsync);
     }
 }

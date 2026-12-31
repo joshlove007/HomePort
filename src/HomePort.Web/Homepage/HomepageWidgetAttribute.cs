@@ -29,6 +29,12 @@ internal sealed class HomepageWidgetAttribute(string type, string title) : Attri
     /// <summary>The widget's settings section in <c>SettingsStore</c>; <c>homepage.&lt;type&gt;</c> when not set.</summary>
     public string? SettingsSection { get; set; }
 
+    /// <summary>
+    /// Other sections the widget's address, key or feeds come from (Jellyfin's are in <c>sso.jellyfin</c>). When one of them
+    /// changes, what the app answered before says nothing about the widget any more (<see cref="WidgetPrints"/>).
+    /// </summary>
+    public string[] AlsoReads { get; set; } = [];
+
     /// <summary>The property in that section holding the refresh interval in milliseconds, as the importer stores it.</summary>
     public string RefreshSetting { get; set; } = "refreshMs";
 

@@ -1827,6 +1827,64 @@ public sealed class OrganizrImportTests
         Assert.Empty(Directory.GetFileSystemEntries(work));
     }
     [Fact]
+    public async Task A_username_with_an_accent_written_another_way_is_already_taken()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 60, Username = "Zo\u00eb", Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        // The first has the name of HomePort's own account, the third that of the second.
+        organizr.Execute("INSERT INTO users (id, username, group_id) VALUES (40, 'zoe\u0308', 4), (41, 'Re\u0301mi', 4), (42, 'R\u00e9mi', 4)");
+
+        for (var run = 0; run < 2; run++)
+        {
+            var report = await RunAsync(factory, organizr, apply: true);
+            Assert.Equal(2, report.Count("Users").Skipped);
+            Assert.Contains(report.Warnings, w => w.Message == "Skipped user 'zoe\u0308': HomePort account 60 already has that name, and stays as it is.");
+            Assert.Contains(report.Warnings, w => w.Message.StartsWith("Skipped user 'R\u00e9mi': HomePort account ", StringComparison.Ordinal) && w.Message.EndsWith(" already has that name, and stays as it is.", StringComparison.Ordinal));
+        }
+
+        var names = await factory.QueryAsync(db => db.Users.Select(u => u.Username).ToListAsync(Cancel));
+        Assert.Contains("Zo\u00eb", names);
+        Assert.Contains("Re\u0301mi", names);
+        Assert.DoesNotContain("zoe\u0308", names);
+        Assert.DoesNotContain("R\u00e9mi", names);
+    }
+
+    [Fact]
+    public async Task People_an_earlier_import_brought_over_with_such_names_are_still_updated()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("INSERT INTO users (id, username, group_id) VALUES (41, 'Re\u0301mi', 4), (42, 'Remi-2', 4)");
+        await RunAsync(factory, organizr, apply: true);
+        var second = await factory.QueryAsync(db => db.Users.Where(u => u.Username == "Remi-2").Select(u => u.Id).SingleAsync(Cancel));
+        await factory.UpdateAsync(db => db.Users.Where(u => u.Id == second).ExecuteUpdateAsync(s => s.SetProperty(u => u.Username, "R\u00e9mi"), Cancel));
+        organizr.Execute("UPDATE users SET username = 'R\u00e9mi', email = 'new@example.test' WHERE id = 42");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal(0, report.Count("Users").Skipped);
+        Assert.Equal("new@example.test", await factory.QueryAsync(db => db.Users.Where(u => u.Id == second).Select(u => u.Email).SingleAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Imported_people_can_share_an_address_that_only_differs_in_how_an_accent_is_written()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("INSERT INTO users (id, username, group_id, email) VALUES (41, 'one', 4, 're\u0301mi@example.test'), (42, 'two', 4, 'r\u00e9mi@example.test')");
+
+        await RunAsync(factory, organizr, apply: true);
+
+        var set = Assert.Single(await factory.QueryAsync(db => HomePort.Web.Users.Identity.UserIdentity.WrittenDifferentlyAsync(db, Cancel)));
+        Assert.Equal(["one", "two"], set.Select(user => user.Username));
+    }
+
+    [Fact]
     public async Task Usernames_differing_only_in_non_ascii_case_are_different_people()
     {
         using var factory = new HomePortFactory();
@@ -2530,12 +2588,12 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         organizr.Execute("INSERT INTO tabs (id, \"order\", category_id, name, url, url_local, enabled, group_id, type) VALUES " +
-            "(60, 6, 0, 'Odd', 'https://app-.bücher.example/', '', 1, 4, 1), (61, 7, 0, 'Odd local', 'https://bücher.example/', 'https://app-.bücher.example/', 1, 4, 1)");
+            "(60, 6, 0, 'Odd', 'https://xn--ü.example/', '', 1, 4, 1), (61, 7, 0, 'Odd local', 'https://bücher.example/', 'https://xn--ü.example/', 1, 4, 1)");
 
         var report = await RunAsync(factory, organizr, apply: true);
 
         var tabs = await factory.QueryAsync(db => db.Tabs.AsNoTracking().Where(t => t.Name.StartsWith("Odd")).OrderBy(t => t.Name).ToListAsync(Cancel));
-        Assert.Equal([("https://app-.bücher.example/", null, false), ("https://bücher.example/", (string?)null, true)], tabs.Select(t => (t.Url, t.LocalUrl, t.Enabled)));
+        Assert.Equal([("https://xn--ü.example/", null, false), ("https://bücher.example/", (string?)null, true)], tabs.Select(t => (t.Url, t.LocalUrl, t.Enabled)));
         Assert.Equal(2, report.Warnings.Count(w => w.Message.StartsWith("Tab 'Odd", StringComparison.Ordinal) && w.Message.Contains("isn't valid", StringComparison.Ordinal)));
     }
 

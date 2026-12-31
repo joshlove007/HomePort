@@ -80,7 +80,8 @@ public sealed class CertificatesAdminTests : IDisposable
 
         var code = Totp.Code(secret, Totp.StepAt(_clock.GetUtcNow()));
         Assert.Null(await RunAsync(changes[0], admin, code: code));
-        Assert.Equal("stepup.code", (await RunAsync(changes[4], admin, code: code))?.Code);
+        // The code counts for the next change too, so this gets as far as the certificate that changed meanwhile.
+        Assert.Equal("certificates.changed", (await RunAsync(changes[4], admin))?.Code);
         Assert.Single((await SettingsAsync()).Items);
     }
 

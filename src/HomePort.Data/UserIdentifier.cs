@@ -7,8 +7,8 @@ namespace HomePort.Data;
 /// One of an account's identifiers (user name, principal name, primary email) or other email addresses under
 /// <see cref="KeyOf"/>, so a sign-in name, a collision check or a password reset request finds its accounts with an index
 /// instead of reading every account. Kept in step by <see cref="HomePortDb"/> whenever a tracked <see cref="User"/> is
-/// saved; filled for existing accounts at startup (<see cref="FillAsync"/>). Imports can repeat a value, so a key may
-/// belong to several accounts, and any number may list the same other address (<see cref="OtherEmailKind"/> rows are only
+/// saved; brought in line for existing accounts at startup (<see cref="FillAsync"/>). Imports can repeat a value, so a
+/// key may belong to several accounts, and any number may list the same other address (<see cref="OtherEmailKind"/> rows are only
 /// for finding whom to email).
 /// </summary>
 [PrimaryKey(nameof(UserId), nameof(Kind), nameof(Key))]
@@ -50,6 +50,9 @@ public sealed class UserIdentifier
         return trimmed.ToLowerInvariant();
     }
 
+    /// <summary><see cref="KeyOf"/> without the Unicode step: é as one character and as e with an accent differ here.</summary>
+    public static string AsWritten(string value) => value.Trim().ToLowerInvariant();
+
     /// <summary>The (kind, key) pairs <paramref name="user"/> has now; blank values have none.</summary>
     public static HashSet<(string Kind, string Key)> Of(User user)
     {
@@ -59,6 +62,8 @@ public sealed class UserIdentifier
             if (!string.IsNullOrWhiteSpace(value))
             {
                 found.Add((kind, KeyOf(value)));
+                // Almost always the same key. HomePort before ICU only looks for this one, and going back must keep working.
+                found.Add((kind, AsWritten(value)));
             }
         }
 
@@ -162,21 +167,21 @@ public sealed class UserIdentifier
         return kinds;
     }
     /// <summary>
-    /// Fills the table from every account when it's empty but accounts exist: after the migration that adds it, or after
-    /// restoring a backup made before it. One transaction, holding the write lock, so no account changes in between.
+    /// Brings the table in line with every account, and returns how many rows that added: all of them after the migration
+    /// that adds it or a restore, and the ones whose key came out differently in an earlier version. Usually none, so it
+    /// can run at every start. The accounts themselves never change, also when two turn out to have the same key. One
+    /// transaction, holding the write lock, so no account changes in between.
     /// </summary>
     public static async Task<int> FillAsync(HomePortDb db, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
-        if (await db.UserIdentifiers.AnyAsync(cancellationToken) || !await db.Users.AnyAsync(cancellationToken))
-        {
-            return 0;
-        }
-
         var users = await db.Users.AsNoTracking()
             .Select(u => new User { Id = u.Id, Username = u.Username, Email = u.Email, PrincipalName = u.PrincipalName, OtherEmails = u.OtherEmails })
             .ToListAsync(cancellationToken);
-        var rows = users.SelectMany(user => Of(user).Select(pair => new UserIdentifier { UserId = user.Id, Kind = pair.Kind, Key = pair.Key })).ToList();
+        var wanted = users.SelectMany(user => Of(user).Select(pair => (user.Id, pair.Kind, pair.Key))).ToHashSet();
+        var stored = await db.UserIdentifiers.ToListAsync(cancellationToken);
+        db.UserIdentifiers.RemoveRange(stored.Where(row => !wanted.Remove((row.UserId, row.Kind, row.Key))));
+        var rows = wanted.Select(row => new UserIdentifier { UserId = row.Id, Kind = row.Kind, Key = row.Key }).ToList();
         db.UserIdentifiers.AddRange(rows);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

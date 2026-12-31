@@ -1,0 +1,71 @@
+@inherits AdminPage
+@using HomePort.Web.Homepage
+@inject IJSRuntime Script
+
+@* What Test connection found on a widget's settings page. Scrolled into view above the unsaved-changes bar, which would
+   lie over it otherwise. It also counts for the widget's status when it's about the saved settings (ConnectionTest). *@
+@if (Result is { } result)
+{
+    <div @ref="_element" class="hp-test-result">
+        <MudAlert Severity="@(result.Ok ? Severity.Success : FailureSeverity)" Dense="Dense" Class="@Class" role="status">@result.Message</MudAlert>
+    </div>
+}
+
+@code {
+    /// <summary>What the test found; null before one and while one runs.</summary>
+    [Parameter, EditorRequired]
+    public (bool Ok, string Message)? Result { get; set; }
+
+    /// <summary>The page's test; null when the test only looks at a part of what the widget reads.</summary>
+    [Parameter]
+    public ConnectionTest? Test { get; set; }
+
+    [Parameter]
+    public Severity FailureSeverity { get; set; } = Severity.Error;
+
+    [Parameter]
+    public bool Dense { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private (bool Ok, string Message)? _shown;
+    private bool _reveal;
+    private ElementReference _element;
+
+    private protected override Task LoadAsync() => Task.CompletedTask;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Result != _shown)
+        {
+            _shown = Result;
+            _reveal = Result is not null;
+        }
+
+        // The same words twice in a row are still a new test. The panel at the top of the page shows the status.
+        if (Result is { } result && Test is not null && await Test.FinishAsync(result.Ok))
+        {
+            Changes.Raise(this);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (!_reveal || Result is null)
+        {
+            return;
+        }
+
+        _reveal = false;
+        try
+        {
+            await Script.InvokeVoidAsync("HomePortFocus.reveal", _element);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException)
+        {
+            // Scrolling is a nicety: the result is on the page either way.
+        }
+    }
+}

@@ -260,7 +260,8 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
   and new SSO accounts refuse a user name or address that is another account's user name, principal name or primary
   address (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
-  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
+  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. The keys are in `UserIdentifiers`,
+  which every start brings in line with the accounts (`UserIdentifier.FillAsync`). An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
 
 ### Directory groups
@@ -417,6 +418,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
 
 ### UI
 
+- **Words.** HomePort, SHIP and Rigging use the same words for the same things: the
+  [OwnWaters glossary](https://github.com/joshlove007/OwnWaters/blob/main/docs/glossary.md) has them (the gate's sign-in
+  modes and fields, status words, Delete or Remove). Ids, API values and the import format keep their own names.
 - Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.
   A static page outside that folder says `@attribute [ExcludeFromInteractiveRouting]` itself (the Portal folder's
   `_Imports.razor` does it there), so a link to it from an admin page is a full page load; a test checks every page in
@@ -755,9 +759,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   but something is missing, `--hp-warn`), **OK** (on and working, `--hp-ok`) and **Problem** (on and failing,
   `--hp-error`). Widgets (a widget whose latest load since HomePort started failed is a Problem), single sign-on
   providers, gated apps and the custom CA use them; a state nobody knows yet (a gated app before its first health
-  check) shows a dash, not a fifth word. A page may name a state more exactly with `Label` and keep its colour: single
-  sign-on cards say **Not set up** (with what it needs, such as "needs a tenant ID and a client ID"), **Off**,
-  **Needs a client ID** (or whatever else it lacks), **Ready** and **Error** (an expired client secret or certificate).
+  check) shows a dash, not a fifth word. A state that may fix itself can have its own
+  exact `Label` ("Reconnecting") and keep its colour. Single sign-on cards use the four too, with what's missing on a
+  line of its own ("Needs a tenant ID and a client ID.").
   Each card is one link (its name, stretched over the card); "Link my account" or "Set up" sits above it.
 - **Logos.** Pages about one app give `[AdminNav(..., Logo = "plex")]` (a dashboard-icons name) and the drawer and
   the switcher show that logo instead of the Material icon (`Icon` is still required). Widget rows and gallery tiles
@@ -843,12 +847,14 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `TabLink.razor`). It repeats what `GateHealth`'s last round saw (unknown before the first one, and after a timeout), so
   a tab the gate doesn't check has no dot and nothing is contacted for it. The tab's address must be the app's, with
   HomePort's own scheme and port (another port is another service, `PortalMenu.HealthRouteFor`), and the gate must let the
-  person in there (`GateRules.LetsIn`). An app in maintenance is `off` for the people it would let in, on every tab, with
-  or without the setting: greyed and marked "Off", and without the setting `portal.js` takes that away once it's over
+  person in there (`GateRules.LetsIn`). An app in maintenance is `off`, and one turned off on Admin > Gate while
+  the gate is on is `disabled` (`GateConfig.DisabledRoutes`), for the people it would let in, on every tab, with or
+  without the setting: greyed and marked "Off", and without the setting `portal.js` takes that away once it's over
   (`data-hp-health-off-only`). *Admin > Tabs* switches the dots of all the tabs the gate checks at once (`TabDots`, one
   `tab.dots` audit entry). `Tab.PingUrl` is only kept for the
-  Organizr-compatible routes and the API. Each state has its own shape, and its words follow the name for screen readers.
-  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"off"|"unknown"}`, the caller's own tabs only) once a
+  Organizr-compatible routes and the API. Each state has its own shape (a full dot is up, a ring is down, a dash isn't known yet, two bars are
+  off), and its words follow the name for screen readers.
+  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"off"|"disabled"|"unknown"}`, the caller's own tabs only) once a
   minute while the page is visible; that request never renews the session cookie or counts as "Last active" (`SessionCookie.IsUnattended`). No answer turns the dots to unknown.
 - **Apps without a tab.** `StartPageApps` adds the gated apps with "Show on the start page" on (`GatedApp.ShowOnStartPage`)
   to `PortalMenu` as new-window entries, after the front door's filter, so the start page, the menu, Ctrl K and the HomePort
@@ -1222,8 +1228,7 @@ response change belongs there too, with a test in `tests/HomePort.Tests/Gate/Gat
 
 The page is still English (`<html lang="en">`). The shared header (its menus, the app launcher and the theme choice), the
 quick switcher and the skip links can also use French when the browser's `Accept-Language` requests it; translated fragments declare their own `lang`. Other UI is English, and missing
-translations fall back to English. This scaffold deliberately doesn't change the web project's invariant globalization
-or require ICU in the Docker image.
+translations fall back to English. The server's culture stays the invariant one, whatever the language (`Program.cs`).
 
 Add a key and English value to `Components/UiText-en.json`, and its French value to `UiText-fr.json`. Read it in
 static Razor with `UiText.For(HttpContext.Request)`, or use `HeaderModel.UiLanguage` when a header survives into
@@ -1495,7 +1500,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
-  or a plan: `GateAdmin.IsPublic` is No sign-in, or sign-in on some paths unless `/` is one, and `GateAdmin.OpeningAsync`
+  or a plan: `GateAdmin.IsPublic` is *Anyone on the internet, no sign-in*, or *Sign-in only on some paths* unless `/` is one, and `GateAdmin.OpeningAsync`
   compares the app with the row still in the database before the save; one alert per entry, naming the app's host);
   paths made public (`gate.app.public-paths`, written instead when the save doesn't make the whole app public but leaves
   paths open that weren't: `OpeningAsync` asks `GatePathRules.Access` about every path a rule or the paths mode names,
@@ -1533,8 +1538,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up as `Mailer` would send (with a readable password when it signs in with a user name) and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
   and each channel's latest alert. A channel is Off, Needs setup (on but missing something), Problem (its latest alert
   failed; for email, for any admin it went to: whole alerts newest first, all rows of one `AlertId`, or by time for rows without one; an email alert
-  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK
-  ("Ready" until something went through it). The page shows it as a strip under its title ("Not delivering: turn on
+  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK,
+  with a dash until something went through it. The page shows it as a strip under its title ("Not delivering: turn on
   email, a webhook or ntfy" in amber, "Delivering to ntfy · webhook has a problem"), its channels first with their
   status beside the title and their fields folded while off, then what to alert on. Switching a channel off puts its
   fields back to the saved values (and says so), and the save keeps a channel that's off as it was saved (secrets, the
@@ -1722,6 +1727,8 @@ How it fits together:
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
   and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
+  Without an enabled homepage tab nobody sees any of it (`Homepage/HomepageTab.cs`): *Admin > Portal > Homepage*, the
+  settings page of a widget that's on and the Overview say so, and the first two offer to add the tab or turn it on.
   Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
   so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
   need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>
@@ -1806,7 +1813,17 @@ How it fits together:
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
   `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
   `@attribute [AdminNav("<Name>", Icon = Icons.Material.Filled.<Icon>, Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
-  widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`.
+  widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`. *Test connection* shows its
+  result with `<ConnectionResult Result="_test" Test="Connection" />`: it scrolls clear of the unsaved-changes bar, and a
+  test of the saved settings also sets the widget's status. For that the page injects `ConnectionTest`, calls
+  `ReadingAsync()` first in `LoadAsync` and `Start(unsaved)` when the test starts. A refusal, a missing field and a page
+  somebody else saved over don't count (nobody asked the app, or not with what's saved).
+- **Status on the admin pages.** OK means the app answered the last time it was asked, by the homepage or by a test of
+  the saved settings (`WidgetHealth`). Every outcome belongs to a fingerprint of the settings it was reached with
+  (`WidgetPrints`: the widget's section and secrets, except how often it refreshes), so an answer from an address that
+  was replaced meanwhile never counts. A widget that keeps its address or key in another section names it in
+  `AlsoReads` on `[HomepageWidget]`. Until its app answered with the settings it has now, a widget shows
+  a dash ("Not checked yet" on hover and to a screen reader). One made of HomePort's own data overrides `ReadsAppAsync` with false and is OK at once.
 - **Images.** `GET /api/v2/homepage/image?source=<type>&img=..&height=..&width=..&key=..[&type=..]` checks the gate of
   the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Height and
   width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
@@ -1927,7 +1944,7 @@ SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`
 `calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
 
 Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
-register in the Trakt app; the settings page shows it). The page's Connect button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+register in the Trakt app; the settings page shows it). The page's **Link a Trakt account** button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
 `TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
 replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
 
@@ -2092,6 +2109,9 @@ an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads und
   ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
   does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
   never with your own comparison, so the check and the save always agree.
+- `ApplyAsync` takes the spaces and line breaks off the ends of keys, tokens and client secrets, which come along when
+  they're pasted. It goes by the name, so end it in `apiKey`, `token` or `clientSecret`. Passwords stay as typed, since a
+  space can be part of one. Check or compare a typed value after `SecretStore.Cleaned(name, value)`, as it will be stored.
 - A stored credential only stays with the address it was saved for (`Settings/CredentialBindings`): a change to the URL
   (the directory's servers, an OIDC discovery URL or tenant) or weaker TLS needs it typed again or cleared. The config
   API, the importer and the settings pages all apply it; a page compares its form with the stored settings using

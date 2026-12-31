@@ -250,8 +250,8 @@ internal static class GateAdmin
     /// <summary>
     /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
     /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
-    /// visitors' cookies, learns who they are or stops checking the server's certificate. Who gets in, how it looks and
-    /// turning things off don't ask, and header rules for its answers have their own rule (<see cref="GateHeaderRules.NeedsProof"/>).
+    /// visitors' cookies, learns who they are or stops checking the server's certificate. Every change to its header rules
+    /// asks too, their order included. Who gets in, how it looks and turning things off don't ask.
     /// </summary>
     internal static bool NeedsProof(HomePortDb db, GatedApp app)
     {
@@ -265,7 +265,7 @@ internal static class GateAdmin
                 : app.CookieAllowList.Except(entry.Property(a => a.CookieAllowList).OriginalValue ?? [], StringComparer.Ordinal).Any() &&
                     entry.Property(a => a.ForwardCookies).OriginalValue != GateCookieForwarding.All) ||
             (entry.ComplexCollection(a => a.HeaderRules).IsModified &&
-                GateHeaderRules.NeedsProof(((GatedApp)entry.OriginalValues.ToObject()).HeaderRules, app.HeaderRules));
+                !GateHeaderRules.Same(((GatedApp)entry.OriginalValues.ToObject()).HeaderRules, app.HeaderRules));
 
         bool TurnedOn(System.Linq.Expressions.Expression<Func<GatedApp, bool>> setting) =>
             entry.Property(setting) is { CurrentValue: true, OriginalValue: false };
@@ -446,7 +446,7 @@ internal static class GateAdmin
 
         if (!Enum.IsDefined(form.Mode))
         {
-            return Fail("Pick a mode.");
+            return Fail("Choose how people sign in.");
         }
 
         if (form.MinGroupId is < GroupLevels.Admin or > GroupLevels.AnySignedIn)
@@ -484,7 +484,7 @@ internal static class GateAdmin
 
         if (form.Mode == GateMode.Paths && prefixes.Count == 0)
         {
-            return Fail("Paths mode needs at least one path prefix, such as /admin.");
+            return Fail("\"Sign-in only on some paths\" needs at least one path, such as /admin.");
         }
 
         var (rules, badRule) = GatePathRules.Parse(form.PathRules);
@@ -497,7 +497,7 @@ internal static class GateAdmin
         if ((form.Mode == GateMode.LanOnly || rules.Any(r => r.Access == GatePathAccess.LanOnly)) && lan.Count == 0 &&
             (await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section)).LanNetworks.Count == 0)
         {
-            return Fail("LAN only needs LAN networks: list them for this app, or under the gate's LAN networks first.");
+            return Fail((form.Mode == GateMode.LanOnly ? $"\"{GateSummary.ModeLabel(GateMode.LanOnly)}\"" : "A \"LAN only\" path rule") + " needs LAN networks: list them for this app, or under the gate's LAN networks first.");
         }
 
         var (ancestors, badAncestor) = ParseFrameAncestors(form.ExtraFrameAncestors);

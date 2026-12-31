@@ -80,7 +80,8 @@ const page = () => {
   const context = vm.createContext({ document, window, navigator: { platform: 'Linux' }, HTMLElement: Element, Element,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     setTimeout: (callback, delay) => { timers.set(++timer, { callback, delay }); return timer; },
-    clearTimeout: id => timers.delete(id), setInterval: () => 0, clearInterval() {} });
+    clearTimeout: id => timers.delete(id), setInterval: () => 0, clearInterval() {},
+    MutationObserver: class { observe() {} disconnect() {} } });
   const run = name => vm.runInContext(source(name), context);
   const key = (target, key, extra = {}) => palette.dispatch('keydown', { target, key, ...extra });
   const tick = delay => [...timers].filter(([, entry]) => entry.delay === delay).forEach(([id, entry]) => {
@@ -226,6 +227,61 @@ test('a tab without the dot shows one only while its app is off, also when a che
   assert.deepEqual(offOnly.said(), [undefined, '']);
   await check(null);
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
+});
+
+test('the error bar takes the focus itself, so typing on and Enter keep the page, and one Tab gets to Reload', () => {
+  const document = new Element();
+  const make = () => Object.assign(new Element(), { document, isConnected: true, matches: () => false });
+  const [bar, reload, dismiss, field, dialog] = [make(), make(), make(), make(), make()];
+  bar.id = 'blazor-error-ui';
+  let shown = false;
+  bar.getClientRects = () => shown ? [1] : [];
+  bar.querySelector = selector => selector === '.reload' ? reload : null;
+  bar.querySelectorAll = () => [reload, dismiss];
+  for (const element of [bar, reload, dismiss]) { element.closest = selector => selector === '#blazor-error-ui' ? bar : null; }
+  document.documentElement = new Element();
+  document.body = new Element();
+  document.activeElement = field;
+  let changed;
+  const window = {};
+  vm.runInContext(source('admin-focus.js'), vm.createContext({ document, window, HTMLElement: Element, Element,
+    MutationObserver: class { constructor(callback) { changed = callback; } observe() {} } }));
+  const show = on => { shown = on; changed([{ target: bar }]); };
+  const press = (key, shiftKey = false) => {
+    const event = { target: document.activeElement, key, shiftKey };
+    document.dispatch('keydown', event);
+    return event.prevented === true;
+  };
+
+  for (const modal of [true, false]) {
+    document.querySelectorAll = () => modal ? [dialog] : [];
+    document.activeElement = field;
+    show(true);
+    assert.equal(document.activeElement, bar);
+    assert.equal(press('a') || press('Enter'), false);
+    assert.equal(document.activeElement, bar);
+    assert.equal(reload.clicked, undefined);
+    assert.equal(press('Tab'), true);
+    assert.equal(document.activeElement, reload);
+    // Without a dialog the browser's own Tab goes on from there.
+    if (!modal) {
+      assert.equal(press('Tab') || press('Tab', true), false);
+    } else {
+      press('Tab');
+      assert.equal(document.activeElement, dismiss);
+      press('Tab');
+      assert.equal(document.activeElement, reload);
+      press('Tab', true);
+      assert.equal(document.activeElement, dismiss);
+      press('Tab', true);
+      assert.equal(document.activeElement, reload);
+      bar.focus();
+      press('Tab', true);
+      assert.equal(document.activeElement, dismiss);
+    }
+    show(false);
+    assert.equal(document.activeElement, field);
+  }
 });
 
 test('confirming in a new tab: a double click opens one, and a form only hears its own bad news', async () => {

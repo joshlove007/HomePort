@@ -551,6 +551,8 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   that's done on the Users page: `403` `auth.confirm-on-page`). The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
   when the app gets another host or address, or [more than before](sso.md#what-else-asks-for-it), and
   `POST /gate/import?preview=false` when the import does one of those (there the two go in the file's own JSON object).
+  `POST /tabs`, `PATCH /tabs/{id}` and `PUT /tabs/by-name/{name}` ask when the tab leads to a
+  [new site](sso.md#what-else-asks-for-it).
   Without it: `403` `stepup.confirm`, with what to send, or
   the address where someone who only uses single sign-on signs in again first. Not right: `403` `stepup.password` or
   `stepup.code`; too many wrong ones: `429` `stepup.limit`. A token never sends these.
@@ -573,7 +575,10 @@ A widget: `{ "type": "welcome", "title": "Welcome", "installed": true, "enabled"
 "refreshSeconds": null, "status": "off" }`. `group` is who sees it and anyone more privileged; a group may be a level
 or name (`"User"`), `998`/`"anyone signed in"`, or `999`/`"everyone"`. A stored group with one of those names wins
 over the alias; use its level to avoid ambiguity. `refreshSeconds` is a number from 5 to 86,400, `0` to load once, or
-`null` to use the widget's default. `status` is `off`, `needs-setup`, `problem` or `ok`.
+`null` to use the widget's default. `status` is `off`, `needs-setup`, `problem`, `ok` (its app answered the
+last time) or `not-checked` (set up, but its app hasn't been asked anything with the settings it has now, or since
+HomePort started).
+`not-checked` is new: earlier versions said `ok` for it. More values may follow, so treat a `status` you don't know as not OK.
 Widgets with a saved place come before those still at their default position; `order` is their one-based place in the list.
 
 Switching a widget on or widening who sees an enabled widget is High risk for a token: it needs `admin:high`. Narrowing

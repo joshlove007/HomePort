@@ -67,7 +67,8 @@ internal static class TabRules
     /// <summary>At least one address, and each one a browser can open. A HomePort page's address only names the page.</summary>
     public static AdminError? CheckUrls(Tab tab) =>
         string.IsNullOrWhiteSpace(tab.Url) && string.IsNullOrWhiteSpace(tab.LocalUrl) ? AdminError.NotSupplied("Tab url or url_local")
-        : tab.Type != TabType.Internal && (UrlProblem(tab.Url) ?? UrlProblem(tab.LocalUrl)) is { } problem ? new AdminError(StatusCodes.Status422UnprocessableEntity, problem)
+        : (tab.Type == TabType.Internal ? PageProblem(tab.Url) ?? PageProblem(tab.LocalUrl) : UrlProblem(tab.Url) ?? UrlProblem(tab.LocalUrl)) is { } problem
+            ? new AdminError(StatusCodes.Status422UnprocessableEntity, problem)
         : null;
 
     public const string AddressMessage = "Use a full web address with a valid host name, such as https://plex.example.com, or a path that starts with /";
@@ -80,6 +81,9 @@ internal static class TabRules
         : !TabUrls.IsAddress(url) ? AddressMessage
         : TabUrls.IsApiPath(url) ? ApiMessage
         : null;
+
+    // A HomePort page's address (api/v2/page/homepage) needs no slash, but it's still http(s) or a path.
+    private static string? PageProblem(string? url) => string.IsNullOrWhiteSpace(url) || TabUrls.Safe(url) is not null ? null : AddressMessage;
 
     public static AdminError? CheckImage(string? image) =>
         string.IsNullOrWhiteSpace(image) ? AdminError.NotSupplied("Tab image") : null;
