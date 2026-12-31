@@ -31,6 +31,7 @@
                     }
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Web UI URL" Placeholder="http://qbittorrent.lan:8080" Class="mt-2" Disabled="!_isAdmin"
                                   HelperText="The address HomePort's server uses to reach qBittorrent." />
+                    <TabAddressButton App="qBittorrent" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                     <MudSelect T="string" @bind-Value="_form.ApiVersion" Label="Web API" Class="mt-4" Disabled="!_isAdmin">
                         <MudSelectItem T="string" Value="@QBittorrentSettings.CurrentApi">v2 (qBittorrent 4.1 and later)</MudSelectItem>
                         <MudSelectItem T="string" Value="@QBittorrentSettings.LegacyApi">Legacy (qBittorrent before 4.1)</MudSelectItem>

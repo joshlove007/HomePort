@@ -871,3 +871,13 @@ body:has(.mud-dialog, .hp-gate-drawer) .mud-snackbar-location-bottom-center:has(
 .hp-proxy-snippet code { padding: 0; background: none; font: inherit; }
 
 .hp-proxy-snippet-notes { margin: .25rem 0 0; padding-left: 1.25rem; list-style: disc; }
+
+/* A widget's servers, one box each (ServerRows). */
+.hp-server-row {
+    margin-top: .75rem;
+    padding: .5rem 1rem 1rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 8px;
+}
+
+.hp-tab-address-text { min-width: 0; overflow-wrap: anywhere; }
