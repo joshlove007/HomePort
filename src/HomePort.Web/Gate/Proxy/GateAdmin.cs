@@ -467,7 +467,7 @@ internal static class GateAdmin
         if ((form.Mode == GateMode.LanOnly || rules.Any(r => r.Access == GatePathAccess.LanOnly)) && lan.Count == 0 &&
             (await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section)).LanNetworks.Count == 0)
         {
-            return Fail("LAN only needs LAN networks: list them for this app, or under the gate's LAN networks first.");
+            return Fail((form.Mode == GateMode.LanOnly ? $"\"{GateSummary.ModeLabel(GateMode.LanOnly)}\"" : "A \"LAN only\" path rule") + " needs LAN networks: list them for this app, or under the gate's LAN networks first.");
         }
 
         var (ancestors, badAncestor) = ParseFrameAncestors(form.ExtraFrameAncestors);

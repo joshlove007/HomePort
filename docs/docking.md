@@ -110,7 +110,7 @@ has a place for gets its own box; tick the ones you want:
   manage it explicitly; that page doesn't show the app's card at the same time.
 - **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account. HomePort tells the
   app which person that is (their directory object ID), and the app decides what you may do there.
-- **Wiring card** (`rigging.wire`, Rigging's) in the **Add tab** dialog of **Admin › Tabs**, for Admins: a **Wire it
+- **Wiring card** (`rigging.wire`, Rigging's) in the **Add tab** dialog of **Admin › Tabs**, for Admins: a **Rig it
   with …** button opens the app's form in place, and HomePort tells it the host name of the address being added.
 
 An app-namespaced card can declare which typed subjects it takes: `container` (Docker name), `project` or `hostname`.

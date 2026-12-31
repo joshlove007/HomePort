@@ -111,7 +111,7 @@ internal static class TraktAdmin
 
             if (answer is null || answer.IsRejected)
             {
-                return (false, "Trakt didn't accept the linked account. Connect it again.");
+                return (false, "Trakt didn't accept the linked account. Link it again.");
             }
 
             return answer.Body is { } body && UserName(body) is { } name

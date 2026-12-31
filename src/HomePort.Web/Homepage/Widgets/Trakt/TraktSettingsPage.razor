@@ -201,8 +201,8 @@
     private static (bool Ok, string Message)? Outcome(string word) => word switch
     {
         "linked" => (true, "Trakt account linked."),
-        "denied" => (false, "Trakt wasn't given access. Connect again and choose Yes on Trakt's page."),
-        "expired" => (false, "That sign-in to Trakt took too long or was started elsewhere. Connect again."),
+        "denied" => (false, "Trakt wasn't given access. Link the account again and choose Yes on Trakt's page."),
+        "expired" => (false, "That sign-in to Trakt took too long or was started elsewhere. Link the account again."),
         "refused" => (false, "Trakt refused the code. Check the client id, the client secret and the redirect URI, then link it again."),
         "setup" => (false, "Save the Trakt app's client id and secret first."),
         "unreachable" => (false, "Trakt couldn't be reached. Try again later."),

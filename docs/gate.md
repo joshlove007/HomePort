@@ -95,7 +95,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
   browser that is signed in to HomePort in to Jellyfin's web page (someone who isn't just sees Jellyfin's own sign-in;
   HomePort never asks them to sign in). [Path rules](#path-rules) can put paths behind sign-in
   (`/admin`), and on those paths the signed-in, allowed user is named to the app as in `gate` mode. The editor shows a
-  warning under the mode, and the apps table marks it **no sign-in**, so it isn't picked by accident. Saving an app
+  warning under the mode, and the apps table marks it **no sign-in** in amber, so it isn't picked by accident. Saving an app
   in this mode (new, or switched to it) asks you to confirm that anyone can reach it, and raises the "An app was made
   public" [security alert](#security-alerts). So does **Sign-in only on some paths** (`paths`), which leaves everything but
   those paths open, unless one of them is `/`.
@@ -712,7 +712,7 @@ Then **Save**. HomePort (only for an Admin, since it changes the gate):
   say where the app runs, since the gate puts every request's path after the backend's: enter it in "**Where it really
   runs**" (in the same section, also how to change it later), with a base path only if the app has one; the tab then
   opens the app's start page on its new address. The backend can't be the app's new address itself. People must sign
-  in (mode *Sign in required*; LAN networks only matter if you switch the app to a LAN mode), the **highest group
+  in (*Everyone signs in*; LAN networks only matter if you switch the app to a LAN mode), the **highest group
   allowed is the tab's** (so the same people see the tab and get through; a tab for guests lets anyone signed in
   through), and the bar is the one chosen in the editor (it starts at the default on **Admin > Gate > App addresses**,
   the pill unless you change it). A subdomain signs people in with the [host-only cookie](#host-only-cookie) handshake,
@@ -1121,8 +1121,8 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | No sign-in at home, sign-in from outside (`lan`) | Yes | `?app=auto`. The client is the trusted proxy's `X-Forwarded-For` entry; a proxy that names nobody, or isn't trusted, never counts as the LAN. |
 | Only from home, no sign-in (`lan-only`) | Yes | `?app=auto` answers `403` off the LAN, signed in or not, never a sign-in link. |
 | Sign-in only on some paths (`paths`) | Yes | `?app=auto`, by the proxy's `X-Forwarded-Uri` or `X-Original-URI`. |
-| No sign-in (`open`) | Yes | `?app=auto` answers `200` and names nobody, or leave forward auth off for the app. |
-| Group (highest group allowed) | Yes | `?group=N` or `?app=auto`. |
+| Anyone on the internet, no sign-in (`open`) | Yes | `?app=auto` answers `200` and names nobody, or leave forward auth off for the app. |
+| Who gets in (the highest group allowed) | Yes | `?group=N` or `?app=auto`. |
 | Also allow users / groups | Yes | `?app=auto` only. |
 | LAN networks (the app's or the gate's) | Yes | `?app=auto` only. |
 | Path rules (sign-in, public, LAN only, same as the app) | Yes | `?app=auto` only. Without a usable page from the proxy (none, two that disagree, not a path, `.` or `..` segments), every rule applies at once. |

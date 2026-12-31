@@ -3,12 +3,12 @@
 
 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
     Give part of the app its own rule, for example sign-in for /admin even on the LAN, or a public /api. The longest
-    matching path wins; anything else follows the mode. Paths match exactly, by whole parts (/admin covers
+    matching path wins; anything else follows the app's sign-in setting. Paths match exactly, by whole parts (/admin covers
     /admin/users, not /administrator); a request that differs only in case, or that a backend could read another way,
     gets the stricter rule.
     @if (LanOnlyApp)
     {
-        <text> This app is LAN only, so rules here only narrow it for LAN clients.</text>
+        <text> This app only opens from home, so rules here can only narrow it further there.</text>
     }
 </MudText>
 <ul class="mud-typography-body2 mud-text-secondary mt-0 mb-3 ps-5">
@@ -38,7 +38,7 @@
             </MudSelect></div>
             @if (rule.Access == GatePathAccess.SignIn)
             {
-                <div class="hp-gate-rule-group"><MudSelect T="int?" Label="Highest group allowed" Value="rule.MinGroupId" ValueChanged="group => SetGroupAsync(rule, group)" ToStringFunc="GroupText">
+                <div class="hp-gate-rule-group"><MudSelect T="int?" Label="Lowest group that gets in" Value="rule.MinGroupId" ValueChanged="group => SetGroupAsync(rule, group)" ToStringFunc="GroupText">
                     <MudSelectItem T="int?" Value="null">The app's groups</MudSelectItem>
                     @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                     {

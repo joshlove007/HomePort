@@ -657,13 +657,14 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("google", true, null, "client", false, false, "Off", "single sign-on is paused")]
     [InlineData("google", true, null, "client", true, true, "Problem", "its secret or certificate has expired")]
     [InlineData("google", true, null, "client", true, false, "OK", null)]
+    [InlineData("google", true, null, "client", true, false, null, null, false)]
     public void Provider_cards_say_what_they_need_and_whether_they_are_ready(
-        string presetId, bool enabled, string? discoveryUrl, string? clientId, bool ssoOn, bool expired, string word, string? detail)
+        string presetId, bool enabled, string? discoveryUrl, string? clientId, bool ssoOn, bool expired, string? word, string? detail, bool tried = true)
     {
         var provider = new HomePort.Web.Auth.Oidc.OidcProviderSettings { Enabled = enabled, DiscoveryUrl = discoveryUrl ?? string.Empty, ClientId = clientId ?? string.Empty };
         var preset = HomePort.Web.Auth.Oidc.OidcPresets.Find(presetId)!;
 
-        var state = HomePort.Web.Components.Admin.Oidc.OidcAdmin.StateOf(preset, provider, ssoOn, expired);
+        var state = HomePort.Web.Components.Admin.Oidc.OidcAdmin.StateOf(preset, provider, ssoOn, expired, tried);
 
         // What a provider still needs is on a line of its own; anything else follows the status.
         Assert.Equal((word, detail), (state.Word, state.Detail ?? state.Needs));

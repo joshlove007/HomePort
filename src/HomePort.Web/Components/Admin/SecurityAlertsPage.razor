@@ -402,17 +402,18 @@
         _ => _settings!.Ntfy.Enabled,
     };
 
-    private static string StripCss(AdminStatus status) => status switch
+    private static string StripCss(AdminStatus? status) => status switch
     {
         AdminStatus.Ok => "ok",
-        AdminStatus.Off => "off",
+        AdminStatus.Off or null => "off",
         _ => "warn",
     };
 
-    private static string StripIcon(AdminStatus status) => status switch
+    private static string StripIcon(AdminStatus? status) => status switch
     {
         AdminStatus.Ok => Icons.Material.Outlined.CheckCircle,
         AdminStatus.Off => Icons.Material.Outlined.NotificationsOff,
+        null => Icons.Material.Outlined.Notifications,
         _ => Icons.Material.Outlined.WarningAmber,
     };
 
@@ -422,7 +423,7 @@
             <MudText Typo="Typo.h6" HtmlTag="h2">@title</MudText>
             @if (_status is { } status)
             {
-                <StatusBadge Status="status[channel].Status" Label="@status[channel].Label" />
+                <StatusBadge Status="status[channel].Shown" Unknown="Not tried yet" Title="@(status[channel].Untried ? "Nothing went through it yet. Send a test to find out whether it works." : null)" />
             }
         </div>;
 

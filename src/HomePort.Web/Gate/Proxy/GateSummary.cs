@@ -221,17 +221,40 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         : string.Create(CultureInfo.InvariantCulture, $"Group {id}");
 
     /// <summary>
-    /// The table's Who gets in: the group's name where a sign-in decides ("User"), with where that is when it isn't
+    /// The table's Who gets in: the group's name where a sign-in decides ("User"), with whoever the allow lists
+    /// add ("User and bob", "User and 3 more"; <see cref="AllowedToo"/> has their names) and where that is when it isn't
     /// everywhere, and "Anyone" where none does. The tooltip next to it (<see cref="Lines"/>) has the path rules.
     /// </summary>
     public static string WhoText(GatedApp app, GateNames names) => app.Mode switch
     {
         GateMode.Open => "Anyone",
         GateMode.LanOnly => "Anyone at home",
-        GateMode.Lan => $"{GroupLabel(app.MinGroupId, names)}, from outside",
-        GateMode.Paths => $"{GroupLabel(app.MinGroupId, names)}, on those paths",
-        _ => GroupLabel(app.MinGroupId, names),
+        GateMode.Lan => $"{Allowed(app, names)}, from outside",
+        GateMode.Paths => $"{Allowed(app, names)}, on those paths",
+        _ => Allowed(app, names),
     };
+
+    private static string Allowed(GatedApp app, GateNames names)
+    {
+        var group = GroupLabel(app.MinGroupId, names);
+        return AllowedToo(app, names) switch
+        {
+            [] => group,
+            [var only] => $"{group} and {only}",
+            var several => $"{group} and {several.Count.ToString(CultureInfo.InvariantCulture)} more",
+        };
+    }
+
+    /// <summary>Everyone the app's allow lists add to its group, by name: "bob", "the Family group".</summary>
+    public static IReadOnlyList<string> AllowedToo(GatedApp app, GateNames names) =>
+        [.. UserNames(app.AllowedUserIds, names), .. GroupNames(app.MinGroupId, app.AllowedGroupIds, names).Select(name => $"the {name} group")];
+
+    private static List<string> UserNames(IEnumerable<int> users, GateNames names) =>
+        users.Distinct().Select(id => names.Users.GetValueOrDefault(id)).OfType<string>().Order(StringComparer.OrdinalIgnoreCase).ToList();
+
+    // Not the ones the threshold already covers, nor ones that no longer exist.
+    private static List<string> GroupNames(int minGroupId, IEnumerable<int> groups, GateNames names) =>
+        groups.Distinct().Where(id => id > minGroupId && names.Groups.Any(group => group.Id == id)).Order().Select(id => GroupLabel(id, names)).ToList();
 
     /// <summary>"Admins only", "Admin → User", "any signed-in user except the Guest group": who a group threshold lets in.</summary>
     public static string Groups(int minGroupId, GateNames names) => minGroupId switch
@@ -275,8 +298,8 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
     /// <summary>"bob, carol and the Family group": the allow lists in words, or null when they add nobody.</summary>
     public static string? Also(int minGroupId, IEnumerable<int> users, IEnumerable<int> groups, GateNames names)
     {
-        var userNames = users.Distinct().Select(id => names.Users.GetValueOrDefault(id)).OfType<string>().Order(StringComparer.OrdinalIgnoreCase).ToList();
-        var groupNames = groups.Distinct().Where(id => id > minGroupId && names.Groups.Any(group => group.Id == id)).Order().Select(id => GroupLabel(id, names)).ToList();
+        var userNames = UserNames(users, names);
+        var groupNames = GroupNames(minGroupId, groups, names);
         var items = userNames.Take(NamedUsers).ToList();
         if (userNames.Count > NamedUsers)
         {

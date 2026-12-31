@@ -386,18 +386,21 @@ For the built-in gate:
    host networking. An app published only on the host's `127.0.0.1` can't be reached from the container at all.
 3. Point that host's reverse proxy rule at `HTTP` / `localhost` / `8090` (with the WebSocket header if the app needs
    it). HomePort picks the app by host name.
-4. Check, by the app's mode (*Admin > Gate* should also show the app as up). Everywhere, "denied" means: signed out,
+4. Check, by what you chose for *Sign-in* (*Admin > Gate* should also show the app as up). Everywhere, "denied" means: signed out,
    HomePort's sign-in page and back to the page afterwards; signed in with a group above the threshold, a 403 page.
 
-   | Mode | At home | From outside |
+   | Sign-in | At home | From outside |
    | --- | --- | --- |
-   | `lan` | Opens without signing in | Denied unless signed in at or below the threshold |
-   | `gate` | Denied unless signed in at or below the threshold (no home bypass) | Same |
-   | `paths` | Other paths open signed out; the protected paths are denied unless signed in at or below the threshold | Same |
+   | **No sign-in at home, sign-in from outside** | Opens without signing in | Denied unless signed in at or below the threshold |
+   | **Everyone signs in** | Denied unless signed in at or below the threshold (no home bypass) | Same |
+   | **Only from home, no sign-in** | Opens without signing in | A 403 page, signed in or not |
+   | **Sign-in only on some paths** | Other paths open signed out; the protected paths are denied unless signed in at or below the threshold | Same |
+   | **Anyone on the internet, no sign-in** | Opens without HomePort asking; the app's own sign-in decides | Same |
 
 5. Next host. When none is left on nginx, stop the gate container.
 
-Rolling one host back is pointing its rule at the nginx gate again.
+Rolling one host back is pointing its rule at the nginx gate again. Leave the app on in *Admin > Gate*, or delete it there.
+Don't turn it off: the menu would then show it greyed out as off, though it works through the nginx gate.
 
 ## Rollback
 

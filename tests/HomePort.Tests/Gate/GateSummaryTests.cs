@@ -205,6 +205,27 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
     public void The_table_names_a_group_only_where_a_sign_in_decides(GateMode mode, string who) =>
         Assert.Equal(who, GateSummary.WhoText(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", Mode = mode, MinGroupId = GroupLevels.User }, new GateNames(Groups, new Dictionary<int, string>())));
 
+    [Theory]
+    [InlineData(GateMode.Gate, new[] { 7 }, new int[0], "Admin and bob")]
+    [InlineData(GateMode.Gate, new int[0], new[] { GroupLevels.Guest }, "Admin and the Guest group")]
+    [InlineData(GateMode.Gate, new[] { 7, 8 }, new[] { GroupLevels.Guest }, "Admin and 3 more")]
+    [InlineData(GateMode.Lan, new[] { 7 }, new int[0], "Admin and bob, from outside")]
+    [InlineData(GateMode.Paths, new[] { 7, 8 }, new int[0], "Admin and 2 more, on those paths")]
+    [InlineData(GateMode.LanOnly, new[] { 7 }, new int[0], "Anyone at home")]
+    // Someone deleted since, and the group that gets in anyway, add nobody.
+    [InlineData(GateMode.Gate, new[] { 99 }, new[] { GroupLevels.Admin }, "Admin")]
+    public void The_table_counts_who_the_allow_lists_add(GateMode mode, int[] users, int[] groups, string who)
+    {
+        var app = new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", Mode = mode, MinGroupId = GroupLevels.Admin, AllowedUserIds = [.. users], AllowedGroupIds = [.. groups] };
+        var names = new GateNames(Groups, new Dictionary<int, string> { [7] = "bob", [8] = "alice" });
+
+        Assert.Equal(who, GateSummary.WhoText(app, names));
+        if (users.Contains(8) && groups.Length > 0)
+        {
+            Assert.Equal(["alice", "bob", "the Guest group"], GateSummary.AllowedToo(app, names));
+        }
+    }
+
     [Fact]
     public void The_form_summary_follows_unsaved_fields_and_says_what_it_leaves_out()
     {

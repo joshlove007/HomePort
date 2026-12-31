@@ -8,14 +8,14 @@
         <div class="hp-access-provider-name">SHIP</div>
         <div class="hp-access-person-email">Your password portal, as a way to sign in</div>
         <div class="hp-access-methods mt-2">
-            <StatusBadge Status="Status" Label="@Word" Detail="@Detail" />
+            <StatusBadge Status="Status" Label="@Word" Detail="@Detail" Unknown="Not tried yet" Title="@Why" />
             @if (Needs is not null)
             {
                 <span class="hp-access-needs">@Needs</span>
             }
         </div>
         <p class="hp-access-ship-text">
-            @if (Status != AdminStatus.Ok)
+            @if (Status is not (null or AdminStatus.Ok))
             {
                 <text>People sign in to HomePort with their SHIP account. Set it up from SHIP's address in a few steps.</text>
             }
@@ -69,10 +69,14 @@
     public string? ProviderId { get; set; }
 
     [Parameter]
-    public AdminStatus Status { get; set; } = AdminStatus.Off;
+    public AdminStatus? Status { get; set; } = AdminStatus.Off;
 
     [Parameter]
-    public string Word { get; set; } = "Off";
+    public string? Word { get; set; } = "Off";
+
+    /// <summary>On hover, why the status is only a dash.</summary>
+    [Parameter]
+    public string? Why { get; set; }
 
     [Parameter]
     public string? Detail { get; set; }

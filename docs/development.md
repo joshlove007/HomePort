@@ -1535,8 +1535,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up as `Mailer` would send (with a readable password when it signs in with a user name) and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
   and each channel's latest alert. A channel is Off, Needs setup (on but missing something), Problem (its latest alert
   failed; for email, for any admin it went to: whole alerts newest first, all rows of one `AlertId`, or by time for rows without one; an email alert
-  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK
-  ("Ready" until something went through it). The page shows it as a strip under its title ("Not delivering: turn on
+  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK,
+  with a dash until something went through it. The page shows it as a strip under its title ("Not delivering: turn on
   email, a webhook or ntfy" in amber, "Delivering to ntfy · webhook has a problem"), its channels first with their
   status beside the title and their fields folded while off, then what to alert on. Switching a channel off puts its
   fields back to the saved values (and says so), and the save keeps a channel that's off as it was saved (secrets, the
@@ -1929,7 +1929,7 @@ SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`
 `calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
 
 Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
-register in the Trakt app; the settings page shows it). The page's Connect button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+register in the Trakt app; the settings page shows it). The page's **Link a Trakt account** button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
 `TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
 replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
 
