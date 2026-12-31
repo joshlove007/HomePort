@@ -110,7 +110,7 @@ Save the output somewhere owner-only: it names users and groups (never secret va
 | Row | What's normal | Look closer when |
 | --- | --- | --- |
 | Groups | `Update` for HomePort's built-in groups (Admin, Co-Admin, ... take Organizr's names), `Create` for your own | Never skipped. |
-| Users | All `Create` on a first import, `Update` on a re-import | Any `Skip`: the user name is already taken by another HomePort account. Rename one and import again. |
+| Users | All `Create` on a first import, `Update` on a re-import | Any `Skip`: the user name is already taken by another HomePort account, which stays as it is. Rename one and import again. |
 | Sessions | All `Skip` without `--include-sessions` (everyone signs in once) | You opted in. Don't, if the old server may have been compromised. |
 | Categories, Tabs | Same numbers as in Organizr | Fewer than you expect. |
 | Bookmark categories, Bookmarks | `Skip` when Organizr's Bookmarks plugin is off | You use bookmarks but the plugin is off: turn it on in Organizr, copy and import again. |

@@ -317,8 +317,8 @@ internal static class AdminCommands
 
         lines.Add("  2. Turn on two-factor sign-in for it at /account/security.");
         lines.Add("  3. Set up the directory or single sign-on at /admin/signin and /admin/oidc.");
-        lines.Add($"Moving from Organizr? Its import keeps Organizr's user ids, so it replaces any account with the same id (this one is id {user.Id.ToString(CultureInfo.InvariantCulture)}), " +
-                  "password, two-factor sign-in and sessions included. Follow the cutover steps in docs/import.md and docs/admin-cli.md rather than creating Admins first.");
+        lines.Add("Moving from Organizr? Its import leaves this account as it is; an Organizr user with the same name is skipped, and one with the same id gets another. " +
+                  "See docs/import.md and the cutover steps in docs/admin-cli.md.");
         return new Outcome(string.Join(Environment.NewLine, lines));
     }
 
