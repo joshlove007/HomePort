@@ -1380,7 +1380,10 @@ HomePort's own API for admins, scripts and AI agents lives under `/api/admin/v1`
 [admin-api.md](admin-api.md)). New admin features get a route there, never under `/api/v2`.
 
 - Every change happens in one `<Area>Admin` class that takes an `AdminCall` (`Admin/AdminCall.cs`: the scope's
-  services, the caller, `AdminVia` and a token's scopes). Pages build it with `AdminCall.ForPage`, the CLI with
+  services, the caller, `AdminVia` and a token's scopes). A change that a person confirms first
+  calls `AdminCall.ConfirmAsync` there; an API route gets what was sent through `SignInProof.ForCallAsync`, a page through
+  `ConfirmYouDialog.TryAsync`. `AdminConfirmListTests` lists every admin page and route: add a new one there.
+  Pages build the call with `AdminCall.ForPage`, the CLI with
   `AdminCall.ForCommandLine`, API handlers take it as a parameter. See [admin-api.md](admin-api.md#one-code-path).
 - Every route calls `.RequireAdminApi(scope, level, risk)` once (`AdminApiTests` checks it): the token scope
   (`AgentScopes`), the lowest session group, and `AdminRisk.High` for changes that need `admin:high` from a token.

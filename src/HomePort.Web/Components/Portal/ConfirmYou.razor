@@ -73,9 +73,12 @@
         var (stamp, problem) = await SignInProof.CheckAsync(HttpContext, _caller, code: null, Password, justNow: false);
         if (stamp is null || _caller.SessionId is not { } sessionId)
         {
-            _error = problem == SignInProofProblem.Wait
-                ? new FormError("confirm-error", "Too many wrong passwords, or it couldn't be checked right now. Wait a few minutes and try again.")
-                : new FormError("confirm-error", "That password isn't right.", "confirm-password");
+            _error = problem switch
+            {
+                SignInProofProblem.Wait => new FormError("confirm-error", "Too many wrong passwords, or it couldn't be checked right now. Wait a few minutes and try again."),
+                SignInProofProblem.DirectoryDown => new FormError("confirm-error", SignInProof.DirectoryDownWords),
+                _ => new FormError("confirm-error", "That password isn't right.", "confirm-password"),
+            };
             return;
         }
 

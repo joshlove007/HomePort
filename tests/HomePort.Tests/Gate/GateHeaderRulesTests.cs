@@ -349,14 +349,14 @@ public sealed class GateHeaderRulesTests(GateEdgeFixture fixture) : IClassFixtur
     private async Task<GateAppForm> FormAsync(string host) => GateAdmin.ToForm(await AppAsync(host), new HashSet<int>(), new HashSet<int>());
 
     private Task<AdminError?> SaveAsync(GateAppForm form) => RunAsync((services, caller) => GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller,
-        TimeProvider.System, services.GetRequiredService<HomePortOptions>(), form, services.GetRequiredService<SecretStore>()));
+        TimeProvider.System, services.GetRequiredService<HomePortOptions>(), form, Confirmed.Done, services.GetRequiredService<SecretStore>()));
 
     private async Task<GateImportPlan> ImportAsync(string file)
     {
         GateImportPlan? plan = null;
         await RunAsync(async (services, caller) =>
         {
-            (plan, var error) = await GateImport.ImportAsync(services.GetRequiredService<HomePortDb>(), caller, TimeProvider.System, services.GetRequiredService<HomePortOptions>(), file);
+            (plan, var error) = await GateImport.ImportAsync(services.GetRequiredService<HomePortDb>(), caller, TimeProvider.System, services.GetRequiredService<HomePortOptions>(), file, Confirmed.Done);
             return error;
         });
         return plan!;

@@ -725,7 +725,7 @@ public sealed class GateFramingAdminTests
         {
             await using var scope = factory.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            return await AdminWrite.RunAsync(db, () => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form), Cancel);
+            return await AdminWrite.RunAsync(db, () => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done), Cancel);
         }
     }
 }

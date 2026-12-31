@@ -22,9 +22,6 @@ internal static partial class CertificatesAdmin
 {
     public const int MaxCertificates = 100;
 
-    /// <summary>The wrong-code limit's name.</summary>
-    public const string CodePurpose = "certificates-code";
-
     /// <summary>The refusal's code when something changed since the page showed it.</summary>
     public const string ChangedCode = "certificates.changed";
 
@@ -529,7 +526,7 @@ internal static partial class CertificatesAdmin
     private static async Task<AdminError?> RefusedAsync(AdminCall call, string? code, CancellationToken cancellationToken) =>
         call.IsToken || call.Caller.IsScopedToken || call.Via.Kind != AdminVia.Ui || call.Caller.GroupId != GroupLevels.Admin
             ? new AdminError(StatusCodes.Status403Forbidden, "Only an Admin on the Certificates page can change certificates.", Code: "certificates.admin-only")
-            : await FreshCode.RequireAsync(call, code, CodePurpose, cancellationToken);
+            : await call.ConfirmSecondStepAsync(code, cancellationToken);
 
     private static (StoredCertificate? Item, AdminError? Error) New(AdminCall call, CertificateSettings settings, string id)
     {

@@ -100,7 +100,7 @@ public sealed class DockIconsTests : IClassFixture<DockIconsTests.Fixture>
     private async Task<int> DockAsync(CurrentUser admin, DockManifest manifest, params string[] grants)
     {
         var draft = new Tab { Name = "Icons " + Guid.NewGuid().ToString("N")[..6], Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User };
-        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, new DockRequest(grants, [], [], WeakerIsolationAccepted: false), draft, Ct));
+        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, new DockRequest(grants, [], [], WeakerIsolationAccepted: false), draft, Confirmed.Passed, Ct));
         Assert.True(outcome.Succeeded, outcome.Message);
         return outcome.TabId!.Value;
     }
@@ -192,7 +192,7 @@ public sealed class DockIconsTests : IClassFixture<DockIconsTests.Fixture>
         var moved = Parse(Manifest(("home", "/dock/section/new")));
         Assert.False(new DockUpdate(manifest, moved).NeedsApproval);
         Assert.Contains(new DockUpdate(manifest, moved).Changes, change => change.Contains("icon /dock/section/new", StringComparison.Ordinal));
-        Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, moved, Host, Ct)));
+        Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, moved, Host, Confirmed.Passed, Ct)));
         Assert.Empty((await SavedAsync(tabId))!.SectionIcons);
     }
 

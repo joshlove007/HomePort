@@ -1,10 +1,12 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -211,10 +213,17 @@ internal static class GateApiEndpoints
             return AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The body is larger than 64,000 characters.");
         }
 
+        (text, var code, var password) = TakeProof(call, text);
         var (patch, readError) = GateImport.ReadApp(text);
         if (patch is null)
         {
             return Invalid(readError!);
+        }
+
+        if (patch.Upstream is not null || patch.Host is not null || patch.IdentityHeaders == true || patch.AcceptAnyCertificate == true ||
+            patch.ForwardCookies is not null || patch.CookieAllowList is not null || patch.HeaderRules is not null)
+        {
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "changing where an app leads or what it gets");
         }
 
         var db = call.Db;
@@ -240,6 +249,41 @@ internal static class GateApiEndpoints
         db.ChangeTracker.Clear();
         var saved = View(await db.GatedApps.AsNoTracking().FirstAsync(a => a.Id == id, cancellationToken), await ContextAsync(call, cancellationToken));
         return ETags.With(TypedResults.Ok(new GateAppChange(outcome!, saved)), saved.ETag);
+    }
+
+    /// <summary>
+    /// Takes <c>code</c> and <c>currentPassword</c> out of a person's body: they confirm it's them
+    /// (<see cref="SignInProof.ForCallAsync"/>) and are never fields of an app or a file.
+    /// </summary>
+    private static (string Text, string? Code, string? Password) TakeProof(AdminCall call, string text)
+    {
+        if (call.IsToken || !(text.Contains("\"code\"", StringComparison.Ordinal) || text.Contains("\"currentPassword\"", StringComparison.Ordinal)))
+        {
+            return (text, null, null);
+        }
+
+        try
+        {
+            if (JsonNode.Parse(text, documentOptions: new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }) is not JsonObject body)
+            {
+                return (text, null, null);
+            }
+
+            var (code, password) = (Take(body, "code"), Take(body, "currentPassword"));
+            return (body.ToJsonString(), code, password);
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        {
+            // Whoever reads it next says what's wrong with it.
+            return (text, null, null);
+        }
+
+        static string? Take(JsonObject body, string name)
+        {
+            var value = body[name] is JsonValue given && given.TryGetValue<string>(out var typed) ? typed : null;
+            body.Remove(name);
+            return value;
+        }
     }
 
     /// <summary>What <see cref="UpdateAppAsync"/> did: its words for the change ("No change" for none), or why not.</summary>
@@ -333,6 +377,11 @@ internal static class GateApiEndpoints
         if (GateImport.ChangesHeaders(changed) && AppRisk(call, pastOwn, HeaderRulesRisk) is { } headers)
         {
             return new(null, null, headers);
+        }
+
+        if (GateAdmin.NeedsProof(db, app!) && await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+        {
+            return new(null, null, unconfirmed);
         }
 
         var opening = await GateAdmin.OpeningAsync(db, app!);
@@ -472,6 +521,12 @@ internal static class GateApiEndpoints
             return AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The file is larger than 1 MB.");
         }
 
+        (text, var code, var password) = TakeProof(call, text);
+        if (!previewOnly)
+        {
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "importing gate rules");
+        }
+
         var db = call.Db;
         var options = call.Services.GetRequiredService<HomePortOptions>();
         GateImportPlan plan;
@@ -486,7 +541,7 @@ internal static class GateApiEndpoints
             error = await AdminWrite.RunAsync(call, async () =>
             {
                 var saved = call.Trust is null ? [] : await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
-                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call);
+                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call.ConfirmAsync, call);
                 return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();

@@ -354,7 +354,7 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
     }
 
     private Task<HomePort.Web.Admin.AdminError?> SaveAsync(SelfServiceSettings settings) =>
-        _fixture.WithScopeAsync(services => SelfServiceAdmin.SaveAsync(services, new CurrentUser(null, "api", GroupLevels.Admin, null), settings, null));
+        _fixture.WithScopeAsync(services => SelfServiceAdmin.SaveAsync(services, new CurrentUser(null, "api", GroupLevels.Admin, null), settings, null, Confirmed.Done));
 
     private Task<Session> SessionOfAsync(string username) =>
         _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()

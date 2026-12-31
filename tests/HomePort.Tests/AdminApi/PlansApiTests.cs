@@ -98,6 +98,47 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task Approving_a_step_that_asks_on_its_own_page_asks_also_without_the_second_factor()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var before = await UpstreamAsync();
+        using var created = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { upstream = "http://192.168.7.7:8080/" } }));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (approver, _) = await AdminAsync(withTwoFactor: false);
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == approver.SessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Cancel));
+        await StepUpAsync(false);
+        try
+        {
+            Assert.True(Assert.Single(await PreviewAsync(approver, id)).NeedsProof);
+
+            var refused = await ApproveAsync(approver, id, code: null);
+            Assert.False(refused.Applied);
+            Assert.Contains("confirm", refused.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal((before, PlansAdmin.Pending), (await UpstreamAsync(), (await PlanRowAsync(id)).Status));
+
+            Confirmed.Again(Factory.Services, approver);
+            var applied = await ApproveAsync(approver, id, code: null);
+            Assert.True(applied.Applied, applied.Message);
+            Assert.Equal("http://192.168.7.7:8080/", await UpstreamAsync());
+
+            // Turning it off asks for nothing.
+            using var off = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { enabled = false } }));
+            Assert.False(Assert.Single(await PreviewAsync(approver, JsonElement.Parse(await off.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!)).NeedsProof);
+        }
+        finally
+        {
+            await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).ExecuteUpdateAsync(s => s.SetProperty(a => a.BackendUrl, before), Cancel));
+            await StepUpAsync(true);
+        }
+
+        Task StepUpAsync(bool required) =>
+            Factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = required }, Cancel));
+
+        Task<string> UpstreamAsync() => Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).Select(a => a.BackendUrl).SingleAsync(Cancel));
+    }
+
+    [Fact]
     public async Task A_rigging_token_plans_its_own_category_and_tabs_and_an_admin_applies_them_as_themselves()
     {
         var plain = await TabAsync();

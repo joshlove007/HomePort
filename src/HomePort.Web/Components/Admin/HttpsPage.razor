@@ -135,7 +135,7 @@
                                 @next.Words
                             </MudText>
                         }
-                        <StepUpField @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+                        <StepUpField SecondStep="true" ForSettings="true" @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" Disabled="@(_busy || !_ready)">Save</MudButton>
                         <MudButton Variant="Variant.Text" Class="ml-2 mt-3" OnClick="LoadAsync" Disabled="_busy">Discard</MudButton>
                     </MudPaper>

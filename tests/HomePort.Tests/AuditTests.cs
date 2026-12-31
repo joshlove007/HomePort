@@ -328,13 +328,13 @@ public sealed class AuditTests
         var admin = new CurrentUser(1, "root", GroupLevels.Admin, "s1");
         var coAdmin = new CurrentUser(2, "deputy", GroupLevels.CoAdmin, "s2");
 
-        var refused = await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, coAdmin, 1, TimeProvider.System, Cancel));
-        var outOfRange = await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, admin, -1, TimeProvider.System, Cancel));
+        var refused = await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, coAdmin, 1, TimeProvider.System, Confirmed.Done, Cancel));
+        var outOfRange = await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, admin, -1, TimeProvider.System, Confirmed.Done, Cancel));
         Assert.Equal(StatusCodes.Status403Forbidden, refused?.Status);
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, outOfRange?.Status);
         Assert.Equal(365, await RetentionAsync(factory));
 
-        Assert.Null(await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, admin, 90, TimeProvider.System, Cancel)));
+        Assert.Null(await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, admin, 90, TimeProvider.System, Confirmed.Done, Cancel)));
         Assert.Equal(90, await RetentionAsync(factory));
         var entry = Assert.Single(await factory.AuditAsync("audit.retention"));
         Assert.Equal(("root", "365 to 90 day(s)"), (entry.Username, entry.Detail));

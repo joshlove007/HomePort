@@ -62,7 +62,7 @@ public sealed class RegistrationTests : IClassFixture<SelfServiceFixture>
         foreach (var group in new[] { GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.Guest })
         {
             var error = await _fixture.Signin.WithScopeAsync(services => SelfServiceAdmin.SaveAsync(services, admin,
-                new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationOpen, RegistrationGroupId = group }, null));
+                new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationOpen, RegistrationGroupId = group }, null, Confirmed.Done));
             Assert.NotNull(error);
         }
 
@@ -170,9 +170,9 @@ public sealed class RegistrationTests : IClassFixture<SelfServiceFixture>
         var settings = new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationPassword };
 
         var tooLong = await _fixture.Signin.WithScopeAsync(services =>
-            SelfServiceAdmin.SaveAsync(services, admin, settings, new string('x', PasswordSignIn.MaxPasswordLength + 1)));
+            SelfServiceAdmin.SaveAsync(services, admin, settings, new string('x', PasswordSignIn.MaxPasswordLength + 1), Confirmed.Done));
         var longest = await _fixture.Signin.WithScopeAsync(services =>
-            SelfServiceAdmin.SaveAsync(services, admin, settings, new string('x', PasswordSignIn.MaxPasswordLength)));
+            SelfServiceAdmin.SaveAsync(services, admin, settings, new string('x', PasswordSignIn.MaxPasswordLength), Confirmed.Done));
 
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, tooLong!.Status);
         Assert.Null(longest);

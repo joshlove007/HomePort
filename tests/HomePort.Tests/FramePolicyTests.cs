@@ -434,4 +434,15 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(["IframeAllow", "IframeSecurity"], changed.Order(StringComparer.Ordinal));
     }
+
+    [Theory]
+    [InlineData("any", "", "any", "", false)]
+    [InlineData("tabs", "https://a.example.com", "tabs", "https://A.example.com/", false)]
+    [InlineData("tabs", "https://a.example.com https://b.example.com", "tabs", "https://a.example.com", false)]
+    [InlineData("any", "https://a.example.com", "tabs", "https://a.example.com", false)]
+    [InlineData("tabs", "https://a.example.com", "tabs", "https://a.example.com https://b.example.com", true)]
+    [InlineData("tabs", "", "any", "", true)]
+    public void Only_another_site_in_the_portals_frames_asks(string before, string sites, string after, string newSites, bool asks) =>
+        Assert.Equal(asks, HomePort.Web.Components.Admin.PortalSettingsPage.AllowsMoreFrames(
+            new PortalSettings { FrameSources = before, FrameSourcesList = sites }, new PortalSettings { FrameSources = after, FrameSourcesList = newSites }));
 }

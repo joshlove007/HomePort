@@ -264,12 +264,11 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         using var client = await SignedInAsync(GroupLevels.CoAdmin);
         var title = Unique("Portal");
 
-        (await PutAsync(client, "/api/v2/config", new { title, loginResetText = "Forgot?", loginForgotUsernameUrl = "https://ship.example.test/forgot-username", homepageBookmarksEnabled = true }))
+        (await PutAsync(client, "/api/v2/config", new { title, loginResetText = "Forgot?", homepageBookmarksEnabled = true }))
             .AssertSuccess("Config items updated");
         Assert.Equal(title, (await GetAsync(client, "/api/v2/config/title")).Data.GetString());
-        Assert.Equal("https://ship.example.test/forgot-username", (await GetAsync(client, "/api/v2/config/loginForgotUsernameUrl")).Data.GetString());
 
-        foreach (var forbidden in new object[] { new { title = "x", authType = "both" }, new { plexToken = "synthetic" }, new { plexURL = "https://evil.example.test" }, new { someUnknownKey = "x" } })
+        foreach (var forbidden in new object[] { new { title = "x", authType = "both" }, new { plexToken = "synthetic" }, new { plexURL = "https://evil.example.test" }, new { loginForgotUsernameUrl = "https://ship.example.test/forgot-username" }, new { someUnknownKey = "x" } })
         {
             (await PutAsync(client, "/api/v2/config", forbidden)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         }
@@ -469,7 +468,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     {
         using var client = _factory.AnonymousClient();
         var apiKey = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
-        var rotation = new { oidcSynologyClientSecret = "synthetic-same-secret", oidcSynologyClientSecretExpires = "2028-02-29" };
+        var rotation = new { oidcSynologyClientSecret = "synthetic-same-secret", oidcEntraClientSecretExpires = "2028-02-29" };
         (await PutWithKeyAsync(client, apiKey, rotation)).AssertSuccess("Config items updated");
         var row = await _factory.QueryAsync(db => db.Secrets.AsNoTracking().SingleAsync(s => s.Name == "oidc.synology.clientSecret", Cancel));
         var audits = (await _factory.AuditAsync("config.update")).Count;
