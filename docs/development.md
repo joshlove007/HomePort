@@ -1995,6 +1995,25 @@ database is never replaced. A new table that holds sign-ins or one-time links (a
 an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads under the data folder goes in
 `BackupArchive.FileFolders`, or exports leave it out.
 
+### Certificates
+
+`Certificates/` ([certificates.md](certificates.md)) holds the certificates HomePort will serve. Nothing listens on HTTPS
+yet.
+
+- `CertificatesAdmin` makes every change: an Admin on the page, confirmed with `FreshCode`, never a token. The `certificates`
+  settings section (`CertificateSettings`) holds only public facts.
+- `CertificateFiles` is the only code that reads or writes private keys, in `<DataPath>/tls/`. File names are made there;
+  an id someone typed is never part of a path. Don't add `tls` to `BackupArchive.FileFolders`: a test checks it stays out.
+- `CertificateReader` reads uploads. It limits sizes, counts and passphrase rounds before decoding, and answers with its own
+  sentences, never an exception's text.
+- `CertificateUploads` lets one upload be read at a time, and an upload has one passphrase at most.
+- Changes run one after the other (`AdminWrite` takes the database's write lock first), and each takes what the page showed
+  (`StoredCertificate.Version`), so an out-of-date page is refused instead of deleting a newer key.
+- `CertificateChooser` has the rules for which certificate a name uses.
+- A change that lets go of a key puts its file in `CertificateSettings.Discard` in the same save, and its caller runs
+  `CertificateHousekeeping.RunAsync` after the commit, which deletes it. A crash in between only delays that to the next
+  start.
+
 ## Secrets
 
 - Never commit secrets, tokens, real user data or anything from a real Organizr install, not even in tests.
