@@ -93,6 +93,7 @@ app.UseGate();
 app.UseForwardAuth();
 app.UseHomePortAdminApi();
 app.UseAddressChanges();
+app.UsePageConnectionOrigin();
 app.UseAuthentication();
 app.UseOidcRecheck();
 app.UseHomePortSso();
