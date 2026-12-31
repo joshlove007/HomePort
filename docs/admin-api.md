@@ -573,6 +573,7 @@ over the alias; use its level to avoid ambiguity. `refreshSeconds` is a number f
 `null` to use the widget's default. `status` is `off`, `needs-setup`, `problem`, `ok` (its app answered the
 last time) or `not-checked` (set up, but its app hasn't been asked anything since HomePort started or the settings were
 saved).
+More values may follow, so treat a `status` you don't know as not OK.
 Widgets with a saved place come before those still at their default position; `order` is their one-based place in the list.
 
 Switching a widget on or widening who sees an enabled widget is High risk for a token: it needs `admin:high`. Narrowing
