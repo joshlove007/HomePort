@@ -16,6 +16,8 @@ internal static class GateProxySetup
         builder.Logging.AddFilter("Yarp", LogLevel.Warning);
         services.AddReverseProxy().LoadFromMemory([], []).AddTransforms<GateTransforms>();
         services.AddSingleton<IForwarderHttpClientFactory, GateHttpClientFactory>();
+        services.AddSingleton<GateLoad>();
+        services.AddSingleton<Yarp.ReverseProxy.Configuration.IConfigChangeListener>(provider => provider.GetRequiredService<GateLoad>());
         services.AddSingleton<GateConfig>();
         services.AddSingleton<GateDenials>();
         services.AddSingleton<GateSignInLoops>();

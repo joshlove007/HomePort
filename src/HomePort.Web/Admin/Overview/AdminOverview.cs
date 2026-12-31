@@ -6,6 +6,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Health;
 using HomePort.Web.Homepage;
 using HomePort.Web.SecurityAlerts;
@@ -155,7 +156,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             health.Add(AlertsRow(alerts));
         }
 
-        health.Add(new("Built-in gate", gate.ProxyEnabled ? $"On, {HumanText.Count(gatedApps, "app")}" : "Off", HealthLevel.Neutral, Href: "/admin/gate", LinkText: "Gate"));
+        health.Add(services.GetRequiredService<GateConfig>().LoadProblem is not null
+            ? new("Built-in gate", "Couldn't load its settings, so nobody gets in", HealthLevel.Warn, "Save an app or the gate to try again; HomePort's log says why.", "/admin/gate", "Check")
+            : new("Built-in gate", gate.ProxyEnabled ? $"On, {HumanText.Count(gatedApps, "app")}" : "Off", HealthLevel.Neutral, Href: "/admin/gate", LinkText: "Gate"));
 
         if (!withActivity)
         {
