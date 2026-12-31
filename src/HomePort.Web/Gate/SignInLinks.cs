@@ -14,7 +14,8 @@ internal static class SignInLinks
     /// scheme and host. While a change waits, a request at the old address gets the old one.</summary>
     public static string PortalBase(HttpContext http)
     {
-        if (http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http) is { Length: > 0 } publicUrl)
+        // Someone at the server's own address stays there: the public one may be what doesn't work.
+        if (!Https.EdgeRequests.IsLocal(http) && http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http) is { Length: > 0 } publicUrl)
         {
             return publicUrl.TrimEnd('/');
         }

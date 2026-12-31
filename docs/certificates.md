@@ -1,11 +1,10 @@
 # Certificates
 
-*Admin › Access › Gate › Certificates* (`/admin/gate/certificates`, Admins only) keeps the certificates HomePort will
-serve itself, and decides which address uses which.
+*Admin › Access › Gate › Certificates* (`/admin/gate/certificates`, Admins only) keeps the certificates HomePort serves
+itself, and decides which address uses which.
 
-> **Not in use yet.** This version of HomePort can't answer on HTTPS, so nothing on this page changes how people reach it.
-> The reverse proxy in front of HomePort keeps serving its own certificate. The page is there so the certificates are
-> ready when HTTPS can be turned on ([#261](https://github.com/joshlove007/HomePort/issues/261)).
+> They're only used by [HomePort's own HTTPS](https.md), which is off by default. A reverse proxy in front of HomePort keeps
+> serving its own certificate.
 
 These aren't the CA certificates HomePort uses to check *other* servers. Those are on the Homepage and Sign-in pages.
 
@@ -57,6 +56,8 @@ HTTP too.
   the previous one hasn't.
 - **Delete the previous one** drops that way back and deletes its key. Do this when a key may have leaked.
 - **Remove** deletes the certificate and all its keys. HomePort can't bring a key back.
+- **The last certificate** HomePort can use stays while its own [HTTPS](https.md) is on or being tested. Add another one first,
+  or turn HTTPS off.
 
 If someone changed a certificate after you opened the page, HomePort refuses your change and shows how it is now, so an
 old page can't delete a newer key.

@@ -76,9 +76,15 @@ internal sealed partial class GateTransforms : ITransformProvider
             }
         }
 
-        if (http.Connection.RemoteIpAddress is { } client)
+        if (Https.EdgeRequests.ForApps(http) is { } client)
         {
-            headers.TryAddWithoutValidation("X-Real-IP", (client.IsIPv4MappedToIPv6 ? client.MapToIPv4() : client).ToString());
+            headers.TryAddWithoutValidation("X-Real-IP", client.ToString());
+            if (http.Connection.RemoteIpAddress is null)
+            {
+                // YARP's own transform had no address to send.
+                headers.Remove("X-Forwarded-For");
+                headers.TryAddWithoutValidation("X-Forwarded-For", client.ToString());
+            }
         }
 
         headers.Remove(HeaderNames.Cookie);

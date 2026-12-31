@@ -252,6 +252,8 @@ for the new reverse proxy entry (a wildcard `*.example.com` certificate covers b
 Check from a browser: `https://homeport-test.example.com/healthz` says `Healthy`, the sign-in page loads, and
 `docker logs homeport` has no "Ignored X-Forwarded" warning.
 
+HomePort can also answer on HTTPS without DSM's proxy, off by default: [HomePort's own HTTPS](https.md).
+
 ## 6. Secrets
 
 - **Never in the compose file or `.env`.** HomePort has no secret environment variables (and no `*_FILE` variables).

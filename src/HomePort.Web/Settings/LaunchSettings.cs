@@ -114,7 +114,7 @@ internal static class LaunchSettings
             {
                 ["agent"] = http.Request.Headers.UserAgent.ToString(),
                 ["oAuthLogin"] = oAuthLogin,
-                ["local"] = CompatSession.IsLocal(ip),
+                ["local"] = CompatSession.IsLocal(ip) && !(ip is null && Https.EdgeRequests.Is(http)),
                 ["ip"] = (ip?.IsIPv4MappedToIPv6 == true ? ip.MapToIPv4() : ip)?.ToString() ?? "127.0.0.1",
                 ["bypass"] = false,
             },

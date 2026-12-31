@@ -63,6 +63,8 @@
         <div id="components-reconnect-modal" class="hp-reconnect" role="status" aria-live="polite">
             <span data-hp-when="lost">Connection to HomePort lost. Reconnecting…</span>
             <span data-hp-when="stuck">HomePort restarted or the connection is blocked. Reload to carry on (changes you haven't saved on this page will be lost).</span>
+            <span data-hp-when="moved">The change closed this page's address. Open HomePort at the other one to confirm it.</span>
+            <a data-hp-when="moved" data-hp-moved data-enhance-nav="false" hidden></a>
             <span data-hp-when="paused">This page was paused.</span>
             <button type="button" data-hp-when="paused" data-hp-resume>Resume</button>
             <button type="button" data-hp-reload>Reload</button>
