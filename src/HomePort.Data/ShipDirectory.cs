@@ -140,4 +140,7 @@ public static class ShipReasons
 
     /// <summary>Nobody in SHIP matched the account when HomePort started following it.</summary>
     public const string Unmatched = "unmatched";
+
+    /// <summary>Turning it off put the account back to disabled. It comes back when HomePort follows SHIP again and SHIP gives access.</summary>
+    public const string TurnedOff = "turned-off";
 }

@@ -4,7 +4,11 @@ using HomePort.Web.Auth.ShipDirectory;
 namespace HomePort.Tests.Oidc;
 
 /// <summary>What must come out for one account: the level it ends up with (null: no access), who it belongs to if anybody, and whether an Admin must sort something out.</summary>
-internal sealed record ShipRuleExpected(int? Level, Guid? Person, bool Conflict = false);
+internal sealed record ShipRuleExpected(int? Level, Guid? Person, bool Conflict = false)
+{
+    /// <summary>Only once an Admin says it's the same person. Until then the account stays as it is.</summary>
+    public bool Tick { get; init; }
+}
 
 internal sealed record ShipRuleCase(ShipLevelLink[] Links, ShipPlanAccount[] Accounts, Dictionary<int, ShipRuleExpected> Expected) : IDisposable
 {
@@ -133,6 +137,26 @@ internal static class ShipRuleCases
         {
             var other = ship.Person("alex");
             return Case(ship, [other], [Account(1, "alex", GroupLevels.Admin) with { OldShipIds = [Guid.NewGuid()] }], new ShipRuleExpected(null, null));
+        },
+        ["blocked by SHIP before, and the name is all that ties it to somebody"] = ship =>
+        {
+            var jamie = ship.Person("jamie", email: "someone.new@example.com");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User) with { Disabled = true, BlockedByShip = true }], new ShipRuleExpected(GroupLevels.User, jamie) { Tick = true });
+        },
+        ["blocked by SHIP before, and it's them by their id"] = ship =>
+        {
+            var jamie = ship.Person("jamie");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User, jamie) with { Disabled = true, BlockedByShip = true }], new ShipRuleExpected(GroupLevels.User, jamie));
+        },
+        ["disabled by an Admin's hand, and it's them by their id"] = ship =>
+        {
+            var jamie = ship.Person("jamie");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User, jamie) with { Disabled = true }], new ShipRuleExpected(null, jamie));
+        },
+        ["disabled by an Admin's hand, with the same user name"] = ship =>
+        {
+            var jamie = ship.Person("jamie");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User) with { Disabled = true }], new ShipRuleExpected(null, jamie));
         },
         ["signed in again after moving to another directory"] = ship =>
         {

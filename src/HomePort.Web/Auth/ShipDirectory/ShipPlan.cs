@@ -19,6 +19,12 @@ internal sealed record ShipPlanAccount(
 
     /// <summary>It's disabled because SHIP gave it no access, not by an Admin's hand. It comes back when SHIP does.</summary>
     public bool BlockedByShip { get; init; }
+
+    /// <summary>Locked in HomePort, so nobody signs in to it until an Admin ends that.</summary>
+    public bool Locked { get; init; }
+
+    /// <summary>Who HomePort followed them as, which is one of <see cref="OldShipIds"/> too.</summary>
+    public Guid? FollowedAs { get; init; }
 }
 
 internal enum ShipOutcome
@@ -47,14 +53,26 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// <summary>Matched by the user name only, not by an earlier SHIP sign-in or the directory's id.</summary>
     public bool ByName { get; init; }
 
-    /// <summary>An Admin or Co-Admin matched by name only: somebody has to look at it and tick it before the mode starts.</summary>
-    public bool NeedsTick => ByName && (Before ?? BlockedLevel) <= HomePort.Data.GroupLevels.CoAdmin && Outcome != ShipOutcome.Conflict;
+    /// <summary>
+    /// Matched by name only, and an Admin has to say that it's the same person: an Admin or Co-Admin (before the mode
+    /// starts), or an account that was blocked, which may be somebody else's from before.
+    /// </summary>
+    public bool NeedsTick => ByName && Outcome != ShipOutcome.Conflict && (IsOldAccount || (Before ?? BlockedLevel) <= HomePort.Data.GroupLevels.CoAdmin);
+
+    /// <summary>A blocked account that somebody in SHIP would get by its user name alone. Without a tick it stays blocked.</summary>
+    public bool IsOldAccount => ByName && Outcome == ShipOutcome.GetsAccessBack;
 
     /// <summary>The level an account that gets its access back had before.</summary>
     public int? BlockedLevel { get; init; }
 
     /// <summary>Whether an account that works now would lose its access or a better level.</summary>
     public bool IsLoss => AccountId is not null && Before is not null && (After is null || After > Before);
+
+    /// <summary>
+    /// SHIP itself says they're disabled or deleted, which counts at once, also while the change to the account waits. No
+    /// longer being shared with HomePort isn't that: one wrong choice in SHIP would shut everybody out.
+    /// </summary>
+    public bool IsShutByShip { get; init; }
 
     /// <summary>Whether HomePort knows that the account is this person's.</summary>
     public bool IsMatched => AccountId is not null && ShipId is not null && !Ambiguous && (Outcome != ShipOutcome.Conflict || NameTaken);
@@ -69,7 +87,13 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     public bool NeedsSorting => Outcome == ShipOutcome.Conflict || ((NameTaken || Ambiguous) && After is not null);
 
     /// <summary>An Admin who can sign in with SHIP, once ticked if <see cref="NeedsTick"/>. One with something to sort out can't.</summary>
-    public bool IsWorkingAdmin => After == HomePort.Data.GroupLevels.Admin && ShipId is not null && !NeedsSorting;
+    public bool IsWorkingAdmin => IsAdmin && !Locked;
+
+    /// <summary>The same, but maybe locked: then they can't sign in right now.</summary>
+    public bool IsAdmin => After == HomePort.Data.GroupLevels.Admin && ShipId is not null && !NeedsSorting;
+
+    /// <summary>Locked in SHIP or in HomePort.</summary>
+    public bool Locked { get; init; }
 
     public string? Detail { get; init; }
 

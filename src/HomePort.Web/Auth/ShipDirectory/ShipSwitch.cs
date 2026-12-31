@@ -54,8 +54,10 @@ internal static partial class ShipSwitch
         var admin = plan?.Rows.Any(r => r.IsWorkingAdmin && (!r.NeedsTick || ready.Ticks.Contains(r.AccountId!.Value))) == true;
         var sort = plan?.Rows.Where(r => r.NeedsSorting || r.Outcome == ShipOutcome.CantTell).ToList() ?? [];
         var sorting = sort.Count;
-        var unticked = plan?.Rows.Where(r => r.NeedsTick && !ready.Ticks.Contains(r.AccountId!.Value)).ToList() ?? [];
+        // Without a tick a blocked account just stays blocked, so that's no reason to wait.
+        var unticked = plan?.Rows.Where(r => r is { NeedsTick: true, IsOldAccount: false } && !ready.Ticks.Contains(r.AccountId!.Value)).ToList() ?? [];
         var ticks = unticked.Count;
+        var locked = plan?.Rows.Where(r => r is { IsAdmin: true, Locked: true }).Select(r => r.Name).ToList() ?? [];
         var leaving = plan?.Rows.Where(r => r.IsLoss && r.Before == GroupLevels.Admin).ToList() ?? [];
         var you = plan?.Rows.FirstOrDefault(r => r.AccountId == ready.CallerId);
         const string first = "First finish the steps above.";
@@ -63,7 +65,7 @@ internal static partial class ShipSwitch
         [
             new(ShipStepKind.SignIn, "Sign in with SHIP", ready.SetupProblem),
             new(ShipStepKind.Read, "SHIP shares its people with HomePort",
-                ready.SetupProblem is not null ? first
+                ready.SetupProblem is not null && ready.Snapshot is null ? first
                 : ready.ReadProblem ?? (ready.Snapshot is null ? "Read SHIP's people and groups."
                     : !ready.Snapshot.HasTotals ? "SHIP needs an update before HomePort can follow it." : null)),
             new(ShipStepKind.Levels, "Choose which group gives which level",
@@ -83,7 +85,9 @@ internal static partial class ShipSwitch
                 Who = [.. unticked.Select(r => $"{r.Name} is {r.DisplayName ?? r.ShipName} in SHIP")],
             },
             new(ShipStepKind.Admins, leaving.Count == 0 ? "An Admin gets in with SHIP" : "An Admin gets in with SHIP, and these stop being one",
-                plan is null ? first : !admin ? "Nobody in SHIP would be an Admin. Put somebody in the Admins' group in SHIP, or pick another group." : null)
+                plan is null ? first
+                : !admin && locked.Count > 0 ? $"The only Admins SHIP gives can't sign in now: {string.Join(", ", locked.Take(5))} {(locked.Count == 1 ? "is" : "are")} locked in SHIP or in HomePort. Unlock one, then read SHIP again."
+                : !admin ? "Nobody in SHIP would be an Admin. Put somebody in the Admins' group in SHIP, or pick another group." : null)
             {
                 Who = [.. leaving.Select(r => $"{r.Name}: {(r.After is null ? "loses access" : "gets a lower level")}{(r.Detail is null ? null : $". {r.Detail}")}")],
             },
@@ -138,7 +142,7 @@ internal static partial class ShipSwitch
                 return new(StatusCodes.Status409Conflict, LooksDifferent);
             }
 
-            var steps = Steps(new ShipReadiness(null, null, snapshot, true, local.Accounts.Any(a => a.IsLocal), plan, ticks, admin.Id, local.Accounts.Any(a => a.Id == admin.Id && a.IsLocal)));
+            var steps = Steps(new ShipReadiness(await ShipMode.SignInProblemAsync(db, issuer!, cancellationToken), null, snapshot, true, local.Accounts.Any(a => a.IsLocal), plan, ticks, admin.Id, local.Accounts.Any(a => a.Id == admin.Id && a.IsLocal)));
             return steps.Find(s => s.Todo is not null) is { } open ? new(StatusCodes.Status409Conflict, $"{open.Title}: {open.Todo}") : null;
         }
 
@@ -177,8 +181,15 @@ internal static partial class ShipSwitch
             // From an earlier time it was on. "Before" is how things are now.
             foreach (var old in await db.ShipAccounts.ToListAsync(cancellationToken))
             {
-                ShipFollower.Remember(old, await db.Users.FirstAsync(u => u.Id == old.UserId, cancellationToken));
+                var user = await db.Users.FirstAsync(u => u.Id == old.UserId, cancellationToken);
                 old.LastLossAt = null;
+                // An account that works again isn't blocked by SHIP any more.
+                old.BlockedReason = user.Disabled ? old.BlockedReason : null;
+                // One SHIP had added, and that only turning it off had blocked, is still SHIP's.
+                if (!old.Added || old.BlockedReason is null)
+                {
+                    ShipFollower.Remember(old, user);
+                }
             }
 
             await db.SaveChangesAsync(cancellationToken);
@@ -283,7 +294,7 @@ internal static partial class ShipSwitch
                     rows.Add(new ShipUndoRow(user.Id, name, "Added from SHIP, so it's disabled.") { Disables = true });
                     if (apply)
                     {
-                        user.Disabled = true;
+                        (user.Disabled, account.BlockedReason) = (true, ShipReasons.TurnedOff);
                         await EndAsync(db, user, now, "disabled", cancellationToken);
                     }
                 }
@@ -352,19 +363,31 @@ internal static partial class ShipSwitch
                 what.Add(!choice ? "can sign in again" : $"stays disabled: {ShipMode.Describe(account.BlockedReason!)}");
                 if (apply && (!choice || ticks.Contains(user.Id)))
                 {
-                    user.Disabled = false;
+                    (user.Disabled, account.BlockedReason) = (false, null);
                     db.AuditLog.Add(new AuditEntry { Time = now, Action = "user.update", Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, ["enabled"])}, as before SHIP" });
                 }
             }
 
+            // It didn't work when following SHIP was turned on.
+            var disables = account.BeforeDisabled == true && !user.Disabled;
+            if (disables)
+            {
+                what.Add("is disabled again");
+            }
+
             if (what.Count > 0)
             {
-                rows.Add(new ShipUndoRow(user.Id, name, $"{char.ToUpperInvariant(what[0][0])}{string.Join(", ", what)[1..]}.", choice));
+                rows.Add(new ShipUndoRow(user.Id, name, $"{char.ToUpperInvariant(what[0][0])}{string.Join(", ", what)[1..]}.", choice) { Disables = disables });
             }
 
             if (apply)
             {
                 await db.SaveChangesAsync(cancellationToken);
+                if (disables)
+                {
+                    (user.Disabled, account.BlockedReason) = (true, ShipReasons.TurnedOff);
+                    await EndAsync(db, user, now, "disabled", cancellationToken);
+                }
             }
         }
 
@@ -408,7 +431,8 @@ internal static partial class ShipSwitch
         {
             await UndoAsync(db, groups, ticks, now, true, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
-            await db.ShipAccounts.ExecuteDeleteAsync(cancellationToken);
+            // Who stays blocked because of SHIP is remembered, so following it again brings them back when SHIP says so.
+            await db.ShipAccounts.Where(a => a.BlockedReason == null || !db.Users.Any(u => u.Id == a.UserId && u.Disabled)).ExecuteDeleteAsync(cancellationToken);
         }
         else
         {

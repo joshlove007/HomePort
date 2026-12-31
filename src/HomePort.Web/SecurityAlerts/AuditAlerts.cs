@@ -67,9 +67,16 @@ internal static partial class AuditAlerts
                 break;
             case Auth.ShipDirectory.ShipFollower.HeldAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Many people would lose access because of SHIP",
-                    $"That looks like a mistake in SHIP, so HomePort waits and nobody loses anything yet. {entry.Detail}. " +
+                    $"That looks like a mistake in SHIP. {entry.Detail}. Whoever SHIP disabled or deleted is already shut out. The others keep what they have until an Admin says yes. " +
                     "Check SHIP, then approve or leave them on Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:held", entry.Username)
+                { Always = true });
+                break;
+            case Auth.ShipDirectory.ShipFollower.MatchAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Is this the same person in SHIP?",
+                    $"{entry.Detail}. A user name can belong to somebody new, so nobody gets that account until an Admin says it's the same person, " +
+                    "on Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:match", entry.Username)
                 { Always = true });
                 break;
             case Auth.ShipDirectory.ShipSwitch.OnAction or Auth.ShipDirectory.ShipSwitch.OffAction:
@@ -527,12 +534,15 @@ internal static partial class AuditAlerts
         }
 
         var (id, name, rest) = account;
+        // They were in the group all along, but blocked: whoever gets that account now is as good as a new Admin.
+        var back = entry.Action == "user.update" && rest.StartsWith(": enabled, from SHIP; ", StringComparison.Ordinal);
 
         // Only HomePort's own text after the name is read, so a name like "bob group 4 to 0" changes nothing.
         int? group = entry.Action switch
         {
             "user.delete" or Auth.LocalAccount.DeletedAction => int.MaxValue,
             "user.update" when GroupChange().Match(rest) is { Success: true } change => Level(change.Groups[2].Value),
+            "user.update" when back && CreatedIn().Match(rest) is { Success: true } again => Level(again.Groups[1].Value),
             "user.create" when rest.StartsWith(": Admin", StringComparison.Ordinal) => GroupLevels.Admin,
             "user.create" or "invite.redeem" when CreatedIn().Match(rest) is { Success: true } created => Level(created.Groups[1].Value),
             _ => null,
@@ -549,7 +559,7 @@ internal static partial class AuditAlerts
             return;
         }
 
-        if (notify && (!admins.TryGetValue(id, out var before) || before > to))
+        if (notify && (back || !admins.TryGetValue(id, out var before) || before > to))
         {
             scan.Raise(NewAdmin(id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
         }

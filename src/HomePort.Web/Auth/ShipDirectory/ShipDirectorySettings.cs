@@ -56,6 +56,9 @@ internal sealed class ShipDirectoryState
     /// </summary>
     public List<ShipHeldLoss> Held { get; set; } = [];
 
+    /// <summary>The accounts an Admin was told about because somebody in SHIP has the same user name.</summary>
+    public List<int> Matches { get; set; } = [];
+
     /// <summary>The levels an Admin has already been told about, because a group is missing from SHIP's answer.</summary>
     public List<ShipFrozenLevel> Frozen { get; set; } = [];
 }

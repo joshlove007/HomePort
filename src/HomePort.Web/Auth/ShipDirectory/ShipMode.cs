@@ -87,15 +87,25 @@ internal static class ShipMode
             return [];
         }
 
+        return ProvidersAt(await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken), discovery);
+    }
+
+    /// <summary>Why nobody could sign in with the SHIP at <paramref name="address"/>, or null: single sign-on or its provider is switched off.</summary>
+    public static async Task<string?> SignInProblemAsync(HomePortDb db, string address, CancellationToken cancellationToken)
+    {
         var config = await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
-        return
+        return Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery) && ProvidersAt(config, discovery).Any(config.IsUsable)
+            ? null
+            : "Sign-in with SHIP is switched off, so only the Local account could get in. Turn it on in the SHIP sign-in settings.";
+    }
+
+    private static List<string> ProvidersAt(OidcConfig config, Uri discovery) =>
         [
             .. OidcPresets.All.Select(preset => (preset.Id, Settings: config.GetProvider(preset.Id), Url: preset.DiscoveryUrlFor(config.GetProvider(preset.Id))))
                 .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId) && Uri.TryCreate(p.Url, UriKind.Absolute, out var url) && url == discovery)
                 .OrderByDescending(p => p.Settings.Enabled).ThenByDescending(p => p.Id == OidcPresets.Ship)
                 .Select(p => p.Id),
         ];
-    }
 
     /// <summary>The provider people sign in with SHIP through, or null when none points at the SHIP HomePort follows.</summary>
     public static async Task<string?> ProviderIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
@@ -103,7 +113,8 @@ internal static class ShipMode
 
     /// <summary>What to fix when nobody can sign in with SHIP because its address isn't the one HomePort follows, or null.</summary>
     public static async Task<string?> AddressProblemAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        !await IsOnAsync(db, cancellationToken) || await ProviderIdAsync(db, cancellationToken) is not null ? null
+        !await IsOnAsync(db, cancellationToken) ? null
+            : await ProviderIdAsync(db, cancellationToken) is not null ? await SignInProblemAsync(db, (await AddressAsync(db, cancellationToken))!, cancellationToken)
             : $"HomePort follows SHIP at {await AddressAsync(db, cancellationToken) ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
               "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
 
@@ -115,6 +126,7 @@ internal static class ShipMode
         ShipReasons.OutOfScope => "SHIP no longer shares this person with HomePort",
         ShipReasons.Missing => "No longer in SHIP's list",
         ShipReasons.NoGroup => "Not in a linked group in SHIP",
+        ShipReasons.TurnedOff => "Blocked when HomePort stopped following SHIP",
         ShipReasons.Unmatched => "No one in SHIP matches this account",
         _ => "Blocked by SHIP",
     };

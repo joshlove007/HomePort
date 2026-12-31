@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 <AdminPageShell Parent="/admin/oidc" Title="Users and groups from SHIP" Wide="true"
-                Description="Manage people and groups in SHIP, and HomePort follows. Nothing changes before you turn it on."
+                Description="@(_stored.On ? "People and groups are managed in SHIP, and HomePort follows." : "Manage people and groups in SHIP, and HomePort follows. Nothing changes before you turn it on.")"
                 Docs="sso.md#users-and-groups-from-ship">
     <Help>
         <p>
@@ -266,7 +266,7 @@
     private object Snapshot => _choices;
 
     private (AdminStatus Status, string? Label, string? Detail) State =>
-        _problem is not null ? (AdminStatus.Problem, null, "SHIP couldn't be read")
+        _problem is not null ? (AdminStatus.Problem, null, Sync.Status.Problem is null && _stored.On ? "nobody can sign in with SHIP" : "SHIP couldn't be read")
         : _plan?.Levels.Any(l => l.Frozen) == true ? (AdminStatus.Problem, null, "a group is missing")
         : _plan?.Rows.Any(r => r.NeedsSorting) == true ? (AdminStatus.Problem, null, "some people need sorting out")
         : _stored.Links.Count == 0 ? (AdminStatus.NeedsSetup, null, "no levels linked yet")
@@ -305,7 +305,7 @@
     private async Task LoadFollowingAsync()
     {
         (_turningOn, _issuer, _setupProblem) = (false, _stored.Issuer, null);
-        _problem = Sync.Status.Problem;
+        _problem = await ReadAsync(db => ShipMode.AddressProblemAsync(db, CancellationToken.None)) ?? Sync.Status.Problem;
         _approved.Clear();
         try
         {
@@ -362,7 +362,7 @@
             (_snapshot, _plan, _local) = (null, null, null);
             (_snapshot, _issuer, _problem) = await ShipDirectoryAdmin.ReadShipAsync(Scopes, Caller, CancellationToken.None);
             // Without an address there's nothing to read: SHIP isn't set up, or not completely.
-            _setupProblem = _issuer is null ? _problem : null;
+            _setupProblem = _issuer is not { } address ? _problem : await ReadAsync(db => ShipMode.SignInProblemAsync(db, address, CancellationToken.None));
             _ticks.Clear();
             if (_snapshot is not null)
             {
@@ -491,10 +491,15 @@
             }
 
             await ShowRefusalAsync(error);
-            if (error.Message == ShipSwitch.LooksDifferent)
+            if (error.Status == StatusCodes.Status409Conflict)
             {
+                // Something isn't what the page shows. Maybe it was turned on in another tab.
                 _turningOn = false;
-                await ReadShipAsync();
+                await LoadAsync();
+                if (!_stored.On)
+                {
+                    await ReadShipAsync();
+                }
             }
         }
         finally
@@ -517,7 +522,7 @@
                 [.. following.Held.Where(r => _approved.Contains(r.AccountId!.Value)).Select(r => new ShipHeldLoss(r.AccountId!.Value, r.After))],
                 [.. following.Matches.Where(r => _approved.Contains(r.AccountId!.Value)).Select(r => r.AccountId!.Value)]);
             var code = _approveField is null ? null : await _approveField.TakeCodeAsync();
-            if (await ChangeInScopeAsync((services, caller) => ShipSwitch.ApproveAsync(services, caller, Time, approval, code, CancellationToken.None), "Done") is { Message: ShipSwitch.LooksDifferent })
+            if (await ChangeInScopeAsync((services, caller) => ShipSwitch.ApproveAsync(services, caller, Time, approval, code, CancellationToken.None), "Done") is { Status: StatusCodes.Status409Conflict })
             {
                 await LoadAsync();
             }
@@ -549,9 +554,18 @@
             {
                 _turningOff = false;
             }
-            else if (error.Message == ShipSwitch.LooksDifferent)
+            else if (error.Status == StatusCodes.Status409Conflict)
             {
-                await ChooseOffAsync(_putBack);
+                // Maybe it was turned off in another tab.
+                await LoadAsync();
+                if (_stored.On)
+                {
+                    await ChooseOffAsync(_putBack);
+                }
+                else
+                {
+                    _turningOff = false;
+                }
             }
         }
         finally
@@ -675,17 +689,17 @@
                     <MudText Typo="Typo.h6" HtmlTag="h2">Waiting for you</MudText>
                     @if (following.Held.Count > 0)
                     {
-                        <MudText Typo="Typo.body2" Class="mb-1">So many people losing access at once looks like a mistake in SHIP. They keep it until you tick them. If it is a mistake, put it right in SHIP and they leave this list.</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-1">So many people losing access or a level looks like a mistake in SHIP. If it is one, put it right there, and they leave this list. If not, tick them. Until then they keep what they have, but whoever SHIP disabled or deleted is already shut out.</MudText>
                         @foreach (var row in following.Held)
                         {
                             <MudCheckBox T="bool" Value="_approved.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_approved, row.AccountId!.Value, on))" Dense="true"
-                                         Label="@($"{row.Name}: {LevelName(row.Before)} becomes {LevelName(row.After)}. {row.Detail}")" />
+                                         Label="@($"{row.Name}: {LevelName(row.Before)} becomes {LevelName(row.After)}. {row.Detail}{(row.IsShutByShip ? " Already shut out." : null)}")" />
                         }
                         <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => _approved.UnionWith(following.Held.Select(r => r.AccountId!.Value))">Tick all of these</MudButton>
                     }
                     @if (following.Matches.Count > 0)
                     {
-                        <MudText Typo="Typo.body2" Class="mb-1 mt-2">These Admin accounts have the same user name as somebody in SHIP. Tick the ones that are the same person.</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-1 mt-2">These accounts have the same user name as somebody in SHIP. Tick the ones that are the same person. If a blocked account was somebody else's, delete it on Admin, Users, and the person in SHIP gets a new one.</MudText>
                         @foreach (var row in following.Matches)
                         {
                             <MudCheckBox T="bool" Value="_approved.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_approved, row.AccountId!.Value, on))" Dense="true"
@@ -714,7 +728,9 @@
                         <MudRadio T="bool" Value="false" Dense="true">Keep everyone as they are now</MudRadio>
                         <MudRadio T="bool" Value="true" Dense="true">Put back as before</MudRadio>
                     </MudRadioGroup>
-                    <MudText Typo="Typo.body2" Class="mt-2">Old HomePort passwords work again. Accounts that came from SHIP have none, so they keep signing in with SHIP.</MudText>
+                    <MudText Typo="Typo.body2" Class="mt-2">Old HomePort passwords work again. @(_putBack
+                        ? "Accounts that came from SHIP are disabled, and they work again when you turn this back on. Whoever SHIP disabled stays disabled, unless you tick them."
+                        : "Accounts that came from SHIP have none, so they keep signing in with SHIP. Whoever SHIP disabled stays disabled.")</MudText>
                     @if (_undo is { } undo)
                     {
                         var stay = undo.Count(r => r.Choice);

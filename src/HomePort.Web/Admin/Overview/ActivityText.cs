@@ -41,6 +41,7 @@ internal static partial class ActivityText
         ["oidc.ship-on"] = "turned on users and groups from SHIP",
         ["oidc.ship-off"] = "turned off users and groups from SHIP",
         ["oidc.ship-held"] = "is waiting: many people would lose access because of SHIP",
+        ["oidc.ship-match"] = "is waiting: does an account belong to the same person in SHIP?",
         ["oidc.ship-approved"] = "approved changes from SHIP",
         ["oidc.ship-frozen"] = "found a group missing from SHIP's answer",
         ["oidc.ship-levels"] = "changed which SHIP groups give a level",

@@ -73,6 +73,7 @@ internal static class ShipDirectoryAdmin
                 u.Email,
                 u.GroupId,
                 u.Disabled,
+                u.Locked,
                 u.IdentifiersTrusted,
                 u.DirectoryObjectId,
                 u.IsLocalAccount,
@@ -91,6 +92,8 @@ internal static class ShipDirectoryAdmin
                     DirectoryId = u.DirectoryObjectId,
                     // Who HomePort followed them as before counts like an earlier sign-in.
                     OldShipIds = followed.GetValueOrDefault(u.Id)?.ShipId is { } known ? [.. ShipIds(links[(u.Id, false)]).Append(known).Distinct()] : ShipIds(links[(u.Id, false)]),
+                    FollowedAs = followed.GetValueOrDefault(u.Id)?.ShipId,
+                    Locked = u.Locked,
                     BlockedByShip = u.Disabled && followed.GetValueOrDefault(u.Id)?.BlockedReason is not null,
                 }),
             ],

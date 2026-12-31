@@ -19,25 +19,32 @@ internal sealed record ShipApproval(IReadOnlyCollection<ShipHeldLoss> Losses, IR
 /// <summary>What following SHIP comes to right now. <paramref name="Held"/> and <paramref name="Matches"/> wait for an Admin.</summary>
 internal sealed record ShipFollowing(ShipPlan Plan, IReadOnlyList<ShipPlanRow> Held, IReadOnlyList<ShipPlanRow> Matches)
 {
-    /// <summary>The rows that change something and wait for nobody.</summary>
+    /// <summary>The rows that change something now. Somebody SHIP itself disabled or deleted is among them, also while they're in <see cref="Held"/>.</summary>
     public IReadOnlyList<ShipPlanRow> Work { get; init; } = [];
 
-    /// <summary>Whether <see cref="Held"/> isn't what was noted last time.</summary>
+    /// <summary>Whether <see cref="Held"/> or <see cref="Matches"/> isn't what was noted last time.</summary>
     public bool HeldChanged { get; init; }
 }
 
 /// <summary>
-/// Makes HomePort's accounts what SHIP says, from the copy. Losing access or a level has limits: too many at once look
-/// like a mistake in SHIP, so then they all wait for an Admin. New people and better levels go through. The Local account
-/// is never touched. Runs in the caller's write transaction.
+/// Makes HomePort's accounts what SHIP says, from the copy. Losing access or a level has limits: too many look like a
+/// mistake in SHIP, so those wait for an Admin, each on their own, and never hold up what comes later. Whoever SHIP itself
+/// disabled or deleted can't get in from the first moment, also while they wait. New people and better levels go through.
+/// The Local account is never touched. Runs in the caller's write transaction.
 /// </summary>
 internal static class ShipFollower
 {
     public const string AuthSource = "ship";
     public const string HeldAction = "oidc.ship-held";
 
-    /// <summary>How many may lose access or a level within an hour without anybody looking, or a fifth of the accounts if that's more.</summary>
-    public const int FreeLosses = 2;
+    /// <summary>An account in HomePort has the user name of somebody in SHIP, and an Admin has to say whether that's the same person.</summary>
+    public const string MatchAction = "oidc.ship-match";
+
+    /// <summary>
+    /// How many may lose access or a level within each period without anybody looking, or that share of the accounts if
+    /// it's more. The longer ones are for a SHIP that takes people away slowly.
+    /// </summary>
+    private static readonly (TimeSpan Period, int Free, int Share)[] Limits = [(TimeSpan.FromHours(1), 2, 5), (TimeSpan.FromDays(1), 4, 3), (TimeSpan.FromDays(7), 8, 2)];
 
     private const string Source = "SHIP";
 
@@ -82,24 +89,40 @@ internal static class ShipFollower
 
         var copy = await ShipCopy.ReadAsync(db, cancellationToken);
         var local = await ShipDirectoryAdmin.LocalStateAsync(db, store, state.Issuer ?? settings.Issuer ?? string.Empty, now, cancellationToken);
-        var plan = ShipPlanner.Plan(copy, settings.Links, local.Accounts);
+        var waiting = state.Held.Select(h => h.UserId).ToHashSet();
+        // Shut out by SHIP while the change waits. To the plan they still have what they had, or the wait would end by itself.
+        var shut = local.Accounts.Where(a => a.BlockedByShip && waiting.Contains(a.Id)).Select(a => a.Id).ToHashSet();
+        List<ShipPlanAccount> accounts = [.. local.Accounts.Select(a => shut.Contains(a.Id) ? a with { Disabled = false, BlockedByShip = false } : a)];
+        var plan = ShipPlanner.Plan(copy, settings.Links, accounts);
 
-        var active = local.Accounts.Count(a => a is { Disabled: false, IsLocal: false });
-        var losses = plan.Rows.Where(r => r.IsLoss && !approval.AllLosses && !approval.Losses.Contains(new ShipHeldLoss(r.AccountId!.Value, r.After))).ToList();
-        var hourAgo = now.AddHours(-1);
-        var recent = await db.ShipAccounts.CountAsync(a => a.LastLossAt > hourAgo, cancellationToken);
-        var tooMany = losses.Count > 0 && (
-            recent + losses.Count > Math.Max(FreeLosses, active / 5) ||
-            losses.Count >= active ||
-            // Somebody SHIP names must stay an Admin, or only the Local account could run HomePort.
-            (local.Accounts.Any(a => a is { Disabled: false, IsLocal: false, GroupId: GroupLevels.Admin }) && !plan.Rows.Any(r => r.IsWorkingAdmin && Applies(r, approval))));
-        List<ShipPlanRow> held = [.. losses.Where(r => tooMany || state.Held.Any(h => h.UserId == r.AccountId))];
-        List<ShipPlanRow> matches = [.. plan.Rows.Where(r => r.NeedsTick && !Applies(r, approval))];
+        List<ShipPlanRow> matches = [.. plan.Rows.Where(r => !Applies(r, approval))];
+        var losses = plan.Rows.Except(matches).Where(r => r.IsLoss && !approval.AllLosses && !approval.Matches.Contains(r.AccountId!.Value) &&
+            !approval.Losses.Contains(new ShipHeldLoss(r.AccountId!.Value, r.After))).ToList();
+        // Only the new ones count against the limits. What already waits is looked at one by one.
+        var fresh = losses.Where(r => !waiting.Contains(r.AccountId!.Value)).ToList();
+        var tooMany = fresh.Count > 0 && await AreTooManyAsync(db, fresh.Count, accounts.Count(a => a is { Disabled: false, IsLocal: false }), now, cancellationToken);
+        // Somebody SHIP names must stay an Admin, or only the Local account could run HomePort.
+        var lastAdmin = !plan.Rows.Any(r => r.IsWorkingAdmin && Applies(r, approval));
+        List<ShipPlanRow> held = [.. losses.Where(r => tooMany || waiting.Contains(r.AccountId!.Value) || (lastAdmin && r.Before == GroupLevels.Admin))];
+        var kept = held.Where(r => !r.IsShutByShip).ToList();
         return new ShipFollowing(plan, held, matches)
         {
-            Work = await WorkAsync(db, plan.Rows.Except(held).Except(matches), copy, cancellationToken),
-            HeldChanged = !AsNoted(held).SequenceEqual(state.Held),
+            Work = await WorkAsync(db, plan.Rows.Except(kept).Except(matches)
+                // SHIP lets them in again, though with less: until an Admin says yes they have what they had.
+                .Concat(kept.Where(r => r.ShipId is not null && r.Outcome != ShipOutcome.LosesAccess && shut.Contains(r.AccountId!.Value)).Select(r => r with { Outcome = ShipOutcome.NoChange, After = r.Before })), copy, cancellationToken),
+            HeldChanged = !AsNoted(held).SequenceEqual(state.Held) || !Ids(matches).SequenceEqual(state.Matches),
         };
+    }
+
+    private static async Task<bool> AreTooManyAsync(HomePortDb db, int losses, int active, DateTime now, CancellationToken cancellationToken)
+    {
+        var longest = now - Limits[^1].Period;
+        var earlier = await db.ShipAccounts.Where(a => a.LastLossAt > longest).Select(a => a.LastLossAt!.Value).ToListAsync(cancellationToken);
+        return losses >= active || Limits.Any(limit =>
+        {
+            var recent = earlier.Count(at => at > now - limit.Period);
+            return recent + losses > Math.Max(limit.Free, (active + recent) / limit.Share);
+        });
     }
 
     private static async Task<List<ShipPlanRow>> WorkAsync(HomePortDb db, IEnumerable<ShipPlanRow> rows, ShipSnapshot copy, CancellationToken cancellationToken)
@@ -108,11 +131,13 @@ internal static class ShipFollower
             .Select(u => new { u.Id, u.Username, u.DisplayName, u.Email, u.GroupId, u.Disabled }).ToDictionaryAsync(u => u.Id, cancellationToken);
         var followed = await db.ShipAccounts.AsNoTracking().ToDictionaryAsync(a => a.UserId, cancellationToken);
         var removed = await db.ShipPeople.AsNoTracking().Where(p => p.RemovedReason != null).ToDictionaryAsync(p => p.Id, p => p.RemovedReason, cancellationToken);
-        return [.. rows.Where(row =>
+        var taken = followed.Values.Where(a => a.ShipId is not null).ToLookup(a => a.ShipId!.Value, a => a.UserId);
+        // What can't be done now, such as a name somebody else has, isn't work: it would be tried again every minute.
+        async Task<bool> IsWorkAsync(ShipPlanRow row)
         {
             if (row.Outcome == ShipOutcome.NewAccount)
             {
-                return true;
+                return await UserIdentity.TakenByAsync(db, copy.People[row.ShipId!.Value].Username, 0, cancellationToken) is null;
             }
 
             if (row.AccountId is not { } id || !users.TryGetValue(id, out var user))
@@ -126,7 +151,7 @@ internal static class ShipFollower
                 return row.IsMatched || row.IsLoss;
             }
 
-            if (row.IsMatched && known.ShipId != row.ShipId)
+            if (row.IsMatched && known.ShipId != row.ShipId && !taken[row.ShipId!.Value].Any(other => other != id))
             {
                 return true;
             }
@@ -136,16 +161,28 @@ internal static class ShipFollower
                 return !user.Disabled || (known.BlockedReason is not null && row.IsMatched && known.BlockedReason != ReasonFor(known, person?.Enabled, person is null, removed.GetValueOrDefault(row.ShipId!.Value)));
             }
 
-            return row.Outcome == ShipOutcome.GetsAccessBack || (!user.Disabled && (row.After != user.GroupId || (row.IsMatched && person is not null && (
-                (!row.NameTaken && user.Username != person.Username) ||
-                IdentityValues.CleanDisplayName(person.DisplayName) != user.DisplayName ||
-                (string.IsNullOrWhiteSpace(person.Email) ? null : person.Email.Trim()) != user.Email))));
-        })];
+            return user.Disabled ? known.BlockedReason is not null && row.ShipId is not null
+                : row.After != user.GroupId || (row.IsMatched && person is not null &&
+                    (await NewNamesAsync(db, id, new(user.Username, user.DisplayName, user.Email), new(person.Username, person.DisplayName, person.Email), row.NameTaken, cancellationToken)).Changed.Count > 0);
+        }
+
+        var work = new List<ShipPlanRow>();
+        foreach (var row in rows)
+        {
+            if (await IsWorkAsync(row))
+            {
+                work.Add(row);
+            }
+        }
+
+        return work;
     }
 
     private static string ReasonFor(ShipAccount followed, bool? enabled, bool nobody, string? removed) =>
         nobody ? followed.ShipId is null ? ShipReasons.Unmatched : ShipReasons.Missing
         : removed ?? (enabled == true ? ShipReasons.NoGroup : ShipReasons.Disabled);
+
+    private static List<int> Ids(IEnumerable<ShipPlanRow> rows) => [.. rows.Select(r => r.AccountId!.Value).Order()];
 
     private static List<ShipHeldLoss> AsNoted(IEnumerable<ShipPlanRow> held) => [.. held.Select(r => new ShipHeldLoss(r.AccountId!.Value, r.After)).OrderBy(h => h.UserId)];
 
@@ -154,7 +191,8 @@ internal static class ShipFollower
     {
         var following = await LookAsync(db, store, now, approval, cancellationToken);
         var people = await db.ShipPeople.AsNoTracking().ToDictionaryAsync(p => p.Id, cancellationToken);
-        var approved = approval.Losses.Select(l => l.UserId).ToHashSet();
+        // Somebody looked at these, or is about to, so they don't use up the limits.
+        var seen = approval.Losses.Select(l => l.UserId).Concat(approval.Matches).Concat(Ids(following.Held)).ToHashSet();
         foreach (var row in following.Work)
         {
             if (row.Outcome == ShipOutcome.NewAccount)
@@ -163,11 +201,11 @@ internal static class ShipFollower
             }
             else if (row.AccountId is { } id)
             {
-                await ApplyAsync(db, id, row, row.ShipId is { } ship ? people.GetValueOrDefault(ship) : null, !approval.AllLosses && !approved.Contains(id), now, cancellationToken);
+                await ApplyAsync(db, id, row, row.ShipId is { } ship ? people.GetValueOrDefault(ship) : null, !approval.AllLosses && !seen.Contains(id), now, cancellationToken);
             }
         }
 
-        await NoteHeldAsync(db, store, following.Held, now, cancellationToken);
+        await NoteWaitingAsync(db, store, following, now, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return following;
     }
@@ -223,15 +261,17 @@ internal static class ShipFollower
         }
 
         var level = row.After.Value;
-        if (row.Outcome == ShipOutcome.GetsAccessBack)
-        {
-            (user.Disabled, followed.BlockedReason) = (false, null);
-            Audit(db, user, now, "enabled");
-        }
-
         if (user.Disabled)
         {
-            return;
+            // Only what SHIP was the reason for, and once SHIP names them again. An Admin's own block stays.
+            if (followed.BlockedReason is null || row.ShipId is null)
+            {
+                return;
+            }
+
+            (user.Disabled, followed.BlockedReason) = (false, null);
+            // The level at the end is what the security alerts read: an Admin who's back is as good as a new one.
+            db.AuditLog.Add(new AuditEntry { Time = now, Action = "user.update", Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, ["enabled"])}, from {Source}{AdminAudit.InGroup(level)}" });
         }
 
         if (level != user.GroupId)
@@ -259,31 +299,12 @@ internal static class ShipFollower
 
     private static async Task NamesAsync(HomePortDb db, User user, ShipPersonRow person, bool nameTaken, DateTime now, CancellationToken cancellationToken)
     {
-        var changed = new List<string>();
         var before = user.Username;
-        if (!nameTaken && user.Username != person.Username && person.Username.Length <= IdentityValues.UsernameLimit &&
-            await UserIdentity.TakenByAsync(db, person.Username, user.Id, cancellationToken) is null)
+        var (names, changed) = await NewNamesAsync(db, user.Id, new(user.Username, user.DisplayName, user.Email), new(person.Username, person.DisplayName, person.Email), nameTaken, cancellationToken);
+        (user.Username, user.DisplayName) = (names.Username, names.DisplayName);
+        if (names.Email != user.Email)
         {
-            user.Username = person.Username;
-            changed.Add("username");
-        }
-
-        // One that's too long keeps the old value: cut short it would be wrong.
-        var shown = IdentityValues.CleanDisplayName(person.DisplayName);
-        if (person.DisplayName is null || person.DisplayName.Trim().Length <= IdentityValues.DisplayNameLimit)
-        {
-            if (shown != user.DisplayName)
-            {
-                user.DisplayName = shown;
-                changed.Add("display name");
-            }
-        }
-
-        var email = string.IsNullOrWhiteSpace(person.Email) ? null : person.Email.Trim();
-        if (email != user.Email && (email is null || await IsUsableAsync(db, email, user.Id, cancellationToken)))
-        {
-            await UserRules.SetEmailAsync(db, user, email, cancellationToken);
-            changed.Add("email");
+            await UserRules.SetEmailAsync(db, user, names.Email, cancellationToken);
         }
 
         if (changed.Count > 0)
@@ -295,6 +316,36 @@ internal static class ShipFollower
                 Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, changed)} from {Source}{(before == user.Username ? null : $"; was '{before}'")}",
             });
         }
+    }
+
+    private sealed record Names(string Username, string? DisplayName, string? Email);
+
+    /// <summary>What the account's names become, and which of them change. One HomePort can't take keeps the old value.</summary>
+    private static async Task<(Names Names, List<string> Changed)> NewNamesAsync(HomePortDb db, int userId, Names has, Names ship, bool nameTaken, CancellationToken cancellationToken)
+    {
+        var (names, changed) = (has, new List<string>());
+        if (!nameTaken && has.Username != ship.Username && ship.Username.Length <= IdentityValues.UsernameLimit && await UserIdentity.TakenByAsync(db, ship.Username, userId, cancellationToken) is null)
+        {
+            names = names with { Username = ship.Username };
+            changed.Add("username");
+        }
+
+        // One that's too long: cut short it would be wrong.
+        var shown = IdentityValues.CleanDisplayName(ship.DisplayName);
+        if ((ship.DisplayName is null || ship.DisplayName.Trim().Length <= IdentityValues.DisplayNameLimit) && shown != has.DisplayName)
+        {
+            names = names with { DisplayName = shown };
+            changed.Add("display name");
+        }
+
+        var email = string.IsNullOrWhiteSpace(ship.Email) ? null : ship.Email.Trim();
+        if (email != has.Email && (email is null || await IsUsableAsync(db, email, userId, cancellationToken)))
+        {
+            names = names with { Email = email };
+            changed.Add("email");
+        }
+
+        return (names, changed);
     }
 
     private static async Task AddAsync(HomePortDb db, ShipPlanRow row, ShipPersonRow person, DateTime now, CancellationToken cancellationToken)
@@ -337,26 +388,27 @@ internal static class ShipFollower
         email.Length <= 254 && UserRules.IsValidEmail(email) && !User.IsReservedEmail(email) && await UserIdentity.TakenByAsync(db, email, userId, cancellationToken) is null;
 
     // One entry, and so one alert, for the ones that weren't waiting yet.
-    private static async Task NoteHeldAsync(HomePortDb db, SettingsStore store, IReadOnlyList<ShipPlanRow> held, DateTime now, CancellationToken cancellationToken)
+    private static async Task NoteWaitingAsync(HomePortDb db, SettingsStore store, ShipFollowing following, DateTime now, CancellationToken cancellationToken)
     {
         var state = await store.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
-        var next = AsNoted(held);
-        if (next.SequenceEqual(state.Held))
+        var (held, matches) = (AsNoted(following.Held), Ids(following.Matches));
+        if (held.SequenceEqual(state.Held) && matches.SequenceEqual(state.Matches))
         {
             return;
         }
 
-        if (held.Any(r => state.Held.All(h => h.UserId != r.AccountId)))
+        void Note(string action, string what, IReadOnlyList<ShipPlanRow> rows, HashSet<int> before)
         {
-            db.AuditLog.Add(new AuditEntry
+            if (rows.Any(r => !before.Contains(r.AccountId!.Value)))
             {
-                Time = now,
-                Action = HeldAction,
-                Detail = string.Create(CultureInfo.InvariantCulture, $"{held.Count} {(held.Count == 1 ? "person" : "people")} would lose access or a level: {string.Join(", ", held.Take(10).Select(r => $"'{r.Name}'"))}{(held.Count > 10 ? " and more" : null)}"),
-            });
+                var more = rows.Count > 10 ? string.Create(CultureInfo.InvariantCulture, $" and {rows.Count - 10} more") : null;
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = action, Detail = $"{what}: {string.Join(", ", rows.Take(10).Select(r => $"'{r.Name}'"))}{more}" });
+            }
         }
 
-        state.Held = next;
+        Note(HeldAction, "Would lose access or a level", following.Held, [.. state.Held.Select(h => h.UserId)]);
+        Note(MatchAction, "The same user name as somebody in SHIP", following.Matches, [.. state.Matches]);
+        (state.Held, state.Matches) = (held, matches);
         await store.SaveAsync(ShipDirectoryState.Section, state, cancellationToken);
     }
 
