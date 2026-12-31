@@ -24,12 +24,14 @@ internal static class OidcLinkTickets
 
     private static readonly TimeSpan Life = TimeSpan.FromMinutes(5);
 
-    // Used flips once, so two requests racing on one ticket can't both get through.
+    // Used flips once, so two requests racing on one ticket can't both get through; GiveBack flips it back.
     private sealed record Ticket(string SessionId, string Provider)
     {
         private int _used;
 
         public bool TryUse() => Interlocked.Exchange(ref _used, 1) == 0;
+
+        public void Release() => Volatile.Write(ref _used, 0);
     }
 
     /// <summary>The link URL to go to, or why not.</summary>
@@ -75,30 +77,22 @@ internal static class OidcLinkTickets
         return ticket;
     }
 
-    /// <summary>Whether <paramref name="ticket"/> was made for this session and provider and hasn't been used.</summary>
-    public static bool Matches(IMemoryCache cache, string? ticket, string? sessionId, string providerId) =>
-        Find(cache, ticket, sessionId, providerId) is not null;
+    /// <summary>Uses up <paramref name="ticket"/>; true when it was made for this session and provider, for one caller only.</summary>
+    public static bool Take(IMemoryCache cache, string? ticket, string? sessionId, string providerId) =>
+        !string.IsNullOrEmpty(ticket) && sessionId is not null && cache.TryGetValue(Key(ticket), out Ticket? found) &&
+        found!.SessionId == sessionId && found.Provider == providerId && found.TryUse();
 
     /// <summary>
-    /// Uses up <paramref name="ticket"/>; true when it was made for this session and provider, for one caller only. The
-    /// link takes it once the redirect to the provider is ready, so a provider that's briefly down doesn't cost it.
+    /// Makes a taken <paramref name="ticket"/> usable again, until it would have run out anyway: the provider couldn't be
+    /// reached, so the person tries again without confirming again.
     /// </summary>
-    public static bool Take(IMemoryCache cache, string? ticket, string? sessionId, string providerId)
+    public static void GiveBack(IMemoryCache cache, string? ticket)
     {
-        if (Find(cache, ticket, sessionId, providerId) is not { } found || !found.TryUse())
+        if (!string.IsNullOrEmpty(ticket) && cache.TryGetValue(Key(ticket), out Ticket? found))
         {
-            return false;
+            found!.Release();
         }
-
-        cache.Remove(Key(ticket!));
-        return true;
     }
-
-    private static Ticket? Find(IMemoryCache cache, string? ticket, string? sessionId, string providerId) =>
-        !string.IsNullOrEmpty(ticket) && sessionId is not null && cache.TryGetValue(Key(ticket), out Ticket? found) &&
-        found!.SessionId == sessionId && found.Provider == providerId
-            ? found
-            : null;
 
     private static string Key(string ticket) => "oidc-link-ticket:" + ticket;
 }

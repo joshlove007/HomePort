@@ -351,7 +351,7 @@ else
         _busy = true;
         try
         {
-            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, new Confirmation(_field is null ? null : await _field.TakeCodeAsync()), CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, new Confirmation(NeedsConfirmation && _field is not null ? await _field.TakeCodeAsync() : null), CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }
@@ -372,7 +372,7 @@ else
     private async Task Link(string providerId)
     {
         var asked = _linking is not null;
-        var code = _linkField is null ? null : await _linkField.TakeCodeAsync();
+        var code = asked && _linkField is not null ? await _linkField.TakeCodeAsync() : null;
         var (url, refused) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, code, "/admin/oidc", CancellationToken.None);
         if (url is not null)
         {

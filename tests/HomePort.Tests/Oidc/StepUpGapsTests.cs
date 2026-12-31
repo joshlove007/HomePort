@@ -119,9 +119,14 @@ public sealed class StepUpGapsTests : IDisposable
         var ticket = OidcLinkTickets.Issue(cache, "session", "keycloak");
         Assert.False(OidcLinkTickets.Take(cache, ticket, "other-session", "keycloak"));
         Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "google"));
-        Assert.True(OidcLinkTickets.Matches(cache, ticket, "session", "keycloak"));
         Assert.True(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
-        Assert.False(OidcLinkTickets.Matches(cache, ticket, "session", "keycloak"));
+        Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
+
+        // The provider couldn't be reached: the link gives it back, once more for the same session only.
+        OidcLinkTickets.GiveBack(cache, ticket);
+        Assert.False(OidcLinkTickets.Take(cache, ticket, "other-session", "keycloak"));
+        Assert.True(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
+        Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
     }
 
     [Fact]

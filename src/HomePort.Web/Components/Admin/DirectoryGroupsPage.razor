@@ -290,7 +290,7 @@
         _busy = true;
         try
         {
-            var code = _field is null ? null : await _field.TakeCodeAsync();
+            var code = confirmed && _field is not null ? await _field.TakeCodeAsync() : null;
             await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, code, CancellationToken.None), "Directory group mapping saved");
         }
         finally

@@ -91,6 +91,8 @@
     {
         var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
         _failure = query.TryGetValue(OidcConfirm.ResultParameter, out var result) ? Words(result.ToString()) : null;
+        // Not ready while loading, whatever an earlier field on the page said.
+        await TellReadyAsync();
         await LoadAsync();
     }
 

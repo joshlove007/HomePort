@@ -32,23 +32,27 @@ internal static partial class OidcEndpoints
                 return Results.NotFound();
             }
 
-            // An Admin's link was confirmed on the page that sent them here (OidcLinkTickets). The ticket is checked now
-            // and used up once the redirect is ready, so a provider that can't be reached doesn't cost it.
+            // An Admin's link was confirmed on the page that sent them here (OidcLinkTickets). A provider that can't be
+            // reached gives the ticket back, so trying again doesn't need another confirmation.
             var caller = CurrentUser.From(http);
             var cache = http.RequestServices.GetRequiredService<IMemoryCache>();
             var needsTicket = await OidcLinkTickets.NeededAsync(http.RequestServices, caller, http.RequestAborted);
-            if (needsTicket && !OidcLinkTickets.Matches(cache, ticket, caller.SessionId, provider))
+            if (needsTicket && !OidcLinkTickets.Take(cache, ticket, caller.SessionId, provider))
             {
-                return LinkNeedsConfirmation(http);
+                return OidcErrors.Page(http, "Linking a sign-in to an admin account needs a confirmation. Go back to Admin > Single sign-on and use Link my account there.");
             }
 
             try
             {
-                var url = await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", caller.Id);
-                return needsTicket && !OidcLinkTickets.Take(cache, ticket, caller.SessionId, provider) ? LinkNeedsConfirmation(http) : Results.Redirect(url);
+                return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", caller.Id));
             }
             catch (Exception exception) when (IsProviderFailure(exception))
             {
+                if (needsTicket)
+                {
+                    OidcLinkTickets.GiveBack(cache, ticket);
+                }
+
                 LogStartFailed(Logger(http), exception, provider);
                 return OidcErrors.Page(http, exception is OidcConfigurationException ? exception.Message : "The identity provider can't be reached right now. Try again in a moment.");
             }
@@ -60,9 +64,6 @@ internal static partial class OidcEndpoints
         app.MapOidcLogoutEndpoints();
         return app;
     }
-
-    private static IResult LinkNeedsConfirmation(HttpContext http) =>
-        OidcErrors.Page(http, "Linking a sign-in to an admin account needs a confirmation. Go back to Admin > Single sign-on and use Link my account there.");
 
     /// <summary><c>GET /api/v2/oidc/providers</c>: enabled providers keyed by id, or an empty array.</summary>
     public static async Task<IResult> ProvidersAsync(SettingsStore store, CancellationToken cancellationToken)
