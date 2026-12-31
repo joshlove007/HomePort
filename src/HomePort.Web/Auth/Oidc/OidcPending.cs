@@ -70,7 +70,7 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
         Provider == providerId && state.Length > 0 && FixedTimeEquals(State, state);
 
     public void Save(HttpContext http) =>
-        http.Response.Cookies.Append(CookieFor(State)!, Protector(http).Protect(JsonSerializer.Serialize(this)), Options(http, KeepFor));
+        FlowCookies.Append(http, CookieFor(State)!, Protector(http).Protect(JsonSerializer.Serialize(this)), Options(http, KeepFor));
 
     /// <summary>Marks this sign-in as finished server-side, unless it already was or too many are remembered right now.</summary>
     public StateUse TryConsume(HttpContext http) =>
@@ -82,7 +82,7 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// </summary>
     public static OidcPending? Take(HttpContext http, string state)
     {
-        if (CookieFor(state) is not { } name || http.Request.Cookies[name] is not { Length: > 0 } cookie)
+        if (CookieFor(state) is not { } name || FlowCookies.Read(http, name) is not { Length: > 0 } cookie)
         {
             return null;
         }
@@ -102,7 +102,7 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
             return null;
         }
 
-        http.Response.Cookies.Delete(name, Options(http, null));
+        FlowCookies.Delete(http, name, Options(http, null));
         return pending;
     }
 

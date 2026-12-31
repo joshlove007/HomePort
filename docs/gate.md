@@ -1122,6 +1122,11 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | Access log | With `app=` | Each check is a line in the [access log](#access-log); denials per hour aren't counted. |
 | Unknown hosts get a 404 | No | HomePort only sees the names your proxy sends it. |
 
+## Certificates
+
+HomePort doesn't answer on HTTPS itself yet, so the reverse proxy in front of it serves the certificates for these hosts.
+*Certificates* on the gate page is where HomePort's own are kept ready: [certificates.md](certificates.md).
+
 ## Who can change it
 
 Only Admins change the gate (it decides who reaches other apps); Co-Admins can see the page. Scripts can do the same

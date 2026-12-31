@@ -36,6 +36,7 @@ internal static partial class AuditText
         new("bookmark", "Bookmarks", MudBlazor.Icons.Material.Outlined.Bookmarks),
         new("announcement.", "Announcements", MudBlazor.Icons.Material.Outlined.Campaign),
         new("gate.", "Gate", MudBlazor.Icons.Material.Outlined.Shield),
+        new("certificate.", "Certificates", MudBlazor.Icons.Material.Outlined.WorkspacePremium),
         new("config.", "Settings", MudBlazor.Icons.Material.Outlined.Settings),
         new("ldap.", "Directory", MudBlazor.Icons.Material.Outlined.AccountTree),
         new("speedtest.", "Speed test", MudBlazor.Icons.Material.Outlined.Speed),
@@ -153,6 +154,15 @@ internal static partial class AuditText
         ["gate.app.public"] = "Made gated app public",
         ["gate.app.public-paths"] = "Made paths of gated app public",
         ["gate.import"] = "Imported gate rules",
+        ["certificate.install"] = "Added a certificate",
+        ["certificate.renew"] = "Renewed a certificate",
+        ["certificate.chain"] = "Changed a certificate's intermediates",
+        ["certificate.request"] = "Made a certificate signing request",
+        ["certificate.request-cancel"] = "Cancelled a certificate signing request",
+        ["certificate.request-expired"] = "A certificate signing request ran out",
+        ["certificate.drop-previous"] = "Deleted a previous certificate",
+        ["certificate.remove"] = "Removed a certificate",
+        ["certificate.choices"] = "Changed which certificate is used",
         ["config.update"] = "Changed settings",
         ["config.apikey"] = "Generated a new API key",
         ["config.tls-weakened"] = "Saved weaker TLS settings",
@@ -205,6 +215,10 @@ internal static partial class AuditText
         ["stepup.update"] = "Changed how sensitive actions are confirmed",
         ["stepup.weaken"] = "Loosened how sensitive actions are confirmed",
         ["stepup.confirm"] = "Confirmed it's them with single sign-on",
+        ["address.update"] = "Changed address and network settings",
+        ["address.confirm"] = "Confirmed the new address and network settings",
+        ["address.undo"] = "Address and network change undone",
+        ["address.reset"] = "Address and network settings back to Compose",
         ["api.refused"] = "Admin API call refused",
         ["api.reads"] = "Read through the admin API",
         ["setup.complete"] = "Set up HomePort with the setup token",
@@ -285,7 +299,7 @@ internal static partial class AuditText
     public const string UnknownAccount = "Unknown account";
 
     // Written by HomePort itself, never on someone's behalf.
-    private static readonly HashSet<string> SystemActions = new(StringComparer.Ordinal) { "audit.prune" };
+    private static readonly HashSet<string> SystemActions = new(StringComparer.Ordinal) { "audit.prune", "certificate.request-expired" };
 
     // The areas whose "group N" is who may see something (a widget's or a tab's threshold). Anywhere else, like a
     // group mapping or an account's group, it's the one group someone is put in.

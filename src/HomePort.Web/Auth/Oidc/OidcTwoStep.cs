@@ -31,12 +31,12 @@ internal static class OidcTwoStep
             new TwoFactorPending.Entry(user.Id, state.Session.Method, Created: false, Remember: true, state.ReturnUrl, user.SecurityStamp),
             JsonSerializer.Serialize(state))
             ?? throw new OidcSignInException(OidcErrors.TooManySignIns);
-        http.Response.Cookies.Append(Cookie, key, Options(http, Lifetime));
+        FlowCookies.Append(http, Cookie, key, Options(http, Lifetime));
         return $"{http.Request.PathBase}{AuthSetup.SignInPath}?{QueryFlag}=1";
     }
 
     /// <summary>The waiting challenge this browser was sent to the sign-in page with, if any.</summary>
-    public static string? PendingKey(HttpContext http) => http.Request.Cookies[Cookie] is { Length: > 0 } key ? key : null;
+    public static string? PendingKey(HttpContext http) => FlowCookies.Read(http, Cookie) is { Length: > 0 } key ? key : null;
 
     /// <summary>Whether a <see cref="TwoFactorPending"/> entry is a single sign-on waiting for its code.</summary>
     public static bool IsSingleSignOn(TwoFactorPending.Entry entry) => OidcSessionInfo.ProviderOf(entry.Method) is not null;
@@ -48,7 +48,7 @@ internal static class OidcTwoStep
     /// </summary>
     public static async Task<bool> CompleteAsync(HttpContext http, User user, string payload, string expectedStamp, CancellationToken cancellationToken)
     {
-        http.Response.Cookies.Delete(Cookie, Options(http, null));
+        FlowCookies.Delete(http, Cookie, Options(http, null));
         var state = JsonSerializer.Deserialize<OidcTwoStepState>(payload);
         if (state is null)
         {
