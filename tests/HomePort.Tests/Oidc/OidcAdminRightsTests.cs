@@ -115,6 +115,56 @@ public sealed class OidcAdminRightsTests
         Assert.Null(Ask(highest, lowest));
     }
 
+    [Theory]
+    [InlineData(OidcSettings.ModeLowest, true)]
+    [InlineData(OidcSettings.ModeFirst, true)]
+    [InlineData(OidcSettings.ModeHighest, false)]
+    public void Taking_away_an_ordinary_mapping_asks_when_only_the_admin_one_is_left_for_somebody(string mode, bool asks)
+    {
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode, shared.UpdateGroupsOnLogin) = (mappings, mode, true));
+        var both = With(new() { ["Owners"] = GroupLevels.Admin, ["Friends"] = GroupLevels.User });
+
+        Assert.Equal(asks, Ask(both, With(Owners)) is not null);
+        Assert.Equal(asks, Ask(both, With(new() { ["Owners"] = GroupLevels.Admin, ["Family"] = GroupLevels.User })) is not null);
+        // The other way round it only gets less.
+        Assert.Null(Ask(With(Owners), both));
+        Assert.Null(Ask(both, both));
+    }
+
+    [Fact]
+    public void Taking_away_a_co_admin_mapping_can_make_somebody_an_admin()
+    {
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode) = (mappings, OidcSettings.ModeLowest));
+
+        Assert.Contains("starts as an Admin", Ask(With(new() { ["Owners"] = GroupLevels.Admin, ["Staff"] = GroupLevels.CoAdmin }), With(Owners)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Taking_away_a_mapping_asks_when_everybody_else_gets_admin_rights()
+    {
+        OidcConfig With(Dictionary<string, int> mappings, string claim = "groups") =>
+            Config((shared, _) => (shared.GroupMappings, shared.DefaultGroupId, shared.GroupClaim) = (mappings, GroupLevels.CoAdmin, claim));
+        Dictionary<string, int> friends = new() { ["Friends"] = GroupLevels.User };
+
+        Assert.Contains("no mapping matches starts as a Co-Admin", Ask(With(friends), With([])), StringComparison.Ordinal);
+        Assert.NotNull(Ask(With(friends), With(friends, "roles")));
+        Assert.Null(Ask(With([]), With(friends)));
+    }
+
+    [Fact]
+    public void Letting_a_provider_link_admins_by_itself_asks()
+    {
+        OidcConfig With(bool link, bool trust = false, bool on = true) =>
+            Config((shared, provider) => (shared.Enabled, provider.LinkAdmins, provider.TrustUsernames) = (on, link, trust));
+
+        Assert.StartsWith("With these settings, whoever has an Admin's or Co-Admin's user name or email at Single sign-on can sign in as them. Admins control",
+            Ask(With(false), With(true)), StringComparison.Ordinal);
+        Assert.NotNull(Ask(With(true), With(true, trust: true)));
+        Assert.NotNull(Ask(With(true, on: false), With(true)));
+        Assert.Null(Ask(With(true, trust: true), With(true)));
+        Assert.Null(Ask(With(false), With(true, on: false)));
+    }
+
     [Fact]
     public void A_missing_group_counts_as_the_default_one()
     {

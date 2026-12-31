@@ -174,6 +174,7 @@ internal static partial class ActivityText
         ["invite.redeem"] = "created an account with an invite",
         ["invite.redeem-rejected"] = "refused an invite code",
         ["invite.email-error"] = "couldn't email an invite",
+        [Auth.SignInChanges.ByTokenAction] = "changed how people sign in, with an API token",
         ["ldap.groups"] = "changed the directory group mapping",
         ["ldap.groups-preview"] = "tested someone's directory groups",
         ["ldap.lastAdminKept"] = "stayed Admin as the last one, whatever the directory groups say",

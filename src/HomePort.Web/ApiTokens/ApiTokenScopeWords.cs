@@ -23,6 +23,7 @@ internal static class ApiTokenScopeWords
         AgentScopes.AdminHigh => "Make high-risk changes without asking",
         AgentScopes.CertificatesRead => "See HomePort's certificates",
         AgentScopes.CertificatesWrite => "Get certificates for HomePort",
+        AgentScopes.SigninWrite => "Change how people sign in",
         AgentScopes.LogbookWrite => "Send Logbook events",
         ApiTokenScopes.ConfigRead => "Read the settings",
         ApiTokenScopes.ConfigWrite => "Change app passwords and keys",

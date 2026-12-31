@@ -279,6 +279,7 @@ else
         AgentScopes.All.Where(scope => (token.Kind == ApiToken.KindScript || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
             !(token.Kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
             !(scope.Name == AgentScopes.LogbookWrite && token.Kind != ApiToken.KindService) &&
+            !(scope.Name == AgentScopes.SigninWrite && token.Kind != ApiToken.KindScript) &&
             !(scope.Name == AgentScopes.CertificatesWrite && token.OwnerScope != "rigging") &&
             !(scope.Name == AgentScopes.AdminHigh && !token.Scopes.Contains(scope.Name)));
 
@@ -299,7 +300,7 @@ else
     private bool Changed(ApiTokensAdmin.TokenView token) =>
         !token.Scopes.ToHashSet(StringComparer.Ordinal).SetEquals(_scopes) || (token.AllowedNetworks ?? string.Empty) != (ApiTokensAdmin.NormalizeNetworks(_networks) ?? _networks ?? string.Empty);
 
-    private bool NeedsSecondStep(ApiTokensAdmin.TokenView token) => ApiTokensAdmin.NeedsSecondStep(_scopes) && !ApiTokensAdmin.NeedsSecondStep(token.Scopes);
+    private bool NeedsSecondStep(ApiTokensAdmin.TokenView token) => ApiTokensAdmin.NeedsSecondStep(_scopes.Except(token.Scopes));
 
     private bool Widening(ApiTokensAdmin.TokenView token) =>
         _scopes.Any(scope => !token.Scopes.Contains(scope)) || ApiTokensAdmin.NetworksWidened(token.AllowedNetworks, _networks);

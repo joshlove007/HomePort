@@ -173,6 +173,12 @@
                     </MudAlert>
                     <StepUpField SecondStep="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make an admin:high token" OnEnter="CreateAsync" CanEnter="!_busy" />
                 }
+                @if (SignIn)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        signin:write lets the token change how people sign in. Who gets in, and how, needs admin:high too. Every change raises a security alert, and it stops working when you're no longer an Admin or have no second step any more.
+                    </MudAlert>
+                }
                 @if (Certificates)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true">
@@ -185,12 +191,12 @@
                         This token works from those networks until someone revokes it. Making it raises a security alert.
                     </MudAlert>
                 }
-                @if (Never || Certificates)
+                @if (Never || Certificates || (SignIn && !High))
                 {
                     <StepUpField SecondStep="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady"
-                                 ConfirmLabel="@(Never ? "Yes, make a token that never expires" : "Yes, let it manage certificates")" OnEnter="CreateAsync" CanEnter="!_busy" />
+                                 ConfirmLabel="@(Never ? "Yes, make a token that never expires" : SignIn ? "Yes, let it change how people sign in" : "Yes, let it manage certificates")" OnEnter="CreateAsync" CanEnter="!_busy" />
                 }
-                @if (!High && !Never && !Certificates)
+                @if (!High && !Never && !Certificates && !SignIn)
                 {
                     <StepUpField SignIn="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make this token" OnEnter="CreateAsync" CanEnter="!_busy" />
                 }
@@ -258,6 +264,8 @@
 
     private bool Certificates => _agent && _kind == ApiToken.KindService && _form.Scopes.Contains(AgentScopes.CertificatesWrite);
 
+    private bool SignIn => !_agent && _form.Scopes.Contains(AgentScopes.SigninWrite);
+
     private bool CanNeverExpire => _agent && _kind == ApiToken.KindService && !_form.Scopes.Contains(AgentScopes.LogbookWrite);
 
     private bool Never => _never && CanNeverExpire;
@@ -278,6 +286,7 @@
     private IEnumerable<(string Name, string Description)> AdminApiScopes =>
         AgentScopes.All.Where(scope => (_agent || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
                                        !(_agent && _kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
+                                       !(_agent && scope.Name == AgentScopes.SigninWrite) &&
                                        !(scope.Name is AgentScopes.LogbookWrite or AgentScopes.CertificatesWrite && !(_agent && _kind == ApiToken.KindService)));
 
     private static readonly string[] MainAgentScopes = [AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.ConfigApply];

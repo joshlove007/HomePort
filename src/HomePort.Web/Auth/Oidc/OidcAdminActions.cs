@@ -91,26 +91,7 @@ internal static class OidcAdminActions
                     KeepAccess(stored, submitted);
                 }
 
-                var privileged = PrivilegeChanged(stored, submitted);
-                if (privileged && await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
-                {
-                    return refused.Message;
-                }
-
-                await store.SaveAsync(OidcSettings.Section, submitted, cancellationToken);
-                if (privileged)
-                {
-                    var time = services.GetRequiredService<TimeProvider>();
-                    AdminAudit.Add(db, caller, time, GlobalAction, DescribeGlobal(submitted));
-                    if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
-                    {
-                        AdminAudit.Add(db, caller, time, AdminGroupsAction, "Single sign-on may make people Admins or Co-Admins");
-                    }
-
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-
-                return null;
+                return (await SaveGlobalAsync(AdminCall.ForPage(services, caller), stored, submitted, confirmation, cancellationToken))?.Message;
             }
 
             if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
@@ -130,6 +111,34 @@ internal static class OidcAdminActions
         }, cancellationToken));
 
     /// <summary>
+    /// The save itself, for an Admin: the pages and the admin API share it. In the caller's write transaction, where
+    /// <paramref name="stored"/> was read, and under <see cref="SignInMethods.KeepAnAdminWayInAsync"/>.
+    /// </summary>
+    public static async Task<AdminError?> SaveGlobalAsync(
+        AdminCall call, OidcSettings stored, OidcSettings submitted, Confirmation? confirmation, CancellationToken cancellationToken)
+    {
+        var privileged = PrivilegeChanged(stored, submitted);
+        if (privileged && await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(OidcSettings.Section, submitted, cancellationToken);
+        if (privileged)
+        {
+            AdminAudit.Add(call.Db, call.Caller, call.Time, GlobalAction, DescribeGlobal(submitted));
+            if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
+            {
+                AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, "Single sign-on may make people Admins or Co-Admins");
+            }
+
+            await call.Db.SaveChangesAsync(cancellationToken);
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Saves a provider's settings and client secret (as <see cref="SecretStore.ApplyAsync"/> takes it), Admins only. Both
     /// in one transaction, so the client id and its secret never get out of step. Whoever controls a provider can sign in
     /// as anyone linked to it, and its second step can stand in for a HomePort code, so any change is confirmed
@@ -145,78 +154,89 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
-            if (!KnownClientAuth(providerId, submitted.ClientAuth))
-            {
-                return UnknownClientAuth;
-            }
-
-            var pins = OidcKeyPins.Normalize(submitted.PinnedKeys);
-            if (pins.Count > OidcKeyPins.MaxPins)
-            {
-                return TooManyPins;
-            }
-
-            if (!pins.All(OidcKeyPins.IsWellFormed))
-            {
-                return InvalidPin;
-            }
-
-            // The assurance settings only keep values sign-in understands.
-            submitted.PinnedKeys = pins;
-            submitted.TwoFactor = submitted.TwoFactor is OidcProviderSettings.TwoFactorAdmins or OidcProviderSettings.TwoFactorEveryone
-                ? submitted.TwoFactor
-                : OidcProviderSettings.TwoFactorNone;
-            submitted.TwoFactorAcr = OidcSessionInfo.Cut((submitted.TwoFactorAcr ?? string.Empty).Trim())!;
-            submitted.RecheckHours = Math.Clamp(submitted.RecheckHours, 0, OidcProviderSettings.MaxRecheckHours);
-
-            if (submitted.IsPublicClient)
-            {
-                // A public client has no secret, so no secret expiry to warn about.
-                submitted.ClientSecretExpires = string.Empty;
-            }
-
-            var store = services.GetRequiredService<SettingsStore>();
-            var secrets = services.GetRequiredService<SecretStore>();
-            var section = OidcProviderSettings.SectionFor(providerId);
-            var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
-            submitted.ClientSecretFile = submitted.ClientSecretFile.Trim();
-            if (secrets.Files.ProblemWithChange(stored.ClientSecretFile, submitted.ClientSecretFile) is { } fileProblem)
-            {
-                return fileProblem;
-            }
-
-            var hadSecret = await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken);
-            if (SecretStore.IsMasked(secret) && hadSecret && CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
-            {
-                return ReenterClientSecret;
-            }
-
-            // The attribute mapping has its own page (User attributes); keep what that saved.
-            submitted.Attributes = stored.Attributes;
-            secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
-            var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
-            if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
-            {
-                return null;
-            }
-
-            if (await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
-            {
-                return refused.Message;
-            }
-
-            await store.SaveAsync(section, submitted, cancellationToken);
-            await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
-            var time = services.GetRequiredService<TimeProvider>();
-            AdminAudit.Add(db, caller, time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty));
-            if (submitted.LinkAdmins && !stored.LinkAdmins)
-            {
-                AdminAudit.Add(db, caller, time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-            return null;
+            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken))?.Message;
         }, cancellationToken));
+
+    /// <summary>
+    /// The save itself, for an Admin: the provider pages and the admin API share it. In the caller's write transaction, and
+    /// under <see cref="SignInMethods.KeepAnAdminWayInAsync"/>.
+    /// </summary>
+    public static async Task<AdminError?> SaveProviderAsync(
+        AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken)
+    {
+        if (!KnownClientAuth(providerId, submitted.ClientAuth))
+        {
+            return Invalid(UnknownClientAuth);
+        }
+
+        var pins = OidcKeyPins.Normalize(submitted.PinnedKeys);
+        if (pins.Count > OidcKeyPins.MaxPins)
+        {
+            return Invalid(TooManyPins);
+        }
+
+        if (!pins.All(OidcKeyPins.IsWellFormed))
+        {
+            return Invalid(InvalidPin);
+        }
+
+        // The assurance settings only keep values sign-in understands.
+        submitted.PinnedKeys = pins;
+        submitted.TwoFactor = submitted.TwoFactor is OidcProviderSettings.TwoFactorAdmins or OidcProviderSettings.TwoFactorEveryone
+            ? submitted.TwoFactor
+            : OidcProviderSettings.TwoFactorNone;
+        submitted.TwoFactorAcr = OidcSessionInfo.Cut((submitted.TwoFactorAcr ?? string.Empty).Trim())!;
+        submitted.RecheckHours = Math.Clamp(submitted.RecheckHours, 0, OidcProviderSettings.MaxRecheckHours);
+
+        if (submitted.IsPublicClient)
+        {
+            // A public client has no secret, so no secret expiry to warn about.
+            submitted.ClientSecretExpires = string.Empty;
+        }
+
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var secrets = call.Services.GetRequiredService<SecretStore>();
+        var section = OidcProviderSettings.SectionFor(providerId);
+        var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
+        submitted.ClientSecretFile = submitted.ClientSecretFile.Trim();
+        if (secrets.Files.ProblemWithChange(stored.ClientSecretFile, submitted.ClientSecretFile) is { } fileProblem)
+        {
+            return Invalid(fileProblem);
+        }
+
+        var hadSecret = await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken);
+        if (SecretStore.IsMasked(secret) && hadSecret && CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
+        {
+            return Invalid(ReenterClientSecret);
+        }
+
+        // The attribute mapping has its own page (User attributes); keep what that saved.
+        submitted.Attributes = stored.Attributes;
+        secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
+        var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
+        if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
+        {
+            return null;
+        }
+
+        if (await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        await store.SaveAsync(section, submitted, cancellationToken);
+        await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+        AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty));
+        if (submitted.LinkAdmins && !stored.LinkAdmins)
+        {
+            AdminAudit.Add(call.Db, call.Caller, call.Time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
+        }
+
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 
     /// <summary>A provider's saved settings and whether it has a stored client secret, read together.</summary>
     public static Task<(OidcProviderSettings Stored, bool HasSecret)> SavedProviderAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>

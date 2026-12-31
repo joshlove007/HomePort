@@ -47,6 +47,15 @@ internal static class StepUp
     public static Task<StepUpSettings> SettingsAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         services.GetRequiredService<SettingsStore>().GetAsync<StepUpSettings>(StepUpSettings.Section, cancellationToken);
 
+    /// <summary>
+    /// Whether account <paramref name="userId"/> has a second step at all: a HomePort code, or a linked provider whose own
+    /// one counts here. For what goes by the account and not by a session.
+    /// </summary>
+    public static async Task<bool> HasSecondStepAsync(IServiceProvider services, int userId, CancellationToken cancellationToken) =>
+        Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken)) ||
+        ((await SettingsAsync(services, cancellationToken)).AcceptSso &&
+            (await LinkedSinceAsync(services, userId, DateTime.MaxValue, secondStep: true, cancellationToken)).Count > 0);
+
     /// <param name="atMost">How old a single sign-on may be at most, whatever the setting says; null for the setting alone.</param>
     public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken, TimeSpan? atMost = null)
     {

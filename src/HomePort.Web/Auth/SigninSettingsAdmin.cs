@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.SecurityAlerts;
+using HomePort.Web.Settings;
 
 namespace HomePort.Web.Auth;
 
@@ -39,6 +40,18 @@ internal static class SigninSettingsAdmin
         SignInMethods.KeepAnAdminWayInAsync(call.Services, SecretFiles.UnknownCount, NoAdminLeft,
             () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken);
 
+    /// <summary>
+    /// Whether passwords would go to the directory less safely with <paramref name="after"/>: no LDAPS or StartTLS any more, no
+    /// certificate check, or a directory without one of the two that's new or starts to check passwords.
+    /// </summary>
+    internal static bool LessProtected(LdapSettings before, LdapSettings after)
+    {
+        return CredentialBindings.WeakensTls(LdapSettings.Section, TlsChanges.Stored(before), TlsChanges.Stored(after)) ||
+            (Open(after) && (!Open(before) || (after.UsedForSignIn && !before.UsedForSignIn)));
+
+        static bool Open(LdapSettings ldap) => ldap.IsConfigured && (!ldap.VerifyCertificate || (!ldap.UseStartTls && !ldap.Endpoints().UseSsl));
+    }
+
     internal static AdminError NoAdminLeft(string message) => new(StatusCodes.Status409Conflict, message, Code: "signin.no-admin-left");
 
     private static async Task<AdminError?> SaveFormAsync(
@@ -59,9 +72,14 @@ internal static class SigninSettingsAdmin
 
         var stored = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         if (NeedsProof(stored, form, storedLdap, ldap, bindPassword, await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) &&
-            await new Confirmation(code).RequireAsync(call, Purpose, cancellationToken) is { } refused)
+            await SignInChanges.ConfirmAsync(call, new Confirmation(code), Purpose, cancellationToken) is { } refused)
         {
             return refused;
+        }
+
+        if (call.IsToken && LessProtected(storedLdap, ldap))
+        {
+            return SignInChanges.PersonOnly("Only a person lets HomePort talk to the directory without TLS, or without checking its certificate, on the Sign-in page.");
         }
 
         var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
