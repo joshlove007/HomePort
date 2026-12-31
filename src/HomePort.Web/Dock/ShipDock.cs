@@ -10,6 +10,10 @@ namespace HomePort.Web.Dock;
 /// <summary>A page of SHIP's: in its docked tab, or in a window of its own.</summary>
 public sealed record ShipLink(string Href, bool NewWindow)
 {
+    /// <summary>A checked path of a docked app, in its tab.</summary>
+    internal static ShipLink InTab(string tab, string path, string? back = null) =>
+        new($"{TabLink.Href(tab)}?at={Uri.EscapeDataString(path)}{(back is null ? null : $"&back={back}")}", false);
+
     public string? Target => NewWindow ? "_blank" : null;
 
     public string? Rel => NewWindow ? "noopener" : null;
@@ -27,6 +31,7 @@ public sealed record ShipDock
     {
         ["users"] = ("/admin/users", "Users"),
         ["groups"] = ("/admin/groups", "Groups"),
+        ["tabs"] = ("/admin/tabs", "Tabs"),
     };
 
     /// <summary>SHIP's origin.</summary>
@@ -39,6 +44,9 @@ public sealed record ShipDock
 
     /// <summary>SHIP's card for one person (<c>admin.user</c>).</summary>
     public DockSurfaceView? UserCard { get; init; }
+
+    /// <summary>SHIP's card for one group (<c>admin.group</c>).</summary>
+    public DockSurfaceView? GroupCard { get; init; }
 
     /// <summary>The tab was docked with a SHIP from before it said where its pages for people are.</summary>
     public bool NeedsUpdate { get; init; }
@@ -65,7 +73,7 @@ public sealed record ShipDock
 
     private ShipLink? Page(string? template, string? back) =>
         DockRules.Path(template, Origin) is not { } path ? null
-        : TabName is { } tab ? new($"{TabLink.Href(tab)}?at={Uri.EscapeDataString(path)}{(back is null ? null : $"&back={back}")}", false)
+        : TabName is { } tab ? ShipLink.InTab(tab, path, back)
         : new(DockRules.Standalone(Origin + path), true);
 
     /// <summary>
@@ -97,6 +105,7 @@ public sealed record ShipDock
                     TabName = tab.Name,
                     Manifest = snapshot,
                     UserCard = await DockSurfaces.FindAsync(db, settings, group, "admin.user", cancellationToken, services, origin),
+                    GroupCard = await DockSurfaces.FindAsync(db, settings, group, "admin.group", cancellationToken, services, origin),
                     NeedsUpdate = snapshot.Manage == new DockManage(),
                     TellsChanges = new DockedTab(apps[tab.Id], snapshot).Grants.Contains("changes"),
                 };
