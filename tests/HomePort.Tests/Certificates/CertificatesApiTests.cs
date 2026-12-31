@@ -186,7 +186,9 @@ public sealed class CertificatesApiTests : IDisposable
         var etag = await MakeAsync("wildcard");
         await HttpsAsync(HttpsState.On);
         Assert.Equal((HttpStatusCode.PreconditionFailed, "precondition-failed"), Of(await DeleteAsync("wildcard", "\"old\"")));
-        Assert.Equal(last, Of(await DeleteAsync("wildcard", etag)));
+        var kept = await DeleteAsync("wildcard", etag);
+        Assert.Equal(last, Of(kept));
+        Assert.Contains("homepage.example.com", kept.Text("detail"), StringComparison.Ordinal);
         Assert.Equal(etag, (await GetAsync()).ETag);
 
         // A leaked key can always go once there's a new certificate, and one of two certificates can too.
@@ -217,15 +219,22 @@ public sealed class CertificatesApiTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("app", (await GetAsync("app")).ETag)).Status);
         await MakeAsync("wildcard", "app.example.com");
         var pushing = await AskAsync("wildcard", names: ["app.example.com"]);
-        Assert.Equal(last, Of(await SendAsync(pushing, _made.Answer(pushing.Text("csr")))));
+        var chain = _made.Answer(pushing.Text("csr"));
+        var refused = await SendAsync(pushing, chain);
+        Assert.Equal(last, Of(refused));
+        Assert.Contains("under another id first, then send this one again", refused.Text("detail"), StringComparison.Ordinal);
         Assert.Equal(last, Of(await DeleteAsync("wildcard/previous", (await GetAsync()).ETag)));
+
+        // What it says to do works, with the same request and chain.
+        await MakeAsync("spare");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(pushing, chain)).Status);
 
         // Once it has expired it's kept as long as nothing else has the name, and a valid one takes over.
         _clock.Advance(TimeSpan.FromDays(100));
         _token = null;
-        Assert.Equal(last, Of(await DeleteAsync("wildcard", (await GetAsync()).ETag)));
+        Assert.Equal(last, Of(await DeleteAsync("spare", (await GetAsync("spare")).ETag)));
         await MakeAsync("other");
-        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("wildcard", (await GetAsync()).ETag)).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("spare", (await GetAsync("spare")).ETag)).Status);
 
         // While going back is still being tried, https may be on again in a moment.
         etag = (await GetAsync("other")).ETag;

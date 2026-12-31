@@ -198,7 +198,7 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 }
 ```
 
-- `code` is stable; match on it. `title` is for people and may change.
+- `code` is stable; match on it. `title` is for people and may change. So is `detail`, which only the codes that mention it have.
 - `422` answers may carry `errors`, messages per field (`{"days": ["..."]}`).
 - Values you sent are never repeated back.
 
@@ -1178,7 +1178,8 @@ good for a `DELETE` until one of the first four changes.
     checks that in the same step as the delete, so two deletes at once can't both pass.
   - When none is valid, the last one HomePort has the key of for that name stays, so a renewal can still replace it.
   - It goes for `previous` too. A chain that would push out such a `previous`, because the current certificate and the
-    new one are both for other names, gets the same `409`, and its request stays open.
+    new one are both for other names, gets the same `409`, and its request stays open. What to do then: keep or install a
+    certificate that covers HomePort's own name under another `id`, then send the same chain again. `detail` says so too.
   - One whose key is gone can always be deleted, and so can one that's only for other names. While HTTPS is off or only
     tested, any can.
   - While an Admin is trying to turn HTTPS off or to move HomePort to another name, the rule still counts for how it was,
@@ -1198,7 +1199,7 @@ These come on top of the [common ones](#errors).
 | `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
 | `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
 | `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
-| `certificates.last-one` | 409 | The last valid certificate for HomePort's own public name, while HTTPS is on. See [Delete a key](#delete-a-key). |
+| `certificates.last-one` | 409 | The last valid certificate for HomePort's own public name, while HTTPS is on. For a `PUT`: keep or install one that covers that name under another `id`, then send the chain again. See [Delete a key](#delete-a-key). |
 | `request.too-large` | 413 | The chain is over 64 KiB. |
 | `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
 | `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |

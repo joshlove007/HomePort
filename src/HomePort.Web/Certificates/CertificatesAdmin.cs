@@ -308,9 +308,11 @@ internal static partial class CertificatesAdmin
             if (isValid ? !stays.Exists(version => usable.IsValid(version, name))
                 : goes.Any(version => usable.Covers(version, name)) && !stays.Exists(version => usable.Covers(version, name)))
             {
-                return new AdminError(StatusCodes.Status409Conflict,
-                    $"This is the last {(isValid ? "valid certificate" : "certificate HomePort has")} for {name}, its own address, and HomePort's own HTTPS is on. Add another one for {name} first, or turn HTTPS off.",
-                    Code: "certificates.last-one");
+                var last = $"the last {(isValid ? "valid certificate" : "certificate HomePort has")} for {name}, its own address, and HomePort's own HTTPS is on";
+                var message = added is null
+                    ? $"This is {last}. Add another one for {name} first, or turn HTTPS off."
+                    : $"This would push out {last}. Keep or install a certificate that covers {name} under another id first, then send this one again.";
+                return new AdminError(StatusCodes.Status409Conflict, message, Code: "certificates.last-one") { Detail = message };
             }
         }
 
