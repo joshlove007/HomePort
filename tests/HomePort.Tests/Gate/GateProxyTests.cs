@@ -672,9 +672,17 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         var elsewhere = New("Dot elsewhere", "https://elsewhere.example.net/");
         var disabled = New("Dot disabled app", "https://off.example.com/");
         var admins = New("Dot admins", "https://sonarr.example.com/", group: GroupLevels.Admin);
+        // Another port or scheme on a gated host is another service, which nothing checks.
+        var port = New("Dot port", "https://sonarr.example.com:5001/");
+        var scheme = New("Dot scheme", "http://sonarr.example.com/");
+        // The tab is open to more people than the gate lets in: an app for admins, and one that skips sign-in on the LAN only.
+        var refused = New("Dot refused", "https://admin.example.com/", group: GroupLevels.Guest);
+        var offLan = New("Dot off the LAN", "https://lan.example.com/", group: GroupLevels.Guest);
+        var open = New("Dot open path", "https://paths.example.com/", group: GroupLevels.Guest);
+        var closed = New("Dot closed path", "https://paths.example.com/admin", group: GroupLevels.Guest);
         await Factory.UpdateAsync(async db =>
         {
-            db.Tabs.AddRange(up, down, off, elsewhere, disabled, admins);
+            db.Tabs.AddRange(up, down, off, elsewhere, disabled, admins, port, scheme, refused, offLan, open, closed);
             await db.SaveChangesAsync(Cancel);
         });
         await Factory.Services.GetRequiredService<GateHealth>().CheckAllAsync(Cancel);
@@ -691,13 +699,16 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Contains(">(down)</span>", page, StringComparison.Ordinal);
         Assert.Equal("up", states.RootElement.GetProperty(Id(up)).GetString());
         Assert.Equal("down", states.RootElement.GetProperty(Id(down)).GetString());
-        foreach (var none in new[] { off, elsewhere, disabled, admins })
+        foreach (var none in new[] { off, elsewhere, disabled, admins, port, scheme, refused, offLan })
         {
             Assert.DoesNotContain($"data-hp-health=\"{none.Id}\"", page, StringComparison.Ordinal);
             Assert.False(states.RootElement.TryGetProperty(Id(none), out _));
         }
 
-        Assert.Equal("{}", guestStates);
+        Assert.Equal("up", states.RootElement.GetProperty(Id(closed)).GetString());
+        Assert.Equal($"{{\"{Id(open)}\":\"up\"}}", guestStates);
+        using var home = await SendAsync(new Uri(GateFixture.PublicUrl).Host, TabsEndpoints.HealthPath, clientIp: "192.168.0.10");
+        Assert.Contains($"\"{Id(offLan)}\":\"up\"", await home.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
 
         static string Id(Tab tab) => tab.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }

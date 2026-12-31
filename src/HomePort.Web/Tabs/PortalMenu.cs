@@ -34,7 +34,7 @@ public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, Ta
 
     /// <summary>
     /// Whether the app is up, from the gate's last check: only for a tab that asks for it (<see cref="Tab.Ping"/>) and
-    /// opens an app the gate checks (<see cref="PortalMenu.GateRouteFor"/>). Null shows no dot.
+    /// opens an app the gate checks and would let the caller into (<see cref="PortalMenu.HealthRouteFor"/>). Null shows no dot.
     /// </summary>
     internal Reachability? Health { get; init; }
 }
@@ -222,13 +222,18 @@ internal sealed class PortalMenu
         }
 
         if (visible.Any(tab => tab.Tab.Ping) && http.RequestServices.GetService<Gate.Proxy.GateConfig>() is { } checks &&
-            http.RequestServices.GetService<Gate.Proxy.GateHealth>() is { } health)
+            http.RequestServices.GetService<Gate.Proxy.GateHealth>() is { } health && Uri.TryCreate(checks.PortalOrigin, UriKind.Absolute, out var portal))
         {
             // Routes first: HealthRoutes adds the forward-auth apps, but lists an app with a host and a path only by host.
             List<Gate.Proxy.GateRoute> routes = [.. checks.Routes, .. checks.HealthRoutes];
-            visible = [.. visible.Select(tab => tab.Tab.Ping && GateRouteFor(tab, routes, checks.PortalHost) is { } route
-                ? tab with { Health = TabReachability.FromGate(health.Status(route.Id)) }
-                : tab)];
+            visible = [.. visible.Select(tab => tab with { Health = HealthOf(tab) })];
+
+            // Only for someone the gate would let in there: the tab's own group may be wider than the app's.
+            Reachability? HealthOf(MenuTab tab) =>
+                tab.Tab.Ping && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal) is { } route &&
+                Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
+                    ? TabReachability.FromGate(health.Status(route.Id))
+                    : null;
         }
 
         if (settings.IsFrontDoor)
@@ -276,28 +281,40 @@ internal sealed class PortalMenu
     /// Whether the tab opens an app behind the gate: the gate made the app for it, or its address opens an enabled gated
     /// app (one added on the Gate page has no tab of its own), by host or, in path mode, by HomePort's host and the prefix.
     /// </summary>
-    internal static bool IsGated(MenuTab tab, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, string? portalHost) =>
-        GateRouteFor(tab, routes, portalHost) is not null;
-
-    /// <summary>
-    /// The gated app the tab opens, see <see cref="IsGated"/>. The address decides first, since that's where the tab
-    /// goes; then the app the gate made for it.
-    /// </summary>
-    internal static Gate.Proxy.GateRoute? GateRouteFor(MenuTab tab, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, string? portalHost)
+    internal static bool IsGated(MenuTab tab, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, string? portalHost)
     {
-        if (Uri.TryCreate(tab.Url, UriKind.Absolute, out var url) && url.Scheme is ("http" or "https"))
+        if (routes.Any(route => route.TabId == tab.Tab.Id))
         {
-            var host = Gate.GateSettings.NormalizeHostName(url.IdnHost);
-            var byAddress = routes.FirstOrDefault(route => route.PathPrefix is null
-                ? route.Host == host
-                : host == portalHost && new PathString(url.AbsolutePath).StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
-            if (byAddress is not null)
-            {
-                return byAddress;
-            }
+            return true;
         }
 
-        return routes.FirstOrDefault(route => route.TabId == tab.Tab.Id);
+        if (!Uri.TryCreate(tab.Url, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        var host = Gate.GateSettings.NormalizeHostName(url.IdnHost);
+        return routes.Any(route => route.PathPrefix is null
+            ? route.Host == host
+            : host == portalHost && new PathString(url.AbsolutePath).StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The gated app whose health check speaks for the tab: only when its address is one the gate serves, with HomePort's
+    /// own scheme and port. Another port on the same name is another service, which nothing checks.
+    /// </summary>
+    internal static Gate.Proxy.GateRoute? HealthRouteFor(Uri url, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, Uri portal)
+    {
+        if (url.Scheme != portal.Scheme || url.Port != portal.Port)
+        {
+            return null;
+        }
+
+        var host = Gate.GateSettings.NormalizeHostName(url.IdnHost);
+        var path = PathString.FromUriComponent(url);
+        return routes.FirstOrDefault(route => route.PathPrefix is null
+            ? route.Host == host
+            : host == Gate.GateSettings.NormalizeHostName(portal.IdnHost) && path.StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Null when the tab can't be shown (no usable URL).</summary>

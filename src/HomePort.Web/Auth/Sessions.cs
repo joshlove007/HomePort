@@ -112,7 +112,10 @@ internal static class Sessions
         }
 
         context.ReplacePrincipal(CreatePrincipal(active.UserId, active.Username, active.GroupId, sessionId!));
-        Touch(services, sessionId!, active, now);
+        if (!SessionCookie.IsUnattended(context.Request))
+        {
+            Touch(services, sessionId!, active, now);
+        }
     }
 
     /// <summary>Notes that the session was just used (<see cref="SessionTouches"/> writes it later; this never waits).</summary>
