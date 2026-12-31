@@ -1,0 +1,118 @@
+@* A widget's servers, one row each, for settings that keep them as two comma-separated lists (ServerList). A kept row's key
+   stays stored (ServerKeys); nothing is saved here. *@
+@for (var i = 0; i < _list.Rows.Count; i++)
+{
+    var row = _list.Rows[i];
+    var several = _list.Rows.Count > 1;
+    var number = several ? $" {i + 1}" : string.Empty;
+    <div @key="row" class="@(several ? "hp-server-row" : null)" role="@(several ? "group" : null)" aria-label="@(several ? $"Server{number}" : null)">
+        <MudTextField T="string" Immediate="true" Value="row.Url" ValueChanged="text => ChangeAsync(() => _list.SetUrl(row, text))" Label="@(UrlLabel + number)" Placeholder="@Placeholder"
+                      Class="mt-2" MaxLength="MaxUrlLength" Disabled="Disabled" HelperText="@(i == 0 ? UrlHelp : null)" @ref="Fields[row]" />
+        @if (i == 0)
+        {
+            <TabAddressButton App="@App" Page="@Page" Disabled="Disabled" Value="@row.Url" ValueChanged="text => ChangeAsync(() => _list.SetUrl(row, text))" />
+        }
+        <MudTextField T="string" Immediate="true" Value="row.Key" ValueChanged="text => ChangeAsync(() => row.Key = text ?? string.Empty)" Label="@(KeyLabel + number)" InputType="InputType.Password"
+                      Class="mt-4" MaxLength="MaxKeyLength" Disabled="Disabled" HelperText="@(i == 0 ? KeyHelp : null)" autocomplete="new-password"
+                      Error="@(several && row.Key.Contains(','))" ErrorText="With several servers, this can't have a comma in it." />
+        @if (several)
+        {
+            <MudButton Size="Size.Small" StartIcon="@Icons.Material.Outlined.Delete" Class="mt-1" Disabled="Disabled" OnClick="() => RemoveAsync(row)">Remove server@(number)</MudButton>
+        }
+    </div>
+}
+<MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Class="mt-3" Disabled="@(Disabled || _list.Rows.Count >= Max)" OnClick="Add">Add a server</MudButton>
+
+@code {
+    /// <summary>The app's name, to find its tab (<see cref="TabAddressButton"/>).</summary>
+    [Parameter, EditorRequired]
+    public string App { get; set; } = string.Empty;
+
+    /// <summary>What comes after the app's address, for a URL that isn't the app's own page.</summary>
+    [Parameter]
+    public string? Page { get; set; }
+
+    [Parameter]
+    public string? Urls { get; set; }
+
+    [Parameter]
+    public string? Keys { get; set; }
+
+    // One callback for both: with one each, the page could hand back a new list with an old one in between.
+    [Parameter]
+    public EventCallback<(string Urls, string Keys)> Changed { get; set; }
+
+    [Parameter, EditorRequired]
+    public int Max { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public string UrlLabel { get; set; } = "URL";
+
+    [Parameter]
+    public string KeyLabel { get; set; } = "API key";
+
+    [Parameter]
+    public string? Placeholder { get; set; }
+
+    [Parameter]
+    public string? UrlHelp { get; set; }
+
+    [Parameter]
+    public string? KeyHelp { get; set; }
+
+    [Parameter]
+    public int MaxUrlLength { get; set; } = 2000;
+
+    [Parameter]
+    public int MaxKeyLength { get; set; } = 2000;
+
+    private ServerList _list = new(null, null);
+    private (string? Urls, string? Keys)? _given;
+    private Dictionary<ServerList.Row, MudTextField<string>> Fields { get; } = [];
+    private ServerList.Row? _focus;
+
+    protected override void OnParametersSet()
+    {
+        // Only what comes from outside (a load, a discard) makes new rows, not this component's own changes coming back.
+        if (_given != (Urls ?? string.Empty, Keys ?? string.Empty))
+        {
+            _given = (Urls ?? string.Empty, Keys ?? string.Empty);
+            _list = new ServerList(Urls, Keys);
+            Fields.Clear();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focus is { } row && Fields.TryGetValue(row, out var field))
+        {
+            _focus = null;
+            await field.FocusAsync();
+        }
+    }
+
+    private void Add()
+    {
+        _focus = new ServerList.Row();
+        _list.Rows.Add(_focus);
+    }
+
+    private async Task RemoveAsync(ServerList.Row row)
+    {
+        var at = _list.Rows.IndexOf(row);
+        await ChangeAsync(() => _list.Rows.Remove(row));
+        Fields.Remove(row);
+        _focus = _list.Rows[Math.Min(at, _list.Rows.Count - 1)];
+    }
+
+    private async Task ChangeAsync(Action change)
+    {
+        change();
+        var now = (_list.Urls, _list.Keys);
+        _given = now;
+        await Changed.InvokeAsync(now);
+    }
+}

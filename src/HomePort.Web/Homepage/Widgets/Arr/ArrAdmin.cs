@@ -58,12 +58,22 @@ internal static class ArrAdmin
             }
 
             var isAdmin = caller.GroupId == GroupLevels.Admin;
+            var saved = await settings.GetAsync<ArrSettings>(app.Section, cancellationToken);
+            if (isAdmin && ServerKeys.KeepsSome(form.Token))
+            {
+                if (Filled(saved, form, await secrets.GetAsync(app.TokenSecret, cancellationToken)) is not { } keys)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+                }
+
+                form = form with { Token = keys };
+            }
+
             if (((isAdmin ? ValidateConnection(app, form) : null) ?? ValidateWindow(form)) is { } invalid)
             {
                 return invalid;
             }
 
-            var saved = await settings.GetAsync<ArrSettings>(app.Section, cancellationToken);
             if (isAdmin && KeepsToken(form.Token) && !string.IsNullOrWhiteSpace(form.Url) && !MayKeepToken(saved, form) &&
                 await secrets.ExistsAsync(app.TokenSecret, cancellationToken))
             {
@@ -124,10 +134,22 @@ internal static class ArrAdmin
             return (false, caller is null ? AdminError.NotAuthorized.Message : OnlyAdminsTest);
         }
 
+        if (ServerKeys.KeepsSome(form.Token))
+        {
+            var (saved, stored) = await ReadSavedAsync(services, app, cancellationToken);
+            if (Filled(saved, form, stored) is not { } keys)
+            {
+                return (false, ReenterToken);
+            }
+
+            form = form with { Token = keys };
+        }
+
         if ((ValidateConnection(app, form) ?? ValidateWindow(form)) is { } invalid)
         {
             return (false, invalid.Message);
         }
+
         if (!ArrSettings.HasAny(form.Url))
         {
             return (false, $"Enter the {app.Name} URL first.");
@@ -136,14 +158,7 @@ internal static class ArrAdmin
         var token = form.Token;
         if (KeepsToken(token))
         {
-            // The connection the key was saved for and the key itself from one snapshot, so a save in between can't make
-            // this send a new key to the old address.
-            var secrets = services.GetRequiredService<SecretStore>();
-            var (saved, stored) = await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
-            (
-                await services.GetRequiredService<SettingsStore>().GetAsync<ArrSettings>(app.Section, cancellationToken),
-                await secrets.GetAsync(app.TokenSecret, cancellationToken)
-            ), cancellationToken);
+            var (saved, stored) = await ReadSavedAsync(services, app, cancellationToken);
             if (stored is not null && !MayKeepToken(saved, form))
             {
                 return (false, ReenterToken);
@@ -179,6 +194,22 @@ internal static class ArrAdmin
             _ => $"{which} couldn't be reached. Check the URL and the certificate options.",
         });
     }
+
+    /// <summary>
+    /// The connection the key was saved for and the key itself from one snapshot, so a save in between can't make a test send a
+    /// new key to the old address.
+    /// </summary>
+    private static Task<(ArrSettings Saved, string? Stored)> ReadSavedAsync(IServiceProvider services, ArrApp app, CancellationToken cancellationToken) =>
+        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        (
+            await services.GetRequiredService<SettingsStore>().GetAsync<ArrSettings>(app.Section, cancellationToken),
+            await services.GetRequiredService<SecretStore>().GetAsync(app.TokenSecret, cancellationToken)
+        ), cancellationToken);
+
+    /// <summary>The form's keys with the kept ones filled in (<see cref="ServerKeys"/>), or null when one must be typed again.</summary>
+    private static string? Filled(ArrSettings saved, ArrForm form, string? stored) =>
+        ServerKeys.Fill(form.Token!, ArrSettings.Positions(form.Url), saved.Urls(), ArrSettings.Positions(stored),
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (form.DisableCertCheck, form.UseCustomCertificate)));
 
     /// <summary>The URLs and API keys: what only admins change.</summary>
     internal static AdminError? ValidateConnection(ArrApp app, ArrForm form)

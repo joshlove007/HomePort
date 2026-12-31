@@ -35,6 +35,7 @@
                         <MudItem xs="12" md="6">
                             <MudTextField T="string" Immediate="true" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength" Disabled="!_isAdmin"
                                           HelperText="For example https://unifi.example.com:8443, or https://192.168.1.1 for a UniFi OS console" />
+                            <TabAddressButton App="UniFi" @bind-Value="_url" Disabled="!_isAdmin" />
                         </MudItem>
                         <MudItem xs="12" md="6">
                             <MudTextField T="string" Immediate="true" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength" Disabled="!_isAdmin"

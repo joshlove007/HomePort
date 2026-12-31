@@ -34,6 +34,7 @@
                             {
                                 <MudItem xs="12" md="6">
                                     <MudTextField T="string" Immediate="true" Label="Emby URL" @bind-Value="_emby.Url" Disabled="!_isAdmin" HelperText="The address HomePort's server uses, for example http://emby.lan:8096" />
+                                    <TabAddressButton App="Emby" @bind-Value="_emby.Url" Disabled="!_isAdmin" />
                                 </MudItem>
                                 <MudItem xs="12" md="6">
                                     <MudTextField T="string" Immediate="true" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin"

@@ -30,6 +30,7 @@
                         <MudItem xs="12">
                             <MudTextField T="string" Immediate="true" Label="Speedtest-Tracker address" @bind-Value="_form.Url" MaxLength="SpeedtestRules.MaxUrlLength"
                                           HelperText="For example http://speedtest.lan:8080. HomePort reads api/speedtest/latest there; no API key is needed." />
+                            <TabAddressButton App="Speedtest" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                         </MudItem>
                         <MudItem xs="12" md="6">
                             <MudTextField T="string" Immediate="true" Label="Title" @bind-Value="_form.Header" MaxLength="SpeedtestRules.MaxHeaderLength" />

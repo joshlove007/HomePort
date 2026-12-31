@@ -29,6 +29,11 @@ internal static class HealthChecksAdmin
     {
         var stored = await settings.GetAsync<HealthChecksSettings>(HealthChecksSettings.Section, cancellationToken);
         var (next, keys) = Effective(submitted, apiKeys, stored, caller);
+        if (ServerKeys.KeepsSome(keys) && (keys = Filled(stored, next, keys!, await secrets.GetAsync(HealthChecksSettings.ApiKeySecret, cancellationToken))) is null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterApiKey);
+        }
+
         if (Validate(next, keys) is { } invalid)
         {
             return invalid;
@@ -57,6 +62,11 @@ internal static class HealthChecksAdmin
         {
             var (stored, storedKeys) = await HealthChecksFeed.ReadSavedAsync(services, cancellationToken);
             var (next, keys) = Effective(form, apiKeys, stored, caller);
+            if (ServerKeys.KeepsSome(keys) && (keys = Filled(stored, next, keys!, storedKeys)) is null)
+            {
+                return (false, ReenterApiKey);
+            }
+
             if (Validate(next, keys) is { } invalid)
             {
                 return (false, invalid.Message);
@@ -133,6 +143,11 @@ internal static class HealthChecksAdmin
 
         return Upstream.CheckRefresh(settings.RefreshMs);
     }
+
+    /// <summary>The keys with the kept ones filled in (<see cref="ServerKeys"/>), or null when one must be typed again.</summary>
+    private static string? Filled(HealthChecksSettings saved, HealthChecksSettings next, string keys, string? stored) =>
+        ServerKeys.Fill(keys, [.. HealthChecksSettings.SplitList(next.Url)], [.. HealthChecksSettings.SplitList(saved.Url)], [.. HealthChecksSettings.SplitList(stored)],
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)));
 
     internal static bool KeepsApiKeys(string? apiKeys) => SecretStore.KeepsStored(apiKeys);
 

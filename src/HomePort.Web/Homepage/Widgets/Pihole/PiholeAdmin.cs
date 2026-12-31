@@ -48,6 +48,16 @@ internal static class PiholeAdmin
 
             var stored = await store.GetAsync<PiholeSettings>(PiholeSettings.Section, cancellationToken);
             var next = Effective(stored, form.Settings, isAdmin);
+            if (isAdmin && ServerKeys.KeepsSome(form.Token))
+            {
+                if (Filled(stored, next, form.Token!, await secrets.GetAsync(PiholeSettings.TokenSecret, cancellationToken)) is not { } passwords)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+                }
+
+                form = form with { Token = passwords };
+            }
+
             var tokenChanged = isAdmin && !KeepsToken(form.Token);
             if (!tokenChanged && PiholeSettings.Entries(next.Url).Count > 0 && !MayKeepToken(stored, next) &&
                 await secrets.ExistsAsync(PiholeSettings.TokenSecret, cancellationToken))
@@ -96,6 +106,16 @@ internal static class PiholeAdmin
 
         var (stored, storedToken) = await PiholeSource.ReadSavedAsync(services, cancellationToken);
         var settings = Effective(stored, form.Settings, isAdmin);
+        if (isAdmin && ServerKeys.KeepsSome(form.Token))
+        {
+            if (Filled(stored, settings, form.Token!, storedToken) is not { } passwords)
+            {
+                return (false, ReenterToken);
+            }
+
+            form = form with { Token = passwords };
+        }
+
         string? token;
         if (isAdmin && !KeepsToken(form.Token))
         {
@@ -167,6 +187,14 @@ internal static class PiholeAdmin
         ShowTopBlocked = form.ShowTopBlocked,
         RefreshMs = form.RefreshMs,
     };
+
+    /// <summary>The passwords with the kept ones filled in (<see cref="ServerKeys"/>), or null when one must be typed again.</summary>
+    private static string? Filled(PiholeSettings saved, PiholeSettings next, string passwords, string? stored)
+    {
+        var servers = PiholeSettings.Entries(saved.Url);
+        return ServerKeys.Fill(passwords, PiholeSettings.Entries(next.Url), servers, PiholeSettings.Passwords(stored, servers.Count),
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)));
+    }
 
     internal static bool KeepsToken(string? token) => SecretStore.KeepsStored(token);
 

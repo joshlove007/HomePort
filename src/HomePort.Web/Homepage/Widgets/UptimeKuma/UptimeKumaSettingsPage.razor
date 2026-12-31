@@ -32,6 +32,7 @@
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Uptime Kuma URL" Placeholder="http://uptime-kuma.lan:3001" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="UptimeKumaAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach Uptime Kuma." />
+                    <TabAddressButton App="Uptime Kuma" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                     <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
                                   MaxLength="UptimeKumaAdmin.MaxApiKeyLength"
                                   HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />

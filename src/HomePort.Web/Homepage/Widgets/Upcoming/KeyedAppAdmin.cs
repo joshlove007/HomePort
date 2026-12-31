@@ -42,14 +42,24 @@ internal static class KeyedAppAdmin
         }
 
         form = Normalized(form);
+        var settings = services.GetRequiredService<SettingsStore>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        var saved = await settings.GetAsync<ServerListSettings>(app.Section, cancellationToken);
+        if (ServerKeys.KeepsSome(form.Token))
+        {
+            if (Filled(saved, form, await secrets.GetAsync(app.TokenSecret, cancellationToken)) is not { } keys)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+            }
+
+            form = form with { Token = keys };
+        }
+
         if (Validate(app, form) is { } invalid)
         {
             return invalid;
         }
 
-        var settings = services.GetRequiredService<SettingsStore>();
-        var secrets = services.GetRequiredService<SecretStore>();
-        var saved = await settings.GetAsync<ServerListSettings>(app.Section, cancellationToken);
         if (KeepsToken(form.Token) && !string.IsNullOrWhiteSpace(form.Url) && !MayKeepToken(saved, form) &&
             await secrets.ExistsAsync(app.TokenSecret, cancellationToken))
         {
@@ -89,6 +99,17 @@ internal static class KeyedAppAdmin
             return (false, caller is null ? AdminError.NotAuthorized.Message : OnlyAdmins);
         }
 
+        if (ServerKeys.KeepsSome(form.Token))
+        {
+            var (saved, stored) = await ReadSavedAsync(services, app, cancellationToken);
+            if (Filled(saved, form, stored) is not { } keys)
+            {
+                return (false, ReenterToken);
+            }
+
+            form = form with { Token = keys };
+        }
+
         if (Validate(app, form) is { } invalid)
         {
             return (false, invalid.Message);
@@ -97,11 +118,7 @@ internal static class KeyedAppAdmin
         var token = form.Token;
         if (KeepsToken(token))
         {
-            var (saved, stored) = await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
-            (
-                await services.GetRequiredService<SettingsStore>().GetAsync<ServerListSettings>(app.Section, cancellationToken),
-                await services.GetRequiredService<SecretStore>().GetAsync(app.TokenSecret, cancellationToken)
-            ), cancellationToken);
+            var (saved, stored) = await ReadSavedAsync(services, app, cancellationToken);
             if (stored is not null && !MayKeepToken(saved, form))
             {
                 return (false, ReenterToken);
@@ -137,6 +154,18 @@ internal static class KeyedAppAdmin
             _ => $"{which} couldn't be reached. Check the URL and the certificate options.",
         });
     }
+
+    private static Task<(ServerListSettings Saved, string? Stored)> ReadSavedAsync(IServiceProvider services, KeyedCalendarApp app, CancellationToken cancellationToken) =>
+        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        (
+            await services.GetRequiredService<SettingsStore>().GetAsync<ServerListSettings>(app.Section, cancellationToken),
+            await services.GetRequiredService<SecretStore>().GetAsync(app.TokenSecret, cancellationToken)
+        ), cancellationToken);
+
+    /// <summary>The form's keys with the kept ones filled in (<see cref="ServerKeys"/>), or null when one must be typed again.</summary>
+    private static string? Filled(ServerListSettings saved, KeyedAppForm form, string? stored) =>
+        ServerKeys.Fill(form.Token!, ArrSettings.Positions(form.Url), ArrSettings.Positions(saved.Url), ArrSettings.Positions(stored),
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (form.DisableCertCheck, form.UseCustomCertificate)));
 
     internal static AdminError? Validate(KeyedCalendarApp app, KeyedAppForm form)
     {

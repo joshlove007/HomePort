@@ -788,3 +788,13 @@
   font-size: .875rem;
   line-height: 1.4;
 }
+
+/* A widget's servers, one box each (ServerRows). */
+.hp-server-row {
+    margin-top: .75rem;
+    padding: .5rem 1rem 1rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 8px;
+}
+
+.hp-tab-address-text { min-width: 0; overflow-wrap: anywhere; }
