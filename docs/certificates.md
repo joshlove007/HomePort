@@ -21,7 +21,8 @@ HomePort uses the password once and doesn't keep it. Before it saves anything it
 certificate, that the certificate is valid today, meant for websites and has host names in it, and that the key is one
 browsers accept: RSA from 2048 to 8192 bits, or ECDSA P-256, P-384 or P-521. A file can be 64 KB at most.
 
-Every intermediate must really have signed the one before it, not just have the right name. A root certificate in the file
+Every intermediate must really have signed the one before it, not just have the right name. HomePort can check RSA, RSA-PSS
+and ECDSA signatures with SHA-256, SHA-384 or SHA-512, and says so when it meets another kind. A root certificate in the file
 is left out: devices use their own copy. A **self-signed** certificate, or one from a
 **private authority**, is fine, but every device has to trust it first, and the page says so. The same warning shows for a
 public certificate whose intermediates are missing: **Add intermediates** in its menu takes them (often `chain.pem`), with
@@ -96,8 +97,9 @@ holds what you see on the page.
 
 - **On the same server** the keys are still in `tls/`, so certificates the restored database knows work as before.
   Certificates added since the backup aren't on the page any more. HomePort moves their keys to a folder with the date,
-  `tls/aside-2026-12-31/`, and the page says so. If you undo the restore they come back by themselves. After 30 days they're
-  deleted.
+  `tls/aside-2026-12-31/`, and the page says so. If you undo the restore they come back by themselves. They're
+  deleted once HomePort has run on 30 more days. It counts the days instead of comparing dates, so a clock that's wrong for
+  a moment doesn't cost you a key.
 - **On a new server** the page lists the certificates as *Needs its certificate again*. Use **Replace** or **New signing
   request** for each one.
 

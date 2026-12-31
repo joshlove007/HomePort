@@ -28,6 +28,9 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
     private const string AsidePrefix = "aside-";
     private const string AsideDate = "yyyy-MM-dd";
 
+    /// <summary>In such a folder: the days HomePort ran since, one per line.</summary>
+    private const string DaysFile = "days";
+
     public string Folder => Path.Combine(options.ResolvedDataPath, FolderName);
 
     public static string NewName() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
@@ -157,6 +160,8 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
             File.Move(path, Path.Combine(folder, Path.GetFileName(path)), overwrite: true);
         }
 
+        // Its days count from the last key that came in.
+        File.Delete(Path.Combine(folder, DaysFile));
         return true;
     }
 
@@ -181,15 +186,39 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
 
     /// <summary>The days something was moved aside, and how many keys are left of each.</summary>
     public IReadOnlyList<KeysAside> Aside() =>
-        [.. AsideFolders().Select(aside => new KeysAside(aside.Day, Directory.EnumerateFiles(aside.Path, "*" + KeySuffix).Count())).Where(aside => aside.Count > 0)];
+        [.. AsideFolders().Select(aside => new KeysAside(aside.Day, Directory.EnumerateFiles(aside.Path, "*" + KeySuffix).Count(), DaysOf(aside.Path).Count)).Where(aside => aside.Count > 0)];
 
-    /// <summary>Deletes what was moved aside before <paramref name="day"/>.</summary>
-    public void DeleteAside(DateOnly day)
+    /// <summary>
+    /// Notes today in every folder with keys moved aside, and deletes one that has seen <paramref name="days"/> days since the
+    /// day it was filled. Counted, not worked out from dates: nothing else has these keys, and a clock that's wrong once,
+    /// either way, must not cost more than one day.
+    /// </summary>
+    public void AgeAside(DateTime now, int days)
     {
-        foreach (var aside in AsideFolders().Where(aside => aside.Day < day))
+        var today = now.ToString(AsideDate, CultureInfo.InvariantCulture);
+        foreach (var aside in AsideFolders())
         {
-            BackupFolders.TryDelete(aside.Path);
+            var seen = DaysOf(aside.Path);
+            if (seen.Contains(today))
+            {
+                continue;
+            }
+
+            // The day it was filled is the first line.
+            if (seen.Count >= days)
+            {
+                BackupFolders.TryDelete(aside.Path);
+                continue;
+            }
+
+            Write(Path.Combine(aside.Path, DaysFile), System.Text.Encoding.ASCII.GetBytes(string.Join('\n', seen.Append(today))));
         }
+    }
+
+    private static List<string> DaysOf(string folder)
+    {
+        var path = Path.Combine(folder, DaysFile);
+        return File.Exists(path) ? [.. File.ReadLines(path).Where(line => line.Length > 0).Distinct(StringComparer.Ordinal)] : [];
     }
 
     // The latest first.
@@ -241,4 +270,5 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
 }
 
 /// <summary>Keys no certificate knew, moved aside on <paramref name="Day"/> (<see cref="CertificateHousekeeping"/>).</summary>
-internal sealed record KeysAside(DateOnly Day, int Count);
+/// <param name="Seen">On how many days HomePort ran since, that day included.</param>
+internal sealed record KeysAside(DateOnly Day, int Count, int Seen);

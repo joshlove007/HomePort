@@ -39,6 +39,85 @@ public sealed class CertificateReaderTests : IDisposable
         }
     }
 
+    /// <summary>Made with OpenSSL: a certificate and its authority, with an RSA-PSS key that's only for that in "psskey".</summary>
+    [Theory]
+    [InlineData("pss256", true)]
+    [InlineData("pss384", true)]
+    [InlineData("pss512", true)]
+    [InlineData("psskey", true)]
+    [InlineData("salt20", null)]
+    [InlineData("mgfother", null)]
+    [InlineData("ed25519", null)]
+    [InlineData("sha1", null)]
+    public void Another_tools_signature_is_checked_or_called_unknown(string name, bool? isSigned)
+    {
+        var (leaf, authority) = Load(name);
+        Assert.Equal(isSigned, CertificateReader.IsSignedBy(leaf, authority));
+        Assert.Equal(isSigned, CertificateReader.IsSignedBy(authority, authority));
+        if (isSigned == true)
+        {
+            // Another key, and one changed bit in the signature or in what's signed.
+            Assert.False(CertificateReader.IsSignedBy(leaf, Load(name == "pss256" ? "psskey" : "pss256").Authority));
+            var changed = leaf.RawData;
+            changed[^1] ^= 1;
+            using var broken = X509CertificateLoader.LoadCertificate(changed);
+            Assert.False(CertificateReader.IsSignedBy(broken, authority));
+            changed[^1] ^= 1;
+            changed[changed.AsSpan().IndexOf("app.example.com"u8)] = (byte)'z';
+            using var renamed = X509CertificateLoader.LoadCertificate(changed);
+            Assert.False(CertificateReader.IsSignedBy(renamed, authority));
+        }
+
+        static (X509Certificate2 Leaf, X509Certificate2 Authority) Load(string name)
+        {
+            var both = new X509Certificate2Collection();
+            both.ImportFromPemFile(Path.Combine(AppContext.BaseDirectory, "Certificates", "Signed", name + ".pem"));
+            return (both[0], both[1]);
+        }
+    }
+
+    [Fact]
+    public void An_authority_that_signs_with_rsa_pss_is_fine_and_an_unknown_signature_is_not_blamed_on_it()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Example Office", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var far = RSA.Create(2048);
+        using var office = request.Create(new X500DistinguishedName("CN=Example Far Away"), X509SignatureGenerator.CreateForRSA(far, RSASignaturePadding.Pss),
+            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(99), [1]);
+
+        using (var read = Read(X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pss)).Certificate!)
+        {
+            Assert.Equal(2, read.Chain.Count);
+        }
+
+        var problem = Read(new UnknownSignature(key)).Problem!;
+        Assert.Contains("Ed25519", problem, StringComparison.Ordinal);
+        Assert.DoesNotContain("didn't sign", problem, StringComparison.Ordinal);
+        Assert.Contains("didn't sign", Read(X509SignatureGenerator.CreateForRSA(far, RSASignaturePadding.Pss)).Problem, StringComparison.Ordinal);
+
+        (ReadCertificate? Certificate, string? Problem) Read(X509SignatureGenerator signer)
+        {
+            using var own = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var asked = new CertificateRequest("CN=example", own, HashAlgorithmName.SHA256);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName("app.example.com");
+            asked.CertificateExtensions.Add(names.Build());
+            using var leaf = asked.Create(office.SubjectName, signer, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(90), [2]);
+            return CertificateReader.Read(MadeCertificates.Bytes(leaf.ExportCertificatePem(), office.ExportCertificatePem(), own.ExportPkcs8PrivateKeyPem()), null, null, DateTime.UtcNow);
+        }
+    }
+
+    // Says it's Ed25519, which .NET can neither make nor check.
+    private sealed class UnknownSignature(RSA key) : X509SignatureGenerator
+    {
+        public override byte[] GetSignatureAlgorithmIdentifier(HashAlgorithmName hashAlgorithm) => [0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70];
+
+        public override byte[] SignData(byte[] data, HashAlgorithmName hashAlgorithm) => RandomNumberGenerator.GetBytes(64);
+
+        protected override PublicKey BuildPublicKey() => new(key);
+    }
+
     [Fact]
     public void An_intermediate_counts_only_when_it_signed_the_certificate_before_it()
     {

@@ -432,8 +432,13 @@ public sealed class CertificatesAdminTests : IDisposable
         Assert.Equal(1, Assert.Single((await OverviewAsync()).Aside).Count);
         var aside = Path.Combine(TlsFolder, _clock.GetUtcNow().ToString("'aside-'yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), unknown + ".key");
         Assert.True(File.Exists(aside));
-        _clock.Advance(CertificateHousekeeping.UnknownFor);
-        await CleanAsync();
+        for (var day = 1; day < CertificateHousekeeping.UnknownDays; day++)
+        {
+            _clock.Advance(TimeSpan.FromDays(1));
+            await CleanAsync();
+            await CleanAsync();
+        }
+
         Assert.True(File.Exists(aside));
         _clock.Advance(TimeSpan.FromDays(1));
         await CleanAsync();
@@ -499,6 +504,35 @@ public sealed class CertificatesAdminTests : IDisposable
             await db.SaveChangesAsync(Ct);
             return row.Json;
         }
+    }
+
+    [Theory]
+    [InlineData(400, -400)]
+    [InlineData(-4000, 4000)]
+    [InlineData(-400, 800)]
+    public async Task A_clock_that_is_wrong_for_a_while_never_costs_a_moved_key(int first, int then)
+    {
+        using var leaf = _made.Leaf(["app.example.com"]);
+        Assert.Null(await AddAsync("app", leaf));
+        var known = Files();
+        var latest = await SettingsAsync();
+        // Two keys, one moved while the clock is right and one while it's wrong.
+        var (early, late) = (CertificateFiles.NewName() + ".key", CertificateFiles.NewName() + ".key");
+        await File.WriteAllTextAsync(Path.Combine(TlsFolder, early), "x", Ct);
+        await SettingsAsync(settings => settings.Items.Clear());
+        await CleanAsync();
+        _clock.Advance(TimeSpan.FromDays(first));
+        await File.WriteAllTextAsync(Path.Combine(TlsFolder, late), "x", Ct);
+        await CleanAsync();
+        await CleanAsync();
+        _clock.Advance(TimeSpan.FromDays(then));
+        await CleanAsync();
+        await CleanAsync();
+        Assert.Equal(3, Directory.EnumerateFiles(TlsFolder, "*.key", SearchOption.AllDirectories).Count());
+
+        await SettingsAsync(settings => settings.Items = latest.Items);
+        await CleanAsync();
+        Assert.Equal(known, Files());
     }
 
     [Fact]
@@ -633,7 +667,7 @@ public sealed class CertificatesAdminTests : IDisposable
         Assert.Equal(CertificateState.Ok, row.State);
         Assert.Null(row.Item.Previous);
 
-        List<string> Names() => [.. Directory.EnumerateFiles(TlsFolder, "*", SearchOption.AllDirectories).Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal)];
+        List<string> Names() => [.. Directory.EnumerateFiles(TlsFolder, "*", SearchOption.AllDirectories).Select(Path.GetFileName).OfType<string>().Where(name => name != "days").Order(StringComparer.Ordinal)];
     }
 
     private HomePortFactory Start() => new()

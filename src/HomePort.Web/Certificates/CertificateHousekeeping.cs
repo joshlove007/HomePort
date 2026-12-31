@@ -13,8 +13,8 @@ namespace HomePort.Web.Certificates;
 /// <para>
 /// A key the database doesn't know is never deleted right away: after restoring an older backup, the certificates added
 /// since are among those, and undoing the restore needs them back. It's moved to a folder with the date, comes back by
-/// itself when the database knows it again, and is deleted after <see cref="UnknownFor"/>. That date is in the file system
-/// because a restore can bring back a database with old ones.
+/// itself when the database knows it again, and is deleted once HomePort has run on <see cref="UnknownDays"/> more days. They're
+/// counted in the file system: a restore brings back a database with old dates, and a clock can be wrong.
 /// </para>
 /// </summary>
 internal sealed partial class CertificateHousekeeping(
@@ -22,7 +22,7 @@ internal sealed partial class CertificateHousekeeping(
 {
     public static readonly TimeSpan Tick = TimeSpan.FromHours(1);
 
-    public static readonly TimeSpan UnknownFor = TimeSpan.FromDays(30);
+    public const int UnknownDays = 30;
 
     /// <summary>A change's clean-up runs right after it. A mark older than this may have come with a restored backup.</summary>
     private static readonly TimeSpan FreshFor = TimeSpan.FromDays(1);
@@ -104,7 +104,7 @@ internal sealed partial class CertificateHousekeeping(
         var here = files.List();
         foreach (var (file, since) in settings.Discard.ToList())
         {
-            if (needed.Contains(file) || !here.Contains(file) || now - since > FreshFor || files.Delete(file))
+            if (needed.Contains(file) || !here.Contains(file) || (now - since).Duration() > FreshFor || files.Delete(file))
             {
                 settings.Discard.Remove(file);
                 changed = true;
@@ -119,11 +119,15 @@ internal sealed partial class CertificateHousekeeping(
         {
             if (Moves(() => files.SetAside(file, now)))
             {
-                LogAside(logger, file, UnknownFor.Days);
+                LogAside(logger, file, UnknownDays);
             }
         }
 
-        files.DeleteAside(DateOnly.FromDateTime(now - UnknownFor));
+        Moves(() =>
+        {
+            files.AgeAside(now, UnknownDays);
+            return true;
+        });
         return changed;
     }
 
@@ -146,7 +150,7 @@ internal sealed partial class CertificateHousekeeping(
 
     [LoggerMessage(EventId = 2612, Level = LogLevel.Warning, Message =
         "Moved a private key no certificate here uses, {File}, to today's aside- folder in the tls folder. That's normal after " +
-        "restoring a backup: undoing the restore brings it back. It's deleted after {Days} days")]
+        "restoring a backup: undoing the restore brings it back. It's deleted once HomePort has run on {Days} more days")]
     private static partial void LogAside(ILogger logger, string file, int days);
 
     [LoggerMessage(EventId = 2613, Level = LogLevel.Information, Message = "A certificate uses the key {File} again, so it's back from its aside- folder")]

@@ -59,6 +59,7 @@ internal static class CertificateReader
     public const int MaxRsaBits = 8192;
 
     private const string RsaOid = "1.2.840.113549.1.1.1";
+    private const string PssOid = "1.2.840.113549.1.1.10";
     private const string EcOid = "1.2.840.10045.2.1";
     private const string AnyUsageOid = "2.5.29.37.0";
 
@@ -275,21 +276,22 @@ internal static class CertificateReader
             return (null, $"That certificate isn't valid until {Day(facts.NotBefore)}.");
         }
 
-        if (InOrder(leaf, found.Certificates, [], now) is not { } chain)
+        var (chain, problem) = InOrder(leaf, found.Certificates, [], now);
+        if (problem is not null)
         {
-            return (null, WrongIssuer);
+            return (null, problem);
         }
 
         facts.Trust = TrustOf(leaf, chain.Skip(1));
         if (facts.Trust != CertificateTrust.Public && found.Stored.Count > 0)
         {
             // The upload alone doesn't get there: the intermediates HomePort has already may be the rest of the way.
-            if (InOrder(leaf, found.Certificates, found.Stored, now) is not { } longer)
+            (chain, problem) = InOrder(leaf, found.Certificates, found.Stored, now);
+            if (problem is not null)
             {
-                return (null, WrongIssuer);
+                return (null, problem);
             }
 
-            chain = longer;
             facts.Trust = TrustOf(leaf, chain.Skip(1));
         }
 
@@ -567,8 +569,9 @@ internal static class CertificateReader
 
     // The leaf, then each one's issuer as far as the upload has them, then as far as stored has them. A root isn't sent:
     // devices use their own copy. Authorities renew an intermediate under the same name, so a name isn't enough: only one
-    // that really signed the certificate before it counts. Null when the upload has the name but not the signer.
-    private static List<X509Certificate2>? InOrder(X509Certificate2 leaf, IReadOnlyList<X509Certificate2> uploaded, IReadOnlyList<X509Certificate2> stored, DateTime now)
+    // that really signed the certificate before it counts. When the upload has the name but not the signer, that's a problem.
+    private static (List<X509Certificate2> Chain, string? Problem) InOrder(
+        X509Certificate2 leaf, IReadOnlyList<X509Certificate2> uploaded, IReadOnlyList<X509Certificate2> stored, DateTime now)
     {
         var chain = new List<X509Certificate2> { leaf };
         while (!IsSelfIssued(chain[^1]))
@@ -579,7 +582,7 @@ internal static class CertificateReader
             {
                 if (Signer(Named(stored)) is not { } known)
                 {
-                    return chain;
+                    return (chain, null);
                 }
 
                 chain.Add(known);
@@ -590,7 +593,7 @@ internal static class CertificateReader
             }
             else
             {
-                return null;
+                return (chain, IsSignedBy(last, named[0]) is null ? CannotCheck(last) : WrongIssuer);
             }
 
             List<X509Certificate2> Named(IEnumerable<X509Certificate2> all) =>
@@ -598,51 +601,119 @@ internal static class CertificateReader
 
             // One that's valid now goes first: the same key can have an old and a new certificate.
             X509Certificate2? Signer(List<X509Certificate2> candidates) =>
-                candidates.OrderByDescending(c => c.NotBefore.ToUniversalTime() <= now && now < c.NotAfter.ToUniversalTime()).FirstOrDefault(c => IsSignedBy(last, c));
+                candidates.OrderByDescending(c => c.NotBefore.ToUniversalTime() <= now && now < c.NotAfter.ToUniversalTime()).FirstOrDefault(c => IsSignedBy(last, c) == true);
         }
 
-        return chain;
+        return (chain, null);
     }
 
     private static bool IsSame(X509Certificate2 one, X509Certificate2 other) => one.RawData.AsSpan().SequenceEqual(other.RawData);
 
-    /// <summary>Whether <paramref name="issuer"/>'s key made the signature on <paramref name="certificate"/>. False for kinds of signature browsers don't take.</summary>
-    internal static bool IsSignedBy(X509Certificate2 certificate, X509Certificate2 issuer)
+    /// <summary>
+    /// Whether <paramref name="issuer"/>'s key made the signature on <paramref name="certificate"/>. Null when HomePort can't check
+    /// that kind of signature, which says nothing about the issuer.
+    /// </summary>
+    internal static bool? IsSignedBy(X509Certificate2 certificate, X509Certificate2 issuer)
     {
         try
         {
             var parts = new AsnReader(certificate.RawData, AsnEncodingRules.DER).ReadSequence();
             var signed = parts.ReadEncodedValue().Span;
-            var kind = parts.ReadSequence().ReadObjectIdentifier();
+            var algorithm = parts.ReadSequence();
             var signature = parts.ReadBitString(out _);
-            var (isRsa, hash) = kind switch
+            var (padding, hash) = algorithm.ReadObjectIdentifier() switch
             {
-                "1.2.840.113549.1.1.11" => (true, HashAlgorithmName.SHA256),
-                "1.2.840.113549.1.1.12" => (true, HashAlgorithmName.SHA384),
-                "1.2.840.113549.1.1.13" => (true, HashAlgorithmName.SHA512),
-                "1.2.840.10045.4.3.2" => (false, HashAlgorithmName.SHA256),
-                "1.2.840.10045.4.3.3" => (false, HashAlgorithmName.SHA384),
-                "1.2.840.10045.4.3.4" => (false, HashAlgorithmName.SHA512),
-                _ => default,
+                "1.2.840.113549.1.1.11" => (RSASignaturePadding.Pkcs1, HashAlgorithmName.SHA256),
+                "1.2.840.113549.1.1.12" => (RSASignaturePadding.Pkcs1, HashAlgorithmName.SHA384),
+                "1.2.840.113549.1.1.13" => (RSASignaturePadding.Pkcs1, HashAlgorithmName.SHA512),
+                PssOid => (RSASignaturePadding.Pss, PssHashOf(algorithm)),
+                "1.2.840.10045.4.3.2" => (null, HashAlgorithmName.SHA256),
+                "1.2.840.10045.4.3.3" => (null, HashAlgorithmName.SHA384),
+                "1.2.840.10045.4.3.4" => (null, HashAlgorithmName.SHA512),
+                _ => default((RSASignaturePadding? Padding, HashAlgorithmName Hash)),
             };
             if (hash.Name is null)
+            {
+                return null;
+            }
+
+            if (padding is null)
+            {
+                using var ecdsa = issuer.GetECDsaPublicKey();
+                return ecdsa is not null && ecdsa.VerifyData(signed, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+            }
+
+            // A key can be marked as for RSA-PSS only.
+            if (issuer.PublicKey.Oid.Value is not (RsaOid or PssOid) || (issuer.PublicKey.Oid.Value == PssOid && padding != RSASignaturePadding.Pss))
             {
                 return false;
             }
 
-            if (isRsa)
-            {
-                using var rsa = issuer.GetRSAPublicKey();
-                return rsa is { KeySize: <= MaxRsaBits } && rsa.VerifyData(signed, signature, hash, RSASignaturePadding.Pkcs1);
-            }
-
-            using var ecdsa = issuer.GetECDsaPublicKey();
-            return ecdsa is not null && ecdsa.VerifyData(signed, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+            using var rsa = RSA.Create();
+            rsa.ImportRSAPublicKey(issuer.PublicKey.EncodedKeyValue.RawData, out _);
+            return rsa.KeySize <= MaxRsaBits && rsa.VerifyData(signed, signature, hash, padding);
         }
         catch (Exception exception) when (IsBadInput(exception))
         {
             return false;
         }
+    }
+
+    // The hash of an RSA-PSS signature (RFC 4055), or none when its settings aren't the ones .NET can check: the same hash for
+    // the mask, and a salt as long as the hash. Left out, they mean SHA-1.
+    private static HashAlgorithmName PssHashOf(AsnReader algorithm)
+    {
+        if (!algorithm.HasData)
+        {
+            return default;
+        }
+
+        var settings = algorithm.ReadSequence();
+        string? hash = null, mask = null;
+        var (salt, trailer) = (20, 1);
+        while (settings.HasData)
+        {
+            var tag = settings.PeekTag();
+            var value = settings.ReadSequence(tag);
+            switch (tag.TagValue)
+            {
+                case 0:
+                    hash = value.ReadSequence().ReadObjectIdentifier();
+                    break;
+                case 1:
+                    var function = value.ReadSequence();
+                    mask = function.ReadObjectIdentifier() == "1.2.840.113549.1.1.8" ? function.ReadSequence().ReadObjectIdentifier() : null;
+                    break;
+                case 2:
+                    salt = value.TryReadInt32(out var length) ? length : -1;
+                    break;
+                default:
+                    trailer = value.TryReadInt32(out var field) ? field : -1;
+                    break;
+            }
+        }
+
+        return (hash == mask && trailer == 1 ? hash : null, salt) switch
+        {
+            ("2.16.840.1.101.3.4.2.1", 32) => HashAlgorithmName.SHA256,
+            ("2.16.840.1.101.3.4.2.2", 48) => HashAlgorithmName.SHA384,
+            ("2.16.840.1.101.3.4.2.3", 64) => HashAlgorithmName.SHA512,
+            _ => default,
+        };
+    }
+
+    private static string CannotCheck(X509Certificate2 certificate)
+    {
+        var kind = certificate.SignatureAlgorithm.Value switch
+        {
+            PssOid => "RSA-PSS with unusual settings",
+            "1.3.101.112" => "Ed25519",
+            "1.3.101.113" => "Ed448",
+            "1.2.840.113549.1.1.5" or "1.2.840.10045.4.1" => "SHA-1",
+            var other => other,
+        };
+        return $"HomePort can't check the signature on one of those certificates, because it's a kind it doesn't know ({kind}). " +
+            "Ask the authority for a certificate signed with RSA or ECDSA and SHA-256, SHA-384 or SHA-512.";
     }
 
     private static bool IsSelfIssued(X509Certificate2 certificate) =>
