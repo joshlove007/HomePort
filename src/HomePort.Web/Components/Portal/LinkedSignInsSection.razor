@@ -4,6 +4,7 @@
    while there's nothing to link or unlink. *@
 @using System.Globalization
 @using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Components.Layout
 @using HomePort.Web.Components.Admin.Oidc
 @using Microsoft.EntityFrameworkCore
@@ -55,7 +56,7 @@
                 }
                 @if (_unlinking)
                 {
-                    <p><strong>Unlink @asking.Name?</strong> You can't sign in to HomePort with it any more. @EndingText(asking.Name)</p>
+                    <p><strong>Unlink @asking.Name?</strong> @(_comesBack ? $"Your next sign-in with {asking.Name} links it again if HomePort still knows it's you." : "You can't sign in to HomePort with it any more.") @EndingText(asking.Name)</p>
                 }
                 @if (_offer.Confirmed)
                 {
@@ -101,7 +102,7 @@
                     <span class="hp-sign-ins-logo" aria-hidden="true"><ProviderLogo ProviderId="@link.Id" /></span>
                     <span class="hp-sign-ins-name">
                         <strong>@link.Name</strong>
-                        <span class="hp-muted hp-account-small">Linked since @link.Since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)@(link.Usable ? "" : ". Turned off by an admin, so it can't be used now")</span>
+                        <span class="hp-muted hp-account-small">Linked since @link.Since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)@(link.Usable ? "" : _following ? ". Not used while HomePort takes its people from SHIP" : ". Turned off by an admin, so it can't be used now")</span>
                     </span>
                     <a class="hp-account-button" href="@Here(AccountLinkEndpoints.AskUnlink, link.Id)" aria-label="@($"Unlink {link.Name}")">Unlink</a>
                 </li>
@@ -127,6 +128,8 @@
     private StepUpProvider? _asking;
     private bool _unlinking;
     private bool _admin;
+    private bool _following;
+    private bool _comesBack;
     private SignInProofOffer _offer = SignInProofOffer.None;
     private OidcIdentity? _found;
     private string? _ticket;
@@ -160,9 +163,18 @@
         var aborted = HttpContext.RequestAborted;
         _linked = await LinkedSignIns.OfAsync(Db, Settings, userId, aborted);
         // The Local account never gets another way to sign in (LocalAccount.NoOtherSignIn).
-        _available = await Db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, aborted) ? [] : [.. (await OidcConfig.LoadAsync(Settings, aborted)).UsableProviders()
+        var isLocal = await Db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, aborted);
+        _available = isLocal ? [] : [.. (await OidcConfig.LoadAsync(Settings, aborted)).UsableProviders()
             .Where(p => _linked.TrueForAll(l => l.Id != p.Preset.Id))
             .Select(p => new StepUpProvider(p.Preset.Id, p.Preset.NameFor(p.Settings)))];
+
+        // While HomePort follows SHIP, that's the only one that signs people in, so the only one to link.
+        _following = !isLocal && await ShipMode.IsOnAsync(Db, aborted);
+        if (_following)
+        {
+            var ship = await ShipMode.ProviderIdAsync(Db, aborted);
+            _available.RemoveAll(p => p.Id != ship);
+        }
 
         var query = HttpContext.Request.Query;
         var result = query[AccountLinkEndpoints.ResultParameter].ToString();
@@ -170,6 +182,7 @@
         _admin = query[AccountLinkEndpoints.AdminParameter].Count > 0;
         var linked = _linked.Find(l => l.Id == providerId);
         var name = linked?.Name;
+        _comesBack = _following && (await ShipMode.ProviderIdsAsync(Db, aborted)).Contains(providerId);
         switch (result)
         {
             case AccountLinkEndpoints.AskLink:
@@ -197,7 +210,9 @@
         _message = result switch
         {
             AccountLinkEndpoints.LinkedResult when name is not null => $"{name} is linked. You can sign in with it from now on.",
-            AccountLinkEndpoints.UnlinkedResult when name is null => "That sign-in is unlinked. HomePort won't link it again by itself; you can do that here.",
+            AccountLinkEndpoints.UnlinkedResult when name is null => _comesBack
+                ? "That sign-in is unlinked. Your next sign-in with it links it again."
+                : "That sign-in is unlinked. HomePort won't link it again by itself; you can do that here.",
             _ => null,
         };
         _warning = _asking is not null && _found is null
@@ -212,6 +227,7 @@
             {
                 AccountLinkEndpoints.LastSignIn when name is not null => $"{name} is your only way to sign in, so it stays linked. {OidcAdminActions.AnotherWayFirst}",
                 AccountLinkEndpoints.LastConfirm when name is not null => $"{name} is your last way to confirm sensitive actions. Sign out and back in with it first, then unlink it.",
+                AccountLinkEndpoints.Unavailable or AccountLinkEndpoints.AskLink when _following && linked is null => "HomePort takes its people from SHIP, so only that SHIP can be linked.",
                 AccountLinkEndpoints.Unavailable => "That sign-in isn't available any more.",
                 AccountLinkEndpoints.Review when _found is null => "That link wasn't finished in time, or it's saved already. Start again if it isn't listed below.",
                 // Confirming lost its way back, so it's no longer known what for. The two-factor card on this page shows its own.

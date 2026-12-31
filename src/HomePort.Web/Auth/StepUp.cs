@@ -130,14 +130,28 @@ internal static class StepUp
     {
         var db = services.GetRequiredService<HomePortDb>();
         var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        // While HomePort follows SHIP, only that SHIP counts, and its second step does without being asked for.
+        var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
+        var address = await ShipDirectory.ShipMode.AddressAsync(db, cancellationToken);
         var linked = await db.ExternalLogins.AsNoTracking()
-            .Where(l => l.UserId == userId && l.Linked <= sessionCreated)
+            .Where(l => l.UserId == userId && l.Linked <= sessionCreated && (!following || l.Issuer == address))
             .Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
         // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
         // at a server of their own.
         var changed = await db.Settings.AsNoTracking().Where(s => s.Updated > sessionCreated).Select(s => s.Name).ToListAsync(cancellationToken);
+        var counting = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in linked)
+        {
+            if (secondStep
+                ? await ShipDirectory.ShipMode.SecondStepCountsAsync(db, id, address, config.GetProvider(id), cancellationToken)
+                : !following || (address is not null && await ShipDirectory.ShipMode.IsShipAsync(db, id, address, cancellationToken)))
+            {
+                counting.Add(id);
+            }
+        }
+
         return [.. OidcPresets.All
-            .Where(p => linked.Contains(p.Id) && config.IsUsable(p.Id) && (!secondStep || config.GetProvider(p.Id).TrustProviderTwoFactor) &&
+            .Where(p => counting.Contains(p.Id) && config.IsUsable(p.Id) &&
                 !changed.Contains(OidcProviderSettings.SectionFor(p.Id)))
             .Select(p => new StepUpProvider(p.Id, p.NameFor(config.GetProvider(p.Id))))];
     }

@@ -80,7 +80,7 @@ expiring, and there's no reminder for it. Making one is audited (`apitoken.never
 `apitoken.extend`) and raises a security alert.
 
 **Revoke** on its page works at once, without asking again. To give it an end date instead, use **Set end date** under
-*Expiry*. After a [backup restore](backup.md) it ends in 90 days, in case it was revoked after the backup was made; turn
+*Expiry*. After a [backup restore](backup.md#api-tokens-after-a-restore) it ends in 90 days, in case it was revoked after the backup was made; turn
 **Never expire** on again if you still want it.
 
 On the server, `admin create-token --service ... --owns ... --from <networks> --never-expires` makes one

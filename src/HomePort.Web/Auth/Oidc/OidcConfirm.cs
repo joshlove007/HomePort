@@ -158,13 +158,20 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
-        if (secondStep && (!provider.TrustProviderTwoFactor ||
+        var db = services.GetRequiredService<HomePortDb>();
+        var tokenIssuer = redeemed.Identity.Issuer;
+        if (secondStep && (!await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, tokenIssuer, provider, cancellationToken) ||
             !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr)))
         {
             return Back(returnUrl, "mfa");
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
+        // While HomePort follows SHIP, nobody else says who somebody is, also where a second step isn't asked for.
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
+        {
+            return Back(returnUrl, "unavailable");
+        }
+
         var session = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.Created, s.Method }).FirstAsync(cancellationToken);
         var (issuer, subject) = (redeemed.Identity.Issuer, redeemed.Identity.Subject);
         if (!await db.ExternalLogins.AnyAsync(
@@ -190,7 +197,7 @@ internal static partial class OidcConfirm
 
         if (pending.ForSignIns && await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) is { } stamp)
         {
-            SignInProof.Remember(services, sessionId, stamp);
+            SignInProof.Remember(services, sessionId, stamp, providerId, issuer);
         }
 
         var confirmedAt = info.AuthTime is { } at && at < now.UtcDateTime ? at : now.UtcDateTime;

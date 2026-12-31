@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -42,6 +43,7 @@ internal enum SignInProofProblem
 /// <item>else their password, or a fresh sign-in at a provider that's already linked;</item>
 /// <item>else (Plex only, say) this session must have been signed in within <see cref="JustNow"/>, which anyone can do.</item>
 /// </list>
+/// While HomePort follows SHIP, the provider is that SHIP and nobody else, and there's no password. The Local account is as ever.
 /// A fresh sign-in at a provider is remembered here for one use, bound to the session and the account's security stamp.
 /// </summary>
 internal static class SignInProof
@@ -95,13 +97,16 @@ internal static class SignInProof
     }
 
     /// <summary>The person just signed in again at a provider that was linked already (<see cref="OidcConfirm"/>).</summary>
-    public static void Remember(IServiceProvider services, string sessionId, string stamp) =>
-        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), stamp, Remembered);
+    public static void Remember(IServiceProvider services, string sessionId, string stamp, string providerId, string issuer) =>
+        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), new FreshSignIn(stamp, providerId, issuer), Remembered);
 
     private static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, User user, CancellationToken cancellationToken)
     {
         var sessionId = caller.SessionId!;
-        if (services.GetRequiredService<IMemoryCache>().TryGetValue(Key(sessionId), out string? stamp) && stamp == user.SecurityStamp)
+        var db = services.GetRequiredService<HomePortDb>();
+        var following = await ShipMode.FollowsAsync(db, user, cancellationToken);
+        if (services.GetRequiredService<IMemoryCache>().TryGetValue(Key(sessionId), out FreshSignIn? fresh) && fresh!.Stamp == user.SecurityStamp &&
+            (!following || await ShipMode.IsShipAsync(db, fresh.Provider, fresh.Issuer, cancellationToken)))
         {
             return SignInProofOffer.None with { Confirmed = true };
         }
@@ -119,10 +124,10 @@ internal static class SignInProof
             return new(false, false, secondStep, true, false);
         }
 
-        var password = await HasPasswordAsync(services, user, cancellationToken);
+        var password = !following && await HasPasswordAsync(services, user, cancellationToken);
         var linked = await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken);
         return new(false, password, linked, false,
-            Confirmed: !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, cancellationToken));
+            Confirmed: !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken));
     }
 
     // Sign-in set to the directory only makes every account look like a directory one, also those that never used it.
@@ -139,16 +144,21 @@ internal static class SignInProof
         };
     }
 
-    private static async Task<bool> SignedInJustNowAsync(IServiceProvider services, string sessionId, CancellationToken cancellationToken)
+    private static async Task<bool> SignedInJustNowAsync(IServiceProvider services, string sessionId, bool following, CancellationToken cancellationToken)
     {
+        var db = services.GetRequiredService<HomePortDb>();
         var since = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime - JustNow;
-        return await services.GetRequiredService<HomePortDb>().Sessions.AnyAsync(s => s.Id == sessionId && !s.Revoked && s.Created > since, cancellationToken);
+        // Following SHIP, a password or another provider from just before doesn't count.
+        var methods = following ? (await ShipMode.ProviderIdsAsync(db, cancellationToken)).Select(OidcSessionInfo.MethodFor).ToList() : null;
+        return await db.Sessions.AnyAsync(s => s.Id == sessionId && !s.Revoked && s.Created > since && (methods == null || methods.Contains(s.Method!)), cancellationToken);
     }
 
     private static async Task<User?> FindUserAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
         caller is { Id: { } id, SessionId: not null }
             ? await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken)
             : null;
+
+    private sealed record FreshSignIn(string Stamp, string Provider, string Issuer);
 
     private static string Key(string sessionId) => "sign-in-proof:" + sessionId;
 }

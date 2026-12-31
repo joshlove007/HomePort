@@ -214,7 +214,8 @@ internal static partial class OidcAccounts
             // The sign-in may already track this account from before the lock; what counts is the row as it is now.
             await db.Entry(user).ReloadAsync(cancellationToken);
             CheckCanSignIn(user);
-            if (updateGroups && mappedGroup is { } group)
+            // While HomePort follows SHIP, only the level links decide.
+            if (updateGroups && mappedGroup is { } group && !await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
             {
                 await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken, liveSessionId);
                 await db.SaveChangesAsync(cancellationToken);
@@ -229,7 +230,7 @@ internal static partial class OidcAccounts
     /// </summary>
     public static async Task<int> GroupAfterMappingAsync(HomePortDb db, OidcSettings settings, User user, int? mappedGroup, bool updateGroups, CancellationToken cancellationToken)
     {
-        if (!updateGroups || mappedGroup is not { } mapped)
+        if (!updateGroups || mappedGroup is not { } mapped || await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
         {
             return user.GroupId;
         }
@@ -347,6 +348,12 @@ internal static partial class OidcAccounts
         if (await LinkProblemAsync(db, providerId, providerName, identity, userId, cancellationToken) is { } problem)
         {
             throw new OidcSignInException(problem);
+        }
+
+        // Inside the lock: HomePort may have started following SHIP, or tied this person to an account, since the answer came.
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            await ShipDirectory.ShipAccountSignIn.CheckLinkAsync(db, providerId, identity, userId, cancellationToken);
         }
 
         var existing = await db.ExternalLogins.FirstOrDefaultAsync(

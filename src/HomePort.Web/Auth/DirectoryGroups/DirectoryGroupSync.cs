@@ -82,7 +82,9 @@ internal static partial class DirectoryGroupSync
         }
 
         await db.Entry(user).ReloadAsync(cancellationToken);
-        if (!Manages(user, link.Subject) || !await HasLinkAsync(db, user.Id, link, cancellationToken) ||
+        // Following SHIP may have been turned on while this waited for the directory: the level comes from there then.
+        if (await ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken) ||
+            !Manages(user, link.Subject) || !await HasLinkAsync(db, user.Id, link, cancellationToken) ||
             (expectedStamp is not null && user.SecurityStamp != expectedStamp) ||
             await TargetAsync(db, settings, decision, cancellationToken) is not { } target || target == user.GroupId)
         {
@@ -180,7 +182,8 @@ internal static partial class DirectoryGroupSync
         }
 
         await db.Entry(user).ReloadAsync(cancellationToken);
-        if (!Manages(user, link.Subject) || !await HasLinkAsync(db, user.Id, link, cancellationToken) || user.Disabled || user.Locked ||
+        if (await ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken) ||
+            !Manages(user, link.Subject) || !await HasLinkAsync(db, user.Id, link, cancellationToken) || user.Disabled || user.Locked ||
             expectedStamp is null || user.SecurityStamp != expectedStamp || user.PasswordHash != expectedHash)
         {
             return DirectoryRefusal.Denied;

@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Mail;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Components;
@@ -110,12 +111,18 @@ internal static class AccountLinkEndpoints
             throw new OidcSignInException(problem);
         }
 
+        // Checked once more when it's saved (LinkToAsync): the click comes later.
+        if (await ShipMode.IsOnAsync(db, http.RequestAborted))
+        {
+            await ShipAccountSignIn.CheckLinkAsync(db, providerId, identity, userId, http.RequestAborted);
+        }
+
         return OidcLinkTickets.Answer(ticket, identity)
             ? Results.Redirect(PageWith(http.Request.PathBase, Review, providerId, ticket: ticketId))
             : throw new OidcSignInException(OidcAccounts.LinkEnded);
     }
 
-    private static async Task<IResult> LinkAsync(HttpContext http, IAntiforgery antiforgery, SettingsStore settings, IMemoryCache cache)
+    private static async Task<IResult> LinkAsync(HttpContext http, IAntiforgery antiforgery, HomePortDb db, SettingsStore settings, IMemoryCache cache)
     {
         if (!await antiforgery.IsRequestValidAsync(http))
         {
@@ -125,7 +132,8 @@ internal static class AccountLinkEndpoints
         var form = await http.Request.ReadFormAsync(http.RequestAborted);
         var pathBase = http.Request.PathBase;
         var config = await OidcConfig.LoadAsync(settings, http.RequestAborted);
-        if (OidcPresets.Find(form[ProviderParameter].ToString()) is not { } preset || !config.IsUsable(preset.Id))
+        if (OidcPresets.Find(form[ProviderParameter].ToString()) is not { } preset || !config.IsUsable(preset.Id) ||
+            (await ShipMode.IsOnAsync(db, http.RequestAborted) && !(await ShipMode.ProviderIdsAsync(db, http.RequestAborted)).Contains(preset.Id)))
         {
             return Results.Redirect(PageWith(pathBase, Unavailable));
         }

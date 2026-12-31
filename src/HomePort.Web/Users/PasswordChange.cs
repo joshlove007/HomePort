@@ -61,7 +61,9 @@ internal static class PasswordChange
 
     /// <summary><see cref="Offer(User, LdapSettings, bool)"/> with the account's directory link read from the database.</summary>
     public static async Task<PasswordChangeOffer> OfferAsync(HomePortDb db, User user, LdapSettings ldap, CancellationToken cancellationToken) =>
-        Offer(user, ldap, await IsDirectoryLinkedAsync(db, user.Id, cancellationToken));
+        // SHIP's password is the directory's, so while HomePort follows SHIP it's changed there.
+        await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken) ? PasswordChangeOffer.Directory
+        : Offer(user, ldap, await IsDirectoryLinkedAsync(db, user.Id, cancellationToken));
 
     private static Task<bool> IsDirectoryLinkedAsync(HomePortDb db, int userId, CancellationToken cancellationToken) =>
         db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == ExternalLoginKinds.Directory, cancellationToken);

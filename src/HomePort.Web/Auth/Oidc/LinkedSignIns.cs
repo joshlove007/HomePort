@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Mail;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
@@ -13,9 +14,13 @@ internal static class LinkedSignIns
     public static async Task<List<LinkedSignIn>> OfAsync(HomePortDb db, SettingsStore settings, int userId, CancellationToken cancellationToken)
     {
         var config = await OidcConfig.LoadAsync(settings, cancellationToken);
-        var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).Select(l => new { l.Provider, l.Linked }).ToListAsync(cancellationToken);
+        var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).Select(l => new { l.Provider, l.Issuer, l.Linked }).ToListAsync(cancellationToken);
+        // While HomePort follows SHIP, only that SHIP signs anyone in. A link to another one stays, unused.
+        var ship = await ShipMode.AddressAsync(db, cancellationToken) is { } address ? (Issuer: address, Providers: await ShipMode.ProviderIdsAsync(db, cancellationToken)) : default;
+        var following = await ShipMode.IsOnAsync(db, cancellationToken);
         return [.. links.Where(l => ExternalLoginKinds.IsSso(l.Provider))
-            .Select(l => new LinkedSignIn(l.Provider, OidcPresets.Find(l.Provider) is { } preset ? preset.NameFor(config.GetProvider(preset.Id)) : l.Provider, l.Linked, config.IsUsable(l.Provider)))
+            .Select(l => new LinkedSignIn(l.Provider, OidcPresets.Find(l.Provider) is { } preset ? preset.NameFor(config.GetProvider(preset.Id)) : l.Provider, l.Linked,
+                config.IsUsable(l.Provider) && (!following || (l.Issuer == ship.Issuer && ship.Providers.Contains(l.Provider)))))
             .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
