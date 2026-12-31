@@ -370,16 +370,16 @@ For the built-in gate:
 1. **Turn the gate on.** On *Admin > Gate* (`/admin/gate`) switch on *Proxy the hosts below*, fill in *LAN networks*,
    and save with the bar at the bottom of the page. The gate is off by default, and saving an app doesn't turn it on:
    while it's off nothing is proxied, so a host you point at HomePort gets HomePort's own pages instead of the app.
-2. **Add the app** for one host, mapping the nginx rule. New apps start at group 0 (Admins only), so set *Highest
-   group allowed* to the old threshold, or only Admins get in (the form says who the chosen group lets in):
+2. **Add the app** for one host, mapping the nginx rule. New apps start open to anyone signed in, so set *Who gets
+   in* to the old threshold (the form says who the chosen group lets in):
 
    | nginx gate | Built-in gate |
    | --- | --- |
-   | Whole host behind `auth_request`, home network let in by `satisfy any` | Mode `lan`, *Highest group allowed* = the old threshold |
-   | Whole host behind `auth_request`, no LAN bypass | Mode `gate`, *Highest group allowed* = the old threshold |
-   | Home network only, nobody from outside | No exact match: `lan` mode still lets allowed people in from outside. Keep such hosts on nginx, or put an access control profile on the reverse proxy rule. |
-   | Public app with protected paths (`/admin`) | Mode `paths`, *Highest group allowed* = the old threshold. The listed paths need sign-in for everyone, home network included. |
-   | Public app with its own sign-in and its own phone and TV apps (Jellyfin) | Mode `open`. For Jellyfin, single sign-on into the web page keeps working ([Jellyfin's hand-off](gate.md#jellyfins-hand-off)); check it signed in to HomePort, signed out, and from a phone or TV app. |
+   | Whole host behind `auth_request`, home network let in by `satisfy any` | *Sign-in*: **No sign-in at home, sign-in from outside**, *Who gets in* = the old threshold |
+   | Whole host behind `auth_request`, no LAN bypass | *Sign-in*: **Everyone signs in**, *Who gets in* = the old threshold |
+   | Home network only, nobody from outside | *Sign-in*: **Only from home, no sign-in** |
+   | Public app with protected paths (`/admin`) | *Sign-in*: **Sign-in only on some paths**, *Who gets in* = the old threshold. The listed paths need sign-in for everyone, home network included. |
+   | Public app with its own sign-in and its own phone and TV apps (Jellyfin) | *Sign-in*: **Anyone on the internet, no sign-in**. For Jellyfin, single sign-on into the web page keeps working ([Jellyfin's hand-off](gate.md#jellyfins-hand-off)); check it signed in to HomePort, signed out, and from a phone or TV app. |
 
    **Where the app listens** must be reachable **from inside the HomePort container**: `127.0.0.1` is the container itself.
    Use the host's LAN address, or the `homeport` network's gateway (`10.250.80.1` with the default subnet) for an app on
