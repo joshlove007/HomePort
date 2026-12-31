@@ -2,33 +2,33 @@
    the header opens it; js/header.js moves focus in and back out, closes it on Escape, a click elsewhere or focus
    leaving both it and the button, puts focus back on the button after a new-window tile, lets the arrow keys move
    between tiles, and filters the tiles once there are enough of them to need a filter field. *@
-<div id="hp-launcher" class="hp-launcher" role="dialog" aria-label="Apps" hidden>
+<div id="hp-launcher" class="hp-launcher" role="dialog" aria-label="@Text["Apps"]" lang="@Text.LanguageAttribute" hidden>
     @if (Groups.Sum(group => group.Tabs.Count) > FilterFrom)
     {
         <div class="hp-launcher-filter">
             @HomePortHeader.Svg(Icons.Material.Filled.Search)
-            <label for="hp-launcher-filter" class="hp-visually-hidden">Filter apps</label>
-            <input id="hp-launcher-filter" type="search" placeholder="Filter apps" autocomplete="off" spellcheck="false"
+            <label for="hp-launcher-filter" class="hp-visually-hidden">@Text["FilterApps"]</label>
+            <input id="hp-launcher-filter" type="search" placeholder="@Text["FilterApps"]" autocomplete="off" spellcheck="false"
                    aria-controls="hp-launcher-body" data-hp-launcher-filter />
         </div>
     }
     <div id="hp-launcher-body" class="hp-launcher-body">
         @foreach (var group in Groups)
         {
-            <section class="hp-launcher-group" aria-label="@(group.Heading ?? "Apps")" data-hp-heading="@group.Heading">
+            <section class="hp-launcher-group" aria-label="@(group.Heading ?? Text["Apps"])" lang="@(group.Heading is null ? null : Text.NameLanguageAttribute)" data-hp-heading="@group.Heading">
                 @if (group.Heading is not null)
                 {
                     <h2 class="hp-launcher-heading">@group.Heading</h2>
                 }
-                <ul class="hp-launcher-grid">
+                <ul class="hp-launcher-grid" lang="@Text.NameLanguageAttribute">
                     @foreach (var tab in group.Tabs)
                     {
-                        <TabLink Tab="tab" Tile="true" />
+                        <TabLink Tab="tab" Tile="true" UiLanguage="@UiLanguage" />
                     }
                 </ul>
             </section>
         }
-        <p class="hp-launcher-empty hp-muted" role="status" data-hp-launcher-empty></p>
+        <p class="hp-launcher-empty hp-muted" role="status" data-hp-launcher-empty data-hp-no-match="@Text["NoAppsMatch"]"></p>
     </div>
 </div>
 
@@ -39,4 +39,10 @@
     /// <summary>The caller's tabs in menu order; see <see cref="PortalMenu.LauncherGroups"/>.</summary>
     [Parameter, EditorRequired]
     public IReadOnlyList<LauncherGroup> Groups { get; set; } = [];
+
+    /// <summary>The header's language (<see cref="HeaderModel.UiLanguage"/>). Categories and apps keep the names they were given.</summary>
+    [Parameter]
+    public string UiLanguage { get; set; } = "en";
+
+    private UiText Text => UiText.ForLanguage(UiLanguage);
 }
