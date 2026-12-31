@@ -498,6 +498,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   failure with a 4xx, as the Plex, Emby and Jellyfin compat reads do with 401 "API error" and 422 "connection error":
   they call `UpstreamReads.Failed(http)`, which gate refusals with the same statuses never do). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
+  The checklist's optional steps can be hidden ("Not for me"). "Keep a backup" can't: it's done while automatic backups
+  are on, or when the newest copy in `backups/` is at most 30 days old (`AdminOverview.RecentBackup`).
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
   links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).

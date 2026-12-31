@@ -4,6 +4,8 @@ using HomePort.Data;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Backups;
+using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Gate;
 using HomePort.Web.Health;
@@ -54,6 +56,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     public const string ReleasesUrl = RepositoryUrl + "/releases";
     private const int DetailLength = 140;
 
+    /// <summary>Without automatic backups, how long the newest copy counts as a backup for the setup checklist.</summary>
+    internal static readonly TimeSpan RecentBackup = TimeSpan.FromDays(30);
+
     /// <summary>Every required step is done, so the checklist can go.</summary>
     public bool SetupDone => Setup.All(step => step.Done || step.Optional);
 
@@ -69,7 +74,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var isAdmin = caller.GroupId == GroupLevels.Admin;
         var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
-        var backup = isAdmin ? LatestBackup(Path.GetDirectoryName(Path.GetFullPath(databasePath))!) : null;
+        var backup = isAdmin && DatabaseBackups.List(db) is [var newest, ..] ? BackupCatalog.Stamp(newest.Name) ?? newest.Created : (DateTime?)null;
 
         // Only enabled tabs are in the portal's menu (PortalMenu).
         var tabs = await db.Tabs.CountAsync(tab => tab.Enabled, cancellationToken);
@@ -119,9 +124,13 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 "/admin/security-alerts", alerts.Delivering || alerts.EventsOn == 0));
 
             var imported = await db.AuditLog.AnyAsync(entry => entry.Action == "import.organizr", cancellationToken);
-            setup.Add(new("Bring in Organizr, or keep a backup",
-                imported ? "Imported from Organizr." : backup is not null ? $"A copy of the database was made {HumanText.Ago(backup.Value, now)}." : "Back up the data folder's database and keys/ together.",
-                "/admin/import", imported || backup is not null, Key: SetupChoices.Import));
+            setup.Add(new("Bring in Organizr (optional)", imported ? "Imported from Organizr." : "Copies the tabs, users and settings of an Organizr install.",
+                "/admin/import", imported, Optional: true, Key: SetupChoices.Import));
+
+            // No key: hiding the import never hides this one.
+            var backups = await BackupSettings.ReadAsync(settings, cancellationToken);
+            setup.Add(new("Keep a backup", BackupHint(backups, backup, now), "/admin/backups",
+                backups.Interval is not null || backup > now - RecentBackup));
         }
 
         setup.Add(new("Built-in gate (optional)",
@@ -492,19 +501,15 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     internal static long DatabaseBytes(string path) =>
         new[] { path, path + "-wal" }.Where(File.Exists).Sum(file => new FileInfo(file).Length);
 
-    // DatabaseSetup names its copies homeport-<yyyyMMddHHmmss>.db (UTC); a copy keeps the original's write time.
-    private static DateTime? LatestBackup(string dataFolder)
+    private static string BackupHint(BackupSettings settings, DateTime? latest, DateTime now)
     {
-        var folder = Path.Combine(dataFolder, DatabaseSetup.BackupFolderName);
-        if (!Directory.Exists(folder))
+        var last = latest is { } made ? $"The last copy was made {HumanText.Ago(made, now)}" : null;
+        return settings.Schedule switch
         {
-            return null;
-        }
-
-        return Directory.EnumerateFiles(folder, "homeport-*.db")
-            .Select(file => DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file)["homeport-".Length..], "yyyyMMddHHmmss",
-                CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : (DateTime?)null)
-            .Max();
+            BackupSettings.Daily => $"Automatic, every day. {last ?? "The first copy is on its way"}.",
+            BackupSettings.Weekly => $"Automatic, every week. {last ?? "The first copy is on its way"}.",
+            _ => last is null ? "Turn on automatic backups, or make one now." : latest > now - RecentBackup ? $"{last}." : $"{last}. Turn on automatic backups, or make a new one.",
+        };
     }
 
     private static string? Shorten(string text) =>

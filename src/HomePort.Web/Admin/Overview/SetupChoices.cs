@@ -7,7 +7,7 @@ namespace HomePort.Web.Admin.Overview;
 /// <summary>
 /// The setup steps an Admin said aren't for this install, stored as the <c>overview</c> settings section. Hiding the
 /// homepage's step means the homepage isn't used at all (<see cref="HomepageTab.Off"/>). Steps that protect the install
-/// (two-factor sign-in, security alerts) can't be hidden.
+/// (two-factor sign-in, security alerts, a backup) can't be hidden.
 /// </summary>
 internal sealed class SetupChoices
 {
