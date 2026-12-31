@@ -334,6 +334,21 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task The_landing_page_doesnt_tell_a_guest_which_host_an_app_has()
+    {
+        using var client = Factory.AnonymousClient();
+        var hosts = await Factory.QueryAsync(db => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToDictionaryAsync(db.GatedApps, a => a.Id, a => a.Host, Cancel));
+
+        Assert.NotEmpty(hosts);
+        foreach (var (id, host) in hosts)
+        {
+            var html = await client.GetStringAsync(new Uri("/signin/continue?rd=" + Uri.EscapeDataString($"/gate/handshake?app={id}"), UriKind.Relative), Cancel);
+            Assert.Contains("Continue to your app", html, StringComparison.Ordinal);
+            Assert.DoesNotContain(host, html, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
     public async Task Signed_in_people_below_the_group_get_403_unless_an_allow_list_names_them()
     {
         var user = await SessionCookieAsync(await AddUserAsync("low", GroupLevels.User));

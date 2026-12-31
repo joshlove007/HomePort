@@ -7,6 +7,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Gate;
@@ -126,6 +127,124 @@ public sealed class GateDockTests
     }
 
     [Fact]
+    public async Task A_signed_in_persons_frame_goes_straight_through_the_handshake()
+    {
+        await using var factory = await FactoryAsync();
+        using var client = factory.AnonymousClient();
+        var session = await SessionAsync(factory, client, "dock-frame", GroupLevels.Admin);
+        using var frame = await SendAsync(client, HttpMethod.Get, "/plans?x=1", dest: "iframe");
+        var state = StateOf(frame);
+        using var issued = await PromptAsync(client, frame, session, "same-site");
+        using var redeemed = await SendAsync(client, HttpMethod.Get, issued.Headers.Location!.PathAndQuery, dest: "iframe", cookie: state);
+
+        Assert.Equal(HttpStatusCode.Found, issued.StatusCode);
+        Assert.Equal(App + GateMiddleware.HandshakePath, issued.Headers.Location.GetLeftPart(UriPartial.Path));
+        Assert.Equal("/plans?x=1", redeemed.Headers.Location?.OriginalString);
+        Assert.Contains(redeemed.Headers.GetValues("Set-Cookie"), value => value.Contains("__Host-homeport_gate=", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("cross-site", "iframe")]
+    [InlineData(null, "iframe")]
+    [InlineData("same-site", "document")]
+    public async Task Another_sites_frame_or_a_window_never_starts_the_handshake_by_itself(string? site, string dest)
+    {
+        await using var factory = await FactoryAsync();
+        using var client = factory.AnonymousClient();
+        var session = await SessionAsync(factory, client, "dock-other", GroupLevels.Admin);
+        using var frame = await SendAsync(client, HttpMethod.Get, "/", dest: "iframe");
+        using var page = await PromptAsync(client, frame, session, site, dest);
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("Sign in to HomePort", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Empty(await factory.QueryAsync(db => db.GateHandshakeCodes.ToListAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_browser_that_drops_the_apps_cookie_gets_an_explanation_instead_of_a_loop()
+    {
+        await using var factory = await FactoryAsync();
+        using var client = factory.AnonymousClient();
+        var session = await SessionAsync(factory, client, "dock-loop", GroupLevels.Admin);
+        var rounds = 0;
+        string? html = null;
+        while (html is null && rounds < 20)
+        {
+            using var frame = await SendAsync(client, HttpMethod.Get, "/", dest: "iframe");
+            using var issued = await PromptAsync(client, frame, session, "same-site");
+            if (issued.StatusCode == HttpStatusCode.OK)
+            {
+                html = await issued.Content.ReadAsStringAsync(Ct);
+                break;
+            }
+
+            // Redeemed, but the next request comes back without the cookie it set.
+            using var redeemed = await SendAsync(client, HttpMethod.Get, issued.Headers.Location!.PathAndQuery, dest: "iframe", cookie: StateOf(frame));
+            Assert.Equal("/", redeemed.Headers.Location?.OriginalString);
+            rounds++;
+        }
+
+        Assert.InRange(rounds, 1, GateSignInLoops.LoopAfter);
+        Assert.Contains("Allow cookies for ship.example.test", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{App}/\" target=\"_blank\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_prompt_uses_the_sign_in_pages_colours_and_the_visitors_theme()
+    {
+        await using var factory = await FactoryAsync();
+        using var client = factory.AnonymousClient();
+        using var frame = await SendAsync(client, HttpMethod.Get, "/", dest: "iframe");
+        using var page = await PromptAsync(client, frame, "homeport_theme=dark", "same-site");
+        var html = await page.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("href=\"/signin.css\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"hp-signin-page\" data-theme=\"dark\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_access_opens_homeport_in_the_whole_window_and_a_docked_frame_has_no_link()
+    {
+        await using var factory = await FactoryAsync(GroupLevels.Admin);
+        using var client = factory.AnonymousClient();
+        var session = await SessionAsync(factory, client, "dock-refused", GroupLevels.User);
+        using var frame = await SendAsync(client, HttpMethod.Get, "/", dest: "iframe");
+        using var issued = await PromptAsync(client, frame, session, "same-site");
+        using var redeemed = await SendAsync(client, HttpMethod.Get, issued.Headers.Location!.PathAndQuery, dest: "iframe", cookie: StateOf(frame));
+        var cookie = redeemed.Headers.GetValues("Set-Cookie").Single(value => value.Contains("__Host-homeport_gate=", StringComparison.Ordinal)).Split(';')[0];
+        using var docked = await SendAsync(client, HttpMethod.Get, "/", dest: "iframe", cookie: cookie);
+        using var window = await SendAsync(client, HttpMethod.Get, "/", dest: "document", cookie: cookie);
+
+        Assert.Equal(HttpStatusCode.Forbidden, docked.StatusCode);
+        Assert.DoesNotContain("<a ", await docked.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, window.StatusCode);
+        Assert.Contains($"<a href=\"{Portal}/\" target=\"_top\">", await window.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    private static async Task<string> SessionAsync(HomePortFactory factory, HttpClient client, string name, int group)
+    {
+        var user = await factory.AddUserAsync(name, group);
+        using var signin = await SendAsync(client, HttpMethod.Get, $"/test/signin?user={user.Id}", host: "portal.example.test");
+        return signin.Headers.GetValues("Set-Cookie").Single(value => value.Contains(SessionCookie.SecureName, StringComparison.Ordinal)).Split(';')[0];
+    }
+
+    private static string StateOf(HttpResponseMessage frame) =>
+        frame.Headers.GetValues("Set-Cookie").Single(value => value.Contains("gate_state", StringComparison.Ordinal)).Split(';')[0];
+
+    private static async Task<HttpResponseMessage> PromptAsync(HttpClient client, HttpResponseMessage frame, string cookie, string? site, string dest = "iframe")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(frame.Headers.Location!.PathAndQuery, UriKind.Relative));
+        request.Headers.Host = "portal.example.test";
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add("Accept", "text/html");
+        request.Headers.Add("Cookie", cookie);
+        request.Headers.Add("Sec-Fetch-Dest", dest);
+        request.Headers.Add("Sec-Fetch-Mode", "navigate");
+        if (site is not null) request.Headers.Add("Sec-Fetch-Site", site);
+        return await client.SendAsync(request, Ct);
+    }
+
+    [Fact]
     public void Credential_pages_exclude_self_unless_explicitly_configured()
     {
         Assert.EndsWith("frame-ancestors 'none'", SecurityHeaders.CredentialCsp([]), StringComparison.Ordinal);
@@ -144,7 +263,7 @@ public sealed class GateDockTests
         Assert.EndsWith("frame-ancestors 'none'", status, StringComparison.Ordinal);
     }
 
-    private static async Task<HomePortFactory> FactoryAsync()
+    private static async Task<HomePortFactory> FactoryAsync(int minGroup = GroupLevels.User)
     {
         var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", Portal)] };
         await factory.UpdateAsync(async db =>
@@ -152,7 +271,7 @@ public sealed class GateDockTests
             var store = new SettingsStore(db, TimeProvider.System);
             await store.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
             await store.SaveAsync(SigninSettings.Section, new SigninSettings { OrganizrCookieForwardAuthOnly = true, RetireLegacySessionCookie = true }, Ct);
-            var app = new GatedApp { Host = "ship.example.test", BackendUrl = "http://127.0.0.1:9", HostOnlyCookie = true };
+            var app = new GatedApp { Host = "ship.example.test", BackendUrl = "http://127.0.0.1:9", HostOnlyCookie = true, MinGroupId = minGroup };
             db.GatedApps.Add(app);
             var tab = new Tab { Name = "Rigging", Url = App + "/", Image = "dashboard-icons::ship", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.User };
             db.Tabs.Add(tab);

@@ -308,7 +308,7 @@ else
                 return;
             }
 
-            Navigation.NavigateTo(crossSite ? SignInContinue.AfterPost(_returnTo) : _returnTo);
+            Navigation.NavigateTo(crossSite ? SignInContinue.AfterPost(HttpContext.Request, _returnTo) : _returnTo);
         }
 
         // A fresh install, no accounts at all: nobody could set HomePort up from a sign-in form, so the setup token's
@@ -380,7 +380,7 @@ else
             return;
         }
 
-        Navigation.NavigateTo(SignInContinue.AfterPost(_returnTo));
+        Navigation.NavigateTo(SignInContinue.AfterPost(HttpContext.Request, _returnTo));
     }
 
     private async Task VerifyCodeAsync()
@@ -406,7 +406,7 @@ else
             case SignInStatus.Success when OidcTwoStep.IsSingleSignOn(entry) && Pending.Take(PendingKey!) is { } parked:
                 if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, entry.SecurityStamp, Aborted))
                 {
-                    Navigation.NavigateTo(SignInContinue.AfterPost(entry.ReturnUrl));
+                    Navigation.NavigateTo(SignInContinue.AfterPost(HttpContext.Request, entry.ReturnUrl));
                     break;
                 }
 
@@ -419,7 +419,7 @@ else
                 var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created) { PasswordExpires = entry.PasswordExpires };
                 if (await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted, entry.SecurityStamp))
                 {
-                    Navigation.NavigateTo(SignInContinue.AfterPost(entry.ReturnUrl));
+                    Navigation.NavigateTo(SignInContinue.AfterPost(HttpContext.Request, entry.ReturnUrl));
                     break;
                 }
 
@@ -475,7 +475,7 @@ else
         var kept = query
             .Where(pair => !string.Equals(pair.Key, AuthSetup.ReturnUrlParameter, StringComparison.OrdinalIgnoreCase))
             .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
-            .Append(new KeyValuePair<string, string?>(AuthSetup.ReturnUrlParameter, SignInContinue.AfterPost(returnTo)));
+            .Append(new KeyValuePair<string, string?>(AuthSetup.ReturnUrlParameter, ReturnUrls.IsLocalPath(returnTo) ? returnTo : $"{SignInContinue.Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}"));
         return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, kept);
     }
 }
