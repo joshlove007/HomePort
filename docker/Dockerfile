@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1
 
+# The shared OwnWaters library is a git submodule: without it this stops first and says so. The files its restore needs
+# are picked out here, so a change to the library's code alone doesn't restore again.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS library
+COPY external/ /external/
+RUN test -d /external/OwnWaters/src \
+      || (echo "The shared OwnWaters library is missing. Run: git submodule update --init" && exit 1)
+RUN mkdir /restore && cd /external/OwnWaters \
+ && cp --parents Directory.Build.props Directory.Packages.props global.json .editorconfig \
+      src/*/*.csproj src/*/packages.lock.json /restore/
+
 # The SDK stage runs on the build machine's architecture and cross-publishes for the target.
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG TARGETARCH
@@ -7,7 +17,8 @@ ARG VCS_REF=unknown
 WORKDIR /src
 
 # Project and lock files first, so the restore layer is cached until a dependency changes.
-COPY global.json Directory.Build.props Directory.Packages.props .editorconfig llms.txt ./
+COPY global.json Directory.Build.props Directory.Build.targets Directory.Packages.props .editorconfig llms.txt ./
+COPY --from=library /restore/ external/OwnWaters/
 COPY src/HomePort.Data/HomePort.Data.csproj src/HomePort.Data/packages.lock.json src/HomePort.Data/
 COPY src/HomePort.Import/HomePort.Import.csproj src/HomePort.Import/packages.lock.json src/HomePort.Import/
 COPY src/HomePort.Integrations/HomePort.Integrations.csproj src/HomePort.Integrations/packages.lock.json src/HomePort.Integrations/
@@ -15,11 +26,12 @@ COPY src/HomePort.Web/HomePort.Web.csproj src/HomePort.Web/packages.lock.json sr
 RUN dotnet restore src/HomePort.Web/HomePort.Web.csproj -a "$TARGETARCH"
 
 COPY src/ src/
+COPY external/OwnWaters/src/ external/OwnWaters/src/
 COPY docs/vectors/pairing-words.txt docs/vectors/
 # Licenses of the bundled icon fonts, copied next to HomePort.Web.dll.
 COPY THIRD-PARTY-NOTICES.txt ./
 RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETARCH" --no-restore \
-      -o /app -p:UseAppHost=false -p:SourceRevisionId="$VCS_REF" \
+      -o /app -p:UseAppHost=false -p:HomePortRevision="$VCS_REF" \
  && mkdir -p /config
 
 # The chiseled image lacks two things HomePort needs, and Canonical's chisel tool cuts just those (and what they depend
@@ -57,6 +69,10 @@ ENV ASPNETCORE_HTTP_PORTS=8080 \
 EXPOSE 8080
 VOLUME ["/config"]
 USER $APP_UID
+
+# The shared library's commit; HomePort's own is in its version.
+ARG OWNWATERS_REF=unknown
+LABEL io.github.joshlove007.ownwaters.revision=$OWNWATERS_REF
 
 HEALTHCHECK --interval=30s --timeout=6s --start-period=20s --retries=3 \
   CMD ["dotnet", "HomePort.Web.dll", "--healthcheck"]

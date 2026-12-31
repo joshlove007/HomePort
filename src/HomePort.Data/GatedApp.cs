@@ -108,6 +108,12 @@ public enum GateFraming
 
     /// <summary>Only HomePort's origin (and the app itself, when it allowed that) may frame the app, even if it said nothing.</summary>
     OnlyHomePort = 2,
+
+    /// <summary>
+    /// The app's own framing headers apply unchanged; an answer without any gets HomePort's origin as the only one that may
+    /// frame it. Once the app is docked through the gate, the gate adds nothing, as with <see cref="AppDecides"/>.
+    /// </summary>
+    AppOrHomePort = 3,
 }
 
 /// <summary>How the HomePort bar looks on a <see cref="GatedApp"/> with <see cref="GatedApp.InjectBar"/> on (stored as the number).</summary>

@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
@@ -11,7 +12,29 @@ namespace HomePort.Web.Dock;
 internal sealed record DockGateInfo(GatedApp? App, bool Active, string? Problem, bool ForwardAuthOnly, string? Cookies, IReadOnlyList<string> SharedReaders)
 {
     public bool Gated => Active && App is not null;
+
+    /// <summary>The settings behind <see cref="Problem"/> that HomePort can change itself, all of them; empty when it takes something else.</summary>
+    public IReadOnlyList<DockGateFix> Fixes { get; init; } = [];
 }
+
+/// <summary>A setting that gated docking needs another way.</summary>
+internal enum DockGateSetting
+{
+    PreserveHost,
+    InjectBar,
+    Framing,
+    FixHttpRedirects,
+    PassPortalCookies,
+    HostOnlyCookie,
+    OrganizrCookieForwardAuthOnly,
+    RetireLegacySessionCookie,
+}
+
+/// <summary>One change "Fix it" makes: <paramref name="Change"/> says it, and what people notice, in plain words.</summary>
+internal sealed record DockGateFix(DockGateSetting Setting, string Problem, string Change);
+
+/// <summary>What "Fix it" changes for the app at <paramref name="App"/>.</summary>
+internal sealed record DockGateFixes(Uri App, string Name, IReadOnlyList<DockGateFix> Changes);
 
 internal static class DockGate
 {
@@ -68,6 +91,7 @@ internal static class DockGate
             ? (found.CookieAllowList.Count == 0 ? "No app cookies (the list is empty)." : string.Join(", ", found.CookieAllowList))
             : "All cookies the browser sends, except HomePort's own credentials.";
         string? problem = null;
+        List<DockGateFix> fixes = [];
         if (active && app.HostName().EndsWith('.'))
         {
             problem = "Gated docking needs the exact gate host without a trailing dot.";
@@ -78,17 +102,40 @@ internal static class DockGate
         }
         else if (active && found is not null)
         {
-            if (!found.PreserveHost) problem = "Turn on Send the public host name for this gate app.";
-            else if (found.InjectBar) problem = "Turn off the HomePort bar for this gate app.";
-            else if (found.Framing != GateFraming.AppDecides) problem = "Set Showing inside HomePort to Let the app decide for this gate app.";
-            else if (found.FixHttpRedirects) problem = "Turn off Fix http:// redirects for this gate app.";
-            else if (found.PassPortalCookies) problem = "Turn off Pass the Organizr cookie for this gate app.";
-            else if (!found.HostOnlyCookie) problem = "Turn on Host-only cookie for this gate app.";
-            else if (!forwardOnly) problem = "Set Where the Organizr cookie signs people in to Only for forward auth (or Automatic with a shared cookie domain).";
-            else if (!signin.RetireLegacySessionCookie) problem = "Turn on Retire the legacy homeport_session cookie on Admin > Sign-in before pairing a gated app.";
+            // Every setting that's in the way, so "Fix it" says and changes them in one go.
+            void Needs(bool isSo, DockGateSetting setting, string say, string change)
+            {
+                if (!isSo)
+                {
+                    fixes.Add(new(setting, say, change));
+                }
+            }
+
+            Needs(found.PreserveHost, DockGateSetting.PreserveHost, "Turn on Send the public host name for this gate app.",
+                $"Admin > Gate: HomePort tells the app its public name, {found.Host}.");
+            Needs(!found.InjectBar, DockGateSetting.InjectBar, "Turn off the HomePort bar for this gate app.",
+                $"Admin > Gate: the HomePort bar on {found.Host} goes off. Inside HomePort it isn't needed; in a window of its own the app no longer has it.");
+            Needs(found.Framing is GateFraming.AppDecides or GateFraming.AppOrHomePort, DockGateSetting.Framing,
+                "Set Showing inside HomePort to Let the app decide, or else only HomePort for this gate app.",
+                "Admin > Gate: the app itself decides which sites may show it, instead of the gate. Until it's docked, only HomePort can show pages where the app doesn't say; " +
+                "once it's docked, the gate leaves those as the app sends them." +
+                (found.ExtraFrameAncestors.Count > 0 ? $" The other sites allowed to embed it ({string.Join(", ", found.ExtraFrameAncestors)}) stop counting wherever the app decides." : string.Empty));
+            Needs(!found.FixHttpRedirects, DockGateSetting.FixHttpRedirects, "Turn off Fix http:// redirects for this gate app.",
+                "Admin > Gate: HomePort stops correcting http:// redirects from the app.");
+            Needs(!found.PassPortalCookies, DockGateSetting.PassPortalCookies, "Turn off Pass the Organizr cookie for this gate app.",
+                "Admin > Gate: the app no longer gets people's Organizr cookie.");
+            Needs(found.HostOnlyCookie, DockGateSetting.HostOnlyCookie, "Turn on Host-only cookie for this gate app.",
+                $"Admin > Gate: {found.Host} gets a sign-in cookie of its own instead of the shared one.");
+            Needs(forwardOnly, DockGateSetting.OrganizrCookieForwardAuthOnly,
+                "Set Where the Organizr cookie signs people in to Only for forward auth (or Automatic with a shared cookie domain).",
+                "Admin > Sign-in: the Organizr cookie only opens apps behind the gate, no longer HomePort itself. Anyone signed in to HomePort with just that cookie signs in again.");
+            Needs(signin.RetireLegacySessionCookie, DockGateSetting.RetireLegacySessionCookie,
+                "Turn on Retire the legacy homeport_session cookie on Admin > Sign-in before pairing a gated app.",
+                "Admin > Sign-in: HomePort stops accepting its old sign-in cookie (homeport_session). Anyone who still has only that one, maybe you, signs in again.");
+            problem = fixes.FirstOrDefault()?.Problem;
         }
 
-        return new(active ? found : null, active, problem, forwardOnly, cookies, readers);
+        return new(active ? found : null, active, problem, forwardOnly, cookies, readers) { Fixes = fixes };
     }
 
     public static string? Refusal(DockGateInfo info, DockManifest manifest, bool acknowledged = false)
@@ -98,14 +145,15 @@ internal static class DockGate
             return null;
         }
 
-        if (info.Problem is { } problem)
-        {
-            return problem;
-        }
-
+        // Before the settings: changing them wouldn't help.
         if (!manifest.HostGateAllowed)
         {
             return $"{manifest.Name} doesn't allow gated docking (embed.hostGate must be allowed). HomePort's gate already sees everything it shows.";
+        }
+
+        if (info.Problem is { } problem)
+        {
+            return problem;
         }
 
         if (!acknowledged)
@@ -227,6 +275,69 @@ internal static class DockGate
 
             return Task.FromResult(changed);
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// "Fix it" in the tab editor: changes the settings in <paramref name="shown"/>, which the person read first, the way
+    /// Admin &gt; Gate and Admin &gt; Sign-in save them. Anything else that came to stand in the way meanwhile isn't changed
+    /// unseen. Confirms it's them first, as those pages do. Run inside the caller's write transaction, then reload the gate.
+    /// </summary>
+    public static async Task<AdminError?> FixAsync(AdminCall call, Uri app, Uri host, IReadOnlyCollection<DockGateSetting> shown, CancellationToken cancellationToken)
+    {
+        if (call.Caller.GroupId != GroupLevels.Admin)
+        {
+            return DockConnect.AdminsOnly;
+        }
+
+        var info = await ReadAsync(call.Services, app, host, cancellationToken);
+        if (info.App is not { } entry || info.Problem is null)
+        {
+            // Fixed elsewhere meanwhile, or not on the gate any more.
+            return null;
+        }
+
+        if (info.Fixes.Count == 0 || info.Fixes.Any(fix => !shown.Contains(fix.Setting)))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Its settings were changed elsewhere meanwhile. Close this and open it again to see what's needed now.");
+        }
+
+        if (await call.ConfirmAsync(cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var needed = info.Fixes.Select(fix => fix.Setting).ToHashSet();
+        if (needed.Any(setting => setting is not (DockGateSetting.OrganizrCookieForwardAuthOnly or DockGateSetting.RetireLegacySessionCookie)))
+        {
+            var form = GateAdmin.ToForm(entry, (await call.Db.Users.Select(u => u.Id).ToListAsync(cancellationToken)).ToHashSet(),
+                (await call.Db.Groups.Select(g => g.Id).ToListAsync(cancellationToken)).ToHashSet());
+            form.PreserveHost = true;
+            form.InjectBar = false;
+            // Not plain "Let the app decide": an app that says nothing would be open to any site, for good if it's never docked.
+            form.Framing = needed.Contains(DockGateSetting.Framing) ? GateFraming.AppOrHomePort : form.Framing;
+            form.FixHttpRedirects = false;
+            form.PassPortalCookies = false;
+            form.HostOnlyCookie = true;
+            if (await GateAdmin.SaveAppAsync(call.Db, call.Caller, call.Time, call.Services.GetRequiredService<HomePortOptions>(), form, call.ConfirmAsync,
+                    call.Services.GetRequiredService<SecretStore>()) is { } invalid)
+            {
+                return invalid;
+            }
+        }
+
+        var (forwardOnly, retire) = (needed.Contains(DockGateSetting.OrganizrCookieForwardAuthOnly), needed.Contains(DockGateSetting.RetireLegacySessionCookie));
+        if (forwardOnly || retire)
+        {
+            var settings = call.Services.GetRequiredService<SettingsStore>();
+            var signin = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+            signin.OrganizrCookieForwardAuthOnly = forwardOnly ? true : signin.OrganizrCookieForwardAuthOnly;
+            signin.RetireLegacySessionCookie |= retire;
+            var changed = new[] { forwardOnly ? nameof(SigninSettings.OrganizrCookieForwardAuthOnly) : null, retire ? nameof(SigninSettings.RetireLegacySessionCookie) : null };
+            AdminAudit.Add(call, "signin.settings", $"Sign-in settings for docking {entry.Host}: {string.Join(", ", changed.OfType<string>())}");
+            await settings.SaveAsync(SigninSettings.Section, signin, cancellationToken);
+        }
+
+        return null;
     }
 
     public static string Notice(string name) => $"HomePort serves {name} through its own gate, so HomePort can see everything {name} shows. Docking adds no separation between them.";
