@@ -82,8 +82,19 @@ public sealed class ApiToken
 
     public DateTime Created { get; set; }
 
-    /// <summary>Always set: a token never lives longer than a year.</summary>
+    /// <summary>
+    /// When it ends: at most a year ahead, or <see cref="Never"/> for a service token limited to networks that an Admin
+    /// chose to keep for good.
+    /// </summary>
     public DateTime Expires { get; set; }
+
+    /// <summary>
+    /// <see cref="Expires"/> of a token that never expires: a date past every other, so "still works" and "ends soon"
+    /// queries need nothing special. Never shown as a date (the API answers null).
+    /// </summary>
+    public static readonly DateTime Never = new(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+
+    public bool NeverExpires => Expires == Never;
 
     /// <summary>Kept to about a minute; written off the request path.</summary>
     public DateTime? LastUsed { get; set; }

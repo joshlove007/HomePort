@@ -448,6 +448,7 @@ internal static partial class PendingRestore
 
         ClearHighRiskTokens(connection, objects);
         ClearTokenTrust(connection, objects);
+        EndEndlessTokens(connection, objects);
         return ClearRecoveryCodes(connection, objects);
     }
 
@@ -471,6 +472,31 @@ internal static partial class PendingRestore
         }
 
         command.CommandText = $"UPDATE {Quote(tokens)} SET TrustedSince = NULL";
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Gives the archive's API tokens that never expire an end date: one revoked after the export would otherwise work
+    /// again for good. What still uses one has as long as a new service token gets, with the usual reminder before.
+    /// </summary>
+    private static void EndEndlessTokens(SqliteConnection connection, List<(string Type, string Name)> objects)
+    {
+        if (objects.FirstOrDefault(o => o.Type == "table" && string.Equals(o.Name, "ApiTokens", StringComparison.OrdinalIgnoreCase)) is not { Name: { } tokens })
+        {
+            return;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name = 'Expires' COLLATE NOCASE";
+        command.Parameters.AddWithValue("$table", tokens);
+        if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
+        {
+            return;
+        }
+
+        command.Parameters.Clear();
+        command.CommandText = $"UPDATE {Quote(tokens)} SET Expires = datetime('now', $days) WHERE Expires >= '9999'";
+        command.Parameters.AddWithValue("$days", string.Create(CultureInfo.InvariantCulture, $"+{ApiTokens.ApiTokensAdmin.ServiceDefaultDays} days"));
         command.ExecuteNonQuery();
     }
 
