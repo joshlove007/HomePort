@@ -109,7 +109,7 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
     }
 
     [Fact]
-    public async Task Admins_create_list_download_and_delete_database_backups()
+    public async Task Admins_create_list_and_delete_database_backups_but_download_them_on_the_page()
     {
         using var admin = await ClientAsync(GroupLevels.Admin);
         using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
@@ -132,20 +132,28 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
         Assert.Contains(list.Data.EnumerateArray(), row => row.GetProperty("name").GetString() == name && row.GetProperty("size").GetInt64() > 0);
         Assert.DoesNotContain(Factory.DataPath.Replace("\\", "\\\\", StringComparison.Ordinal), list.Data.GetRawText(), StringComparison.OrdinalIgnoreCase);
 
-        using (var download = await admin.GetAsync(new Uri("/api/v2/backup/" + name, UriKind.Relative), Cancel))
+        const string OnThePage = "Backups can't be downloaded here. An Admin downloads them on HomePort's Backup & restore page.";
+        (await CompatCalls.GetAsync(admin, "/api/v2/backup/" + name)).AssertError(HttpStatusCode.Forbidden, OnThePage);
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/backup/" + name)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        string key;
+        await using (var scope = Factory.Services.CreateAsyncScope())
         {
-            Assert.Equal(HttpStatusCode.OK, download.StatusCode);
-            Assert.Equal("no-store", download.Headers.CacheControl?.ToString());
-            Assert.StartsWith("SQLite format 3", Encoding.ASCII.GetString(await download.Content.ReadAsByteArrayAsync(Cancel), 0, 15), StringComparison.Ordinal);
+            key = await scope.ServiceProvider.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel);
         }
 
-        (await CompatCalls.GetAsync(admin, "/api/v2/backup/..%2F" + DatabaseSetup.DatabaseFileName)).AssertError(HttpStatusCode.NotFound, "Backup not found");
-        (await CompatCalls.GetAsync(admin, "/api/v2/backup/homeport-20000101000000.db")).AssertError(HttpStatusCode.NotFound, "Backup not found");
+        using (var scripted = Factory.AnonymousClient())
+        {
+            scripted.DefaultRequestHeaders.Add("Token", key);
+            (await CompatCalls.GetAsync(scripted, "/api/v2/backup")).AssertSuccess(null);
+            (await CompatCalls.GetAsync(scripted, "/api/v2/backup/" + name)).AssertError(HttpStatusCode.Forbidden, OnThePage);
+        }
+
+        (await CompatCalls.DeleteAsync(admin, "/api/v2/backup/..%2F" + DatabaseSetup.DatabaseFileName)).AssertError(HttpStatusCode.NotFound, "Backup not found");
         (await CompatCalls.DeleteAsync(coAdmin, "/api/v2/backup/" + name)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         (await CompatCalls.DeleteAsync(admin, "/api/v2/backup/" + name)).AssertSuccess(null, HttpStatusCode.NoContent);
         Assert.False(File.Exists(Path.Combine(Factory.DataPath, "backups", name)));
         Assert.Single(await Factory.AuditAsync("database.backup"), entry => entry.Detail == $"Backup {name}");
-        Assert.Single(await Factory.AuditAsync("database.backup.download"));
+        Assert.Empty(await Factory.AuditAsync("database.backup.download"));
         Assert.Single(await Factory.AuditAsync("database.backup.delete"));
     }
 
@@ -208,8 +216,11 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
     [Fact]
     public async Task Co_admins_upload_the_custom_ca_and_keys_are_refused()
     {
-        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        var deputy = await Factory.AddUserAsync(CompatCalls.Unique("ops"), GroupLevels.CoAdmin);
+        using var coAdmin = await Factory.SignedInClientAsync(deputy);
         using var user = await ClientAsync(GroupLevels.User);
+        var session = await Factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == deputy.Id).Select(s => s.Id).SingleAsync(Cancel));
+        void Confirm() => Confirmed.Again(Factory.Services, new HomePort.Web.Auth.CurrentUser(deputy.Id, deputy.Username, deputy.GroupId, session));
         using var key = ECDsa.Create();
         using var ca = new CertificateRequest("CN=Ops Test CA", key, HashAlgorithmName.SHA256).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
         var path = HomepageSetup.CustomCaPath(Factory.Services.GetRequiredService<HomePortOptions>());
@@ -217,10 +228,13 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
 
         (await CompatCalls.SendAsync(user, Upload("/api/v2/certificate/custom", ca.Export(X509ContentType.Cert), "ca.crt")))
             .AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        Assert.Equal(HttpStatusCode.Forbidden, (await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/certificate/custom", ca.Export(X509ContentType.Cert), "ca.crt"))).Status);
+        Confirm();
         var refused = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/certificate/custom", withKey, "ca.pem"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.Status);
         Assert.False(File.Exists(path));
 
+        Confirm();
         (await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/certificate/custom", ca.Export(X509ContentType.Cert), "ca.crt")))
             .AssertSuccess("Custom certificate uploaded");
         Assert.StartsWith("-----BEGIN CERTIFICATE-----", await File.ReadAllTextAsync(path, Cancel), StringComparison.Ordinal);

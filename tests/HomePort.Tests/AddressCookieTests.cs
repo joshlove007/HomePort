@@ -334,7 +334,7 @@ public sealed class AddressCookieTests
     private static async Task<string> SaveAsync(HomePortFactory factory, string publicUrl, bool keepOldHost = false)
     {
         var changes = factory.Services.GetRequiredService<AddressChanges>();
-        await RunAsync(factory, async call => (await changes.SaveAsync(call, new AddressEdit(new AddressValues { PublicUrl = publicUrl }, new HashSet<string>(), keepOldHost, true), Host, null, Ct)).Error);
+        await RunAsync(factory, async call => (await changes.SaveAsync(call with { Confirmation = Confirmed.Passed }, new AddressEdit(new AddressValues { PublicUrl = publicUrl }, new HashSet<string>(), keepOldHost, true), Host, null, Ct)).Error);
         await using var scope = factory.Services.CreateAsyncScope();
         return (await AddressSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Ct)).Settings.Pending!.Id;
     }

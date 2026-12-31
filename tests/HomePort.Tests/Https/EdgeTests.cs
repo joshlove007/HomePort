@@ -31,7 +31,7 @@ namespace HomePort.Tests.Https;
 /// HomePort's own https over real connections on 127.0.0.1, next to its http port on two addresses, as ASPNETCORE_URLS sets
 /// them for a container with an address of its own (docs/https.md).
 /// </summary>
-public sealed class EdgeTests : IAsyncDisposable
+public sealed class EdgeTests : IAsyncLifetime
 {
     private const string Portal = "portal.example.com";
     private const string App = "app.example.com";
@@ -51,7 +51,7 @@ public sealed class EdgeTests : IAsyncDisposable
             Settings =
             [
                 ("environment", "Production"), ("urls", "http://127.0.0.1:0;http://127.0.0.2:0"), ("HomePort:PublicUrl", "https://" + Portal),
-                ("HomePort:TrustedProxyNetworks:0", "10.250.80.1/32"), ("HomePort:UnknownHosts", "Allow"),
+                ("HomePort:TrustedProxyNetworks:0", "10.250.80.1/32"), ("HomePort:UnknownHosts", "Allow"), ("HomePort:GateAccessLog", "true"),
             ],
         };
         _factory.UseKestrel();
@@ -70,6 +70,9 @@ public sealed class EdgeTests : IAsyncDisposable
 
     private List<Uri> HttpPorts => [.. _factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
         .Select(address => new Uri(address)).Where(address => address.Port != _https && address.Port != _redirect)];
+
+    /// <summary>The first look at the saved settings, which would otherwise undo what a test sets without saving it.</summary>
+    public async ValueTask InitializeAsync() => await _factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
 
     public async ValueTask DisposeAsync()
     {
@@ -724,6 +727,8 @@ public sealed class EdgeTests : IAsyncDisposable
             await db.SaveChangesAsync(Ct);
         });
         await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        await using var log = new StringWriter();
+        _factory.Services.GetRequiredService<GateAccessLog>().Output = log;
         await StartAsync();
         using var client = Client(out _);
         foreach (var (peer, told) in new[] { ("203.0.113.7", "203.0.113.7"), ("192.168.1.50", "192.168.1.50"), ("192.168.1.1", EdgeRequests.NobodysAddress.ToString()) })
@@ -736,6 +741,17 @@ public sealed class EdgeTests : IAsyncDisposable
         }
 
         Assert.False(SetupOptions.IsLocal(EdgeRequests.NobodysAddress));
+
+        // The gate's log says who connected instead, as somebody else than the visitor.
+        for (var until = Environment.TickCount64 + (long)Guard.TotalMilliseconds; log.ToString().Count(c => c == '\n') < 3 && Environment.TickCount64 < until;)
+        {
+            await Task.Delay(20, Ct);
+        }
+
+        Assert.Equal(
+            [("203.0.113.7", null, null), ("192.168.1.50", null, null), (null, "192.168.1.1", "Gateway")],
+            log.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonElement.Parse(line)).Select(line => (
+                line.GetProperty("client").GetString(), line.TryGetProperty("passedOnBy", out var by) ? by.GetString() : null, line.TryGetProperty("clientUnknown", out var why) ? why.GetString() : null)));
     }
 
     [Fact]
@@ -964,7 +980,7 @@ public sealed class EdgeTests : IAsyncDisposable
         AdminError? error;
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
-            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, null));
+            var call = AdminCall.ForPage(scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, user));
             error = await AdminWrite.RunAsync(call.Db, () => HttpsAdmin.SaveAsync(call, edit, Portal, null, Ct), Ct);
         }
 
@@ -984,7 +1000,7 @@ public sealed class EdgeTests : IAsyncDisposable
             var user = await _factory.QueryAsync(db => db.Users.FirstOrDefaultAsync(u => u.Username == "certificates", Ct)) ?? await _factory.AddUserAsync("certificates", GroupLevels.Admin);
             await using var scope = _factory.Services.CreateAsyncScope();
             var seen = (await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<CertificateSettings>(CertificateSettings.Section, Ct)).Find(id)?.Version();
-            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, null));
+            var call = AdminCall.ForPage(scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, user));
             Assert.Null(await AdminWrite.RunAsync(call.Db, () => CertificatesAdmin.SaveAsync(call, id, certificate!, seen, null, Ct), Ct));
         }
 

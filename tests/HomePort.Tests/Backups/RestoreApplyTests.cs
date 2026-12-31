@@ -497,7 +497,7 @@ public sealed class RestoreApplyTests
 
         Assert.False(report!.Passed);
         Assert.Contains(report.Problems, problem => problem.Contains("views", StringComparison.Ordinal));
-        Assert.NotNull((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Ct)).Error);
+        Assert.NotNull((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Confirmed.Again(scope.ServiceProvider, admin), Ct)).Error);
     }
 
     [Fact]
@@ -530,7 +530,7 @@ public sealed class RestoreApplyTests
 
         // Checked again on the staged files themselves, even after a rehearsal that passed.
         upload.Rehearsal = new RehearsalReport([], [], 0, 0, 0);
-        var (marker, error) = await BackupsAdmin.StageAsync(services, admin, upload, Ct);
+        var (marker, error) = await BackupsAdmin.StageAsync(services, admin, upload, Confirmed.Again(services, admin), Ct);
         Assert.Null(marker);
         Assert.Contains("'gate'", error!.Message, StringComparison.Ordinal);
         Assert.Null(PendingRestore.Read(data.Path));
@@ -1123,7 +1123,7 @@ public sealed class RestoreApplyTests
         var (report, error) = await BackupsAdmin.RehearseAsync(services, admin, upload, Ct);
         Assert.Null(error);
         Assert.True(report!.Passed, string.Join(" ", report.Problems));
-        Assert.Null((await BackupsAdmin.StageAsync(services, admin, upload, Ct)).Error);
+        Assert.Null((await BackupsAdmin.StageAsync(services, admin, upload, Confirmed.Again(services, admin), Ct)).Error);
         return report;
     }
 

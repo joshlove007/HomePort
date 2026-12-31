@@ -15,8 +15,8 @@
             </MudText>
             <MudSwitch T="bool" @bind-Value="form.Required" Color="Color.Primary" Label="Ask for a second factor" />
             <p class="hp-choice-hint" id="hp-stepup-off">
-                Off: a tick is enough for approving plans, certificates and addresses. Changes to who can sign in still ask for your
-                password or a fresh sign-in (a code, if you have one): accounts of Admins, sign-in settings, two-factor sign-in and API tokens.
+                Off: approving plans, certificates and HomePort's address ask for your password or a fresh sign-in (a code, if you have
+                one) instead, as changes to Admins' accounts, sign-in settings, two-factor sign-in, API tokens and where apps lead always do.
             </p>
             <MudSwitch T="bool" @bind-Value="form.AcceptSso" Disabled="!form.Required" Color="Color.Primary"
                        Label="Accept single sign-on MFA instead of a HomePort code" />

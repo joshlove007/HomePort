@@ -56,6 +56,10 @@
 }
 else
 {
+    @if (_groups.Any(g => g.IsDefault && g.Id <= GroupLevels.CoAdmin))
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-4">@DefaultWarning Make another group the default, unless that's what you want.</MudAlert>
+    }
     <div class="hp-list hp-group-list">
         <div class="hp-list-columns" aria-hidden="true">
             <span></span><span>Name</span><span class="hp-list-col">Members</span><span class="hp-list-col">Sees</span><span></span>
@@ -258,21 +262,23 @@ else
             { d => d.CanBeDefault, group is null || GroupRules.CanBeDefault(group.Id) },
             { d => d.LockDefault, group?.IsDefault ?? false },
             { d => d.DefaultLabel, "Default for new users" },
+            { d => d.DefaultWarning, group?.Id <= GroupLevels.CoAdmin ? DefaultWarning : null },
             { d => d.Save, async (name, image, isDefault) => await SaveAsync(group?.Id, name, image, isDefault) is null },
         };
         await Dialogs.ShowAsync<NameIconDialog>(group is null ? "Add group" : $"Edit {group.Name}", parameters,
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
     }
 
-    private Task<AdminError?> SaveAsync(int? id, string name, string? image, bool isDefault) => ChangeInScopeAsync(async (services, caller) =>
+    private Task<AdminError?> SaveAsync(int? id, string name, string? image, bool isDefault) => ChangeConfirmedAsync(DefaultWarning, async call =>
     {
-        var call = AdminCall.ForPage(services, caller);
         var edit = new GroupsAdmin.GroupEdit(name, SetImage: true, image, isDefault);
         var (_, error) = id is { } level
             ? await GroupsAdmin.UpdateAsync(call, level, edit, requireImage: false, CancellationToken.None)
             : await GroupsAdmin.CreateAsync(call, edit, requireImage: false, CancellationToken.None);
         return error;
     }, id is null ? $"Added {name}" : $"Saved {name}");
+
+    private const string DefaultWarning = "Everybody who gets a new account in the default group starts as a Co-Admin, and can manage HomePort.";
 
     private Task MakeDefaultAsync(Group group) => SaveAsync(group.Id, group.Name, group.Image, isDefault: true);
 

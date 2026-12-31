@@ -1,4 +1,6 @@
 @* Asks before something that also needs the person to confirm it's them (SignInProof). Stays open when it didn't work. *@
+@using HomePort.Web.Admin
+@using HomePort.Web.Auth.Oidc
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
@@ -7,8 +9,8 @@
         </MudStack>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="SaveAsync" Disabled="@(_saving || !_ready)">@Yes</MudButton>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="_saving">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="SaveAsync" Disabled="@(_saving || !_ready)">@(_saving ? "Working…" : Yes)</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -35,8 +37,41 @@
     public static async Task<bool> AskAsync(IDialogService dialogs, string title, string message, string yes, Func<string?, Task<bool>> save, bool forSettings = false)
     {
         var parameters = new DialogParameters<ConfirmYouDialog> { { d => d.Message, message }, { d => d.Yes, yes }, { d => d.Save, save }, { d => d.ForSettings, forSettings } };
-        var dialog = await dialogs.ShowAsync<ConfirmYouDialog>(title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        var dialog = await dialogs.ShowAsync<ConfirmYouDialog>(title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, BackdropClick = false });
         return await dialog.Result is { Canceled: false };
+    }
+
+    /// <summary>
+    /// Makes a change that asks only sometimes: tries it, and when it's refused because the person has to confirm it's them
+    /// first (<see cref="SignInProof.Asks"/>), asks and tries again. Any other refusal goes to <paramref name="show"/>.
+    /// Returns null once it worked, else the last refusal.
+    /// </summary>
+    internal static async Task<AdminError?> TryAsync(
+        IDialogService dialogs, string message, string yes, Func<Confirmation, Task<AdminError?>> save, Func<AdminError, Task> show)
+    {
+        var error = await save(new Confirmation(null));
+        if (error is null)
+        {
+            return null;
+        }
+
+        if (!SignInProof.Asks(error))
+        {
+            await show(error);
+            return error;
+        }
+
+        var saved = await AskAsync(dialogs, "Confirm it's you", message, yes, async code =>
+        {
+            error = await save(new Confirmation(code));
+            if (error is not null)
+            {
+                await show(error);
+            }
+
+            return error is null;
+        }, forSettings: true);
+        return saved ? null : error;
     }
 
     private StepUpField? _field;
@@ -46,15 +81,18 @@
     private async Task SaveAsync()
     {
         _saving = true;
+        // Some of it takes a while (an import): closing the dialog mustn't look like it stopped.
+        await Dialog.SetOptionsAsync(Dialog.Options with { CloseOnEscapeKey = false });
         try
         {
             if (await Save(_field is null ? null : await _field.TakeCodeAsync()))
             {
                 Dialog.Close(DialogResult.Ok(true));
             }
-            else if (_field is not null)
+            else
             {
-                await _field.RefreshAsync();
+                await Dialog.SetOptionsAsync(Dialog.Options with { CloseOnEscapeKey = null });
+                await (_field?.RefreshAsync() ?? Task.CompletedTask);
             }
         }
         finally

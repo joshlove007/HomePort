@@ -1125,6 +1125,44 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     [Fact]
+    public async Task Following_SHIP_every_admin_can_confirm_a_change_on_an_admin_page()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        Assert.Null(await TurnOnAsync(boss));
+        await AddLocalAccountAsync();
+        var (caller, local) = (await SessionAsync(boss), await SessionAsync(await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Ct))));
+
+        // Their HomePort password from before doesn't count any more, and the way to go on is SHIP.
+        SignInProof.RememberPassword(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp);
+        Assert.Equal(SignInProof.NeedsShip, (await ConfirmAsync(caller, null))?.Message);
+        SignInProof.Remember(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
+        Assert.Null(await ConfirmAsync(caller, null));
+
+        // The Local account has its code.
+        Assert.Equal("stepup.code", (await ConfirmAsync(local, null))?.Code);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var secret = await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(HomePort.Web.Auth.PasswordSignIn.TotpSecretName(local.Id!.Value), Ct);
+        Assert.Null(await ConfirmAsync(local, HomePort.Web.Auth.Totp.Code(secret!, HomePort.Web.Auth.Totp.StepAt(_test.Time.GetUtcNow()))));
+
+        async Task<AdminError?> ConfirmAsync(CurrentUser who, string? code)
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return await AdminCall.ForPage(scope.ServiceProvider, who).ConfirmAsync(code, Ct);
+        }
+
+        async Task<CurrentUser> SessionAsync(User user)
+        {
+            var id = Guid.NewGuid().ToString("N");
+            await _test.WithDbAsync(async db =>
+            {
+                db.Sessions.Add(new Session { Id = id, UserId = user.Id, Created = Now, LastSeen = Now, Expires = Now.AddHours(1), Method = "local" });
+                return await db.SaveChangesAsync(Ct);
+            });
+            return new CurrentUser(user.Id, user.Username, user.GroupId, id);
+        }
+    }
+
+    [Fact]
     public async Task Keep_everyone_changes_nobody_and_drops_an_admins_copied_password()
     {
         var alex = Family("alex");

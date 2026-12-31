@@ -264,8 +264,8 @@
         _busy = true;
         try
         {
-            return await ChangeInScopeAsync((services, caller) =>
-                PortalSettingsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edited, CancellationToken.None), "Portal settings saved") is null;
+            return await ChangeConfirmedAsync("The portal may then show these sites inside its pages.",
+                call => PortalSettingsAdmin.SaveAsync(call, edited, CancellationToken.None), "Portal settings saved") is null;
         }
         finally
         {

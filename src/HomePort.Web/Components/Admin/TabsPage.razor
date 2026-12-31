@@ -471,9 +471,17 @@ else
         return null;
     }
 
-    private Task<AdminError?> SaveTabAsync(Tab tab, bool isNew, AppAddressState address) => ChangeInScopeAsync(async (services, caller) =>
+    private Task<AdminError?> SaveTabAsync(Tab tab, bool isNew, AppAddressState address)
     {
-        var db = services.GetRequiredService<HomePortDb>();
+        // A refused try is rolled back, so the next one must forget the ID and address the first gave.
+        var (id, url) = (tab.Id, tab.Url);
+        return ChangeConfirmedAsync("People open the app at this tab's address, and what they type there goes to its server.",
+            call => SaveTabInAsync(call, tab, isNew, address), isNew ? $"Added {tab.Name}" : $"Saved {tab.Name}", reset: () => (tab.Id, tab.Url) = (id, url));
+    }
+
+    private async Task<AdminError?> SaveTabInAsync(AdminCall call, Tab tab, bool isNew, AppAddressState address)
+    {
+        var (services, caller, db) = (call.Services, call.Caller, call.Db);
         tab.Name = tab.Name.Trim();
         if (await TabRules.ValidateAsync(db, tab, CancellationToken.None) is { } error)
         {
@@ -500,7 +508,7 @@ else
 
         await db.SaveChangesAsync();
         var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
-        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request);
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, call.ConfirmAsync);
         if (addressError is not null)
         {
             return addressError;
@@ -518,7 +526,7 @@ else
         AdminAudit.Add(db, caller, Time, isNew ? "tab.create" : "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
         await db.SaveChangesAsync();
         return null;
-    }, isNew ? $"Added {tab.Name}" : $"Saved {tab.Name}");
+    }
 
     private Task SetEnabledAsync(Tab tab, bool enabled) => ChangeAsync(async (db, caller) =>
     {

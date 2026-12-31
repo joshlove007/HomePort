@@ -64,7 +64,7 @@ internal static partial class PageConnectionOrigin
         // Read with the page's scheme, so a port left out means the same default on both sides.
         bool Same(string? authority) =>
             !string.IsNullOrEmpty(authority) && Uri.TryCreate($"{page.Scheme}://{authority}/", UriKind.Absolute, out var own) &&
-            own.Port == page.Port && string.Equals(own.IdnHost.TrimEnd('.'), page.IdnHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
+            own.Port == page.Port && string.Equals(own.HostName().TrimEnd('.'), page.HostName().TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
     }
 
     [LoggerMessage(EventId = 926, Level = LogLevel.Warning, Message =

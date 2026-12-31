@@ -59,7 +59,7 @@ internal sealed class MailSettings
     public Uri? LinkBase(string? publicUrl) => ParseBase(PortalUrl) ?? ParseBase(publicUrl);
 
     internal static Uri? ParseBase(string? value) =>
-        Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri) &&
+        Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri) && uri.HasValidHost() &&
         (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
         string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment)
             ? new Uri(uri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/")

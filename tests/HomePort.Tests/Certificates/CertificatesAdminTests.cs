@@ -5,6 +5,7 @@ using HomePort.Data;
 using HomePort.Tests.Backups;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Backups;
 using HomePort.Web.Certificates;
 using Microsoft.Data.Sqlite;
@@ -313,6 +314,7 @@ public sealed class CertificatesAdminTests : IDisposable
     {
         await RequireConfirmationAsync(false);
         var admin = await _factory.AddUserAsync("alex", GroupLevels.Admin);
+        SignInProof.RememberPassword(_factory.Services, "certificates-page", admin.SecurityStamp);
         Assert.Null(await RunAsync((call, _) => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", null, null, Ct), admin));
         for (var round = 0; round < 5; round++)
         {
@@ -705,7 +707,7 @@ public sealed class CertificatesAdminTests : IDisposable
             var (report, error) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
             Assert.Null(error);
             Assert.True(report!.Passed, string.Join(' ', report.Problems));
-            Assert.Null((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Ct)).Error);
+            Assert.Null((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Confirmed.Again(scope.ServiceProvider, admin), Ct)).Error);
         }
 
         await _factory.DisposeAsync();
@@ -757,7 +759,7 @@ public sealed class CertificatesAdminTests : IDisposable
     {
         await RequireConfirmationAsync(false);
         var user = await _factory.QueryAsync(db => db.Users.FirstOrDefaultAsync(u => u.Username == "admin", Ct)) ?? await _factory.AddUserAsync("admin", GroupLevels.Admin);
-        var error = await RunAsync((call, _) => change(call), user);
+        var error = await RunAsync((call, _) => change(call with { Confirmation = Confirmed.Passed }), user);
         await CleanAsync();
         return error;
     }
@@ -765,7 +767,7 @@ public sealed class CertificatesAdminTests : IDisposable
     private async Task<AdminError?> RunAsync(Func<AdminCall, string?, Task<AdminError?>> change, User user, AdminVia? via = null, string? code = null)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
-        var call = new AdminCall(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, null), via ?? AdminVia.Page);
+        var call = new AdminCall(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, "certificates-page"), via ?? AdminVia.Page);
         return await AdminWrite.RunAsync(call.Db, () => change(call, code), Ct);
     }
 

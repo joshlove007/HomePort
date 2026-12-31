@@ -102,14 +102,17 @@ internal static class SettingsApiEndpoints
     {
         var settings = api.MapGroup("/settings").WithTags("Settings");
         Map<PortalArea, PortalChange>(settings, "portal", "the portal's menu, and which sites it may show in a frame (High risk to change)", GroupLevels.CoAdmin,
-            ReadPortalAsync, SavePortalAsync, new(ChangesFrames, "changing which sites HomePort may show in a frame", body => (body.Code, body.CurrentPassword)));
+            ReadPortalAsync, SavePortalAsync, new(AllowsMoreFrames, "changing which sites HomePort may show in a frame", body => (body.Code, body.CurrentPassword)));
         Map<BookmarksArea, BookmarksArea>(settings, "bookmarks", "the Bookmarks plugin", GroupLevels.CoAdmin, ReadBookmarksAsync, SaveBookmarksAsync);
         Map<SpeedtestArea, SpeedtestArea>(settings, "speedtest", "the Speed test plugin", GroupLevels.CoAdmin, ReadSpeedtestAsync, SaveSpeedtestAsync);
         Map<ChatArea, ChatArea>(settings, "chat", "the Chat plugin", GroupLevels.CoAdmin, ReadChatAsync, SaveChatAsync);
         Map<ProfilePicturesArea, ProfilePicturesArea>(settings, "profile-pictures", "profile picture sync", GroupLevels.Admin, ReadPicturesAsync, SavePicturesAsync);
     }
 
-    /// <summary>When a signed-in person has to confirm it's them (<see cref="SignInProof"/>), before what, and the body's code and password.</summary>
+    /// <summary>
+    /// When the save asks a person to confirm it's them (<see cref="AdminCall.ConfirmAsync"/>), so what they sent is checked
+    /// before it, before what, and the body's code and password.
+    /// </summary>
     private sealed record Proof<T, TBody>(Func<T, T, bool> Needed, string What, Func<TBody, (string? Code, string? Password)> Given);
 
     /// <typeparam name="T">What the area answers.</typeparam>
@@ -174,7 +177,6 @@ internal static class SettingsApiEndpoints
         try
         {
             // Before the write transaction, because a directory can be slow to check a password.
-            string? stamp = null;
             if (proof is not null && !call.IsToken)
             {
                 var (before, next, refused) = await NextAsync(call, ifMatch, body, sent, read, cancellationToken);
@@ -186,25 +188,13 @@ internal static class SettingsApiEndpoints
                 if (proof.Needed(before, next))
                 {
                     var (code, password) = proof.Given(body);
-                    (stamp, refused) = await SignInProof.ForApiAsync(request.HttpContext, call.Caller, code, password, proof.What);
-                    if (refused is not null)
-                    {
-                        return refused.ToProblem();
-                    }
-
-                    // The check may have left the account tracked, as it was before the transaction.
-                    call.Db.ChangeTracker.Clear();
+                    call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, proof.What);
                 }
             }
 
             error = await AdminWrite.RunAsync(call.Db, async () =>
             {
                 (view, var next, var refused) = await NextAsync(call, ifMatch, body, sent, read, cancellationToken);
-                if (refused is null && proof is not null && !call.IsToken && proof.Needed(view, next))
-                {
-                    refused = await SignInProof.StillAsync(call.Db, call.Caller, stamp, cancellationToken);
-                }
-
                 var etag = ETags.For(view);
                 if ((refused ?? await save(call, view, next, cancellationToken)) is { } error)
                 {
@@ -283,6 +273,9 @@ internal static class SettingsApiEndpoints
     private static bool ChangesFrames(PortalArea before, PortalArea next) =>
         CheckPortal(next).Edited is { } edited &&
         (PortalSettingsAdmin.FrameSources(edited) != before.FrameSources || !edited.ExtraFrameSources().SequenceEqual(before.FrameSourcesList!, StringComparer.Ordinal));
+
+    private static bool AllowsMoreFrames(PortalArea before, PortalArea next) =>
+        CheckPortal(before).Edited is { } saved && CheckPortal(next).Edited is { } edited && PortalSettingsAdmin.AllowsMoreFrames(saved, edited);
 
     private static (PortalSettings? Edited, AdminError? Invalid) CheckPortal(PortalArea next)
     {

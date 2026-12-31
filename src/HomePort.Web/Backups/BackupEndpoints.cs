@@ -5,27 +5,13 @@ using HomePort.Web.Compat;
 
 namespace HomePort.Web.Backups;
 
-/// <summary>Downloads for the Backup &amp; restore page; Admins only. Both are audited.</summary>
+/// <summary>Downloads for the Backup &amp; restore page; Admins only, with a ticket from the page, which asks them to confirm it's them. Audited.</summary>
 internal static class BackupEndpoints
 {
     public static void MapBackupEndpoints(this IEndpointRouteBuilder app)
     {
         var backups = app.MapGroup("/api/backups").RequireGroup(GroupLevels.Admin);
-        backups.MapGet("/files/{name}", DownloadBackupAsync);
         backups.MapGet("/exports/{ticket}", DownloadExportAsync);
-    }
-
-    private static async Task<IResult> DownloadBackupAsync(string name, HttpContext http, HomePortDb db, TimeProvider time)
-    {
-        if (DatabaseBackups.Find(db, name) is not { } path)
-        {
-            return Results.NotFound();
-        }
-
-        AdminAudit.Add(db, CurrentUser.From(http), time, "database.backup.download", $"Backup {name}");
-        await db.SaveChangesAsync(http.RequestAborted);
-        NoStore(http);
-        return Results.File(path, "application/vnd.sqlite3", name);
     }
 
     private static async Task<IResult> DownloadExportAsync(string ticket, HttpContext http, HomePortDb db, TimeProvider time, BackupExports exports)
@@ -36,9 +22,14 @@ internal static class BackupEndpoints
             return Results.NotFound();
         }
 
-        AdminAudit.Add(db, caller, time, "database.export.download", $"Encrypted export {export.FileName}");
+        AdminAudit.Add(db, caller, time, export.Keep ? "database.backup.download" : "database.export.download",
+            $"{(export.Keep ? "Backup" : "Encrypted export")} {export.FileName}");
         await db.SaveChangesAsync(http.RequestAborted);
         NoStore(http);
+        if (export.Keep)
+        {
+            return Results.File(export.Path, "application/vnd.sqlite3", export.FileName);
+        }
 
         // Deleted once the response is sent: one download per export.
         var stream = new FileStream(export.Path, FileMode.Open, FileAccess.Read, FileShare.Delete, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);

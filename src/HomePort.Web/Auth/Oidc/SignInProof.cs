@@ -38,6 +38,9 @@ internal enum SignInProofProblem
 
     /// <summary>Too many wrong ones, or the password can't be checked right now.</summary>
     Wait,
+
+    /// <summary>Only the directory can check the password, and it doesn't answer.</summary>
+    DirectoryDown,
 }
 
 /// <summary>
@@ -62,6 +65,9 @@ internal enum SignInProofProblem
 internal static class SignInProof
 {
     public const string CodePurpose = "link-code";
+
+    /// <summary>The wrong-code limit for what <see cref="AdminCall.ConfirmAsync"/> asks for.</summary>
+    public const string SettingsPurpose = "settings-code";
 
     /// <summary>Where a password is given in a tab of its own, for a form on an admin page (<c>StepUpField</c>).</summary>
     public const string PagePath = "/account/confirm";
@@ -115,7 +121,13 @@ internal static class SignInProof
         if (offer.Password && !string.IsNullOrEmpty(password))
         {
             var (stamp, error) = await OwnerConfirmation.CheckAsync(http, user, password, string.Empty);
-            return (stamp, error is null ? default : error.Code == OwnerConfirmation.PasswordRefused ? SignInProofProblem.WrongPassword : SignInProofProblem.Wait);
+            return (stamp, error?.Code switch
+            {
+                _ when error is null => default,
+                OwnerConfirmation.PasswordRefused => SignInProofProblem.WrongPassword,
+                OwnerConfirmation.DirectoryDown => SignInProofProblem.DirectoryDown,
+                _ => SignInProofProblem.Wait,
+            });
         }
 
         return (null, SignInProofProblem.Ask);
@@ -144,11 +156,45 @@ internal static class SignInProof
     }
 
     /// <summary>
+    /// As <see cref="RequireAsync"/>, for work that can't run in this call's transaction and may ask the person something first:
+    /// what's remembered stays until <see cref="UsedUp"/>.
+    /// </summary>
+    public static Task<AdminError?> RequireAndKeepAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken) =>
+        CheckOnPageAsync(call, code, purpose, cancellationToken);
+
+    /// <summary>The work <see cref="RequireAndKeepAsync"/> was for is done.</summary>
+    public static void UsedUp(IServiceProvider services, CurrentUser caller) =>
+        services.GetRequiredService<IMemoryCache>().Remove(Key(caller.SessionId!));
+
+    /// <summary>
     /// For the sign-in settings (<see cref="Confirmation"/>): as <see cref="RequireAsync"/>, but what's remembered counts for
     /// the next save too, and single sign-on as long as an Admin set.
     /// </summary>
     public static Task<AdminError?> RequireForSettingsAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken) =>
         CheckOnPageAsync(call, code, purpose, cancellationToken, forSettings: true);
+
+    /// <summary>
+    /// Whether <paramref name="refusal"/> only means that nobody has confirmed it's them yet, so a page can ask and try again
+    /// (<c>ConfirmYouDialog.TryAsync</c>).
+    /// </summary>
+    public static bool Asks(AdminError refusal) => refusal.Code is "stepup.needs-2fa" or "stepup.code";
+
+    /// <summary>
+    /// An admin API call that makes a change which may ask (<see cref="AdminCall.ConfirmAsync"/>), with what its person sent
+    /// checked. Before the write transaction: a directory can be slow. Tokens have their own rules.
+    /// </summary>
+    public static async Task<AdminCall> ForCallAsync(AdminCall call, HttpContext http, string? code, string? password, string what)
+    {
+        if (call.IsToken)
+        {
+            return call;
+        }
+
+        var (stamp, error) = await ForApiAsync(http, call.Caller, code, password, what);
+        // The check may have left the account tracked, as it was before the transaction.
+        call.Db.ChangeTracker.Clear();
+        return call with { Confirmation = Confirmation.Checked(stamp, error) };
+    }
 
     /// <summary>
     /// As <see cref="RequireAsync"/>, for what a password alone doesn't do while sensitive actions are confirmed: then it takes
@@ -186,6 +232,10 @@ internal static class SignInProof
         return stamp is not null ? (stamp, null) : (null, await RefusalAsync(http, caller, problem, what, codeField, passwordField, justNow: false));
     }
 
+    /// <summary>What helps while <see cref="SignInProofProblem.DirectoryDown"/>.</summary>
+    public const string DirectoryDownWords =
+        "The directory doesn't answer, so your password can't be checked. Nothing was changed. Try again when it's back, or confirm it's you with single sign-on or a code from your authenticator app if you've set one up.";
+
     /// <summary>Whether the account is as it was when the person confirmed it's them.</summary>
     public static async Task<AdminError?> StillAsync(HomePortDb db, CurrentUser caller, string? stamp, CancellationToken cancellationToken) =>
         stamp is not null && await db.Users.AnyAsync(u => u.Id == caller.Id && u.SecurityStamp == stamp, cancellationToken)
@@ -204,6 +254,8 @@ internal static class SignInProof
                 return new AdminError(StatusCodes.Status403Forbidden, $"{codeField} isn't the current code from your authenticator app. Nothing was changed.", Code: "stepup.code");
             case SignInProofProblem.Wait:
                 return new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong tries, or it couldn't be checked right now. Try again in a few minutes.", Code: "stepup.limit");
+            case SignInProofProblem.DirectoryDown:
+                return new AdminError(StatusCodes.Status503ServiceUnavailable, DirectoryDownWords, Code: "stepup.directory");
         }
 
         var offer = await OfferAsync(http.RequestServices, caller, http.RequestAborted, justNow);
@@ -267,7 +319,7 @@ internal static class SignInProof
     public static (TimeSpan? AtMost, bool JustNow) Rule(StepUpSettings settings, bool forSettings) =>
         (forSettings && settings.Required ? null : JustNow, forSettings && !settings.Required);
 
-    private static void Forget(AdminCall call) => call.Services.GetRequiredService<IMemoryCache>().Remove(Key(call.Caller.SessionId!));
+    private static void Forget(AdminCall call) => UsedUp(call.Services, call.Caller);
 
     // While following SHIP, only a sign-in there counts.
     private static async Task<bool> RememberedAsync(IServiceProvider services, string sessionId, User user, CancellationToken cancellationToken)

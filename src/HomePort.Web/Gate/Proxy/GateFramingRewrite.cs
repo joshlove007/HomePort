@@ -175,7 +175,7 @@ internal static class GateFramingRewrite
     internal static bool SameOrigin(string? left, string? right) =>
         Uri.TryCreate(left, UriKind.Absolute, out var a) && Uri.TryCreate(right, UriKind.Absolute, out var b) &&
         string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
+        string.Equals(a.HostName(), b.HostName(), StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
 
     /// <summary>
     /// The origin of <paramref name="url"/> as a CSP source: scheme, host in punycode (an IPv6 address keeps its
@@ -188,7 +188,7 @@ internal static class GateFramingRewrite
             return null;
         }
 
-        var host = url.HostNameType == UriHostNameType.IPv6 ? $"[{url.IdnHost.Trim('[', ']')}]" : url.IdnHost;
+        var host = url.HostNameType == UriHostNameType.IPv6 ? $"[{url.HostName().Trim('[', ']')}]" : url.HostName();
         return NormalizeOrigin(url.IsDefaultPort ? $"{url.Scheme}://{host}" : $"{url.Scheme}://{host}:{url.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
     }
 
@@ -376,8 +376,8 @@ internal static class GateFramingRewrite
 
         var hostMatches = host == "*" ||
                           (host.StartsWith("*.", StringComparison.Ordinal)
-                              ? target.IdnHost.EndsWith(host[1..], StringComparison.OrdinalIgnoreCase)
-                              : target.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase));
+                              ? target.HostName().EndsWith(host[1..], StringComparison.OrdinalIgnoreCase)
+                              : target.HostName().Equals(host, StringComparison.OrdinalIgnoreCase));
         var portMatches = port switch
         {
             null => target.IsDefaultPort,

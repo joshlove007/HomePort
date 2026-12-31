@@ -204,9 +204,9 @@ else
                 else
                 {
                     <MudText Class="mb-2">All or nothing: if any step fails, none apply. There's no automatic undo; the audit log records each change.</MudText>
-                    @if (High)
+                    @if (Asks)
                     {
-                        <StepUpField @key="_loads" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_stepUpReady" ConfirmLabel="I checked these changes" Class="hp-plan-code" />
+                        <StepUpField SecondStep="High" ForSettings="true" @key="_loads" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_stepUpReady" ConfirmLabel="I checked these changes" Class="hp-plan-code" />
                     }
                     else
                     {
@@ -256,12 +256,14 @@ else
 
     private bool High => _plan?.Risk == "High" || _results.Any(r => r.HighRisks.Count > 0);
 
+    private bool Asks => High || _results.Any(r => r.NeedsProof);
+
     private bool Blocked => _results.Count < _stepCount || _results.Any(r => r.Changed || r.Error is not null);
 
     // The token that asked was revoked (or revoked and cleared away since).
     private bool TokenGone => _maker?.Revoked is not null || (_plan?.CreatedByTokenId is not null && _maker is null);
 
-    private bool CanApprove => !Blocked && !TokenGone && (High ? _stepUpReady : _confirmed);
+    private bool CanApprove => !Blocked && !TokenGone && (Asks ? _stepUpReady : _confirmed);
 
     private int ChangeCount => _results.Sum(r => r.Changes.Count);
 

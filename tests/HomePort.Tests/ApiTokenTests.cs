@@ -218,17 +218,15 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     [Theory]
     [InlineData("organizrAPI", "abcdefghij0123456789")]
     [InlineData("authBackend", "ldap")]
-    public async Task An_admin_token_keeps_full_access_to_the_config(string key, string value)
+    public async Task An_admin_token_writes_addresses_but_leaves_sign_in_and_the_api_key_to_a_person(string key, string value)
     {
         var (token, _, _) = await CreateAsync(ApiTokenScopes.Admin);
 
-        (await PutConfigAsync(token, key, value)).AssertSuccess("Config items updated");
+        (await PutConfigAsync(token, "speedtestURL", "https://speed.example.test")).AssertSuccess("Config items updated");
+        (await PutConfigAsync(token, key, value)).AssertError(HttpStatusCode.Forbidden, $"{key} can't be changed with the API key or an API token. An Admin changes it on HomePort's admin pages, or here signed in, with current_password.");
 
-        if (key == "organizrAPI")
-        {
-            await using var scope = _factory.Services.CreateAsyncScope();
-            Assert.Equal(value, await scope.ServiceProvider.GetRequiredService<CompatKeys>().GetApiKeyAsync(Cancel));
-        }
+        await using var scope = _factory.Services.CreateAsyncScope();
+        Assert.NotEqual(value, await scope.ServiceProvider.GetRequiredService<CompatKeys>().GetApiKeyAsync(Cancel));
     }
 
     [Fact]

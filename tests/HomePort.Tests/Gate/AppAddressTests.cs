@@ -989,7 +989,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
                 var stored = await db.Tabs.SingleAsync(t => t.Id == tab.Id, Cancel);
                 HomePort.Web.Tabs.TabRules.ApplyEdit(db, stored, edited);
                 await db.SaveChangesAsync(Cancel);
-                error = (await AppAddresses.SyncAsync(db, scope.ServiceProvider, asCoAdmin, TimeProvider.System, stored, new AppAddressRequest())).Error;
+                error = (await AppAddresses.SyncAsync(db, scope.ServiceProvider, asCoAdmin, TimeProvider.System, stored, new AppAddressRequest(), Confirmed.Done)).Error;
                 return error;
             }, Cancel);
         }
@@ -1059,7 +1059,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
             var options = scope.ServiceProvider.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>();
             await AdminWrite.RunAsync(db, async () =>
             {
-                result = await GateImport.ImportAsync(db, admin, TimeProvider.System, options, file);
+                result = await GateImport.ImportAsync(db, admin, TimeProvider.System, options, file, Confirmed.Done);
                 return result.Error;
             }, Cancel);
         }
@@ -1192,7 +1192,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
         await AdminWrite.RunAsync(db, async () =>
         {
             var tab = await db.Tabs.SingleAsync(t => t.Id == tabId, Cancel);
-            result = await AppAddresses.SyncAsync(db, scope.ServiceProvider, caller, TimeProvider.System, tab, request);
+            result = await AppAddresses.SyncAsync(db, scope.ServiceProvider, caller, TimeProvider.System, tab, request, Confirmed.Done);
             return result.Item2;
         }, Cancel);
         return result;

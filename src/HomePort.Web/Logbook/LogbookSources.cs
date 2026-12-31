@@ -240,7 +240,8 @@ internal static partial class LogbookSources
     }
 
     /// <summary>An Admin sets how long a source may go unheard before the warning.</summary>
-    public static async Task<AdminError?> SetSilenceAsync(IServiceProvider services, CurrentUser caller, int minutes, CancellationToken cancellationToken)
+    public static async Task<AdminError?> SetSilenceAsync(IServiceProvider services, CurrentUser caller, int minutes,
+        Func<CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
     {
         if (caller is not { GroupId: GroupLevels.Admin, IsScopedToken: false })
         {
@@ -254,6 +255,11 @@ internal static partial class LogbookSources
 
         var settings = services.GetRequiredService<SettingsStore>();
         var logbook = await settings.GetAsync<LogbookSettings>(LogbookSettings.Section, cancellationToken);
+        if (minutes > logbook.SilenceMinutes && await confirm(cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
         logbook.SilenceMinutes = minutes;
         await settings.SaveAsync(LogbookSettings.Section, logbook, cancellationToken);
         var db = services.GetRequiredService<HomePortDb>();
@@ -263,7 +269,8 @@ internal static partial class LogbookSources
     }
 
     /// <summary>An Admin sets how long Logbook entries are kept.</summary>
-    public static async Task<AdminError?> SetRetentionAsync(IServiceProvider services, CurrentUser caller, int days, CancellationToken cancellationToken)
+    public static async Task<AdminError?> SetRetentionAsync(IServiceProvider services, CurrentUser caller, int days,
+        Func<CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
     {
         if (caller is not { GroupId: GroupLevels.Admin, IsScopedToken: false })
         {
@@ -280,6 +287,11 @@ internal static partial class LogbookSources
         if (logbook.RetentionDays == days)
         {
             return null;
+        }
+
+        if (days < logbook.RetentionDays && await confirm(cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
         }
 
         var db = services.GetRequiredService<HomePortDb>();

@@ -58,7 +58,7 @@ Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
   **Open in a new window** until it does.
 - **Check for updates** reads the app's manifest again and lists what changed. HomePort only ever uses the copy it took
   when you docked the app. When the app asks for more (a new capability, browser feature or sandbox permission),
-  **Approve again** opens the pairing screen; otherwise **Use the new manifest** takes the update. If the address now
+  **Approve again** asks you to [confirm it's you](sso.md#what-else-asks-for-it), then opens the pairing screen; otherwise **Use the new manifest** takes the update. If the address now
   serves a different app (its id changed), undock the tab first.
 - **Change what it may do** opens the pairing screen again, ticked as the tab is now, to grant more or less. Pairing
   goes to the app's own page as the first time, and the tab keeps what it has until both admins have approved.

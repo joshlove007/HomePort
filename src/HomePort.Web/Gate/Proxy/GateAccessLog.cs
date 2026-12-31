@@ -15,6 +15,9 @@ internal sealed record GateAccessEntry(
 {
     /// <summary>A forward-auth check for another proxy, not a request the gate passed on.</summary>
     public bool Check { get; init; }
+
+    /// <summary>When <see cref="Client"/> is unknown: who connected instead, which is not the visitor, and why it doesn't count as one.</summary>
+    public Https.SeenVisitor? PassedOnBy { get; init; }
 }
 
 /// <summary>
@@ -87,7 +90,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
             client is null ? null : (client.IsIPv4MappedToIPv6 ? client.MapToIPv4() : client).ToString(),
             GateRules.IsLan(route, http, trustedProxies),
             Cut(GateMiddleware.UserName(http) ?? Guest, MaxUser),
-            route.Id);
+            route.Id) { PassedOnBy = PassedOnBy(http, client) };
         if (failed && !http.Response.HasStarted)
         {
             // The error page is still to come (HomePort's, on another path): write the line once it has gone out, with
@@ -125,8 +128,10 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
             time.GetUtcNow(), Cut(route.Host, MaxHost), Cut(method, MaxMethod), Cut(path ?? string.Empty, MaxPath), http.Response.StatusCode, 0,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             client is null ? null : (client.IsIPv4MappedToIPv6 ? client.MapToIPv4() : client).ToString(),
-            GateRules.IsLan(route, http, trustedProxies), Cut(user ?? Guest, MaxUser), route.Id) { Check = true });
+            GateRules.IsLan(route, http, trustedProxies), Cut(user ?? Guest, MaxUser), route.Id) { Check = true, PassedOnBy = PassedOnBy(http, client) });
     }
+
+    private static Https.SeenVisitor? PassedOnBy(HttpContext http, System.Net.IPAddress? client) => client is null ? Https.EdgeRequests.Describe(http) : null;
 
     private void Queue(GateAccessEntry entry)
     {
@@ -154,6 +159,12 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
             json.WriteNumber("bytes", entry.Bytes);
             json.WriteNumber("durationMs", entry.DurationMs);
             json.WriteString("client", entry.Client);
+            if (entry.PassedOnBy is { Peer: { } peer } from)
+            {
+                json.WriteString("passedOnBy", peer);
+                json.WriteString("clientUnknown", from.Why?.ToString());
+            }
+
             json.WriteBoolean("lan", entry.Lan);
             json.WriteString("user", entry.User);
             json.WriteNumber("app", entry.App);

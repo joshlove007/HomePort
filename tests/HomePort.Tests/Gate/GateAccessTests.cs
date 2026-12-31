@@ -402,7 +402,7 @@ public sealed class GateImportTests
             return form;
         }
 
-        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done));
 
         foreach (var invalid in new Action<GateAppForm>[]
                  {
@@ -440,7 +440,7 @@ public sealed class GateImportTests
         var admin = await factory.AddUserAsync("public-admin", GroupLevels.Admin);
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
         var options = factory.Services.GetRequiredService<HomePortOptions>();
-        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done));
         Task<GateAppForm> EditAsync(string host) => QueryAsync(factory, async db =>
             GateAdmin.ToForm(await db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == host, Cancel), new HashSet<int>(), new HashSet<int>()));
 
@@ -474,7 +474,7 @@ public sealed class GateImportTests
         var admin = await factory.AddUserAsync("public-paths-admin", GroupLevels.Admin);
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
         var options = factory.Services.GetRequiredService<HomePortOptions>();
-        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done));
         Task<GateAppForm> EditAsync(string host) => QueryAsync(factory, async db =>
             GateAdmin.ToForm(await db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == host, Cancel), new HashSet<int>(), new HashSet<int>()));
         GatePathRule Rule(string prefix, GatePathAccess access) => new() { Prefix = prefix, Access = access };
@@ -602,8 +602,8 @@ public sealed class GateImportTests
         Assert.Equal(1, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
         Assert.Empty((await QueryAsync(factory, db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel))).LanNetworks);
 
-        Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller with { GroupId = GroupLevels.CoAdmin }, TimeProvider.System, options, Example)).Error));
-        Assert.Null(await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, Example)).Error));
+        Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller with { GroupId = GroupLevels.CoAdmin }, TimeProvider.System, options, Example, Confirmed.Done)).Error));
+        Assert.Null(await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, Example, Confirmed.Done)).Error));
 
         var apps = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ToListAsync(Cancel));
         var vault = apps.Single(a => a.Host == "vault.example.com");
@@ -643,7 +643,7 @@ public sealed class GateImportTests
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
         var options = factory.Services.GetRequiredService<HomePortOptions>();
 
-        var error = await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, text)).Error);
+        var error = await RunAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options, text, Confirmed.Done)).Error);
 
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, error?.Status);
         Assert.Equal(0, await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel)));
@@ -832,11 +832,11 @@ public sealed class GateImportTests
             return Task.CompletedTask;
         }
 
-        var noSession = await GateImport.ApplyAsync(scopes, caller with { SessionId = "gone" }, TimeProvider.System, options, Reload, Example);
-        var failedReload = await GateImport.ApplyAsync(scopes, caller, TimeProvider.System, options, () => throw new InvalidOperationException("reload"), Example);
+        var noSession = await GateImport.ApplyAsync(scopes, caller with { SessionId = "gone" }, TimeProvider.System, options, Reload, Example, Confirmed.Passed);
+        var failedReload = await GateImport.ApplyAsync(scopes, caller, TimeProvider.System, options, () => throw new InvalidOperationException("reload"), Example, Confirmed.Passed);
         var savedApps = await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel));
         await factory.UpdateAsync(db => db.GatedApps.ExecuteDeleteAsync(Cancel));
-        var applied = await GateImport.ApplyAsync(scopes, caller, TimeProvider.System, options, Reload, Example);
+        var applied = await GateImport.ApplyAsync(scopes, caller, TimeProvider.System, options, Reload, Example, Confirmed.Passed);
 
         Assert.NotEmpty(noSession.Errors);
         Assert.Contains("saved, but the running gate couldn't load it", Assert.Single(failedReload.Errors), StringComparison.Ordinal);

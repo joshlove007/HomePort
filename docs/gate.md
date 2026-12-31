@@ -292,7 +292,7 @@ checks again each time it loads the rules:
   `Access-Control-*`, which could let other sites read the app with someone's sign-in;
 - caching: `Cache-Control`, `Vary`, `ETag`, `Last-Modified` and their like;
 - the connection and the body: `Connection`, `Upgrade`, `Transfer-Encoding`, `Content-Length`, `Content-Type`,
-  `Content-Encoding`, `Range`, `Alt-Svc` and their like, `Location`, `Service-Worker-Allowed`, and headers that steer a proxy in front
+  `Content-Encoding`, `Range`, `Alt-Svc` and their like, `Location`, `Refresh`, `Service-Worker-Allowed`, and headers that steer a proxy in front
   (`X-Accel-*`, `X-Sendfile`).
 
 For a gated Dock pairing, the gate leaves the app's framing headers, redirects and validators alone. Its own
@@ -1055,6 +1055,9 @@ app's prefix) to standard output, where `docker logs homeport` shows it:
   the signed-in caller's user name, allowed or not, else `guest`; `client` the address the LAN rules use (`null` when a
   trusted proxy didn't say); `lan` whether it counts as the app's LAN; `app` the app's id; `bytes` the response body
   sent; `durationMs` until the request was done (for a WebSocket, until it closed).
+- When `client` is `null`, `"passedOnBy": "192.168.1.20"` is the address that connected. **That's not the visitor's own**, and no
+  rule uses it: it's a proxy, a tunnel, a router or Docker, so you can find out which device passes requests on.
+  `clientUnknown` says why, with the same words as `why` in [`GET /https/visitors`](admin-api.md).
 - Strings are JSON-escaped, so nothing a client sends can start a line of its own.
 - With another proxy, each forward-auth check by one app's rules (`/auth/check?app=`) is a line too, with
   `"forwardAuth": true`: `path` and `method` are the ones the proxy named (`path` empty when it named none), `status`
@@ -1372,7 +1375,7 @@ What the API refuses, as the editor does:
   the same one, would publish that one); turning an app back on; turning `identityHeaders` on (the app then trusts
   who HomePort says is signed in; turning it off is Normal); any change to `headerRules`; and the gate's own
   settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
-  the page. Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
+  the page, and [confirms it's them](sso.md#what-else-asks-for-it) for a new app, another host or address, or more passed on to the app. Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
   needs `gate:write`. Maintenance is read-only through the API; change it on Admin > Gate. A preview tells you up front: `highRisk: true`.
 - **Owners.** A token limited to one owner (Rigging's) only changes that owner's apps (`403` `owner.not-yours`), and
   apps it imports belong to that owner.

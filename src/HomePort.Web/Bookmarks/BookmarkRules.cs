@@ -31,7 +31,7 @@ internal static partial class BookmarkRules
 
     public const string TabImage = "fontawesome::book";
 
-    /// <summary>An http(s) address with a host: the only kind of bookmark people can open.</summary>
+    /// <summary>An http(s) address with a valid host name: the only kind of bookmark people can open.</summary>
     public static bool IsWebUrl(string? url)
     {
         url = url?.Trim();
@@ -39,7 +39,7 @@ internal static partial class BookmarkRules
                !url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) &&
                Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-               !string.IsNullOrEmpty(uri.Host);
+               uri.HasValidHost();
     }
 
     /// <summary>

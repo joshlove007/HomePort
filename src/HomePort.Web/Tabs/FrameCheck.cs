@@ -80,7 +80,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
             return NotCheckable;
         }
 
-        var host = uri.IdnHost;
+        var host = uri.HostName();
         var site = FetchSite(uri, portal);
         // Browsers make an exception for this computer's own addresses, so those aren't mixed content (and aren't contacted).
         if (portal.Scheme == Uri.UriSchemeHttps && uri.Scheme == Uri.UriSchemeHttp && !IsLoopbackHost(uri))
@@ -123,7 +123,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
                     // Only the same host and scheme: anything else isn't followed, and its address isn't repeated back.
                     if (!IsCheckableUrl(next.AbsoluteUri, out var checkedNext) ||
                         checkedNext.Scheme != uri.Scheme ||
-                        !string.Equals(checkedNext.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+                        !string.Equals(checkedNext.HostName(), host, StringComparison.OrdinalIgnoreCase))
                     {
                         return CouldNotTell;
                     }
@@ -177,7 +177,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
     /// <summary>What the answer's headers say about being framed by <paramref name="portal"/>.</summary>
     internal static FrameCheckResult Evaluate(HttpResponseMessage response, Uri app, Uri portal)
     {
-        var host = app.IdnHost;
+        var host = app.HostName();
         var portalOrigin = Origin(portal);
         var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
 
@@ -273,7 +273,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
         }
 
         var host = match.Groups["host"].Value;
-        var portalHost = portal.IdnHost.ToLowerInvariant();
+        var portalHost = portal.HostName().ToLowerInvariant();
         var hostMatches = host == "*" ||
             (host.StartsWith("*.", StringComparison.Ordinal)
                 ? portalHost.EndsWith(host[1..], StringComparison.Ordinal)
@@ -292,7 +292,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
         sourceScheme == portalScheme || (sourceScheme == "http" && portalScheme == "https");
 
     private static bool SameOrigin(Uri a, Uri b) =>
-        a.Scheme == b.Scheme && a.Port == b.Port && string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase);
+        a.Scheme == b.Scheme && a.Port == b.Port && string.Equals(a.HostName(), b.HostName(), StringComparison.OrdinalIgnoreCase);
 
     private static string FetchSite(Uri app, Uri portal) => SameOrigin(app, portal) ? "same-origin"
         : Dock.DockSites.SameSite(app, portal) ? "same-site" : "cross-site";
@@ -307,14 +307,14 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
     /// loopback addresses (portal.js keeps the same list).
     /// </summary>
     internal static bool IsLoopbackHost(Uri uri) =>
-        uri.IsLoopback || uri.IdnHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+        uri.IsLoopback || uri.HostName().EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>An absolute http(s) URL without user name or password.</summary>
+    /// <summary>An absolute http(s) URL with a valid host name, without user name or password.</summary>
     internal static bool IsCheckableUrl(string? url, out Uri uri)
     {
         if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var parsed) &&
             (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps) &&
-            string.IsNullOrEmpty(parsed.UserInfo))
+            string.IsNullOrEmpty(parsed.UserInfo) && parsed.HasValidHost())
         {
             uri = parsed;
             return true;

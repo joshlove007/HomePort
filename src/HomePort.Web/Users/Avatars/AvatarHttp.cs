@@ -75,7 +75,7 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
             return null;
         }
 
-        var host = uri.IdnHost;
+        var host = uri.HostName();
         var allowPrivate = !string.IsNullOrEmpty(providerHost) && string.Equals(host, providerHost, StringComparison.OrdinalIgnoreCase);
         try
         {
@@ -86,7 +86,7 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
                     var next = location.IsAbsoluteUri ? location : new Uri(uri, location);
-                    if (!IsAcceptableUrl(next.AbsoluteUri, out uri) || !string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+                    if (!IsAcceptableUrl(next.AbsoluteUri, out uri) || !string.Equals(uri.HostName(), host, StringComparison.OrdinalIgnoreCase))
                     {
                         LogRefused(logger, host, "a redirect to another host");
                         return null;
@@ -134,7 +134,7 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
     /// <summary>An absolute https URL without user name or password.</summary>
     internal static bool IsAcceptableUrl(string? url, out Uri uri)
     {
-        if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(parsed.UserInfo))
+        if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(parsed.UserInfo) && parsed.HasValidHost())
         {
             uri = parsed;
             return true;

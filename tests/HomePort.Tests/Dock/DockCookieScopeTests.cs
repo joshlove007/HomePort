@@ -99,8 +99,8 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
         var tab = new Tab { Name = "Cookie scope", Image = "dashboard-icons::ship" };
 
         await using var scope = _fixture.Host.Services.CreateAsyncScope();
-        var refused = await DockConnect.StartAsync(scope.ServiceProvider, admin, host, manifest, new DockRequest(["theme"], [], [], false), tab, Ct);
-        var accepted = await DockConnect.StartAsync(scope.ServiceProvider, admin, host, manifest, new DockRequest(["theme"], [], [], true), tab, Ct);
+        var refused = await DockConnect.StartAsync(scope.ServiceProvider, admin, host, manifest, new DockRequest(["theme"], [], [], false), tab, Confirmed.Passed, Ct);
+        var accepted = await DockConnect.StartAsync(scope.ServiceProvider, admin, host, manifest, new DockRequest(["theme"], [], [], true), tab, Confirmed.Passed, Ct);
 
         Assert.Null(refused.Url);
         Assert.NotNull(accepted.Url);

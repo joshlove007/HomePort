@@ -219,7 +219,7 @@ internal static class DashboardImport
         // Past the limit only counts, so the whole file is refused rather than cut.
         url = url?.Trim();
         if (links.Count > MaxLinks || string.IsNullOrWhiteSpace(name) || url is null || url.Contains('{', StringComparison.Ordinal) ||
-            !Uri.TryCreate(url, UriKind.Absolute, out var address) || (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps))
+            !Uri.TryCreate(url, UriKind.Absolute, out var address) || (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps) || !address.HasValidHost())
         {
             return;
         }

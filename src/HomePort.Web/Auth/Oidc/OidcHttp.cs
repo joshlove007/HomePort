@@ -85,7 +85,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     /// client secret travel to these addresses, so nothing else is accepted.
     /// </summary>
     public static bool IsSecureUrl(string? url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.HasValidHost() &&
         (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback));
 
     /// <summary>

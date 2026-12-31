@@ -215,7 +215,8 @@ internal static class GateAdmin
     }
 
     public static async Task<AdminError?> SaveAppAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, GateAppForm form, SecretStore? secrets = null)
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, GateAppForm form,
+        Func<CancellationToken, Task<AdminError?>> confirm, SecretStore? secrets = null)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -226,6 +227,11 @@ internal static class GateAdmin
         if (error is not null)
         {
             return error;
+        }
+
+        if (NeedsProof(db, app!) && await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
         }
 
         var opening = await OpeningAsync(db, app!);
@@ -239,6 +245,30 @@ internal static class GateAdmin
 
         await db.SaveChangesAsync();
         return null;
+    }
+
+    /// <summary>
+    /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
+    /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
+    /// visitors' cookies, learns who they are or stops checking the server's certificate. Who gets in, how it looks and
+    /// turning things off don't ask, and header rules for its answers have their own rule (<see cref="GateHeaderRules.NeedsProof"/>).
+    /// </summary>
+    internal static bool NeedsProof(HomePortDb db, GatedApp app)
+    {
+        var entry = db.Entry(app);
+        return entry.State == EntityState.Added ||
+            entry.Property(a => a.BackendUrl).OriginalValue.TrimEnd('/') != app.BackendUrl.TrimEnd('/') ||
+            entry.Property(a => a.Host).IsModified || entry.Property(a => a.PathPrefix).IsModified ||
+            TurnedOn(a => a.PassPortalCookies) || TurnedOn(a => a.SendIdentityHeaders) || TurnedOn(a => a.AcceptAnyCertificate) ||
+            (app.ForwardCookies == GateCookieForwarding.All
+                ? entry.Property(a => a.ForwardCookies).OriginalValue != GateCookieForwarding.All
+                : app.CookieAllowList.Except(entry.Property(a => a.CookieAllowList).OriginalValue ?? [], StringComparer.Ordinal).Any() &&
+                    entry.Property(a => a.ForwardCookies).OriginalValue != GateCookieForwarding.All) ||
+            (entry.ComplexCollection(a => a.HeaderRules).IsModified &&
+                GateHeaderRules.NeedsProof(((GatedApp)entry.OriginalValues.ToObject()).HeaderRules, app.HeaderRules));
+
+        bool TurnedOn(System.Linq.Expressions.Expression<Func<GatedApp, bool>> setting) =>
+            entry.Property(setting) is { CurrentValue: true, OriginalValue: false };
     }
 
     /// <summary>
@@ -396,7 +426,7 @@ internal static class GateAdmin
             return Fail("The host must be a host name like sonarr.example.com.");
         }
 
-        var portalHost = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.IdnHost) : null;
+        var portalHost = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.HostName()) : null;
         if (host == portalHost && pathApp is null)
         {
             return Fail("That is HomePort's own host; it can't be gated.");
@@ -408,7 +438,7 @@ internal static class GateAdmin
             return Fail(backendError!);
         }
 
-        var backendHost = GateSettings.NormalizeHostName(backend.IdnHost);
+        var backendHost = GateSettings.NormalizeHostName(backend.HostName());
         if (backendHost == host || backendHost == portalHost)
         {
             return Fail("The backend can't be the gated host or HomePort itself.");
@@ -736,7 +766,7 @@ internal static class GateAdmin
 
         var framed = tabs
             .Where(tab => tab.Type == TabType.Iframe && new[] { tab.Url, tab.LocalUrl }.Any(url =>
-                Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.IdnHost) == name))
+                Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.HostName()) == name))
             .Select(tab => tab.Name)
             .ToList();
         var warning = $"{name} is on a different site than HomePort ({portalHost}), so its host-only cookie sign-in only works when the app opens in its own window, not inside a HomePort tab.";

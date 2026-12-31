@@ -256,11 +256,11 @@ public sealed class SettingsApiTests : IAsyncDisposable
 
         foreach (var (body, ifMatch, status, code) in new[]
         {
-            ("""{"unsortedTabs":"bottom","frameSources":"tabs"}""", etag, HttpStatusCode.Forbidden, "stepup.confirm"),
-            ("""{"unsortedTabs":"bottom","frameSources":"tabs","currentPassword":"wrong"}""", etag, HttpStatusCode.Forbidden, "stepup.password"),
+            ("""{"unsortedTabs":"bottom","frameSourcesList":["https://app.example.com"]}""", etag, HttpStatusCode.Forbidden, "stepup.confirm"),
+            ("""{"unsortedTabs":"bottom","frameSourcesList":["https://app.example.com"],"currentPassword":"wrong"}""", etag, HttpStatusCode.Forbidden, "stepup.password"),
             // What's wrong with the request is said first, without a password being checked.
             ("""{"frameSources":"some"}""", etag, HttpStatusCode.UnprocessableEntity, "validation"),
-            ("""{"frameSources":"tabs"}""", "\"old\"", HttpStatusCode.PreconditionFailed, "precondition-failed"),
+            ("""{"frameSourcesList":["https://app.example.com"]}""", "\"old\"", HttpStatusCode.PreconditionFailed, "precondition-failed"),
         })
         {
             var refused = await SendAsync(body, ifMatch);
@@ -273,11 +273,22 @@ public sealed class SettingsApiTests : IAsyncDisposable
             Assert.Equal(etag, unchanged.Headers.ETag!.ToString());
         }
 
-        var saved = await SendAsync($$"""{"frameSources":"tabs","currentPassword":"{{Password}}"}""", etag);
+        var saved = await SendAsync($$"""{"frameSourcesList":["https://app.example.com"],"currentPassword":"{{Password}}"}""", etag);
         Assert.Equal(HttpStatusCode.OK, saved.Status);
-        Assert.Equal("tabs", saved.Body.GetProperty("frameSources").GetString());
+        Assert.Equal("https://app.example.com", Assert.Single(saved.Body.GetProperty("frameSourcesList").EnumerateArray()).GetString());
         Assert.False(saved.Body.TryGetProperty("currentPassword", out _));
         Assert.DoesNotContain(await _factory.AuditAsync("config.update"), entry => entry.Detail!.Contains(Password, StringComparison.Ordinal));
+
+        // As on the page: allowing fewer sites doesn't ask, going back to any site does.
+        async Task<string> ETagAsync()
+        {
+            using var now = await client.GetAsync(Url("portal"), Cancel);
+            return now.Headers.ETag!.ToString();
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync("""{"frameSources":"tabs","frameSourcesList":[]}""", await ETagAsync())).Status);
+        var wider = await SendAsync("""{"frameSources":"any"}""", await ETagAsync());
+        Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), (wider.Status, wider.Body.GetProperty("code").GetString()));
     }
 
     private static string Url(string area) => "/api/admin/v1/settings/" + area;

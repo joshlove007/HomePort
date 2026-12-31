@@ -24,6 +24,11 @@ internal static class PortalSettingsAdmin
         var store = call.Services.GetRequiredService<SettingsStore>();
         var stored = await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         var before = await store.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
         stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
         stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
         stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
@@ -39,6 +44,11 @@ internal static class PortalSettingsAdmin
         await store.SaveAsync(PortalSettings.Section, stored, cancellationToken);
         return null;
     }
+
+    /// <summary>Whether a site is new on the list, or any site may be framed again: then a person confirms it's them.</summary>
+    internal static bool AllowsMoreFrames(PortalSettings before, PortalSettings after) =>
+        (before.LimitsFrameSources && !after.LimitsFrameSources) ||
+        after.ExtraFrameSources().Except(before.ExtraFrameSources(), StringComparer.OrdinalIgnoreCase).Any();
 
     /// <summary><see cref="PortalSettings.FrameSources"/> as one of its two values.</summary>
     public static string FrameSources(PortalSettings settings) =>
