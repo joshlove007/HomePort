@@ -15,6 +15,7 @@ Settings: **Admin > Access > Gate > HTTPS**. Only an Admin can change them, afte
 - [The ports](#the-ports)
 - [The address HomePort sees](#the-address-homeport-sees)
 - [An address of its own](#an-address-of-its-own)
+- [Ports 443 and 80 without root](#ports-443-and-80-without-root)
 - [Turning it on](#turning-it-on)
 - [Moving from another reverse proxy](#moving-from-another-reverse-proxy)
 - [Changing it safely](#changing-it-safely)
@@ -101,8 +102,6 @@ services:
     environment:
       # Only the proxy's side and the container itself: not on the address below.
       ASPNETCORE_URLS: http://10.250.80.10:8080;http://127.0.0.1:8080
-    sysctls:
-      net.ipv4.ip_unprivileged_port_start: 0   # HomePort isn't root, and uses 443 and 80
     networks:
       # Docker before version 28 takes the default route of the network whose name comes first in the alphabet.
       a-lan:
@@ -134,9 +133,8 @@ network. Then, on the HTTPS page, set the ports to **443** and **80** and choose
 
 **What changes, and what to do about it:**
 
-- **The `sysctls` line needs Linux 4.11 or later.** Look with `uname -r` on the server first: Synology's DSM 7.2 has 4.4 on many
-  models. The container doesn't start with that line there, and without it HomePort can't open 443 and 80 itself, since it
-  isn't root. Keep 8443 and 8081 in that case and leave the proxy in front.
+- **HomePort has to be allowed to use 443 and 80,** since it isn't root:
+  [Ports 443 and 80 without root](#ports-443-and-80-without-root).
 - **The default route has to be the LAN's**, or answers to visitors from the internet go out the wrong way. Check it:
 
   ```bash
@@ -163,6 +161,42 @@ network. Then, on the HTTPS page, set the ports to **443** and **80** and choose
   together: HomePort opens its HTTPS ports next to the addresses in `ASPNETCORE_URLS`.
 - An address in `ASPNETCORE_URLS` that the container doesn't have keeps HomePort from starting. So both have to be fixed
   with `ipv4_address`, and the healthcheck needs the `127.0.0.1` one.
+
+## Ports 443 and 80 without root
+
+Linux keeps ports below 1024 for programs with a right to them, and HomePort runs without any. **You only need this when
+HomePort itself has to open 443 and 80:** with [an address of its own](#an-address-of-its-own) or
+[host networking](#host-networking). When Docker publishes the ports (`"443:8443"`), leave it out.
+
+Docker 20.10 and later often allow it without anything, on Linux 4.11 or later and not with host networking. Try the ports
+on the HTTPS page first. If it says HomePort isn't allowed to open one, add two things to the Compose file:
+
+```yaml
+services:
+  homeport:
+    # A second copy of the program that starts HomePort, which may use the right below.
+    entrypoint: ["/usr/share/dotnet-ports/dotnet", "HomePort.Web.dll"]
+    cap_add:
+      - NET_BIND_SERVICE
+```
+
+- **This needs Docker 24 or newer** (`sudo docker version`). With `no-new-privileges`, older versions don't pass the right on to
+  a container that isn't root, and the two entries do nothing. Then update Docker, or keep 8443 and 8081 and leave the proxy
+  in front.
+- Keep `cap_drop: [ALL]`, `no-new-privileges`, `read_only` and the user as you have them. HomePort gets this one right and no
+  other, and only has it switched on for the moment it opens a port.
+- Run `sudo docker compose up -d`. HomePort is away for a moment. Then set the ports to **443** and **80** on the HTTPS page.
+- With only one of the two, or an older Docker, HomePort starts as usual, and the page and the log say it isn't allowed to open the port.
+- Before going back to a HomePort from before this existed, take the `entrypoint` line out: that image doesn't have the second
+  copy and wouldn't start.
+
+**Back, in this order:**
+
+1. On the HTTPS page, set the ports back to **8443** and **8081**, or turn HTTPS off. If HTTPS is the way in, first make sure
+   people get in another way, such as through your old proxy.
+2. Take both lines out of the Compose file and run `sudo docker compose up -d`.
+
+The other way round, HomePort loses 443 and 80 the moment it starts again. Its http port still works then.
 
 ## Turning it on
 
