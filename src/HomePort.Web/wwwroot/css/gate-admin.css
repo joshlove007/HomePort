@@ -231,6 +231,13 @@
   margin-top: 4px;
 }
 
+/* On a phone "To the app" and "To the browser" would both be cut to "To the...". */
+@media (max-width: 480px) {
+  .hp-gate-header-rule {
+    grid-template-areas: "on on remove" "action action action" "name name name" "value value value";
+  }
+}
+
 .hp-gate-trial-headers {
   overflow-wrap: anywhere;
 }

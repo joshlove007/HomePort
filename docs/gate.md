@@ -1040,7 +1040,7 @@ logs a warning saying so once.
 
 *Admin > Gate > Try a request* (Admins only) takes a page's address, a person (or nobody signed in) and a client IP,
 and says what would happen: let in (and whether the app is told who), asked to sign in, refused, or the maintenance
-page. For someone let in it also lists what the app's [header rules](#header-rules) do, never a secret's value.
+page. For a request let in while the gate is on, it also lists what the app's [header rules](#header-rules) do, never a secret's value.
 It uses the apps' rules as saved, without sending anything; while the gate is off it answers as a forward-auth
 check with `app=` would.
 

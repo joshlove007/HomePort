@@ -232,7 +232,8 @@ public sealed class DatabaseTests
 
                 var connection = db.Database.GetDbConnection();
                 await connection.OpenAsync(cancel);
-                await InsertAsync(connection, "GatedApps", new() { ["Id"] = 1, ["Host"] = "wiki.example.com", ["BackendUrl"] = "http://192.168.0.24/", ["PathRules"] = """[{"Prefix":"/admin","Access":"Public"}]""" }, cancel);
+                await InsertAsync(connection, "GatedApps", new() { ["Id"] = 1, ["Host"] = "wiki.example.com", ["BackendUrl"] = "http://192.168.0.24/", ["PathRules"] = """[{"Prefix":"/admin","Access":"Public"}]""",
+                    ["AllowedUserIds"] = "[]", ["AllowedGroupIds"] = "[]", ["LanCidrs"] = "[]", ["PathPrefixes"] = "[]", ["CookieAllowList"] = "[]", ["ExtraFrameAncestors"] = "[]" }, cancel);
                 await connection.CloseAsync();
                 await migrator.MigrateAsync(cancellationToken: cancel);
             }
