@@ -156,16 +156,16 @@
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">The provider's discovery document has no end_session_endpoint, so HomePort can't sign out there.</MudAlert>
                 }
-                <MudTextField Immediate="true" T="string" Value="@OidcLogout.SignedOutUrl(BaseUrl)" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2"
-                              Label="Post-logout redirect URI to register at the provider" />
+                <CopyField Id="oidc-signed-out-uri" Value="@OidcLogout.SignedOutUrl(BaseUrl)" Class="mt-2"
+                           Label="Post-logout redirect URI to register at the provider" What="the post-logout redirect URI" />
             }
 
             <MudSwitch T="bool" Value="Settings.BackChannelLogout" ValueChanged="@(value => SetAsync(() => Settings.BackChannelLogout = value))" Color="Color.Primary" Class="mt-4"
                        Label="Accept back-channel logout (the provider tells HomePort when someone signs out there)" />
             @if (Settings.BackChannelLogout)
             {
-                <MudTextField Immediate="true" T="string" Value="@(BaseUrl.TrimEnd('/') + OidcLogout.BackChannelPath(Preset.Id))" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2"
-                              Label="Back-channel logout URI to register at the provider" />
+                <CopyField Id="oidc-back-channel-uri" Value="@(BaseUrl.TrimEnd('/') + OidcLogout.BackChannelPath(Preset.Id))" Class="mt-2"
+                           Label="Back-channel logout URI to register at the provider" What="the back-channel logout URI" />
                 @if (_discovery is { BackChannelLogoutSupported: false })
                 {
                     <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">The provider's discovery document says it doesn't send back-channel logouts.</MudText>
@@ -176,9 +176,9 @@
                        Label="Accept front-channel logout (the provider loads a HomePort page in a hidden frame; Microsoft Entra does this)" />
             @if (Settings.FrontChannelLogout)
             {
-                <MudTextField Immediate="true" T="string" Value="@(BaseUrl.TrimEnd('/') + OidcLogout.FrontChannelPath(Preset.Id))" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2"
-                              Label="Front-channel logout URL to register at the provider"
-                              HelperText="@(Preset.IsEntra ? "Also add sid as an optional claim of the ID token, so HomePort knows which session to end." : "The provider must send the session id (sid) it put in the ID token.")" />
+                <CopyField Id="oidc-front-channel-uri" Value="@(BaseUrl.TrimEnd('/') + OidcLogout.FrontChannelPath(Preset.Id))" Class="mt-2"
+                           Label="Front-channel logout URL to register at the provider" What="the front-channel logout URL"
+                           HelperText="@(Preset.IsEntra ? "Also add sid as an optional claim of the ID token, so HomePort knows which session to end." : "The provider must send the session id (sid) it put in the ID token.")" />
             }
         </MudForm>
     </MudCardContent>

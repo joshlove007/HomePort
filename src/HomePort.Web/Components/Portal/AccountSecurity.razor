@@ -210,7 +210,8 @@
         {
             <p>Scan this with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, ...), then enter the code it shows.</p>
             <img class="hp-account-qr" src="@QrCode(_enrollUri!)" alt="QR code for your authenticator app" width="200" height="200" />
-            <p class="hp-muted">Can't scan it? Enter this key instead: <span class="hp-account-key">@_enrollSecret</span></p>
+            <p class="hp-muted">Can't scan it? Enter this key instead: <span class="hp-account-key" id="totp-key">@_enrollSecret</span>
+                <button type="button" class="hp-account-button" data-hp-copy="totp-key" aria-describedby="totp-key" hidden><span data-hp-copy-label>Copy key</span></button></p>
             <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" class="hp-account-form">
                 <AntiforgeryToken />
                 <input type="hidden" name="EnrollToken" value="@_enrollToken" />

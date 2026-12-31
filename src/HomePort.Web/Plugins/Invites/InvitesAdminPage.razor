@@ -6,9 +6,8 @@
 @inherits AdminPage
 @using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Mail
-@using Microsoft.JSInterop
 @using HomePort.Web.Plugins.Invites
-@inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <PageTitle>Invites · Admin · HomePort</PageTitle>
 
@@ -40,13 +39,19 @@
             <MudText Class="mud-text-secondary mb-3">
                 @(created.Emailed ? "It's on its way by email. " : string.Empty)This is the only time HomePort shows the code; it keeps only a fingerprint of it.
             </MudText>
-            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-                <span class="hp-invite-code" aria-label="Invite code">@created.Code</span>
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="@(() => CopyAsync(created.Code, "Code copied"))" id="hp-invite-copy">Copy code</MudButton>
-                @if (created.Link is { } link)
-                {
-                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Link" OnClick="@(() => CopyAsync(link, "Link copied"))">Copy link</MudButton>
-                }
+            <MudText Typo="Typo.body2" Class="mb-1">Send them this link. It opens the page with the code filled in.</MudText>
+            <code id="hp-invite-link" class="hp-copy-value hp-invite-link">@created.Link</code>
+            @if (created.FromThisPage)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                    HomePort has no public address yet, so the link uses the one you have open now. If that doesn't work for them, set it on
+                    <MudLink Href="/admin/address" Typo="Typo.body2">Address and network</MudLink>.
+                </MudText>
+            }
+            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2" Class="mt-3">
+                <CopyButton For="hp-invite-link" Label="Copy invite link" Id="hp-invite-copy" />
+                <span class="hp-invite-code" id="hp-invite-code" aria-label="Invite code">@created.Code</span>
+                <CopyButton For="hp-invite-code" Label="Copy code" />
                 <MudSpacer />
                 <MudButton Variant="Variant.Text" OnClick="@(() => { _created = null; Focus.Return(); })">Done</MudButton>
             </MudStack>
@@ -200,7 +205,7 @@
     private bool _busy;
     private bool _showForm;
     private InviteForm _form = new();
-    private (string Code, string? Link, bool Emailed)? _created;
+    private (string Code, string Link, bool FromThisPage, bool Emailed)? _created;
 
 
     private protected override async Task LoadAsync()
@@ -268,8 +273,7 @@
             {
                 await using var scope = Scopes.CreateAsyncScope();
                 InviteRules.QueueMail(scope.ServiceProvider, created.Mail);
-                var link = linkBase is null ? null : Mailer.Link(linkBase, $"{InviteRules.RedeemPath.TrimStart('/')}?code={Uri.EscapeDataString(created.Code)}");
-                _created = (created.Code, link, created.Mail is not null);
+                _created = (created.Code, InviteRules.LinkFor(linkBase ?? new Uri(Navigation.BaseUri), created.Code), linkBase is null, created.Mail is not null);
                 _showForm = false;
                 Focus.Move("#hp-invite-copy");
                 _form = new InviteForm { GroupId = form.GroupId, Days = form.Days };
@@ -297,18 +301,5 @@
                 ? await InviteRules.DeleteAsync(db, settings, caller, Time, row, CancellationToken.None)
                 : new AdminError(StatusCodes.Status404NotFound, "That invite is gone already");
         }, "Invite deleted");
-    }
-
-    private async Task CopyAsync(string text, string done)
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
-            Snackbar.Add(done, Severity.Normal);
-        }
-        catch (JSException)
-        {
-            Snackbar.Add("Couldn't copy. Select the code and copy it yourself", Severity.Warning);
-        }
     }
 }

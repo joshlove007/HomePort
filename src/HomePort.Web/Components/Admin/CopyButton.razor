@@ -1,0 +1,30 @@
+@* Copies a value that's on the page (js/copy.js), for pasting somewhere else. With a Label a button like the others, without
+   one an icon to put next to the value. The script does it, not the server: copying has to happen in the click itself. *@
+@if (Label is null)
+{
+    <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" Class="@($"hp-copy-icon {Class}")" title="@($"Copy {What}")" aria-label="@($"Copy {What}")"
+                   data-hp-copy="@For" />
+}
+else
+{
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" Class="@Class" id="@Id" data-hp-copy="@For"><span data-hp-copy-label>@Label</span></MudButton>
+}
+
+@code {
+    /// <summary>The id of the element with the text, or of the input with the value.</summary>
+    [Parameter, EditorRequired]
+    public string For { get; set; } = string.Empty;
+
+    /// <summary>What it copies, for the icon's name: "the redirect URI".</summary>
+    [Parameter]
+    public string What { get; set; } = "this";
+
+    [Parameter]
+    public string? Label { get; set; }
+
+    [Parameter]
+    public string? Id { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+}

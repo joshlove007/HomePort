@@ -261,6 +261,62 @@ public sealed partial class InvitesTests : IClassFixture<SelfServiceFixture>
         Assert.Equal(to, await _fixture.Factory.QueryAsync(db => db.Users.Where(u => u.Username == "robin-invited").Select(u => u.Email).SingleAsync(Cancel)));
     }
 
+    [Fact]
+    public async Task An_invite_without_an_address_asks_for_none_and_takes_one_that_is_given()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+        var code = await CreateAsync(admin, new { uses = 2 });
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        var without = CompatCalls.Unique("no-mail");
+
+        var page = await SelfServiceFixture.GetPageAsync(guest, ip, $"{InviteRules.RedeemPath}?code={code}");
+        var wrong = await PostAsync(CompatCalls.Unique("bad-mail"), "not an address");
+        var done = await PostAsync(without, " ");
+
+        Assert.DoesNotMatch("<input id=\"invite-email\"[^>]* required", page);
+        Assert.Contains("Email (optional)", page, StringComparison.Ordinal);
+        Assert.Contains("Enter a valid email address, or leave it empty.", wrong, StringComparison.Ordinal);
+        Assert.Contains("Account created", done, StringComparison.Ordinal);
+        var user = await _fixture.Factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == without, Cancel));
+        Assert.Equal((null, null, GroupLevels.User), (user.Email, user.Image, user.GroupId));
+
+        async Task<string> PostAsync(string username, string email) =>
+            await SelfServiceFixture.TextAsync(await SelfServiceFixture.PostPageAsync(guest, ip, InviteRules.RedeemPath, "invite",
+                [("Code", code), ("Username", username), ("Email", email), ("Password", Password), ("Confirm", Password)]));
+    }
+
+    /// <summary>Without a working code the answer is the same for a name or address that has an account and one that hasn't.</summary>
+    [Fact]
+    public async Task Without_a_code_nobody_learns_whether_an_account_exists()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        var taken = await _fixture.Factory.AddUserAsync(CompatCalls.Unique("known"), GroupLevels.User);
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+
+        var known = await RedeemAsync(guest, ip, "ABCD-EFGH-JKLM", taken.Username, "known@example.test");
+        var unknown = await RedeemAsync(guest, ip, "ABCD-EFGH-JKLM", CompatCalls.Unique("nobody"), string.Empty);
+
+        known.AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+        unknown.AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+    }
+
+    [Fact]
+    public async Task The_sign_in_page_links_to_the_invite_page_while_invites_can_be_used()
+    {
+        using var guest = _fixture.Factory.AnonymousClient();
+
+        await UseAsync(new InvitesSettings());
+        var off = await SelfServiceFixture.GetPageAsync(guest, SigninFixture.NewIp(), "/signin?local=1");
+        await UseAsync(new InvitesSettings { Enabled = true });
+        var on = await SelfServiceFixture.GetPageAsync(guest, SigninFixture.NewIp(), "/signin?local=1");
+
+        Assert.DoesNotContain(InviteRules.RedeemPath, off, StringComparison.Ordinal);
+        Assert.Matches($"<a href=\"{InviteRules.RedeemPath}\"[^>]*>Have an invite code\\?</a>", on);
+    }
+
     /// <summary>
     /// A browser posts <c>Origin: null</c> from a page with <c>Referrer-Policy: no-referrer</c>, and the form refuses
     /// that. So the page's own policy decides which Origin this sends.

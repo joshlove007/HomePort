@@ -16,6 +16,7 @@ internal static class HostingSetup
         var options = HomePortOptions.Load(builder.Configuration, builder.Environment.ContentRootPath);
         Directory.CreateDirectory(options.ResolvedDataPath);
         builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(HostCommands.Current);
 
         builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
         {
