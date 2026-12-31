@@ -56,6 +56,11 @@ internal static class DirectoryLinks
             return LocalAccount.NoOtherSignIn;
         }
 
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return ShipDirectory.ShipMode.OnlyShip;
+        }
+
         if (!ldap.IsConfigured)
         {
             return "Directory sign-in isn't set up: add the LDAP servers in the sign-in settings first.";

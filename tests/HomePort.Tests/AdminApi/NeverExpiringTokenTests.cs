@@ -118,7 +118,8 @@ public sealed class NeverExpiringTokenTests(HomePortFactory factory) : IClassFix
         Assert.Contains("never expires", list, StringComparison.Ordinal);
         Assert.Contains("Never expires", page, StringComparison.Ordinal);
         Assert.Contains("Set end date", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("9999", list + page, StringComparison.Ordinal);
+        // The year itself: a random user name can have those digits in it.
+        Assert.DoesNotMatch(@"\b9999\b", list + page);
     }
 
     [Fact]

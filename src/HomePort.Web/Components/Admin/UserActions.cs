@@ -35,7 +35,8 @@ internal sealed record UserMenuFacts(
     bool HasTwoFactor,
     bool CanLinkDirectory,
     bool HasSsoLinks,
-    bool CanMakeLocal = false);
+    bool CanMakeLocal = false,
+    bool FollowsShip = false);
 
 /// <summary>
 /// The users table's per-person menu: labelled items instead of a row of icons, and a confirmation for everything that
@@ -84,7 +85,9 @@ internal static class UserMenu
         if (user.CallerIsAdmin && user.HasSsoLinks)
         {
             items.Add(new(UserAction.RemoveSsoLinks, "Remove single sign-on links…", MudBlazor.Icons.Material.Outlined.LinkOff,
-                new("Remove single sign-on links", $"Remove {name}'s single sign-on links? Signing in with those providers stops working for them, and isn't linked again automatically by their name or email: they or an admin have to link it explicitly.", "Remove")));
+                new("Remove single sign-on links", user.FollowsShip
+                    ? $"Remove {name}'s single sign-on links? While HomePort takes its people from SHIP, the SHIP link comes back at their next sign-in if HomePort knows whose account this is another way. If it doesn't, they can't sign in until an admin links them again."
+                    : $"Remove {name}'s single sign-on links? Signing in with those providers stops working for them, and isn't linked again automatically by their name or email: they or an admin have to link it explicitly.", "Remove")));
         }
 
         if (user.CanManage && !user.IsSelf)
@@ -114,6 +117,12 @@ internal sealed record UserSignInMethod(string Label, string? ProviderId = null,
 
 internal static class UserSignInMethods
 {
+    /// <summary>While HomePort follows SHIP: SHIP for whoever it lets in (<c>ShipTies</c>), and the Local account's password.</summary>
+    public static IReadOnlyList<UserSignInMethod> Following(User user, bool canSignIn, string? shipProvider) =>
+        user.IsLocalAccount ? [new("Password", Icon: MudBlazor.Icons.Material.Outlined.Password)]
+        : canSignIn && shipProvider is not null ? [new(Auth.ShipDirectory.ShipMode.Label, shipProvider)]
+        : [];
+
     /// <summary>
     /// A HomePort password (not while sign-in checks the directory only, <paramref name="directoryOnly"/>: it's refused
     /// then), the directory, then each single sign-on provider linked, by its button name. <paramref name="providerNames"/>

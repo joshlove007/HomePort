@@ -136,6 +136,29 @@ public sealed class StepUpGapsTests : IDisposable
     }
 
     [Fact]
+    public async Task Links_started_in_two_tabs_both_finish()
+    {
+        await _test.ConfigureAsync();
+        var person = await _test.AddUserAsync("sam", GroupLevels.User);
+        using var client = await _test.SignedInClientAsync(person);
+        var caller = await CallerAsync(person);
+        var started = new List<Uri>();
+        for (var i = 0; i < 2; i++)
+        {
+            var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/account", Ct);
+            using var start = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct);
+            started.Add(start.Headers.Location!);
+        }
+
+        foreach (var authorizeUrl in started)
+        {
+            var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"];
+            using var back = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
+            Assert.Equal("/account", back.Headers.Location?.OriginalString);
+        }
+    }
+
+    [Fact]
     public void A_ticket_is_only_for_its_own_session_and_provider()
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());

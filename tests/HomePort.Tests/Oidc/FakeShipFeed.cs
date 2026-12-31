@@ -22,6 +22,24 @@ internal sealed class FakeShipFeed : HttpMessageHandler
     /// <summary>Whether pages carry totals; a SHIP from before they existed doesn't.</summary>
     public bool Totals { get; set; } = true;
 
+    /// <summary>What a removal in the changes says; "deleted" unless set.</summary>
+    public Dictionary<Guid, string> Reasons { get; } = [];
+
+    /// <summary>What the feed had when it gave out each cursor.</summary>
+    private readonly List<Dictionary<string, string>> _moments = [];
+
+    private string? _snapshotCursor;
+
+    /// <summary>Forgets every cursor, as a SHIP that was restarted does.</summary>
+    public void ForgetCursors()
+    {
+        _moments.Clear();
+        _start += 1000;
+    }
+
+    // So a cursor from before never means something again.
+    private int _start = 1;
+
     /// <summary>Runs before each page, for a change while HomePort is reading.</summary>
     public Action? BeforePage { get; set; }
 
@@ -73,6 +91,13 @@ internal sealed class FakeShipFeed : HttpMessageHandler
         }
     }
 
+    /// <summary>Takes somebody out of one group.</summary>
+    public void Leave(string group, Guid person)
+    {
+        var item = Items.Single(i => i.GetValueOrDefault("name") as string == group);
+        item["members"] = ((Guid[])item["members"]!).Where(m => m != person).ToArray();
+    }
+
     /// <summary>The feed as HomePort reads it, without the HTTP part.</summary>
     public ShipSnapshot Snapshot()
     {
@@ -103,14 +128,19 @@ internal sealed class FakeShipFeed : HttpMessageHandler
             return Json(new { access_token = Token, token_type = "Bearer", expires_in = 300, scope = ShipFeed.Scope });
         }
 
-        Assert.Equal("/api/directory/v1/snapshot", url.AbsolutePath);
         Assert.Equal(Token, request.Headers.Authorization?.Parameter);
         var query = QueryHelpers.ParseQuery(url.Query);
+        if (url.AbsolutePath == "/api/directory/v1/changes")
+        {
+            return Changes(query["cursor"].ToString());
+        }
+
+        Assert.Equal("/api/directory/v1/snapshot", url.AbsolutePath);
         Assert.All(query.Keys, key => Assert.True(key is "page" or "limit", key));
         BeforePage?.Invoke();
         var page = query.TryGetValue("page", out var token) ? int.Parse(token.ToString()[1..], System.Globalization.CultureInfo.InvariantCulture) : 0;
         var next = (page + 1) * PageSize < Items.Count ? $"p{page + 1}" : null;
-        var body = new Dictionary<string, object?> { ["items"] = Items.Skip(page * PageSize).Take(PageSize), ["next"] = next, ["cursor"] = "c1" };
+        var body = new Dictionary<string, object?> { ["items"] = Items.Skip(page * PageSize).Take(PageSize), ["next"] = next, ["cursor"] = page == 0 ? _snapshotCursor = Cursor() : _snapshotCursor };
         if (Totals)
         {
             var people = Items.Count(i => (string)i["type"]! == "user");
@@ -118,5 +148,42 @@ internal sealed class FakeShipFeed : HttpMessageHandler
         }
 
         return Json(body);
+    }
+
+    // The cursor for the feed as it is now.
+    private string Cursor()
+    {
+        var now = Items.ToDictionary(i => (string)i["id"]!, i => JsonSerializer.Serialize(i));
+        if (_moments.Count == 0 || !_moments[^1].OrderBy(m => m.Key, StringComparer.Ordinal).SequenceEqual(now.OrderBy(m => m.Key, StringComparer.Ordinal)))
+        {
+            _moments.Add(now);
+        }
+
+        return $"c{_start + _moments.Count - 1}";
+    }
+
+    private HttpResponseMessage Changes(string cursor)
+    {
+        var at = int.Parse(cursor[1..], System.Globalization.CultureInfo.InvariantCulture) - _start;
+        if (at < 0 || at >= _moments.Count)
+        {
+            return Json(new { error = "resync_required", reason = "cursor_expired" }, HttpStatusCode.Gone);
+        }
+
+        var before = _moments[at];
+        var next = Cursor();
+        var now = _moments[^1];
+        object[] items =
+        [
+            .. Items.Where(i => before.GetValueOrDefault((string)i["id"]!) != now[(string)i["id"]!]),
+            .. before.Where(b => !now.ContainsKey(b.Key)).Select(b => new
+            {
+                type = b.Value.Contains("\"type\":\"user\"", StringComparison.Ordinal) ? "user" : "group",
+                id = b.Key,
+                deleted = true,
+                reason = Reasons.GetValueOrDefault(Guid.Parse(b.Key), "deleted"),
+            }),
+        ];
+        return Json(new { items, cursor = next, more = false });
     }
 }

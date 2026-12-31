@@ -174,7 +174,7 @@ internal static class ShipDirectoryAdmin
             return refused;
         }
 
-        var next = new ShipDirectorySettings { Issuer = issuer };
+        var next = new ShipDirectorySettings { On = saved.On, Issuer = issuer };
         foreach (var draft in Draft(saved, choices, snapshot).OrderBy(l => l.GroupId))
         {
             var (state, _) = ShipPlanner.Resolve(snapshot, draft);

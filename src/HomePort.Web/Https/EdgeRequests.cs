@@ -36,6 +36,8 @@ internal static class EdgeRequests
         var names = services.GetRequiredService<EdgeNames>();
         var visitors = services.GetRequiredService<SeenVisitors>();
         var options = services.GetRequiredService<HomePortOptions>();
+        var connections = services.GetRequiredService<OpenConnections>();
+        app.Use((http, next) => connections.TrackAsync(http, next));
         app.Use(async (http, next) =>
         {
             if (http.Features.Get<EdgeConnection>() is not { } edge)

@@ -55,7 +55,8 @@ internal static partial class Registration
     {
         var store = services.GetRequiredService<SettingsStore>();
         var settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken);
-        if (!settings.RegistrationOn)
+        // While HomePort follows SHIP, people are added there.
+        if (!settings.RegistrationOn || await Auth.ShipDirectory.ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken))
         {
             return new RegistrationState(false, false, false, null);
         }

@@ -3,6 +3,7 @@
 @attribute [RequireGroup(GroupLevels.Admin)]
 @attribute [AdminNav("Recovery & sign-up", Icon = Icons.Material.Filled.LockReset, Group = "Sign-in", Order = 34)]
 @inherits AdminPage
+@using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Mail
 @using HomePort.Web.SelfService
 @using Microsoft.EntityFrameworkCore
@@ -17,6 +18,10 @@
         @if (_settings is not null)
         {
             <MudStack Spacing="4">
+                <InShip Address="@_shipAddress">
+                    People come from SHIP and sign in with it, so they get their account and reset their password there. Password reset by email and
+                    self-registration are off here for now. What you set below is kept.
+                </InShip>
                 @if (!_mailReady)
                 {
                     <MudAlert Severity="Severity.Warning">
@@ -183,6 +188,7 @@
     private string? _registrationPassword;
     private IReadOnlyList<Group> _groups = [];
     private bool _mailReady;
+    private string? _shipAddress;
     private bool _directorySignIn;
     private string? _externalReset;
     private string? _externalRegister;
@@ -222,6 +228,7 @@
         _registrationPassword = await services.GetRequiredService<SecretStore>().ExistsAsync(SelfServiceSettings.RegistrationPasswordSecret) ? SecretStore.Masked : string.Empty;
         _groups = await services.GetRequiredService<HomePortDb>().Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
         _mailReady = await services.GetRequiredService<Mailer>().CanSendLinksAsync(CancellationToken.None);
+        _shipAddress = await ShipMode.AddressAsync(services.GetRequiredService<HomePortDb>(), CancellationToken.None);
         _directorySignIn = (await store.GetAsync<LdapSettings>(LdapSettings.Section)).UsedForSignIn;
         var signin = await store.GetAsync<SigninSettings>(SigninSettings.Section);
         _externalReset = PasswordRecovery.DirectoryResetLink(signin, _settings);

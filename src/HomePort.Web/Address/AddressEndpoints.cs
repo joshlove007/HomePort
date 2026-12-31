@@ -6,7 +6,6 @@ using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
-using HomePort.Web.Https;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 
@@ -102,8 +101,8 @@ internal static class AddressEndpoints
             : null;
         if (problem == OldConnection && !http.Request.Query.ContainsKey(AgainParameter))
         {
-            // The browser posts the same form again by itself, over a new connection.
-            OpenConnections.Renew(http);
+            // It was on its way when the settings changed. This connection closes with the answer, and the browser posts the
+            // same form again by itself over a new one: the idle ones are gone (OpenConnections).
             return Results.LocalRedirect($"{ConfirmPath}?{AgainParameter}=1", preserveMethod: true);
         }
 

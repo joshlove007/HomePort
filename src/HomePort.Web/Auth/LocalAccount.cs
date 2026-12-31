@@ -88,7 +88,7 @@ internal static class LocalAccount
         var user = existing;
         if (user is null)
         {
-            (user, var error) = await UserRules.CreateAsync(db, username, password, null, emailRequired: false, call.Time, cancellationToken);
+            (user, var error) = await UserRules.CreateAsync(db, username, password, null, emailRequired: false, call.Time, cancellationToken, localAccount: true);
             if (error is not null)
             {
                 return (null, error);
