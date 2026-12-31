@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Hosting;
 using HomePort.Web.SelfService;
 using HomePort.Web.Hosting;
 using HomePort.Web.Users;
@@ -350,7 +351,8 @@ internal static class SignInProof
     {
         var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
         var result = await RequireAsync(call, settings, settings.ChoiceFor(group), new ConfirmAsk(group, need, justNow), code, purpose, cancellationToken);
-        if (result.Refused is null)
+        // A group that never asks leaves it for the next one of the same change.
+        if (result.Refused is null && result.Covers != ConfirmChoice.Never)
         {
             UsedUp(call.Services, call.Caller);
         }
@@ -451,9 +453,15 @@ internal static class SignInProof
         {
             var settings = await StepUp.SettingsAsync(services, http.RequestAborted);
             var choice = settings.ChoiceFor(group);
-            if (choice == ConfirmChoice.Never ||
-                (choice == ConfirmChoice.Follow && await StandsAsync(services, caller.SessionId!, user, settings, ConfirmNeed.Any, http.RequestAborted)))
+            if (choice == ConfirmChoice.Never)
             {
+                return (user.SecurityStamp, null);
+            }
+
+            if (choice == ConfirmChoice.Follow && await StandsAsync(services, caller.SessionId!, user, settings, ConfirmNeed.Any, http.RequestAborted))
+            {
+                // This was the next change, as on a page.
+                UsedUp(services, caller);
                 return (user.SecurityStamp, null);
             }
 
@@ -694,7 +702,7 @@ internal static class SignInProof
 
     private static async Task<User?> FindUserAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
         caller is { Id: { } id, SessionId: not null }
-            ? await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken)
+            ? await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id && !u.Locked && !u.Disabled, cancellationToken)
             : null;
 
     /// <param name="ForOwn">Asked for on the person's own account page, so it also counts there.</param>

@@ -127,10 +127,19 @@ internal static class MailAdmin
             changed.Add(password.Length == 0 ? "password removed" : "password changed");
         }
 
-        AdminAudit.Add(call, "mail.update", $"Email settings: {ChangedFields.Words(changed)}");
+        var where = MovesCredential(saved, submitted) ? $"; server {Server(saved)} to {Server(submitted)}" : string.Empty;
+        if (saved.PasswordFile != submitted.PasswordFile)
+        {
+            where += Settings.CredentialBindings.FileAuditWords("password", submitted.PasswordFile);
+        }
+
+        AdminAudit.Add(call, "mail.update", $"Email settings: {ChangedFields.Words(changed)}{where}");
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;
     }
+
+    private static string Server(MailSettings mail) =>
+        mail.Host.Trim().Length == 0 ? "none" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{mail.Host.Trim()}:{mail.Port} ({mail.Security})");
 
     // Password reset links and security alerts go through this server, and a server may drop mail from a sender it doesn't
     // know. Only the sender's name doesn't matter.

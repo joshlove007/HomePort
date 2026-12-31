@@ -1,8 +1,5 @@
-using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Certificates;
 
@@ -31,7 +28,10 @@ internal sealed partial class CertificateHousekeeping(
     /// <summary>After every change to the certificates and every round, whether or not it worked.</summary>
     public event Action? Ran;
 
-    /// <summary>One round. A failure is logged and tried again within the hour, never thrown: the change before it is saved.</summary>
+    /// <summary>
+    /// One round. A failure, whatever it is, is logged and tried again within the hour, never thrown: the change before it is
+    /// saved, and an exception out of a background service would stop HomePort.
+    /// </summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         try
@@ -57,7 +57,7 @@ internal sealed partial class CertificateHousekeeping(
 
             await CertificateWatch.RunAsync(scope.ServiceProvider, time.GetUtcNow().UtcDateTime, cancellationToken);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or DbUpdateException or JsonException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             LogFailed(logger, exception.GetType().Name);
         }
@@ -77,7 +77,7 @@ internal sealed partial class CertificateHousekeeping(
                 await Task.Delay(Tick, time, stoppingToken);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
     }

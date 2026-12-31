@@ -415,6 +415,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   or audit a message body: reset and confirmation emails carry tokens.
 - **Links in emails** use `mailer.LinkBase(settings)`: the email page's `portalUrl`, else `HomePort__PublicUrl`;
   never the request's host. `CanSendLinksAsync` says whether email and a link base are both there.
+- **A `BackgroundService` never lets an exception out of `ExecuteAsync`**: .NET stops HomePort for it. Catch every exception
+  of one round inside the loop (`when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)`,
+  as a time-out is an `OperationCanceledException` too), log it and try again on the next tick (`BackgroundRoundTests`).
 - **Background work**: `MailOutbox.TryQueue((services, ct) => ...)` runs work (in its own scope) one item at a time;
   `TryQueueCopies` is a second queue for the copies to people's further addresses.
   Anything whose answer must not depend on an account existing queues the whole job there, lookup included.
@@ -1505,7 +1508,10 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
-in small batches and leaves an `audit.prune` entry.
+in small batches and leaves an `audit.prune` entry. It, the Logbook's and the chat's first ask `Hosting/CleanUpGuard.cs`, so
+a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
+when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
+nothing for another 24 hours, with a line in the log. A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its

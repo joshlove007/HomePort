@@ -358,6 +358,128 @@ public sealed partial class ConfirmSettingTests : IDisposable
         Assert.Equal(ConfirmGroup.StrongTokens, standing.Asked?.Group);
     }
 
+    public static TheoryData<string, string, bool> Pairs()
+    {
+        var pairs = new TheoryData<string, string, bool>();
+        foreach (var first in Enum.GetNames<ConfirmChoice>())
+        {
+            foreach (var second in Enum.GetNames<ConfirmChoice>())
+            {
+                pairs.Add(first, second, false);
+                pairs.Add(first, second, true);
+            }
+        }
+
+        return pairs;
+    }
+
+    // As a page saves: refused, confirmed in the box, and run again from the start.
+    [Theory]
+    [MemberData(nameof(Pairs))]
+    public async Task A_change_of_two_groups_asks_once_at_most(string first, string second, bool inHours)
+    {
+        var (_, caller, client) = await SignedInAsync();
+        using var _1 = client;
+        var settings = new StepUpSettings { Required = false };
+        settings.Choose(ConfirmGroup.Apps, Enum.Parse<ConfirmChoice>(first));
+        settings.Choose(ConfirmGroup.Addresses, Enum.Parse<ConfirmChoice>(second));
+        await StoreAsync(settings);
+        if (inHours)
+        {
+            await Confirmed.ForHoursAsync(_test.App.Services, caller, Ct);
+        }
+
+        async Task<AdminError?> SaveBothAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            var call = AdminCall.ForPage(scope.ServiceProvider, caller) with { Confirmation = new Confirmation(null) };
+            return await call.ConfirmAsync(ConfirmGroup.Apps, Ct) ?? await call.ConfirmAsync(ConfirmGroup.Addresses, Ct);
+        }
+
+        var asks = new[] { first, second }.Any(c => c == nameof(ConfirmChoice.EveryTime) || (c == nameof(ConfirmChoice.Follow) && !inHours));
+        Assert.Equal(asks, (await SaveBothAsync())?.Ask is not null);
+        if (asks)
+        {
+            Assert.True((await AnswerAsync(client, new { password = Password })).Ok);
+            Assert.Null(await SaveBothAsync());
+        }
+
+        // One answer was for one save.
+        Assert.Equal(first == nameof(ConfirmChoice.EveryTime) || second == nameof(ConfirmChoice.EveryTime), (await SaveBothAsync())?.Ask is not null);
+    }
+
+    [Theory]
+    [InlineData(nameof(ConfirmGroup.Apps), false)]
+    [InlineData(nameof(ConfirmGroup.Mail), true)]
+    public async Task An_api_call_uses_up_what_was_just_confirmed_unless_its_group_never_asks(string group, bool left)
+    {
+        var (admin, caller, client) = await SignedInAsync();
+        using var _1 = client;
+        var settings = new StepUpSettings { Required = false };
+        settings.Choose(ConfirmGroup.Mail, ConfirmChoice.Never);
+        settings.Choose(ConfirmGroup.People, ConfirmChoice.EveryTime);
+        await StoreAsync(settings);
+        await Confirmed.ForHoursAsync(_test.App.Services, caller, Ct);
+        Confirmed.WithPassword(_test.App.Services, caller.SessionId!, admin.SecurityStamp, forOwn: true);
+
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        Assert.Null((await SignInProof.ForApiAsync(http, caller, Enum.Parse<ConfirmGroup>(group), null, null, "a test")).Error);
+
+        Assert.Equal(left, (await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct)).Confirmed);
+        Assert.Equal(left, await PassesAsync(caller, ConfirmGroup.People));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Someone_locked_or_disabled_meanwhile_confirms_nothing(bool locked)
+    {
+        var (admin, caller, client) = await SignedInAsync();
+        using var _1 = client;
+        await AnswerAsync(client, new { password = Password });
+        Assert.True(await PassesAsync(caller, ConfirmGroup.Apps));
+        await AnswerAsync(client, new { password = Password });
+
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == admin.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Locked, locked).SetProperty(u => u.Disabled, !locked), Ct));
+
+        // Neither the hours nor what was just given.
+        Assert.False(await PassesAsync(caller, ConfirmGroup.Apps));
+        Assert.False(await PassesAsync(caller, ConfirmGroup.StrongTokens));
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        Assert.False((await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct)).Confirmed);
+    }
+
+    [Fact]
+    public async Task Two_admins_at_once_each_confirm_for_themselves()
+    {
+        var (_, alice, client) = await SignedInAsync();
+        using var _1 = client;
+        var second = await _test.AddUserAsync("carol", GroupLevels.Admin, change: u => u.PasswordHash = UserRules.HashPassword(u, Password));
+        using var carolsClient = await _test.SignedInClientAsync(second);
+        var carol = await CallerAsync(second);
+        await StoreAsync(new StepUpSettings { Required = false });
+
+        async Task<(bool Alice, bool Carol)> BothAsync(ConfirmGroup group)
+        {
+            var (first, other) = (PassesAsync(alice, group), PassesAsync(carol, group));
+            return (await first, await other);
+        }
+
+        await AnswerAsync(client, new { password = Password });
+        Assert.Equal((true, false), await BothAsync(ConfirmGroup.Apps));
+
+        // Both at the same moment, for a group that asks every time: one change each.
+        Assert.All(await Task.WhenAll(AnswerAsync(client, new { password = Password }), AnswerAsync(carolsClient, new { password = Password })), a => Assert.True(a.Ok));
+        Assert.Equal((true, true), await BothAsync(ConfirmGroup.StrongTokens));
+        Assert.Equal((false, false), await BothAsync(ConfirmGroup.StrongTokens));
+        Assert.Equal((true, true), await BothAsync(ConfirmGroup.Apps));
+
+        // A session of one with the other's account counts for nobody.
+        Assert.False(await PassesAsync(carol with { SessionId = alice.SessionId }, ConfirmGroup.Apps));
+    }
+
     [Fact]
     public void The_stronger_of_two_settings_wins_choice_by_choice()
     {

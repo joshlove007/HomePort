@@ -96,7 +96,7 @@ else if (_provider is not null)
                 }
             </MudSelect>
 
-            @if (UsesSecret || ProviderMoved)
+            @if (UsesSecret || ProviderMoved || FileMoved)
             {
                 @if (ProviderMoved && SecretStore.IsMasked(_secret))
                 {
@@ -108,12 +108,19 @@ else if (_provider is not null)
                         }
                     </MudAlert>
                 }
+                @if (FileMoved && FileProblem is { } fileProblem)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mt-4">@fileProblem</MudAlert>
+                }
                 <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
                               HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it. Type it again when you change the discovery URL or tenant." />
-                @if (UsesSecret)
+                @if (UsesSecret || FileMoved)
                 {
                     <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
                     <SecretFileNote Reference="@_provider.ClientSecretFile" />
+                }
+                @if (UsesSecret)
+                {
                     <MudDatePicker Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
                                    HelperText="Admins are warned 30 days before." />
                 }
@@ -283,6 +290,13 @@ else if (_provider is not null)
     private bool ProviderMoved =>
         _hasStoredSecret && _stored is not null && _provider is not null &&
         HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(OidcProviderSettings.SectionFor(_preset!.Id), _stored, _provider);
+
+    // As ProviderMoved, for a secret read from a file. It stays true while the file field is being cleared, so that stays on screen.
+    private bool FileMoved =>
+        _stored is { ClientSecretFile.Length: > 0 } && _provider is not null &&
+        HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(OidcProviderSettings.SectionFor(_preset!.Id), _stored, _provider);
+
+    private string? FileProblem => HomePort.Web.Settings.CredentialBindings.FileProblem(OidcProviderSettings.SectionFor(_preset!.Id), _stored!, _provider!);
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;

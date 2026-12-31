@@ -4,6 +4,7 @@ using HomePort.Integrations.Ship;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Dock;
+using HomePort.Web.Settings;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Homepage.Widgets.Ship;
@@ -11,7 +12,8 @@ namespace HomePort.Web.Homepage.Widgets.Ship;
 /// <summary>
 /// What the SHIP settings page does, testable without a browser. The URL, the token and the token file are an admin's;
 /// co-admins change the card (the link and the refresh). The stored token only goes to the address it was saved for:
-/// changing the URL needs it typed again. A token file is named in the settings, so it follows the URL an admin sets.
+/// changing the URL needs it typed again, and a token file cleared, saved and set again. Another URL or another source for
+/// the token is confirmed first (<see cref="AdminCall.ConfirmAsync"/>), also to test it.
 /// </summary>
 internal static class ShipAdmin
 {
@@ -22,6 +24,9 @@ internal static class ShipAdmin
     public const string ReenterToken = "Enter the metrics token again when you change SHIP's URL.";
 
     public const string InvalidToken = "A SHIP metrics token is 16 to 4096 letters, digits and - . _ ~ + / =, as in SHIP's token file.";
+
+    /// <summary>Audit action: a homepage app's connection was tested with settings that aren't saved and a credential that is.</summary>
+    public const string TestAction = "homepage.test";
 
     /// <summary>SHIP's id in its Dock manifest.</summary>
     public const string DockId = "io.github.joshlove007.ship";
@@ -40,13 +45,13 @@ internal static class ShipAdmin
             .FirstOrDefault(url => ShipSettings.UrlProblem(url) is null);
     }
 
-    /// <summary>Saves the settings and the token (<c>***Secure***</c> or null keeps it, empty removes it), and audits it.</summary>
-    public static async Task<AdminError?> SaveAsync(
-        HomePortDb db, SettingsStore settings, SecretStore secrets, TimeProvider time, CurrentUser caller, ShipSettings submitted, string? token,
-        CancellationToken cancellationToken)
+    /// <summary>Saves the settings and the token (<c>***Secure***</c> or null keeps it, empty removes it), and audits it; run in a transaction.</summary>
+    public static async Task<AdminError?> SaveAsync(AdminCall call, ShipSettings submitted, string? token, CancellationToken cancellationToken)
     {
+        var settings = call.Services.GetRequiredService<SettingsStore>();
+        var secrets = call.Services.GetRequiredService<SecretStore>();
         var stored = await settings.GetAsync<ShipSettings>(ShipSettings.Section, cancellationToken);
-        var (next, typed) = Effective(submitted, token, stored, caller);
+        var (next, typed) = Effective(submitted, token, stored, call.Caller);
         if (Validate(next, typed) is { } invalid)
         {
             return invalid;
@@ -57,30 +62,58 @@ internal static class ShipAdmin
             return Unprocessable(fileProblem);
         }
 
-        if (SecretStore.KeepsStored(typed) && !MayKeepToken(stored, next) && await secrets.ExistsAsync(ShipSettings.TokenSecret, cancellationToken))
+        var hasToken = await secrets.ExistsAsync(ShipSettings.TokenSecret, cancellationToken);
+        if (SecretStore.KeepsStored(typed) && !MayKeepToken(stored, next) && hasToken)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
         }
 
+        if (CredentialBindings.FileProblem(ShipSettings.Section, stored, next) is { } movedFile)
+        {
+            return Unprocessable(movedFile);
+        }
+
+        // The page's empty field while no token is stored: nothing to remove.
+        if (typed?.Length == 0 && !hasToken)
+        {
+            typed = null;
+        }
+
+        if ((ChangesConnection(stored, next) || !SecretStore.KeepsStored(typed)) && await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
         await settings.SaveAsync(ShipSettings.Section, next, cancellationToken);
         await secrets.ApplyAsync(ShipSettings.TokenSecret, typed, cancellationToken);
-        AdminAudit.Add(db, caller, time, "homepage.update", SecretStore.KeepsStored(typed) ? "SHIP settings" : "SHIP settings and metrics token");
-        await db.SaveChangesAsync(cancellationToken);
+        AdminAudit.Add(call, "homepage.update", (SecretStore.KeepsStored(typed) ? "SHIP settings" : "SHIP settings and metrics token") +
+            CredentialBindings.AuditWords(ShipSettings.Section, stored, next));
+        await call.Db.SaveChangesAsync(cancellationToken);
         return null;
     }
 
     /// <summary>
     /// Tries the form (saved or not) with one uncached call. The token is the form's token file, the one typed, or the
-    /// stored one while the URL is still the saved one. Never throws; the message names the kind of failure only.
+    /// stored one while the URL is still the saved one. Another URL or token source than the saved ones is confirmed first, and
+    /// audited when a file or the stored token goes along. Never throws; the message names the kind of failure only.
+    /// <c>Refused</c> is set when the person has to confirm it's them, and then nothing was sent.
     /// </summary>
-    public static async Task<(bool Ok, string Message)> TestAsync(
-        IServiceProvider services, CurrentUser caller, ShipSettings form, string? token, CancellationToken cancellationToken)
+    public static async Task<(bool Ok, string Message, AdminError? Refused)> TestAsync(AdminCall call, ShipSettings form, string? token, CancellationToken cancellationToken)
     {
+        var refused = default(AdminError);
+        var (ok, message) = await TryAsync(call, form, token, refusal => refused = refusal, cancellationToken);
+        return (ok, message, refused);
+    }
+
+    private static async Task<(bool Ok, string Message)> TryAsync(
+        AdminCall call, ShipSettings form, string? token, Action<AdminError> refuse, CancellationToken cancellationToken)
+    {
+        var services = call.Services;
         try
         {
             var secrets = services.GetRequiredService<SecretStore>();
             var (stored, storedToken) = await ReadStoredAsync(services, cancellationToken);
-            var (next, typed) = Effective(form, token, stored, caller);
+            var (next, typed) = Effective(form, token, stored, call.Caller);
             if (Validate(next, typed) is { } invalid)
             {
                 return (false, invalid.Message);
@@ -96,18 +129,48 @@ internal static class ShipAdmin
                 return (false, "Enter SHIP's URL first.");
             }
 
+            if (CredentialBindings.FileProblem(ShipSettings.Section, stored, next) is { } movedFile)
+            {
+                return (false, movedFile);
+            }
+
+            var fromFile = next.TokenFile.Length > 0;
+            var sendsStored = !fromFile && SecretStore.KeepsStored(typed) && storedToken is not null;
+            if (sendsStored && !MayKeepToken(stored, next))
+            {
+                return (false, ReenterToken);
+            }
+
+            // Before the file is read or anything is sent, and committed first: SHIP's answer can take a while.
+            if (ChangesConnection(stored, next) && await AdminWrite.RunAsync(call.Db, async () =>
+                {
+                    if (await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)
+                    {
+                        return unconfirmed;
+                    }
+
+                    if (fromFile || sendsStored)
+                    {
+                        AdminAudit.Add(call, TestAction, $"SHIP at {CredentialBindings.AddressForAudit(next.Url)}, not saved, with " +
+                            (fromFile ? $"the metrics token from {next.TokenFile}" : "the stored metrics token"));
+                        await call.Db.SaveChangesAsync(cancellationToken);
+                    }
+
+                    return null;
+                }, cancellationToken) is { } refusal)
+            {
+                refuse(refusal);
+                return (false, refusal.Message);
+            }
+
             ShipToken send;
-            if (next.TokenFile.Trim().Length > 0)
+            if (fromFile)
             {
                 send = await ShipFeed.TokenAsync(secrets, next.TokenFile, cancellationToken);
             }
             else if (SecretStore.KeepsStored(typed))
             {
                 send = new ShipToken(storedToken, FromFile: false);
-                if (send.Value is not null && !MayKeepToken(stored, next))
-                {
-                    return (false, ReenterToken);
-                }
             }
             else
             {
@@ -204,6 +267,10 @@ internal static class ShipAdmin
 
     /// <summary>The same normalized URL: where the stored token may go.</summary>
     internal static bool MayKeepToken(ShipSettings saved, ShipSettings next) => Upstream.SameAddress(saved.Url, next.Url);
+
+    /// <summary>Another SHIP than the saved one, or its token from another file (or no longer from one).</summary>
+    private static bool ChangesConnection(ShipSettings saved, ShipSettings next) =>
+        !MayKeepToken(saved, next) || !string.Equals((saved.TokenFile ?? string.Empty).Trim(), next.TokenFile, StringComparison.Ordinal);
 
     private static AdminError Unprocessable(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 }
