@@ -372,6 +372,11 @@ h1:focus {
   background: var(--hp-hover);
 }
 
+/* The strip clips what's outside a link, so the focus ring goes inside. */
+.hp-header .hp-dock-link:focus-visible {
+  outline-offset: -2px;
+}
+
 .hp-dock-link[aria-current="page"],
 .hp-dock-summary[aria-current] {
   background: var(--hp-selected-bg);

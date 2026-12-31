@@ -12,6 +12,11 @@
    loaded, so switching back doesn't reload an app. Only the selected iframe gets a src here; the rest load when first
    opened (or at start-up when marked preload). Deep links: /tab/<name> and /#<name>. *@
 
+@* The views below read the database too, so they start once this page has read what it needs. *@
+@if (!_ready)
+{
+    return;
+}
 <PageTitle>@(_selected is null ? "HomePort" : $"{_selected.Name} · HomePort")</PageTitle>
 
 @if (_guestRedirect)
@@ -157,7 +162,15 @@ else
     private TabFrameHints _hints = new();
     private Uri _portal = default!;
 
+    private bool _ready;
+
     protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _ready = true;
+    }
+
+    private async Task LoadAsync()
     {
         // Apps in the panes may sign in through popups (SecurityHeaders.FramingPageOpenerPolicy).
         HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;

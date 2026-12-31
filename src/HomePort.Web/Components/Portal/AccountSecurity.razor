@@ -272,7 +272,11 @@
     </section>
     }
 
-    <PlexAccountSection />
+    @* It reads the database too, so it starts once this page has read what it needs. *@
+    @if (_ready)
+    {
+        <PlexAccountSection />
+    }
 </AccountShell>
 
 @code {
@@ -334,6 +338,7 @@
     private FormError? _passwordError;
 
     private User? _user;
+    private bool _ready;
     private bool _following;
     private bool _hasTwoFactor;
     private string? _providerTwoStep;
@@ -411,6 +416,7 @@
         // Only on the page loaded after a change: any form posted from it (the page's address still has ?password=changed)
         // is a new submission, so a failed second attempt doesn't also say the password was changed.
         _passwordChanged = PasswordResult == "changed" && !HttpMethods.IsPost(HttpContext.Request.Method);
+        _ready = true;
     }
 
     // The provider's name when this session's second step was done there (Session.SecondFactor), else null.

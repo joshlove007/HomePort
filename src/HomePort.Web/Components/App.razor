@@ -1,3 +1,8 @@
+@* The layout and the page read the same request's database context, so they start once this has read what it needs. *@
+@if (!_ready)
+{
+    return;
+}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -89,6 +94,7 @@
 
     private IReadOnlyList<HomePort.Web.Components.Portal.QuickSwitcherEntry> _adminSwitcher = [];
     private string _theme = Layout.HeaderTheme.System;
+    private bool _ready;
     private bool _failed;
     private bool _pwa = true;
     private string? _pwaOrigin;
@@ -112,5 +118,7 @@
             _adminSwitcher = await Layout.AdminSwitcher.ForRequestAsync(HttpContext);
             _theme = Layout.HeaderTheme.From(HttpContext);
         }
+
+        _ready = true;
     }
 }
