@@ -550,6 +550,18 @@ Loosening the settings (turning asking off, accepting single sign-on, or a longe
 is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
 them. On the server, `admin approve-plan` can't use single sign-on: it takes a code unless asking is off.
 
+### When a provider doesn't say when people signed in
+
+Once a provider confirmed somebody without `auth_time`, its page under **Single sign-on** tells Admins so. Confirming
+still works, but HomePort can't tell whether it's fresh. To turn it on:
+
+- **Microsoft Entra:** open HomePort's app registration, choose **Token configuration › Add optional claim › ID** and
+  tick `auth_time`.
+- **Another provider:** have it put `auth_time` in its ID tokens. SHIP always does.
+
+The note goes away at the next sign-in or confirmation that has it, and when you set the provider up with another address
+or client id.
+
 ### What else asks for it
 
 What changes who can sign in asks for this whether **Ask for a second factor** is on or off. You confirm with:

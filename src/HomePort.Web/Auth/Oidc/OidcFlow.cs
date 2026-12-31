@@ -339,6 +339,7 @@ internal static partial class OidcFlow
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
             provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null);
+        await services.GetRequiredService<OidcSignInTimes>().NoteAsync(preset, provider, said: info.AuthTime is not null, confirming: false, cancellationToken);
         switch (step)
         {
             case TwoFactorStep.RetryAtProvider:

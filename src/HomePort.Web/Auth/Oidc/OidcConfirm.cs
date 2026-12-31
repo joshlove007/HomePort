@@ -211,6 +211,7 @@ internal static partial class OidcConfirm
             SignInProof.Remember(services, sessionId, stamp, providerId, issuer);
         }
 
+        await services.GetRequiredService<OidcSignInTimes>().NoteAsync(OidcPresets.Find(providerId)!, provider, said: info.AuthTime is not null, confirming: true, cancellationToken);
         var confirmedAt = info.AuthTime is { } at && at < now.UtcDateTime ? at : now.UtcDateTime;
         // A session that signed in there now belongs to the provider session just used, so its logout ends this one too.
         var sid = session.Method == info.Method ? info.Sid : null;

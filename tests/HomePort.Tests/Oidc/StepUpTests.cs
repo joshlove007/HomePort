@@ -205,6 +205,44 @@ public sealed class StepUpTests : IDisposable
     }
 
     [Fact]
+    public async Task The_providers_page_says_when_a_confirmation_had_no_sign_in_time_until_one_has_it()
+    {
+        // An ordinary sign-in isn't asked for the time, so one without it says nothing about confirming.
+        _test.Idp.Claims.Remove("auth_time");
+        await SignedInAsync("pwd", "mfa");
+        Assert.False(await SaysSoAsync());
+
+        using (await CallbackAsync(_client!, await StartConfirmAsync(_client!)))
+        {
+        }
+
+        Assert.True(await SaysSoAsync());
+
+        // Set up for another client, what the old one left out doesn't count.
+        await ReconfigureAsync(p => p.ClientId = "another");
+        Assert.False(await SaysSoAsync());
+        await ReconfigureAsync();
+        Assert.True(await SaysSoAsync());
+
+        // Neither does an ordinary sign-in without it take the note away, but one that has it does.
+        using var again = _test.Client();
+        using (await _test.SignInAsync(again))
+        {
+        }
+
+        Assert.True(await SaysSoAsync());
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
+        using (await _test.SignInAsync(again))
+        {
+        }
+
+        Assert.False(await SaysSoAsync());
+
+        async Task<bool> SaysSoAsync() =>
+            (await _client!.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct)).Contains("hp-provider-no-time", StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_confirmation_that_took_too_long_goes_back_to_the_page_and_changes_nothing()
     {
         await SignedInAsync("pwd", "mfa");
