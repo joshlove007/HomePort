@@ -48,6 +48,18 @@ internal static class PiholeAdmin
 
             var stored = await store.GetAsync<PiholeSettings>(PiholeSettings.Section, cancellationToken);
             var next = Effective(stored, form.Settings, isAdmin);
+            if (isAdmin && ServerKeys.KeepsSome(form.Token))
+            {
+                var storedToken = await secrets.GetAsync(PiholeSettings.TokenSecret, cancellationToken);
+                var (passwords, problem) = Filled(stored, next, form.Token!, storedToken, await secrets.VersionAsync(PiholeSettings.TokenSecret, cancellationToken));
+                if (passwords is null)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
+                }
+
+                form = form with { Token = passwords };
+            }
+
             var tokenChanged = isAdmin && !KeepsToken(form.Token);
             if (!tokenChanged && PiholeSettings.Entries(next.Url).Count > 0 && !MayKeepToken(stored, next) &&
                 await secrets.ExistsAsync(PiholeSettings.TokenSecret, cancellationToken))
@@ -96,6 +108,18 @@ internal static class PiholeAdmin
 
         var (stored, storedToken) = await PiholeSource.ReadSavedAsync(services, cancellationToken);
         var settings = Effective(stored, form.Settings, isAdmin);
+        if (isAdmin && ServerKeys.KeepsSome(form.Token))
+        {
+            var version = await services.GetRequiredService<SecretStore>().VersionAsync(PiholeSettings.TokenSecret, cancellationToken);
+            var (passwords, problem) = Filled(stored, settings, form.Token!, storedToken, version);
+            if (passwords is null)
+            {
+                return (false, problem);
+            }
+
+            form = form with { Token = passwords };
+        }
+
         string? token;
         if (isAdmin && !KeepsToken(form.Token))
         {
@@ -148,6 +172,11 @@ internal static class PiholeAdmin
             {
                 return AdminError.Invalid("Password");
             }
+
+            if (ServerKeys.Problem(url, form.Token) is { } unpaired)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, unpaired);
+            }
         }
 
         return settings.RefreshMs is 0 or (>= HomepageCards.MinRefreshMs and <= HomepageRules.MaxRefreshSeconds * 1000)
@@ -167,6 +196,12 @@ internal static class PiholeAdmin
         ShowTopBlocked = form.ShowTopBlocked,
         RefreshMs = form.RefreshMs,
     };
+
+    /// <summary>The passwords with the kept ones filled in (<see cref="ServerKeys"/>), or null and why not.</summary>
+    private static (string? Keys, string Problem) Filled(PiholeSettings saved, PiholeSettings next, string passwords, string? stored, string? version) =>
+        ServerKeys.Fill(passwords, PiholeSettings.Entries(next.Url), saved.Url,
+            ServerKeys.AtPlaces(saved.Url, PiholeSettings.Passwords(stored, PiholeSettings.Entries(saved.Url).Count)), version,
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)), ReenterToken);
 
     internal static bool KeepsToken(string? token) => SecretStore.KeepsStored(token);
 

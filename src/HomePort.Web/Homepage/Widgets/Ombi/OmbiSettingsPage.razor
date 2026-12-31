@@ -33,6 +33,7 @@
                     }
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Ombi URL" Placeholder="http://ombi.lan:3579" Class="mt-2" Disabled="!_isAdmin"
                                   HelperText="The address HomePort's server uses to reach Ombi." />
+                    <TabAddressButton App="Ombi" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                     <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                                   HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />

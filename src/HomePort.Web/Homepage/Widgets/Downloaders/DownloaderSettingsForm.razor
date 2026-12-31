@@ -35,6 +35,7 @@
                     }
                     <MudTextField T="string" Immediate="true" @bind-Value="_form.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="DownloaderAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
+                    <TabAddressButton App="@App.Title" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                     @if (_form is RTorrentSettings endpoint)
                     {
                         <MudTextField T="string" Immediate="true" @bind-Value="endpoint.UrlOverride" Label="XML-RPC address (optional)" Placeholder="http://rtorrent.lan/rutorrent/plugins/httprpc/action.php"
