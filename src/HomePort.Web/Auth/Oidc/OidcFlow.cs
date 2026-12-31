@@ -308,13 +308,15 @@ internal static partial class OidcFlow
 
         // The second step, judged on the group the person landed in after group mapping.
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
-        // Only SHIP signs people in then, so its word is enough and HomePort's own code isn't asked as well.
-        provider.TrustProviderTwoFactor |= proved && await ShipMode.SecondStepCountsAsync(db, providerId, identity.Issuer, provider, cancellationToken);
+        var counts = await ShipMode.SecondStepCountsAsync(db, providerId, identity.Issuer, provider, cancellationToken);
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
         // Linking an admin always asks for their HomePort code when they have one, unless the provider proved a second step.
-        var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) &&
+        var needsCodeAnswer = !(counts && proved) &&
                               (!provider.TrustProviderTwoFactor || linkingAdmin || OidcAssurance.Requires(provider.TwoFactor, group));
         var hasCode = needsCodeAnswer && user is not null && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
+        // Only SHIP signs people in while HomePort follows it, so its second step is enough whatever the switch says, and
+        // whoever has no HomePort code is asked for one there. Otherwise this is the switch itself.
+        provider.TrustProviderTwoFactor |= counts && (proved || !hasCode);
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
@@ -326,7 +328,7 @@ internal static partial class OidcFlow
             case TwoFactorStep.Refuse:
                 await AuditAsync(db, now, user?.Id, user?.Username ?? newAccount!.Username, "signin.oidc-refused",
                     $"{providerId} didn't confirm a second sign-in step{(user is null ? "; no account was made" : null)}", cancellationToken);
-                throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
+                throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, following));
             case TwoFactorStep.AskHomePortCode:
                 // Only an account with a code gets here, so never a new one.
                 return Results.Redirect(OidcTwoStep.Begin(http, user!, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
@@ -397,9 +399,8 @@ internal static partial class OidcFlow
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
-            throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
+            throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, await ShipMode.IsOnAsync(db, cancellationToken)));
         }
-
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
         // The session and its sign-in entry are saved together, so the entry can name the session.
