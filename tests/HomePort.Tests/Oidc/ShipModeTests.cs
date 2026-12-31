@@ -358,7 +358,7 @@ public sealed partial class ShipModeTests : IDisposable
         await StartAsync();
         await _test.WithDbAsync(async db =>
         {
-            db.ShipAccounts.Add(new ShipAccount { UserId = alex.Id, ShipId = id, BlockedReason = ShipReasons.Disabled });
+            (await db.ShipAccounts.SingleAsync(a => a.UserId == alex.Id, Ct)).BlockedReason = ShipReasons.Disabled;
             return await db.SaveChangesAsync(Ct);
         });
         using var client = await _test.SignedInClientAsync(root);

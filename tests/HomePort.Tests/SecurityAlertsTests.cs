@@ -1397,6 +1397,23 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task An_admin_who_gets_access_back_through_ship_alerts_like_a_new_one()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-back", GroupLevels.Admin);
+        var member = await Factory.AddUserAsync("eve': enabled, from SHIP; in group 0", GroupLevels.User);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        // Past that first look's own alert about a new Admin.
+        _fixture.Clock.Advance(TimeSpan.FromDays(1));
+
+        await AuditAsync("user.update", $"User {admin.Id} '{admin.Username}': enabled, from SHIP; in group 0", null);
+        await AuditAsync("user.update", $"User {member.Id} '{member.Username}': enabled, from SHIP; in group 4", null);
+
+        Assert.Equal("alerts-back is now an Admin", Assert.Single(await ScanAsync()).Title);
+    }
+
+    [Fact]
     public async Task A_crafted_account_name_can_neither_fake_nor_hide_a_group_change()
     {
         await UseSettingsAsync();

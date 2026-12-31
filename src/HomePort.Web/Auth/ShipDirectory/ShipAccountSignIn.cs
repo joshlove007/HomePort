@@ -36,6 +36,7 @@ internal static partial class ShipAccountSignIn
             LogReadFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ShipAccountSignIn)), exception);
         }
 
+        await FollowAsync(services, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var person = await db.ShipPeople.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
             ?? throw new OidcSignInException(!await db.ShipPeople.AnyAsync(cancellationToken)
@@ -89,6 +90,25 @@ internal static partial class ShipAccountSignIn
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return user;
+    }
+
+    // The copy can be newer than the accounts: HomePort stopped in between, or changing them failed. Nobody gets in with a
+    // level they no longer have.
+    private static async Task FollowAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ShipFollower.FollowAsync(services.GetRequiredService<IServiceScopeFactory>(), services.GetRequiredService<TimeProvider>(), cancellationToken);
+        }
+        catch (ShipFeedException)
+        {
+            // A level that can't be given at the moment changes nobody's access. The admin page says so.
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            LogFollowFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ShipAccountSignIn)), exception);
+            throw new OidcSignInException("HomePort couldn't bring your account up to date with SHIP. Try again in a minute, or ask an admin.");
+        }
     }
 
     /// <summary>
@@ -145,4 +165,7 @@ internal static partial class ShipAccountSignIn
 
     [LoggerMessage(EventId = 784, Level = LogLevel.Warning, Message = "SHIP directory: reading SHIP for a sign-in failed, so the last good copy decides")]
     private static partial void LogReadFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 787, Level = LogLevel.Error, Message = "SHIP directory: couldn't bring the accounts up to date for a sign-in, so it's refused")]
+    private static partial void LogFollowFailed(ILogger logger, Exception exception);
 }

@@ -228,6 +228,11 @@ internal static class UserFormSave
         {
             user.Disabled = form.Disabled;
             changed.Add("disabled");
+            // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.
+            foreach (var followed in await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken))
+            {
+                followed.BlockedReason = null;
+            }
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));

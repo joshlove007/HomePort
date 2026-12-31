@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Users.Identity;
 
@@ -181,6 +182,7 @@ internal static class ShipPlanner
             {
                 Detail = Join(hint, person.Locked ? LockedNote : null),
                 DisplayName = person.DisplayName,
+                Locked = person.Locked,
                 MaybeNotAPerson = string.IsNullOrWhiteSpace(person.Email),
             }
             : new ShipPlanRow(ShipOutcome.NotInLinkedGroup, person.Username, null, person.Id, null, null)
@@ -210,11 +212,11 @@ internal static class ShipPlanner
 
         if (people.All(p => !p.Enabled) && !directory.HasUnlistedLink(account))
         {
-            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = $"{Gone(people[0])} {problem}" };
+            return row with { Outcome = ShipOutcome.LosesAccess, After = null, IsShutByShip = people.All(p => !p.OutOfScope), Detail = $"{Gone(people[0])} {problem}" };
         }
 
         var best = people.Min(targetOf);
-        return best is null ? Keep(row with { Outcome = people.All(p => !p.Enabled) ? ShipOutcome.LosesAccess : ShipOutcome.NotInLinkedGroup, After = null }, frozen)
+        return best is null ? Keep(row with { Outcome = people.All(p => !p.Enabled) ? ShipOutcome.LosesAccess : ShipOutcome.NotInLinkedGroup, After = null, IsShutByShip = people.All(p => p is { Enabled: false, OutOfScope: false }) }, frozen)
             : best > account.GroupId ? Keep(row with { Outcome = ShipOutcome.LevelChange, After = best }, frozen)
             : row;
     }
@@ -227,21 +229,47 @@ internal static class ShipPlanner
         {
             ByName = !match.ById,
             NameTaken = match.NameTaken is not null,
+            Locked = person.Locked || account.Locked,
             DisplayName = person.DisplayName,
             ShipName = person.Username,
+            IsOldAccount = !match.ById && (account.BlockedByShip || (account.WasUnmatched && !account.Disabled) || (account.AsksBack && target is not null)),
+            IsBlockedNow = account.AsksBack && target is not null,
+            Compare = Compare(account, person),
         };
+        row = row with { IsNobodys = !match.ById && account.Disabled && !row.IsOldAccount };
         var rename = match.NameTaken ?? (account.Username == person.Username ? null : $"The user name becomes \"{person.Username}\". Apps that know people by user name may see a new person.");
-        var moved = match.ById && !account.ShipIds.Contains(person.Id) && account.DirectoryId != person.Id ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
-        var note = Join(Join(rename, moved), person.Locked ? LockedNote : null);
+        var moved = match.ById && !account.ShipIds.Contains(person.Id) && account.DirectoryId != person.Id && account.FollowedAs != person.Id ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
+        var noEmail = !string.IsNullOrWhiteSpace(account.Email) && string.IsNullOrWhiteSpace(person.Email)
+            ? $"SHIP has no email address for them, so {account.Email} goes away here."
+            : null;
+        var note = Join(Join(Join(rename, moved), noEmail), person.Locked ? LockedNote : account.Locked ? LockedHereNote : null);
+        if (row.IsOldAccount)
+        {
+            note = Join(OldAccount, note);
+        }
+        else if (row.IsBlockedNow)
+        {
+            note = Join("Blocked in HomePort now. It stays that way unless you tick it.", note);
+        }
+
         if (account.Disabled)
         {
-            return row with { Outcome = ShipOutcome.StaysDisabled, Before = null, After = null, Detail = "Disabled in HomePort, and it stays that way." };
+            row = row with { BlockedLevel = account.GroupId };
+            return (account.BlockedByShip || account.AsksBack) && target is not null
+                ? row with { Outcome = ShipOutcome.GetsAccessBack, Before = null, Detail = note }
+                : row with
+                {
+                    Outcome = ShipOutcome.StaysDisabled,
+                    Before = null,
+                    After = null,
+                    Detail = account.BlockedByShip ? Join("SHIP gives them no access.", row.IsOldAccount ? OldAccount : null) : "Disabled in HomePort, and it stays that way.",
+                };
         }
 
         // Disabled is SHIP's own word about this person, so a missing group doesn't matter.
         if (!person.Enabled)
         {
-            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = Join(Gone(person), Join(match.NameTaken, moved)) };
+            return row with { Outcome = ShipOutcome.LosesAccess, After = null, IsShutByShip = !person.OutOfScope, Detail = Join(Join(Gone(person), row.IsOldAccount ? OldAccount : null), Join(match.NameTaken, moved)) };
         }
 
         return target is null ? Keep(row with { Outcome = ShipOutcome.NotInLinkedGroup, Detail = note }, frozen)
@@ -287,7 +315,19 @@ internal static class ShipPlanner
 
     private static readonly string TooLong = $"The user name is longer than the {IdentityValues.UsernameLimit} characters HomePort allows. Shorten it in SHIP.";
 
-    private static string Gone(ShipPerson person) => person.Removed ? "Removed in SHIP." : "Disabled in SHIP.";
+    private static string Compare(ShipPlanAccount account, ShipPerson person)
+    {
+        var last = account.LastSignIn is { } at ? $"last signed in on {at.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}" : "never signed in";
+        return $"The account in HomePort: {Email(account.Email)}, {last}. The person in SHIP: {(string.IsNullOrWhiteSpace(person.DisplayName) ? person.Username : person.DisplayName)}, {Email(person.Email)}.";
+
+        static string Email(string? value) => string.IsNullOrWhiteSpace(value) ? "no email address" : value.Trim();
+    }
+
+    private const string LockedHereNote = "Locked in HomePort: they can't sign in until an Admin unlocks the account.";
+
+    private const string OldAccount = "Nobody in SHIP had this account before, and only its user name says it's theirs. Nobody gets in with it until an Admin ticks it. If it was somebody else's, delete it, and they get a new one.";
+
+    private static string Gone(ShipPerson person) => person.OutOfScope ? "SHIP no longer shares them with HomePort." : person.Removed ? "Removed in SHIP." : "Disabled in SHIP.";
 
     private const string LockedNote = "Locked in SHIP: they can't sign in until that ends.";
 

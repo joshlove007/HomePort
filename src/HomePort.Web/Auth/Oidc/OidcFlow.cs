@@ -384,7 +384,8 @@ internal static partial class OidcFlow
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
         // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
-        if (!await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken))
+        Task<bool> MayFinishAsync() => ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken);
+        if (!await MayFinishAsync())
         {
             throw new OidcSignInException(EndedWhileFinishing);
         }
@@ -407,9 +408,10 @@ internal static partial class OidcFlow
         var session = await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
             new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {info.ProviderId}" },
             describe: session => info.ApplyTo(session, now));
-        // Read again now the session exists: a logout or "sign out everywhere" that ran meanwhile can't have missed it.
+        // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that ran meanwhile
+        // can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
-        if (stampNow != expectedStamp || loggedOut())
+        if (stampNow != expectedStamp || loggedOut() || !await MayFinishAsync())
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);
