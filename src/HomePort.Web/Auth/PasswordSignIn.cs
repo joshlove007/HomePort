@@ -867,6 +867,6 @@ internal sealed partial class PasswordSignIn(
     [LoggerMessage(EventId = 774, Level = LogLevel.Information, Message = "Directory sign-in refused for user {UserId}: no directory group mapping matches")]
     private static partial void LogDeniedByGroups(ILogger logger, int? userId);
 
-    [LoggerMessage(EventId = 775, Level = LogLevel.Warning, Message = "Couldn't remember this sign-in at the server's own address")]
+    [LoggerMessage(EventId = 777, Level = LogLevel.Warning, Message = "Couldn't remember this sign-in at the server's own address")]
     private static partial void LogHomeSignInNotKept(ILogger logger, Exception exception);
 }
