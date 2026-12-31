@@ -23,7 +23,11 @@ internal static class BookmarkPage
         var bookmarks = await db.Bookmarks.AsNoTracking()
             .Where(b => b.Enabled && callerGroupId <= b.GroupId)
             .ToListAsync(cancellationToken);
-        return Arrange(categories, bookmarks);
+        var docks = await Dock.DockApps.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
+        return [.. Arrange(categories, bookmarks).Select(section => section with
+        {
+            Bookmarks = [.. section.Bookmarks.Select(bookmark => bookmark with { Url = docks.Outside(bookmark.Url) })],
+        })];
     }
 
     /// <summary>Sorts and groups <paramref name="visible"/> (bookmarks already filtered for the caller) by category.</summary>

@@ -465,6 +465,11 @@
                 notes.Add(HomePort.Web.Admin.Overview.HumanText.Count(Form.HeaderRules.Count, "header rule"));
             }
 
+            if (Form.HeaderRules.Any(GateHeaderRulesEditor.NeedsValue))
+            {
+                notes.Add("Header rule needs setup");
+            }
+
             if (Form.ForwardCookies == GateCookieForwarding.OnlyNamed)
             {
                 notes.Add("Named cookies only");

@@ -55,7 +55,9 @@ public sealed class StreamingFixture : IAsyncLifetime
             secure.AcceptAnyCertificate = true;
             var path = App("portal.example.com", Backend.Url);
             (path.PathPrefix, path.StripPathPrefix, path.SameOriginConfirmed) = ("/live", true, true);
-            db.GatedApps.AddRange(App("app.example.com", Backend.Url), quick, secure, path);
+            var nameless = App("nameless.example.com", Backend.Url);
+            nameless.HeaderRules = [new() { Direction = GateHeaderDirection.Response, Action = GateHeaderAction.Remove, Name = "Server" }];
+            db.GatedApps.AddRange(App("app.example.com", Backend.Url), quick, secure, path, nameless);
             await db.SaveChangesAsync();
         });
         await Factory.Services.GetRequiredService<GateConfig>().ReloadAsync();
@@ -75,6 +77,26 @@ public sealed class GateStreamingTests(StreamingFixture fixture) : IClassFixture
     private static readonly TimeSpan Guard = TimeSpan.FromMinutes(2);
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData("nameless.example.com", false)]
+    [InlineData("nameless.example.com", true)]
+    [InlineData("portal.example.com", false)]
+    public async Task No_answer_names_the_server_homeport_runs_on(string host, bool http2)
+    {
+        using var client = Client(http2);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(http2 ? fixture.Http2 : fixture.Http1, "/"));
+        request.Headers.Host = host;
+        request.Headers.Add("Cookie", (await SignInAsync()).Cookie);
+        if (http2)
+        {
+            (request.Version, request.VersionPolicy) = (HttpVersion.Version20, HttpVersionPolicy.RequestVersionExact);
+        }
+
+        using var response = await client.SendAsync(request, Cancel);
+
+        Assert.False(response.Headers.Contains("Server"));
+    }
 
     [Theory]
     [InlineData("app.example.com", "/ws", false)]
