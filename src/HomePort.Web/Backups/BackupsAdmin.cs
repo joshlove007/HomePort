@@ -1,6 +1,7 @@
 using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
@@ -25,6 +26,9 @@ internal static class BackupsAdmin
 {
     public const int ExportsPerWindow = 6;
     public const int OpensPerWindow = 10;
+
+    private const string FewerRefusal =
+        "Making fewer backups or keeping fewer of them is High risk: it needs a token with admin:high, or a person.";
 
     private static readonly AdminError AdminsOnly =
         new(StatusCodes.Status403Forbidden, "Only Admins can back up and restore. If your session ended, sign in again.");
@@ -170,20 +174,44 @@ internal static class BackupsAdmin
 
     public static async Task<AdminError?> SaveSettingsAsync(IServiceProvider services, CurrentUser caller, BackupSettings settings, CancellationToken cancellationToken)
     {
-        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        return await AdminAsync(services, caller, cancellationToken) is { } admin
+            ? await SaveSettingsAsync(AdminCall.ForPage(services, admin), settings, cancellationToken)
+            : AdminsOnly;
+    }
+
+    /// <summary>The save itself, for the page and <c>PATCH /settings/backups</c>. A caller of the API has been checked by then.</summary>
+    public static async Task<AdminError?> SaveSettingsAsync(AdminCall call, BackupSettings settings, CancellationToken cancellationToken)
+    {
+        if (call.Caller.GroupId != GroupLevels.Admin)
         {
             return AdminsOnly;
         }
 
         if (settings.Problem() is { } problem)
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
+            return ApiBody.FieldError(problem.Field, problem.Message);
         }
 
-        var store = services.GetRequiredService<SettingsStore>();
-        var db = services.GetRequiredService<HomePortDb>();
-        AdminAudit.Add(db, admin, services.GetRequiredService<TimeProvider>(), "database.backup.settings",
-            $"Schedule {settings.Schedule}, keep {(settings.KeepLast == 0 ? "all" : settings.KeepLast.ToString(CultureInfo.InvariantCulture))}");
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var stored = await BackupSettings.ReadAsync(store, cancellationToken);
+        if (settings.KeepsLessThan(stored) && call.HighRisk("Making fewer backups or keeping fewer of them", FewerRefusal) is { } high)
+        {
+            return high;
+        }
+
+        settings.Other = stored.Other;
+        var changed = new List<string>();
+        if (settings.Schedule != stored.Schedule)
+        {
+            changed.Add($"schedule {settings.Schedule}");
+        }
+
+        if (settings.KeepLast != stored.KeepLast)
+        {
+            changed.Add($"keep {(settings.KeepLast == 0 ? "all" : settings.KeepLast.ToString(CultureInfo.InvariantCulture))}");
+        }
+
+        AdminAudit.Add(call, "database.backup.settings", $"Backups: {ChangedFields.Words(changed)}");
         await store.SaveAsync(BackupSettings.Section, settings, cancellationToken);
         return null;
     }

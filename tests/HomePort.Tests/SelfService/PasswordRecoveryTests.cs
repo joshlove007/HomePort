@@ -83,10 +83,18 @@ public sealed partial class PasswordRecoveryTests : IClassFixture<SelfServiceFix
             Assert.Contains("reset-once", SelfServiceFixture.Card(WebUtility.HtmlDecode(await get.Content.ReadAsStringAsync(Cancel))), StringComparison.Ordinal);
         }
 
+        // A linked sign-in survives the reset, so the page names it.
+        await _fixture.Signin.WithScopeAsync(services =>
+        {
+            var db = services.GetRequiredService<HomePortDb>();
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = "https://id.example.test", Subject = "reset-once", UserId = user.Id, Linked = DateTime.UtcNow });
+            return db.SaveChangesAsync(Cancel);
+        });
         var mismatch = await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, path, token, NewPassword, "Something-else-3"));
         Assert.Contains("The two passwords don't match.", mismatch, StringComparison.Ordinal);
         var changed = await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, path, token, NewPassword, NewPassword));
         Assert.Contains("Password changed", changed, StringComparison.Ordinal);
+        Assert.Contains("Keycloak can still sign in to your account.", changed, StringComparison.Ordinal);
         var again = await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, path, token, "Third-password-4", "Third-password-4"));
         Assert.Contains("This link doesn't work", again, StringComparison.Ordinal);
 

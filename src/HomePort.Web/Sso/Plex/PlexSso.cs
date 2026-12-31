@@ -129,7 +129,7 @@ internal static class PlexSso
 
         return Uri.TryCreate(location, UriKind.Absolute, out var uri) &&
                (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
-               string.Equals(uri.Authority, http.Request.Host.Value, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(uri.Authority, http.Request.Authority(), StringComparison.OrdinalIgnoreCase) &&
                ReturnUrls.IsLocalPath(uri.PathAndQuery + uri.Fragment)
             ? uri.PathAndQuery + uri.Fragment
             : null;

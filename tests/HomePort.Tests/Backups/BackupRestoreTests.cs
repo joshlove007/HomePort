@@ -317,7 +317,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         var state = await InScopeAsync(factory, services => BackupScheduleState.ReadAsync(services.GetRequiredService<SettingsStore>(), Ct));
         Assert.NotNull(state.LastRun);
         Assert.NotEmpty(await factory.AuditAsync("database.backup.prune"));
-        Assert.Contains(await factory.AuditAsync("database.backup.settings"), a => a.Detail == "Schedule daily, keep 2");
+        Assert.Contains(await factory.AuditAsync("database.backup.settings"), a => a.Detail == "Backups: schedule daily, keep 2");
 
         await InScopeAsync(factory, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings(), Ct));
     }

@@ -5,25 +5,20 @@
 @inject ShipManifests Manifests
 @inject TimeProvider Time
 
-@* A list with people or groups from SHIP: asks SHIP again when somebody comes back to it, and once more when SHIP's own
-   copy (kept for 10 seconds) is out of date, and says so until then. The list also loads again after any other read of
-   SHIP. Put it on the page only for somebody who sees SHIP's people there (ShipAccess). *@
+@* A list with people or groups from SHIP: asks SHIP again when somebody comes back to it (ShipCheck), and loads again
+   after any read of SHIP. Its line keeps its room when it's empty, so nothing moves or gets covered. Screen readers only
+   hear a problem. Put it on the page only for somebody who sees SHIP's people there (ShipAccess). *@
 <link rel="stylesheet" href="@Assets["css/ship-lists.css"]" />
-<div class="hp-ship-checking" role="status">
-    @if (_checking)
+<div class="hp-ship-checking">
+    @if (_check?.IsSlow == true)
     {
-        <div><MudProgressCircular Size="Size.Small" Indeterminate="true" aria-hidden="true" /><span>Checking with SHIP</span></div>
+        <MudProgressCircular Size="Size.Small" Indeterminate="true" aria-hidden="true" />
+        <span aria-hidden="true">Checking with SHIP</span>
     }
-    else if (_problem is not null)
-    {
-        <div>Couldn't check with SHIP: @_problem</div>
-    }
+    <span role="status" class="hp-ship-problem" title="@Problem">@Problem</span>
 </div>
 
 @code {
-    /// <summary>Longer than SHIP keeps an answer.</summary>
-    internal static readonly TimeSpan Again = TimeSpan.FromSeconds(10.5);
-
     internal sealed record Place(string? Search, int? Group, string? Person, double Scroll);
 
     /// <summary>The list's name (<see cref="ShipDock.Lists"/>).</summary>
@@ -58,12 +53,13 @@
     private IJSObjectReference? _script;
     private (string?, int?) _told;
     private Place? _place;
-    private bool _checking;
-    private string? _problem;
-    private int _round;
+    private ShipCheck? _check;
+
+    private string? Problem => _check is { IsSlow: false, Problem: { } problem } ? $"Couldn't check with SHIP: {problem}" : null;
 
     protected override void OnInitialized()
     {
+        _check = new ShipCheck(Refresh.RequestAsync, () => Refresh.Problem, StateHasChanged, Time, _closed.Token);
         Refresh.Updated += OnUpdated;
         Manifests.Updated += OnUpdated;
     }
@@ -87,7 +83,7 @@
                 {
                     _place = place;
                     await Returned.InvokeAsync((place.Search, place.Group));
-                    // Not awaited: it goes on for as long as SHIP's own copy may be old.
+                    // Not awaited: it goes on for as long as SHIP's own answer may be old.
                     _ = CheckAsync();
                     StateHasChanged();
                     return;
@@ -140,45 +136,8 @@
         }
     }
 
-    /// <summary>Asks SHIP now and once more after <see cref="Again"/>. Asked again meanwhile, the wait starts over.</summary>
-    public async Task CheckAsync()
-    {
-        if (!Asks)
-        {
-            return;
-        }
-
-        var round = ++_round;
-        (_checking, _problem) = (true, null);
-        StateHasChanged();
-        string? problem = null;
-        try
-        {
-            await Refresh.RequestAsync(person: true).WaitAsync(_closed.Token);
-            await Task.Delay(Again, Time, _closed.Token);
-            if (round != _round)
-            {
-                return;
-            }
-
-            problem = await Refresh.RequestAsync(person: false).WaitAsync(_closed.Token) ? null : Refresh.Problem;
-        }
-        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception)
-        {
-            // A busy database, say. The next read is a minute away at most.
-            problem = "HomePort was busy. It tries again by itself.";
-        }
-
-        if (round == _round)
-        {
-            (_checking, _problem) = (false, problem);
-            StateHasChanged();
-        }
-    }
+    /// <summary>Somebody may have changed something in SHIP.</summary>
+    public Task CheckAsync() => Asks && _check is { } check ? check.CameBackAsync() : Task.CompletedTask;
 
     private void OnUpdated() => _ = InvokeAsync(async () =>
     {

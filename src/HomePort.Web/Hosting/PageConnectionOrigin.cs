@@ -57,7 +57,7 @@ internal static partial class PageConnectionOrigin
         }
 
         var address = http.RequestServices.GetRequiredService<HomePortOptions>().Address;
-        return Same(http.Request.Host.Value) || Same(TrustedProxy.ForwardedHost(http)) || SameAs(address.PublicUrl) || SameAs(address.PendingOrigin);
+        return Same(http.Request.Authority()) || Same(TrustedProxy.ForwardedHost(http)) || SameAs(address.PublicUrl) || SameAs(address.PendingOrigin);
 
         bool SameAs(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var home) && Same(home.Authority);
 

@@ -297,6 +297,43 @@
   overflow-wrap: anywhere;
 }
 
+#sign-ins > .hp-account-note {
+  margin: 12px 0;
+}
+
+.hp-sign-ins {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-sign-ins li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hp-border);
+}
+
+.hp-sign-ins-logo {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+}
+
+.hp-sign-ins-logo > * {
+  width: 100%;
+  height: 100%;
+}
+
+.hp-sign-ins-name {
+  display: grid;
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* --- Forms and buttons ------------------------------------------------------------------------------------------ */
 .hp-account-form {
   display: flex;

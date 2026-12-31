@@ -34,7 +34,9 @@ internal static class OidcAdminActions
     /// <summary>The wrong-code limit for confirming these changes.</summary>
     public const string ConfirmPurpose = "sso-settings-code";
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
-    public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
+    public const string ConfirmFirst = "Unlink your own sign-ins under Account > Security. It asks you to confirm it's you first.";
+    public const string LastSignInMethod = "That's your last way to sign in. " + AnotherWayFirst;
+    public const string AnotherWayFirst = "Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
     public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";
@@ -232,9 +234,12 @@ internal static class OidcAdminActions
     /// Removes a single sign-on link. Anyone may remove their own, but not their last way to sign in; only Admins
     /// someone else's. Directory and import records stay. The account's username and email stop counting for automatic
     /// linking. The providers' discovery documents and client secret files are read (or taken from the cache) before the
-    /// write transaction, so the last-way check knows which other links work.
+    /// write transaction, so the last-way check knows which other links work. Sessions signed in with it end too, the
+    /// caller's included. For their own link <paramref name="confirmedStamp"/> is the account's security stamp when they
+    /// confirmed it's them (<see cref="SignInProof"/>); without it nothing is removed.
     /// </summary>
-    public static async Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken)
+    public static async Task<string?> RemoveLinkAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken, string? confirmedStamp = null)
     {
         var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
         return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
@@ -260,6 +265,11 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
+            if (link.UserId == caller.Id && (confirmedStamp is null || confirmedStamp != link.User!.SecurityStamp))
+            {
+                return ConfirmFirst;
+            }
+
             if (link.UserId == caller.Id && GroupLevels.Allows(group, GroupLevels.CoAdmin) && await LastWayToConfirmAsync(services, caller, link.Provider, cancellationToken) is { } name)
             {
                 return $"This is your last way to confirm sensitive actions. Sign out and back in with {name} first, then remove it.";
@@ -276,7 +286,9 @@ internal static class OidcAdminActions
             // name or email, so those are no longer trusted for that (only an explicit link brings it back).
             link.User!.IdentifiersTrusted = false;
             link.User.RotateSecurityStamp();
+            AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "user.links-removed", $"{AdminAudit.Describe("User", link.User.Id, link.User.Username)}: {link.Provider}");
             await db.SaveChangesAsync(cancellationToken);
+            await LinkedSignIns.EndSessionsAsync(db, link.UserId, link.Provider, cancellationToken);
             return null;
         }, cancellationToken));
     }
