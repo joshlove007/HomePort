@@ -113,7 +113,7 @@
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">
                             Intermediates link a certificate to an authority that devices know. The certificate and its key stay as they are.
                         </MudText>
-                        <DropZone Id="hp-certificate-chain" What="the intermediates" Accept=".pem,.crt,.cer" Hint="Often called chain.pem or fullchain.pem. No private key."
+                        <DropZone Id="hp-certificate-chain" What="the intermediates" Accept=".pem,.crt,.cer" Hint="Often called chain.pem or fullchain.pem, without the private key"
                                   MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _certificateFile = e.File" OnRejected="_ => _certificateFile = null" />
                         <MudTextField T="string" Immediate="true" @bind-Value="_answer" Label="Or paste them" Lines="4" MaxLength="CertificateReader.MaxFileBytes"
                                       Placeholder="-----BEGIN CERTIFICATE-----" Disabled="@(_certificateFile is not null)" />
