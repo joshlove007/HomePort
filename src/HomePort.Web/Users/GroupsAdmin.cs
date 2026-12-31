@@ -100,7 +100,7 @@ internal static class GroupsAdmin
         return (group, null);
     }
 
-    /// <summary>Deletes group <paramref name="id"/> when nobody is in it; announcements shown to it forget it.</summary>
+    /// <summary>Deletes group <paramref name="id"/> when nobody is in it; announcements shown to it and apps that let it in forget it.</summary>
     public static async Task<AdminError?> DeleteAsync(AdminCall call, int id, CancellationToken cancellationToken)
     {
         var db = call.Db;
@@ -117,6 +117,7 @@ internal static class GroupsAdmin
         db.Groups.Remove(group);
         AdminAudit.Add(call, "group.delete", AdminAudit.Describe("Group", group.Id, group.Name));
         var lastBefore = await AdminAudit.LastIdAsync(db, cancellationToken);
+        await GroupRules.ForgetInAppsAsync(db, call.Time, group.Id, cancellationToken);
         await Announcements.AnnouncementRules.ForgetGroupAsync(db, call.Caller, call.Time, group.Id, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await AdminAudit.StampViaAsync(call, lastBefore, cancellationToken);

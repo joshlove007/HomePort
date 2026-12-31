@@ -112,7 +112,7 @@ public sealed partial class OrganizrImport
     private async Task ImportTabsAsync(Run run, CancellationToken cancellationToken)
     {
         var count = run.Report.Count("Tabs");
-        run.Report.Mappings.Add(new("tabs", "Tabs (order, group ranges and types kept, and ids unless a HomePort tab has them; internal pages mapped to HomePort pages)"));
+        run.Report.Mappings.Add(new("tabs", "Tabs (order, group ranges and types kept, and ids unless HomePort has used them; internal pages mapped to HomePort pages)"));
         var tabs = await db.Tabs.ToDictionaryAsync(t => t.Id, cancellationToken);
         var rows = run.Snapshot.Read("tabs");
         var made = run.Made.Match(MadeTabs, rows, "id", tabs, tabs.GetValueOrDefault,
@@ -124,6 +124,8 @@ public sealed partial class OrganizrImport
         var own = tabs.Values.Where(t => !recorded.Contains(t.Id) || t.Owner != ItemOwner.HomePort || inUse.Contains(t.Id)).ToHashSet();
         count.Kept = own.Count;
         var ownDefault = own.FirstOrDefault(t => t.IsDefault);
+        // As for users: an id a deleted tab may have had could still be named by what was set up for that tab.
+        var firstUnused = await FirstUnusedIdAsync("Tabs", tabs.Keys, cancellationToken);
         var nextId = await FirstUnusedIdAsync("Tabs", tabs.Keys.Concat(rows.Select(row => Int(row, "id") ?? 0)), cancellationToken);
         var moved = new List<string>();
         var leftAlone = new List<string>();
@@ -158,7 +160,7 @@ public sealed partial class OrganizrImport
 
             if (tab is null)
             {
-                tab = new Tab { Id = tabs.ContainsKey(id.Value) ? nextId++ : id.Value, Name = name };
+                tab = new Tab { Id = id.Value < firstUnused ? nextId++ : id.Value, Name = name };
                 if (tab.Id != id.Value)
                 {
                     moved.Add($"'{name}'");
@@ -223,7 +225,7 @@ public sealed partial class OrganizrImport
             tab.Preload = Flag(row, "preload");
         }
 
-        WarnList(run, "Tabs with a new id, because one made in HomePort has theirs: ", moved, ". HomePort's tabs stay as they are.");
+        WarnList(run, "Tabs with a new id, because one in HomePort has or had theirs: ", moved, ". HomePort's tabs stay as they are.");
         WarnList(run, "Imported tabs left as they are, because the gate, Dock or another service uses them now: ", leftAlone, ".");
         var defaults = tabs.Values.Where(t => t.IsDefault).OrderBy(t => t.Order).ToList();
         if (defaults.Count > 1)
@@ -274,7 +276,7 @@ public sealed partial class OrganizrImport
             return;
         }
 
-        run.Report.Mappings.Add(new("BOOKMARK-categories, BOOKMARK-tabs", "Bookmark categories and Bookmarks (ids kept unless HomePort's own have them)"));
+        run.Report.Mappings.Add(new("BOOKMARK-categories, BOOKMARK-tabs", "Bookmark categories and Bookmarks (ids kept unless HomePort has used them)"));
         var categories = await db.BookmarkCategories.ToListAsync(cancellationToken);
         var bookmarks = await db.Bookmarks.ToDictionaryAsync(b => b.Id, cancellationToken);
         var madeCategories = run.Made.Match(MadeBookmarkCategories, categoryRows, "category_id", categories.ToDictionary(c => c.Id),
@@ -345,6 +347,7 @@ public sealed partial class OrganizrImport
         }
 
         var defaultCategory = categories.Find(c => c.IsDefault)?.CategoryId;
+        var firstUnused = await FirstUnusedIdAsync("Bookmarks", bookmarks.Keys, cancellationToken);
         var nextId = await FirstUnusedIdAsync("Bookmarks", bookmarks.Keys.Concat(bookmarkRows.Select(row => Int(row, "id") ?? 0)), cancellationToken);
         var moved = new List<string>();
         foreach (var row in bookmarkRows)
@@ -361,7 +364,7 @@ public sealed partial class OrganizrImport
 
             if (!madeBookmarks.TryGetValue(id.Value, out var bookmark))
             {
-                bookmark = new Bookmark { Id = bookmarks.ContainsKey(id.Value) ? nextId++ : id.Value, Name = name, Url = url };
+                bookmark = new Bookmark { Id = id.Value < firstUnused ? nextId++ : id.Value, Name = name, Url = url };
                 if (bookmark.Id != id.Value)
                 {
                     moved.Add($"'{name}'");
@@ -395,7 +398,7 @@ public sealed partial class OrganizrImport
             bookmark.TextColor = Cut(Text(row, "text_color"), 50);
         }
 
-        WarnList(run, "Bookmarks with a new id, because one made in HomePort has theirs: ", moved, ". HomePort's bookmarks stay as they are.");
+        WarnList(run, "Bookmarks with a new id, because one in HomePort has or had theirs: ", moved, ". HomePort's bookmarks stay as they are.");
         await db.SaveChangesAsync(cancellationToken);
         imported.ForEach(c => run.Made.Of(MadeBookmarkCategories)[c.Id] = c.Category.Id);
     }

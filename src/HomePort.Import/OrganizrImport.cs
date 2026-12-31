@@ -53,7 +53,9 @@ public sealed partial class OrganizrImport(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
-            var adminsBefore = await AdminsWhoCanSignInAsync(await ReadDirectoryAsync(cancellationToken), cancellationToken);
+            run.SsoBefore = await ReadSsoAsync(cancellationToken);
+            run.ModeBefore = (await ReadDirectoryAsync(cancellationToken)).Mode;
+            var adminsBefore = await AdminsWhoCanSignInAsync(run, await ReadDirectoryAsync(cancellationToken), cancellationToken);
             run.Made = await ReadMadeAsync(run, cancellationToken);
             await ImportGroupsAsync(run, cancellationToken);
             await ImportUsersAsync(run, cancellationToken);
@@ -250,6 +252,11 @@ public sealed partial class OrganizrImport(
         public List<string> ReplacedCards { get; } = [];
 
         public List<string> ReplacedSecrets { get; } = [];
+
+        /// <summary>HomePort's single sign-on providers and how passwords were checked, as they were before this run.</summary>
+        public Dictionary<string, SsoProvider> SsoBefore { get; set; } = [];
+
+        public string ModeBefore { get; set; } = "internal";
 
         /// <summary>Secrets bound to an address the import kept (<see cref="KeptAddress"/>): neither replaced nor removed.</summary>
         public HashSet<string> HeldSecrets { get; } = new(StringComparer.Ordinal);

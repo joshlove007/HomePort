@@ -110,7 +110,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 {
     public const string RoutePrefix = "homeport-gate-";
     public const string AppIdMetadata = "homeport.gateAppId";
-    private const string ExternalSection = "gate.reload";
+    private const string ExternalSection = GatedApp.ReloadSection;
 
     private readonly SemaphoreSlim _checking = new(1, 1);
     private long _version;
@@ -123,7 +123,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     /// <summary>Lets a running web app see a gate change committed by the separate CLI process.</summary>
     public static Task PublishAsync(IServiceProvider services, CancellationToken cancellationToken) =>
-        services.GetRequiredService<SettingsStore>().SaveAsync(ExternalSection, new ReloadStamp { Value = Guid.NewGuid().ToString("N") }, cancellationToken);
+        PublishAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+
+    /// <inheritdoc cref="PublishAsync(IServiceProvider, CancellationToken)"/>
+    public static Task PublishAsync(SettingsStore settings, CancellationToken cancellationToken) =>
+        settings.SaveAsync(ExternalSection, new ReloadStamp { Value = Guid.NewGuid().ToString("N") }, cancellationToken);
 
     /// <summary>Reads the shared stamp only when another connection committed; reloads the routes if the CLI changed the gate.</summary>
     public async Task CheckExternalAsync(IServiceProvider services, CancellationToken cancellationToken)

@@ -96,6 +96,7 @@ public sealed partial class OrganizrImport
 
             if (!groups.TryGetValue(groupId, out var group))
             {
+                await ForgetDeletedGroupAsync(run, groupId, name, cancellationToken);
                 group = new Group { Id = groupId, Name = name };
                 db.Groups.Add(group);
                 groups[groupId] = group;
@@ -169,10 +170,35 @@ public sealed partial class OrganizrImport
         }
     }
 
+    // Apps may still allow a group that was deleted; one that comes in at its level isn't that group.
+    private async Task ForgetDeletedGroupAsync(Run run, int groupId, string name, CancellationToken cancellationToken)
+    {
+        var apps = (await db.GatedApps.ToListAsync(cancellationToken)).Where(a => a.AllowedGroupIds.Contains(groupId)).ToList();
+        if (apps.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var app in apps)
+        {
+            app.AllowedGroupIds = [.. app.AllowedGroupIds.Where(id => id != groupId)];
+        }
+
+        run.Report.Warn($"Group '{name}' has the level of a deleted HomePort group that was allowed into {string.Join(", ", apps.Select(a => a.Host + a.PathPrefix))}. It isn't allowed in there; add it yourself if it should be.");
+        var stamp = await db.Settings.FindAsync([GatedApp.ReloadSection], cancellationToken);
+        if (stamp is null)
+        {
+            db.Settings.Add(stamp = new SettingsSection { Name = GatedApp.ReloadSection });
+        }
+
+        stamp.Json = new System.Text.Json.Nodes.JsonObject { ["value"] = Guid.NewGuid().ToString("N") }.ToJsonString();
+        stamp.Updated = run.Now;
+    }
+
     private async Task ImportUsersAsync(Run run, CancellationToken cancellationToken)
     {
         var count = run.Report.Count("Users");
-        run.Report.Mappings.Add(new("users", "Users (ids kept unless a HomePort account has them; bcrypt hashes, groups and avatars kept)"));
+        run.Report.Mappings.Add(new("users", "Users (ids kept unless HomePort has used them; bcrypt hashes, groups and avatars kept)"));
         var users = await db.Users.ToDictionaryAsync(u => u.Id, cancellationToken);
         // Keyed like the database compares names (NOCASE: ASCII letters only), so "Änne" and "änne" are two people.
         var idsByName = users.Values.ToDictionary(u => FoldAscii(u.Username), u => u.Id, StringComparer.Ordinal);
@@ -210,7 +236,11 @@ public sealed partial class OrganizrImport
         var bcryptCount = 0;
         var lockScreenCount = 0;
         var rows = run.Snapshot.Read("users");
+        // HomePort never uses an account's id twice, so nothing that still names a deleted one (an app's allow list, the
+        // audit log) can come to mean someone else.
+        var firstUnused = await FirstUnusedIdAsync("Users", users.Keys, cancellationToken);
         var nextId = await FirstUnusedIdAsync("Users", users.Keys.Concat(rows.Select(row => Int(row, "id") ?? 0)), cancellationToken);
+        var ownTwoFactor = new HashSet<int>();
 
         foreach (var row in rows)
         {
@@ -254,6 +284,11 @@ public sealed partial class OrganizrImport
                     userId = nextId++;
                     run.Report.Warn($"User '{username}' gets id {userId} instead of {organizrId}, because HomePort account '{holder.Username}' has that id. '{holder.Username}' stays as it is.");
                 }
+                else if (userId < firstUnused)
+                {
+                    userId = nextId++;
+                    run.Report.Info($"User '{username}' gets id {userId} instead of {organizrId}, because a deleted HomePort account may have had that id.");
+                }
             }
 
             var groupId = Int(row, "group_id");
@@ -264,15 +299,18 @@ public sealed partial class OrganizrImport
             }
 
             var hash = Text(row, "password");
-            if (IsBcryptHash(hash))
-            {
-                bcryptCount++;
-            }
-            else if (hash is not null)
+            if (hash is not null && !IsBcryptHash(hash))
             {
                 run.Report.Warn($"User '{username}' has a password hash in an unknown format; they need a password reset.");
                 hash = null;
             }
+
+            var authService = Text(row, "auth_service") ?? "internal";
+            var totpSecret = authService.StartsWith("google::", StringComparison.Ordinal) && authService.Length > 8 ? authService[8..] : null;
+            var (ownPassword, ownCode) = samePerson
+                ? await KeptAdminSignInAsync(run, users[userId], hash, totpSecret, cancellationToken)
+                : (false, false);
+            bcryptCount += hash is not null && !ownPassword ? 1 : 0;
 
             // The same person keeps HomePort's own state: disabled, locked, how they sign in.
             if (!users.TryGetValue(userId, out var user))
@@ -317,9 +355,13 @@ public sealed partial class OrganizrImport
 
             user.Username = username;
             user.Email = email is { Length: <= 254 } && !User.IsReservedEmail(email) ? email : null;
-            user.PasswordHash = hash;
-            // Unknown: an Organizr hash of a directory account is its directory password (docs/spec/auth-and-sso.md §9 item 20).
-            user.PasswordFromDirectory = null;
+            if (!ownPassword)
+            {
+                user.PasswordHash = hash;
+                // Unknown: an Organizr hash of a directory account is its directory password (docs/spec/auth-and-sso.md §9 item 20).
+                user.PasswordFromDirectory = null;
+            }
+
             user.GroupId = groupId.Value;
             user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
@@ -343,10 +385,13 @@ public sealed partial class OrganizrImport
                 user.AuthSource = ImportedAuthSource;
             }
 
-            var authService = Text(row, "auth_service") ?? "internal";
-            if (authService.StartsWith("google::", StringComparison.Ordinal) && authService.Length > 8)
+            if (ownCode)
             {
-                userSecrets.Add(($"users.{userId}.totpSecret", authService[8..]));
+                ownTwoFactor.Add(userId);
+            }
+            else if (totpSecret is not null)
+            {
+                userSecrets.Add(($"users.{userId}.totpSecret", totpSecret));
             }
             else if (authService != "internal" && !authService.StartsWith("oidc::", StringComparison.Ordinal))
             {
@@ -401,12 +446,38 @@ public sealed partial class OrganizrImport
         {
             foreach (var name in new[] { $"users.{userId}.totpSecret", $"users.{userId}.plexToken" })
             {
-                if (!userSecrets.Exists(s => s.Name == name))
+                if (!userSecrets.Exists(s => s.Name == name) && !(ownTwoFactor.Contains(userId) && name.EndsWith(".totpSecret", StringComparison.Ordinal)))
                 {
                     await RemoveSecretAsync(run, name, cancellationToken);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Whether an Admin or Co-Admin an earlier import made keeps the password and the two-factor sign-in they have in
+    /// HomePort. A password still stored as Organizr's hash was never used or changed here, so it follows Organizr. Any
+    /// other may have been changed here (a first sign-in replaces the hash too, so there's no telling), and so may a
+    /// two-factor sign-in that differs: those stay.
+    /// </summary>
+    private async Task<(bool Password, bool TwoFactor)> KeptAdminSignInAsync(Run run, User user, string? hash, string? totpSecret, CancellationToken cancellationToken)
+    {
+        if (!GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin))
+        {
+            return (false, false);
+        }
+
+        var password = user.PasswordHash != hash && !IsBcryptHash(user.PasswordHash);
+        var name = $"users.{user.Id.ToString(CultureInfo.InvariantCulture)}.totpSecret";
+        var twoFactor = !run.Options.SkipSecrets &&
+            (await secrets.ExistsAsync(name, cancellationToken) ? totpSecret is null || await secrets.GetAsync(name, cancellationToken) != totpSecret : totpSecret is not null);
+        if (password || twoFactor)
+        {
+            var what = password && twoFactor ? "password and two-factor sign-in" : password ? "password" : "two-factor sign-in";
+            run.Report.Warn($"{(user.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")} '{user.Username}' keeps the {what} they have in HomePort, which may have changed since the last import. Organizr's isn't copied.");
+        }
+
+        return (password, twoFactor);
     }
 
     private async Task ImportSessionsAsync(Run run, CancellationToken cancellationToken)
@@ -524,18 +595,19 @@ public sealed partial class OrganizrImport
     {
         await KeepLocalAdminsAsync(run, before, cancellationToken);
         var directory = await ReadDirectoryAsync(cancellationToken);
-        var after = await AdminsWhoCanSignInAsync(directory, cancellationToken);
+        await ReportLostPasswordsAsync(run, directory, cancellationToken);
+        var after = await AdminsWhoCanSignInAsync(run, directory, cancellationToken);
         string message;
         if (after.Count == 0)
         {
             var how = directory.Mode == "external"
-                ? "Passwords are checked by the directory only, so an admin needs to be linked to the imported LDAP directory (or have an SSO link)."
-                : "An admin needs a password HomePort can check, a link to the imported LDAP directory, or an SSO link.";
+                ? "Passwords are checked by the directory only, so an admin needs to be linked to the imported LDAP directory (or to a single sign-on provider that's on after the import)."
+                : "An admin needs a password HomePort can check, a link to the imported LDAP directory, or a link to a single sign-on provider that's on after the import.";
             message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} Fix an admin in Organizr (or HomePort) first.";
         }
         else if (run.Options.ActorUserId is { } actor && before.Contains(actor) && !after.Contains(actor))
         {
-            message = "After this import you couldn't sign in with your own account any more: it signs in through a directory that Organizr's settings replace. Choose Make local for it on the Users page, or import as another Admin.";
+            message = "After this import you couldn't sign in with your own account any more: it signs in through a directory or single sign-on that Organizr's settings replace. Choose Make local for it on the Users page, or import as another Admin.";
         }
         else
         {
@@ -563,7 +635,7 @@ public sealed partial class OrganizrImport
             return;
         }
 
-        var after = await AdminsWhoCanSignInAsync(directory, cancellationToken);
+        var after = await AdminsWhoCanSignInAsync(run, directory, cancellationToken);
         var lockedOut = before.Where(id => !after.Contains(id) && !run.ImportedUserIds.Contains(id)).ToList();
         foreach (var admin in await db.Users.Where(u => lockedOut.Contains(u.Id)).OrderBy(u => u.Id).ToListAsync(cancellationToken))
         {
@@ -585,8 +657,39 @@ public sealed partial class OrganizrImport
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    // Everyone else whose HomePort password stops working, for the report: Admins are dealt with one by one above.
+    private async Task ReportLostPasswordsAsync(Run run, ImportedDirectory directory, CancellationToken cancellationToken)
+    {
+        if (directory.Mode != "external")
+        {
+            return;
+        }
+
+        var issuer = directory.Issuer;
+        var names = (await db.Users.AsNoTracking()
+                .Where(u => u.GroupId != GroupLevels.Admin && u.PasswordHash != null && !u.DirectorySignInDisabled && !u.Disabled &&
+                    !db.ExternalLogins.Any(l => l.UserId == u.Id && l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer))
+                .OrderBy(u => u.Id)
+                .Select(u => new { u.Id, u.Username })
+                .ToListAsync(cancellationToken))
+            // HomePort's own lose theirs when the mode changes; imported ones when HomePort's own directory was kept.
+            .Where(u => run.ImportedUserIds.Contains(u.Id) ? run.KeptOtherDirectory : run.ModeBefore != "external")
+            .Select(u => $"'{u.Username}'")
+            .ToList();
+        if (names.Count == 0)
+        {
+            return;
+        }
+
+        const int Shown = 10;
+        var who = names.Count == 1 ? "1 other HomePort account can't sign in with its" : $"{names.Count.ToString(CultureInfo.InvariantCulture)} other HomePort accounts can't sign in with their";
+        var more = names.Count > Shown ? $" and {(names.Count - Shown).ToString(CultureInfo.InvariantCulture)} more" : string.Empty;
+        run.Report.Warn($"{who} HomePort password after this import, because sign-in uses the directory only: {string.Join(", ", names.Take(Shown))}{more}. " +
+            "Link them to the directory, or choose Make local for them, on the Users page.");
+    }
+
     /// <summary>The enabled, unlocked accounts in the Admin group that can sign in while <paramref name="directory"/> is the directory in use.</summary>
-    private async Task<HashSet<int>> AdminsWhoCanSignInAsync(ImportedDirectory directory, CancellationToken cancellationToken)
+    private async Task<HashSet<int>> AdminsWhoCanSignInAsync(Run run, ImportedDirectory directory, CancellationToken cancellationToken)
     {
         var admins = await db.Users.AsNoTracking().Where(u => u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked).ToListAsync(cancellationToken);
         var adminIds = admins.Select(u => u.Id).ToList();
@@ -594,7 +697,8 @@ public sealed partial class OrganizrImport
             .Where(l => adminIds.Contains(l.UserId) && l.Provider != ImportProvenanceProvider)
             .Select(l => new { l.UserId, l.Provider, l.Issuer, l.Subject })
             .ToListAsync(cancellationToken);
-        var withSso = links.Where(l => l.Provider != DirectoryIdentity.Provider).Select(l => l.UserId).ToHashSet();
+        var sso = await ReadSsoAsync(cancellationToken);
+        var withSso = links.Where(l => l.Provider != DirectoryIdentity.Provider && SsoLinkWorks(sso, run.SsoBefore, l.Provider, l.Issuer)).Select(l => l.UserId).ToHashSet();
         var issuer = directory.Issuer;
         var directoryLinks = links.Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer).Select(l => (l.UserId, l.Subject)).ToHashSet();
         return [.. admins.Where(admin => CanSignIn(admin, directory, withSso, directoryLinks)).Select(admin => admin.Id)];

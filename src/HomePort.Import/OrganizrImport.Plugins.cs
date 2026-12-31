@@ -101,6 +101,7 @@ public sealed partial class OrganizrImport
         // The same message is recognised by what it says, not only its id: someone may have chatted in HomePort already.
         var existing = await db.ChatMessages.AsNoTracking().ToDictionaryAsync(m => m.Id, cancellationToken);
         var known = existing.Values.Select(m => (m.Time, m.Username, m.Text)).ToHashSet();
+        var firstUnused = await FirstUnusedIdAsync("ChatMessages", [], cancellationToken);
         var nextId = await FirstUnusedIdAsync("ChatMessages", rows.Select(row => Int(row, "id") ?? 0), cancellationToken);
         var matched = 0;
         foreach (var row in rows)
@@ -125,7 +126,7 @@ public sealed partial class OrganizrImport
 
             db.ChatMessages.Add(new ChatMessage
             {
-                Id = there is null ? id.Value : nextId++,
+                Id = id.Value < firstUnused ? nextId++ : id.Value,
                 Time = time ?? run.Now,
                 UserId = byName.TryGetValue(FoldAscii(name), out var userId) ? userId : null,
                 Username = name,
