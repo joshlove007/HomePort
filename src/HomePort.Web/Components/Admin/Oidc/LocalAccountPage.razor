@@ -109,7 +109,7 @@
                             <MudText Typo="Typo.subtitle1" HtmlTag="h2">Authenticator app</MudText>
                             <MudText Typo="Typo.body2" Class="mb-2">Scan this with an authenticator app, then enter the code it shows.</MudText>
                             <img src="@_qr" alt="QR code for your authenticator app" width="200" height="200" />
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">Can't scan it? Enter this key instead: <code>@_secret</code></MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">Can't scan it? Enter this key instead: <code id="local-account-key" class="hp-copy-value">@_secret</code><CopyButton For="local-account-key" What="the key" /></MudText>
                         </div>
                         <MudTextField @bind-Value="_code" Immediate="true" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric" UserAttributes="@Autocomplete("off")" />
                         <div>

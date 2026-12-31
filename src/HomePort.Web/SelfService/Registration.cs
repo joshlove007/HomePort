@@ -113,7 +113,7 @@ internal static partial class Registration
 
         var username = form.Username?.Trim() ?? string.Empty;
         var email = form.Email?.Trim() ?? string.Empty;
-        if (!IsAllowedUsername(username))
+        if (!UserRules.IsAllowedUsername(username))
         {
             return RegistrationResult.BadUsername;
         }
@@ -291,14 +291,6 @@ internal static partial class Registration
         return result;
     }
 
-    /// <summary>
-    /// 2 to 50 letters, digits, dots, dashes and underscores, starting with a letter or digit: nothing that looks like
-    /// an email address (so it can't pose as someone else's) and not <c>guest</c>, the name forward auth gives guests.
-    /// </summary>
-    public static bool IsAllowedUsername(string username) =>
-        username.Length <= UserRules.UsernameLimit && UsernamePattern().IsMatch(username) &&
-        !username.Equals("guest", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>Used as anyone's user name or email, or as a directory name linked to an account.</summary>
     internal static async Task<bool> UsernameTakenAsync(HomePortDb db, string username, CancellationToken cancellationToken)
     {
@@ -322,14 +314,14 @@ internal static partial class Registration
         return CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(stored)), SHA256.HashData(Encoding.UTF8.GetBytes(submitted)));
     }
 
-    internal static User NewUser(string username, string email, string passwordHash, int groupId, DateTime now) => new()
+    internal static User NewUser(string username, string? email, string passwordHash, int groupId, DateTime now) => new()
     {
         Username = username,
         Email = email,
         PasswordHash = passwordHash,
         PasswordFromDirectory = false,
         GroupId = groupId,
-        Image = UserRules.GravatarUrl(email),
+        Image = email is null ? null : UserRules.GravatarUrl(email),
         Created = now,
         AuthSource = AuthSource,
         IdentifiersTrusted = false,
@@ -361,6 +353,4 @@ internal static partial class Registration
             Detail = detail.Length > 2000 ? detail[..2000] : detail,
         });
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{1,49}$", RegexOptions.CultureInvariant)]
-    private static partial Regex UsernamePattern();
 }

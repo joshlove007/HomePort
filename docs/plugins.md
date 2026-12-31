@@ -21,11 +21,13 @@ account in a group you pick, without opening self-registration to everyone.
 
 - **Codes** are 12 characters from `A-Z` and `2-9` without the look-alikes `O`, `I`, `0` and `1` (60 random bits),
   shown as `ABCD-EFGH-JKLM`. HomePort shows a code once, when it's made, and stores only its SHA-256; dashes, spaces
-  and case don't matter when it's typed. Copy it, or tick *Email the invite* (needs [email](email-and-self-service.md)
+  and case don't matter when it's typed. **Copy invite link** gives a link to send, on the public address (the one you
+  have open when none is set), or copy the code, or tick *Email the invite* (needs [email](email-and-self-service.md)
   and a link address): the email carries a link to `/signin/invite?code=...` and the code.
 - **Each invite** has a group (never Admin, Co-Admin or Guest), a number of uses (1 to 100, default 1) and an
   expiry (1 to 365 days, default from the settings). An address on the invite becomes the new account's address, so an invite with an address works once.
-- **Redeeming** (`/signin/invite`, or `POST /api/v2/plugins/invites/{code}`) creates a local account under the
+  Without one, the person may give an address of their own or leave it out.
+- **Redeeming** (`/signin/invite`, which the sign-in page links to as **Have an invite code?** while invites can be used, or `POST /api/v2/plugins/invites/{code}`) creates a local account under the
   self-registration rules: the user name, email, principal names and directory names must be free, the password
   follows the usual rules, and the account's name and email aren't trusted for single sign-on matching (`AuthSource`
   `register`). It works while the plugin is on, unless sign-in is set to the directory only. Each address may try
@@ -42,7 +44,7 @@ account in a group you pick, without opening self-registration to everyone.
 
 Organizr routes: `GET /api/v2/plugins/invites/settings` (Co-Admin), `GET` and `POST /api/v2/plugins/invites` (list and
 create, `INVITES-Auth-include`), `GET /api/v2/plugins/invites/{code}` (check a code, anyone), `POST .../{code}`
-(redeem: `username`, `email`, `password`, optional `passwordConfirm`), `DELETE .../{code}` (by code or by row id).
+(redeem: `username`, `password`, optional `email`, optional `passwordConfirm`), `DELETE .../{code}` (by code or by row id).
 Rows use Organizr's `invites` columns (`id`, `date`, `email`, `username`, `dateused`, `usedby`, `valid` `Yes`/`No`,
 `type`, `invitedby`) plus `group_id`, `uses`, `max_uses` and `expires`; `code` and `ip` are always null (HomePort
 keeps neither). Create takes `username` (who it's for), `email`, `group_id`, `days`, `uses` and `sendEmail` (default:

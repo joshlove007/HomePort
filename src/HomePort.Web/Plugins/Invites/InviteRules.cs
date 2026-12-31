@@ -58,6 +58,9 @@ internal static class InviteRules
 
     public static string NewCode() => Format(new string(RandomNumberGenerator.GetItems<char>(Alphabet, CodeLength)));
 
+    /// <summary>The address that opens the redemption page with <paramref name="code"/> filled in.</summary>
+    public static string LinkFor(Uri linkBase, string code) => Mailer.Link(linkBase, $"{RedeemPath.TrimStart('/')}?code={Uri.EscapeDataString(code)}");
+
     /// <summary><c>ABCD-EFGH-JKLM</c>: groups of four, as people read them.</summary>
     public static string Format(string code)
     {
@@ -324,7 +327,7 @@ internal static class InviteRules
         var time = services.GetRequiredService<TimeProvider>();
         var now = time.GetUtcNow().UtcDateTime;
         var username = form.Username?.Trim() ?? string.Empty;
-        if (!Registration.IsAllowedUsername(username))
+        if (!UserRules.IsAllowedUsername(username))
         {
             return (RedeemResult.BadUsername, null);
         }
@@ -349,9 +352,10 @@ internal static class InviteRules
             return (RedeemResult.InvalidCode, null);
         }
 
-        // An invite sent to an address makes the account with that address.
-        var email = invite.Email ?? form.Email?.Trim() ?? string.Empty;
-        if (!MailAddresses.IsUsable(email) || email.Length > UserRules.EmailLimit)
+        // An invite for an address makes the account with that address. Without one it's the person's choice, as when an
+        // Admin adds an account.
+        var email = invite.Email ?? (string.IsNullOrWhiteSpace(form.Email) ? null : form.Email.Trim());
+        if (email is not null && (!MailAddresses.IsUsable(email) || email.Length > UserRules.EmailLimit))
         {
             return (RedeemResult.BadEmail, null);
         }
@@ -361,7 +365,7 @@ internal static class InviteRules
             return (RedeemResult.UsernameTaken, null);
         }
 
-        if (await UserRules.CheckEmailAsync(db, email, 0, cancellationToken) is not null)
+        if (email is not null && await UserRules.CheckEmailAsync(db, email, 0, cancellationToken) is not null)
         {
             return (RedeemResult.EmailTaken, null);
         }
