@@ -168,6 +168,61 @@ sudo docker network inspect homeport --format '{{range .IPAM.Config}}{{.Subnet}}
 No such line after browsing through the proxy means it's set up right. If there is one, trust that address (as a
 single address it's `<address>/32`, for example in `HomePort__TrustedProxyNetworks__1`) or fix the subnet.
 
+## Address and network
+
+*Admin > Portal > Portal settings > Address and network* changes these without editing the compose file or restarting:
+
+| Setting | Compose value |
+| --- | --- |
+| Public address | `HomePort__PublicUrl` |
+| Trusted proxies | `HomePort__TrustedProxyNetworks__0..n` |
+| Sites that may show HomePort in a frame | `HomePort__FrameAncestors__0..n` |
+| Cookie domain | `HomePort__CookieDomain` |
+| Additional names | `HomePort__AdditionalHosts__0..n` |
+
+Each setting shows whether its value comes from Compose or was set on the page. The Compose value counts until an Admin
+sets one on the page, and *Use the Compose value* goes back to it. `HomePort__UnknownHosts` stays in Compose; the page shows it.
+
+**A change is tried for two minutes.** It works at once, and HomePort goes back to the old values by itself unless an
+Admin presses *Keep the new settings*. When the public address changes, that has to happen at the new address: open it,
+sign in there and confirm. HomePort also checks that the confirming request came over https (if the address is https) and
+through a proxy it trusts. The old address keeps answering while the change waits, so *Undo now* works there too. A
+restart doesn't stop the clock. Once a page is asked for at the new address and arrives as it should, there are five
+minutes in all, once, so there's time for a two-factor sign-in.
+
+**Moving between http and https** gives each address its own sign-in while the change waits: refreshing, signing out and
+signing in at the old address keep working. Once you keep the change, only the new address's sign-in counts, so everyone
+signs in once more, and a sign-in cookie sent over http before opens nothing over https. If you keep the old name for
+your home network, people can go on signing in there over http, for the apps there; that sign-in doesn't open the https
+address either. Apps that rely on the Organizr or
+single sign-on cookies keep the old address's until then; people who already signed in at the new address may have to do
+that again for Plex, Jellyfin or Seerr. Browsers don't let an http page replace a cookie set over https, so after moving
+back to http, clear HomePort's cookies in a browser whose apps ask to sign in again.
+
+- Set up the new address in DNS and your reverse proxy first.
+- Moving the address and changing the proxy at the same time is one change: fill in both, then try them.
+- The page lists what else needs a look, such as the redirect addresses at your single sign-on provider and docked apps
+  to dock again.
+- A trusted proxy is believed about who is connecting. HomePort refuses networks that cover far more than a proxy, and
+  asks before it takes any other network than a single address.
+- Only Admins can change these, after confirming it's them. Every step is in the audit log, and a change raises a
+  security alert.
+
+**Locked out anyway?** On the host, go back to the Compose values (a running HomePort notices within seconds):
+
+```bash
+docker exec homeport dotnet HomePort.Web.dll admin reset-address
+```
+
+If the container doesn't stay up, run it in a new one, from the folder with the compose file:
+
+```bash
+docker compose run --rm homeport admin reset-address
+```
+
+Restoring a backup never brings along its address settings: this install keeps its own. The rehearsal, and the Backups page
+after the restore, say which ones the archive had.
+
 ## 5. DSM reverse proxy
 
 Control Panel > Login Portal > Advanced > **Reverse Proxy** > *Create*:
@@ -285,7 +340,8 @@ Admin with the admin command instead ([A fresh install](#a-fresh-install-without
    ```
 
    Options: `--skip-secrets` (enter passwords and API keys again yourself) and `--include-sessions` (carry over
-   Organizr's sign-ins; off by default, so everyone signs in once after the switch, which is the safer choice).
+   Organizr's sign-ins; off by default, so everyone signs in once after the switch, which is the safer choice). If the
+   dry run says people would get into groups you set up in HomePort, name each with `--let-people-join <group>` to agree.
 
 5. Comment the `/import` line out again, `sudo docker compose up -d`, and delete `/path/to/homeport/import`.
 
@@ -370,9 +426,8 @@ sudo docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user> 
 ```
 
 It prints the next steps: sign in at `/signin?local=1` (the password form, even when single sign-on redirects
-automatically), turn on two-factor sign-in at `/account/security`, then set up the directory or single sign-on. Don't
-create Admins before an Organizr import: the import keeps Organizr's user ids and replaces any account with the same
-id. Details: [admin-cli.md](admin-cli.md#a-fresh-install).
+automatically), turn on two-factor sign-in at `/account/security`, then set up the directory or single sign-on. An
+Organizr import later leaves this account as it is. Details: [admin-cli.md](admin-cli.md#a-fresh-install).
 
 ### AI agents
 

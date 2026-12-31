@@ -64,7 +64,7 @@ else
             <MudText Typo="Typo.h6" HtmlTag="h2">2. Register HomePort in SHIP</MudText>
             @if (!OidcHttp.IsSecureUrl(RedirectUri))
             {
-                <MudAlert Severity="Severity.Warning" Class="mt-2">SHIP only takes https redirect URIs. Open HomePort by its https address, or set HomePort__PublicUrl.</MudAlert>
+                <MudAlert Severity="Severity.Warning" Class="mt-2">SHIP only takes https redirect URIs. Open HomePort by its https address, or set the public address on <MudLink Href="/admin/address">Address and network</MudLink>.</MudAlert>
             }
             <MudCheckBox T="bool" @bind-Value="_groupsScope" Label="Get people's groups from SHIP, for group mappings" Dense="true" Class="mt-2" />
             <ol class="mt-2">

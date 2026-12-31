@@ -94,6 +94,15 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Auth.LocalAccount.DeletedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account was deleted",
+                    $"{By(entry)} deleted {Name(DescribedAccount(entry.Detail)?.Name)}, HomePort's emergency Admin account. There's no way in any more when single sign-on doesn't work. " +
+                    "If this wasn't planned, set up a new one on Admin > Single sign-on > Local account.",
+                    entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                // It's an Admin less, as with any other account.
+                AdminChange(scan, entry, notify: false);
+                break;
             case "user.2fa.off":
                 await TwoFactorOffAsync(scan, entry, UserIdIn(entry.Detail) ?? entry.UserId, cancellationToken);
                 break;
@@ -154,6 +163,18 @@ internal static partial class AuditAlerts
                     "change. If this wasn't planned, turn off \"Apply without approval\" or revoke the token on the API tokens page.",
                     entry.Time, "trusted-change:" + entry.Via, entry.Username));
                 break;
+            case "certificate.install":
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "HomePort got a certificate for new names",
+                    $"{CertificateBy(entry)} added a certificate to HomePort, or replaced one with one for other names. Check it on Admin > Gate > " +
+                    "Certificates if this wasn't planned; the audit log has its names and fingerprint.",
+                    entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case "certificate.renew":
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "A HomePort certificate was renewed",
+                    $"{CertificateBy(entry)} replaced one of HomePort's certificates with a new one for the same names. The audit log has its fingerprint.",
+                    entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
             case SecurityAlertsAdmin.SourceOffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
@@ -166,6 +187,13 @@ internal static partial class AuditAlerts
                     $"{By(entry)} gave an API token with admin:high another 24 hours: it can make High-risk changes (sign-in, Admins, " +
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
+            case Address.AddressChanges.UpdateAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Address or network settings changed",
+                    $"{By(entry)} changed HomePort's address and network settings (public address, trusted proxies, frames, cookies or names). " +
+                    "The audit log says what. Change it back on Admin > Address and network if this wasn't planned.",
+                    entry.Time, "protection-off:address:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
                 break;
             case Auth.StepUpAdmin.WeakenAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Confirming sensitive actions was loosened",
@@ -245,6 +273,10 @@ internal static partial class AuditAlerts
                 break;
         }
     }
+
+    // Only Rigging's token can do this through the API; the token's own name is text someone typed.
+    private static string CertificateBy(AuditEntry entry) =>
+        entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true ? $"Rigging (API token {entry.Via["api:".Length..]})" : By(entry);
 
     /// <summary>How long failed sign-ins count for, as the settings say.</summary>
     public static TimeSpan FailureWindow(SecurityAlertSettings settings) => TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60));
@@ -356,7 +388,7 @@ internal static partial class AuditAlerts
     {
         switch (entry.Action)
         {
-            case "user.create" or "user.update" or "invite.redeem" or "user.delete":
+            case "user.create" or "user.update" or "invite.redeem" or "user.delete" or Auth.LocalAccount.DeletedAction:
                 AdminChange(scan, entry, notify: false);
                 break;
             case "gate.proxy":
@@ -479,7 +511,7 @@ internal static partial class AuditAlerts
         // Only HomePort's own text after the name is read, so a name like "bob group 4 to 0" changes nothing.
         int? group = entry.Action switch
         {
-            "user.delete" => int.MaxValue,
+            "user.delete" or Auth.LocalAccount.DeletedAction => int.MaxValue,
             "user.update" when GroupChange().Match(rest) is { Success: true } change => Level(change.Groups[2].Value),
             "user.create" when rest.StartsWith(": Admin", StringComparison.Ordinal) => GroupLevels.Admin,
             "user.create" or "invite.redeem" when CreatedIn().Match(rest) is { Success: true } created => Level(created.Groups[1].Value),

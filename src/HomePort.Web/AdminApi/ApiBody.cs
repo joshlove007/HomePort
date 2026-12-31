@@ -22,12 +22,13 @@ internal static class ApiBody
     /// The body as <typeparamref name="T"/> with the fields it gave (any case; <c>null</c> ones too), or the problem to
     /// answer instead.
     /// </summary>
-    public static async Task<(T? Body, HashSet<string> Sent, IResult? Problem)> ReadAsync<T>(HttpRequest request, CancellationToken cancellationToken)
+    public static async Task<(T? Body, HashSet<string> Sent, IResult? Problem)> ReadAsync<T>(
+        HttpRequest request, CancellationToken cancellationToken, int maxLength = Gate.Proxy.GateApiEndpoints.MaxBodyLength)
         where T : class
     {
-        if (await Gate.Proxy.GateApiEndpoints.ReadTextAsync(request, Gate.Proxy.GateApiEndpoints.MaxBodyLength, cancellationToken) is not { } text)
+        if (await Gate.Proxy.GateApiEndpoints.ReadTextAsync(request, maxLength, cancellationToken) is not { } text)
         {
-            return (null, [], AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The body is larger than 64,000 characters."));
+            return (null, [], AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The body is larger than {maxLength:N0} characters.")));
         }
 
         try

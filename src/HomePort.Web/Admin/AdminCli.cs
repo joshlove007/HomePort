@@ -36,6 +36,8 @@ internal static class AdminCli
                                              intermediates, no private key), as Upload CA certificate on
                                              /admin/signin does; <file> - reads PEM from standard input
           setup-token                        Print a fresh install's setup token (from <data>/setup-token)
+          reset-address                      Go back to the Compose values for HomePort's address, trusted proxies,
+                                             frame sites, cookie domain and names, when a saved one locks you out
           approve-plan <id> [--for <user>] [--code <code>]
                                              Show and confirm a plan; High risk needs an Admin's current
                                              two-factor code (prompted when --code is omitted)
@@ -136,6 +138,7 @@ internal static class AdminCli
             builder.Services.AddSingleton(_ => LdapCertificateAuthority.ForDataPath(options.ResolvedDataPath, removeEarlierFolders: false));
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
+            await Address.AddressSettings.LoadAsync(app.Services, options, CancellationToken.None);
             var since = AccessGeneration.Current;
             try
             {
