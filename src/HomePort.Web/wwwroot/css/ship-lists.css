@@ -23,6 +23,35 @@
   white-space: nowrap;
 }
 
+/* On a phone the reason rarely fits: More shows all of it, and only then does the list move. */
+.hp-ship-more {
+  display: none;
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--mud-palette-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 959.95px) {
+  .hp-ship-more {
+    display: block;
+  }
+
+  .hp-ship-whole {
+    align-items: flex-start;
+    height: auto;
+    min-height: 24px;
+  }
+
+  .hp-ship-whole .hp-ship-problem {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .hp-ship-returned {
   animation: hp-ship-returned 3s ease-out;
 }
