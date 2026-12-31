@@ -74,6 +74,10 @@
                         <MudButton Size="Size.Small" Variant="Variant.Outlined" Class="mt-1" Disabled="_busy" OnClick="UseUpdateAsync">Use the new manifest</MudButton>
                     }
                 }
+                @if (update is { DifferentApp: false, NeedsApproval: false } && _fresh is { } offers && DockUpdate.NotAllowed(dock, offers, DockStatus.Possible(offers, Host)) is { Count: > 0 } more)
+                {
+                    <div class="mt-1">You haven't allowed: @string.Join(", ", more). To allow any of it, press "Change what it may do".</div>
+                }
             </MudAlert>
         }
     }

@@ -49,14 +49,14 @@ internal static class DockSurfaces
             var frame = docked.Frame;
             return new DockSurfaceView(surface, tab.Name, app.Origin, app.Origin + declared.Path, declared.MinHeight, frame.Sandbox, frame.AllowAttribute, frame.ReferrerPolicy, grants)
             {
-                Subjects = surface == "admin.user" ? [.. declared.Subjects.Append("user").Distinct()] : declared.Subjects,
+                Subjects = declared.Subjects,
             };
         }
 
         return null;
     }
 
-    /// <summary>Only complete values of the kinds this surface explicitly takes; admin.user implicitly takes user.</summary>
+    /// <summary>Only complete values of the kinds this surface takes. <c>user</c> and <c>group</c> each belong to one surface.</summary>
     internal static string? Subject(DockSurfaceView surface, string? kind, string? id)
     {
         if (kind is null || id is null || !surface.Subjects.Contains(kind, StringComparer.Ordinal) || surface.Name.StartsWith("account.", StringComparison.Ordinal))
@@ -66,7 +66,7 @@ internal static class DockSurfaces
 
         return kind switch
         {
-            "user" when surface.Name == "admin.user" && Guid.TryParseExact(id, "D", out var guid) && guid != Guid.Empty && id == guid.ToString("D") => id,
+            "user" or "group" when kind == DockSurface.OwnSubject(surface.Name) && Guid.TryParseExact(id, "D", out var guid) && guid != Guid.Empty && id == guid.ToString("D") => id,
             "container" when id.Length is >= 1 and <= 128 && char.IsAsciiLetterOrDigit(id[0]) && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-') => id,
             "project" when DockRules.IsToken(id) => id,
             "hostname" => Hostname(id),

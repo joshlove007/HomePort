@@ -137,7 +137,7 @@ public sealed class DockManifestTests
 
         Assert.Equal([("account.security", "/dock/surface/security", 160), ("admin.user", "/dock/surface/user", 80)],
             manifest.Surfaces.Select(s => (s.Name, s.Path, s.MinHeight)));
-        Assert.All(manifest.Surfaces, s => Assert.Empty(s.Subjects));
+        Assert.Equal([[], ["user"]], manifest.Surfaces.Select(s => s.Subjects));
         Assert.Equal("/api/dock/v1/status", withStatus.StatusPath);
         Assert.Equal(new DockAgent(null, "/openapi.json"), withAgent.Agent);
     }
@@ -206,11 +206,11 @@ public sealed class DockManifestTests
     public void Pages_for_people_and_groups_take_an_id_and_stay_on_the_apps_address()
     {
         var id = Guid.Parse("0A1B2C3D-0000-4000-8000-00000000ABCD");
-        var manage = Valid(With("manage", """{"user":"/admin/users/{id}","group":"/admin/objects?id={id}","users/new":"/admin/new/user","groups/new":"/admin/new/group","later":"/x"}""")).Manage;
+        var manage = Valid(With("manage", """{"user":"/admin/users/{id}","group":"/admin/objects?id={id}","users/new":"/admin/new/user","groups/new":"/admin/new/group","apps/connect":"/admin/apps/connect","later":"/x"}""")).Manage;
 
         Assert.Equal("/admin/users/0a1b2c3d-0000-4000-8000-00000000abcd", DockManage.Path(manage.User, id, App));
         Assert.Equal("/admin/objects?id=0a1b2c3d-0000-4000-8000-00000000abcd", DockManage.Path(manage.Group, id, App));
-        Assert.Equal(("/admin/new/user", "/admin/new/group"), (manage.NewUser, manage.NewGroup));
+        Assert.Equal(("/admin/new/user", "/admin/new/group", "/admin/apps/connect"), (manage.NewUser, manage.NewGroup, manage.ConnectApp));
         Assert.Null(DockManage.Path(manage.User, Guid.Empty, App));
         Assert.Null(DockManage.Path(null, id, App));
     }
@@ -221,11 +221,34 @@ public sealed class DockManifestTests
     [InlineData("""{"user":"https://evil.example/{id}"}""")]
     [InlineData("""{"user":"//evil.example/{id}"}""")]
     [InlineData("""{"user":"/admin/users/{id}#x"}""")]
-    [InlineData("""{"user":7,"group":null,"users/new":"/admin/{id}","groups/new":["/x"]}""")]
-    [InlineData("[]")]
-    [InlineData("\"/admin\"")]
+    [InlineData("""{"user":7,"group":null,"users/new":"/admin/{id}","groups/new":["/x"],"apps/connect":"https://evil.example/"}""")]
+    [InlineData("{}")]
     public void A_page_that_breaks_the_rules_is_left_out_and_the_app_still_docks(string manage) =>
         Assert.Equal(new DockManage(), Valid(With("manage", manage)).Manage);
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("\"/admin\"")]
+    [InlineData("null")]
+    [InlineData("""{"a":"/","b":"/","c":"/","d":"/","e":"/","f":"/","g":"/","h":"/","i":"/"}""")]
+    public void Pages_that_arent_a_short_list_refuse_a_new_manifest_but_not_one_already_docked(string manage)
+    {
+        var json = With("manage", manage);
+
+        Assert.Null(DockManifest.Parse(json, App, out var errors));
+        Assert.Contains(errors, error => error.Contains("manage", StringComparison.Ordinal));
+        Assert.Equal(new DockManage(), DockManifest.FromSnapshot(json, App)!.Manage);
+    }
+
+    [Fact]
+    public void Changed_pages_never_need_approval()
+    {
+        var old = Valid(FakeDockApp.DefaultManifest);
+        var update = new DockUpdate(old, Valid(With("manage", """{"user":"/admin/users/{id}","apps/connect":"/admin/apps/connect"}""")));
+
+        Assert.False(update.NeedsApproval);
+        Assert.Contains(update.Changes, change => change.Contains("/admin/apps/connect", StringComparison.Ordinal));
+    }
 
     [Fact]
     public void An_update_shows_pages_for_people_that_go_somewhere_else()

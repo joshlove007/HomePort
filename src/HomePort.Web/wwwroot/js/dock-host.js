@@ -86,7 +86,7 @@
   const tokens = list => (list || '').split(' ').filter(isToken);
   const validSubject = (kind, id) => {
     if (typeof id !== 'string') return false;
-    if (kind === 'user') return GUID.test(id);
+    if (kind === 'user' || kind === 'group') return GUID.test(id);
     if (kind === 'container') return /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id);
     if (kind === 'project') return isToken(id);
     if (kind !== 'hostname' || id.length > 253 || !id.includes('.') || id !== id.toLowerCase() || id.endsWith('.')) return false;
@@ -255,6 +255,9 @@
     emit(pane, 'ready', { granted: [...s.granted] });
   };
 
+  // The kinds only one surface takes (§8.3).
+  const OWN_SURFACE = { user: 'admin.user', group: 'admin.group' };
+
   // A surface's context (§8.1): its name and only a complete subject kind the surface takes. Sent after each
   // welcome and whenever data-dock-subject changes; no answer comes back.
   const sendContext = pane => {
@@ -267,9 +270,9 @@
       return;
     }
     const context = { type: 'dock:context', surface };
-    const kind = pane.dataset.dockSubjectKind || (surface === 'admin.user' ? 'user' : '');
+    const kind = pane.dataset.dockSubjectKind || Object.keys(OWN_SURFACE).find(own => OWN_SURFACE[own] === surface) || '';
     const kinds = tokens(pane.dataset.dockSubjects);
-    if (subject && (kind === 'user' ? surface === 'admin.user' : kinds.includes(kind)) && validSubject(kind, subject)) {
+    if (subject && (Object.hasOwn(OWN_SURFACE, kind) ? surface === OWN_SURFACE[kind] : kinds.includes(kind)) && validSubject(kind, subject)) {
       context.subject = { kind, id: subject };
     }
     post(pane, context);

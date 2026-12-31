@@ -219,6 +219,54 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
         Assert.Null(DockSurfaces.Subject(view, "user", Guid));
     }
 
+    private static DockManifest WithSurfaces(string surfaces) => DockManifest.Parse(
+        FakeDockApp.DefaultManifest.Replace("\"theme\",", "\"theme\", \"surfaces\",", StringComparison.Ordinal).Replace("\"pairing\"", $"\"surfaces\":{surfaces},\"pairing\"", StringComparison.Ordinal), FakeDockApp.Origin, out _)!;
+
+    [Theory]
+    [InlineData("admin.group", "group", Guid, Guid)]
+    [InlineData("admin.group", "group", "04030201-0605-0807-090A-0B0C0D0E0F10", null)]
+    [InlineData("admin.group", "group", "00000000-0000-0000-0000-000000000000", null)]
+    [InlineData("admin.group", "group", "Family", null)]
+    [InlineData("admin.group", "user", Guid, null)]
+    [InlineData("admin.user", "user", Guid, Guid)]
+    [InlineData("admin.user", "group", Guid, null)]
+    [InlineData("rigging.wire", "group", Guid, null)]
+    public void People_and_groups_each_go_to_their_own_card_only(string surface, string kind, string id, string? expected)
+    {
+        var declared = Assert.Single(WithSurfaces($$$"""{"{{{surface}}}":{"path":"/card"}}""").Surfaces);
+        var view = new DockSurfaceView(surface, "SHIP", FakeDockApp.Origin, "/", 80, null, null, null, "surfaces") { Subjects = declared.Subjects };
+
+        Assert.Equal(expected, DockSurfaces.Subject(view, kind, id));
+    }
+
+    [Fact]
+    public void A_group_kind_on_another_card_is_ignored() =>
+        Assert.Empty(Assert.Single(WithSurfaces("""{"rigging.wire":{"path":"/wire","subjects":["group"]}}""").Surfaces).Subjects);
+
+    [Fact]
+    public void A_group_card_needs_approval_and_listing_its_own_kind_later_doesnt()
+    {
+        var none = WithSurfaces("{}");
+        var card = WithSurfaces("""{"admin.group":{"path":"/card"}}""");
+        var listed = WithSurfaces("""{"admin.group":{"path":"/card","subjects":["group"]}}""");
+
+        Assert.Equal(["admin.group"], new DockUpdate(none, card).NewSurfaces);
+        Assert.True(new DockUpdate(none, card).NeedsApproval);
+        Assert.False(new DockUpdate(card, listed).NeedsApproval);
+    }
+
+    [Fact]
+    public void A_card_the_app_already_offered_when_it_was_docked_is_named_until_its_allowed()
+    {
+        var manifest = WithSurfaces("""{"admin.user":{"path":"/user"},"admin.group":{"path":"/card"}}""");
+        var dock = new DockApp { Origin = FakeDockApp.Origin, Grants = DockRules.Join(manifest.Capabilities), Surfaces = "admin.user" };
+
+        Assert.Empty(new DockUpdate(manifest, manifest).NewSurfaces);
+        Assert.Equal(["Group editor card"], DockUpdate.NotAllowed(dock, manifest, status: true));
+        dock.Surfaces = "admin.user admin.group";
+        Assert.Empty(DockUpdate.NotAllowed(dock, manifest, status: true));
+    }
+
     [Fact]
     public void A_new_wiring_card_needs_approval()
     {
