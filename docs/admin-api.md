@@ -1220,7 +1220,7 @@ In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `g
 | Call | Scope | Answer |
 | --- | --- | --- |
 | `GET /https` | `read` | `state` (`off`, `testing`), `port`, `redirectPort`, `address`, `localUrl`, `listening`, `redirectListening`, `problem`, and `you`: who HomePort takes this call to be from |
-| `GET /https/visitors` | `audit:read` | `visitors`: the latest 30 addresses HomePort saw, and why one is unknown. Kept in memory only, and empty while HTTPS is off. |
+| `GET /https/visitors` | `audit:read` | `visitors`: the latest 30 addresses HomePort saw, and why one is unknown (`why`: `TrustedProxy`, `ThisServer`, `Gateway`, `ContainerNetwork`, `UnlistedProxy`, `CannotTell` or `None`). Kept in memory only, and empty while HTTPS is off. |
 
 ## Overview and diagnostics
 

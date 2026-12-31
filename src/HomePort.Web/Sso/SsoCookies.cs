@@ -68,5 +68,5 @@ internal static class SsoCookies
     }
 
     /// <summary>The browser's address as HomePort sees it (after trusted proxies), for the apps' <c>X-Forwarded-For</c>.</summary>
-    public static string? ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();
+    public static string? ClientIp(HttpContext http) => Https.EdgeRequests.ForApps(http)?.ToString();
 }

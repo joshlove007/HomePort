@@ -12,6 +12,7 @@ Settings: **Admin > Access > Gate > HTTPS**. Only an Admin can change them, afte
 - [The ports](#the-ports)
 - [The address HomePort sees](#the-address-homeport-sees)
 - [An address of its own](#an-address-of-its-own)
+- [Changing it safely](#changing-it-safely)
 - [Host networking](#host-networking)
 - [Signing in when the name doesn't work](#signing-in-when-the-name-doesnt-work)
 - [What it answers](#what-it-answers)
@@ -48,12 +49,23 @@ somebody from the internet would look like somebody at home. HomePort therefore 
 - a trusted proxy's address, and the server's or container's own;
 - the gateways in the route table, and the first address (`.1`) of each network the server is on;
 - in a container, every address in its own Docker networks, except in the network of
-  [an address of its own](#an-address-of-its-own).
+  [an address of its own](#an-address-of-its-own);
+- a private address that **passes on other people's requests** (it sends `X-Forwarded-For`, `Via` or the like) without being
+  a trusted proxy, until an hour after the last such request. That's another reverse proxy or a tunnel at home, and its
+  visitors may come from anywhere.
 
-An unknown visitor never counts as at home. They can still sign in, and get everything their account may open.
+An unknown visitor never counts as at home. They can still sign in, and get everything their account may open. Your apps get
+`192.88.99.1` as their address, in `X-Forwarded-For` and `X-Real-IP`: a public address that belongs to nobody, so an app that
+lets people at home in without a password doesn't take them for one.
+
+A tunnel that sends nothing about its visitors can't be told from a person at home. Let every tunnel and proxy come in on
+the **http port**, as a [trusted proxy](deploy.md#address-and-network), and not on HomePort's own HTTPS.
 
 The HTTPS page shows what HomePort sees for you and for the latest visitors, and why someone is unknown. The API has the
 same: `GET /api/admin/v1/https` and `/https/visitors`.
+
+**The page names an address that passes on other people's requests?** If it's your proxy or tunnel, send it to HomePort's
+http port and add its address under Trusted proxies on Admin > Address and network. If you don't know it, find out what it is.
 
 **You're at home and unknown?** Two usual reasons:
 
@@ -131,13 +143,26 @@ network. Then, on the HTTPS page, set the ports to **443** and **80** and choose
   - For names that lead to the server, give the container another answer:
     `extra_hosts: ["files.example.com:10.250.80.1"]`.
 - **The http port must not answer on the LAN address**, or anyone at home could go round the proxy. HomePort closes it there as
-  soon as the address is chosen on the page, also while HTTPS is off. `ASPNETCORE_URLS` above does it before that too. The two work
+  soon as the address is chosen on the page, also while HTTPS is off, and on the same network card's other addresses, such as
+  its IPv6 ones. `ASPNETCORE_URLS` above does it before that too. The two work
   together: HomePort opens its HTTPS ports next to the addresses in `ASPNETCORE_URLS`.
 - An address in `ASPNETCORE_URLS` that the container doesn't have keeps HomePort from starting. So both have to be fixed
   with `ipv4_address`, and the healthcheck needs the `127.0.0.1` one.
 
-Choosing or changing the address undoes itself after two minutes unless you confirm that HomePort still works, like a change
-on Admin > Address and network.
+## Changing it safely
+
+Choosing or changing the address, turning HTTPS off and changing its port all close a way into HomePort, perhaps the one you
+came in by. So they undo themselves after two minutes unless you confirm on Admin > Address and network that HomePort still
+opens. Only a new connection counts for that, and connections on a port that closes are ended at once.
+
+**Locked out anyway?** On the server:
+
+```bash
+docker exec homeport dotnet HomePort.Web.dll admin reset-https
+```
+
+It turns HomePort's own HTTPS off and lets the http port answer on every address again, as before you started. A running
+HomePort notices within seconds. If `ASPNETCORE_URLS` limits the http port, that still counts.
 
 ## Host networking
 
@@ -160,10 +185,12 @@ With an address of its own, HomePort knows which one that is. Otherwise fill in 
   `HomePort__UnknownHosts` says.
 - TLS 1.2 and 1.3, HTTP/1.1 and HTTP/2, WebSockets included.
 - The best stored certificate for the name (docs: [Certificates](certificates.md)). A new or renewed one is used from the next
-  connection on, without a restart. Without one, HomePort makes one up, and the browser warns.
-- At most 500 connections per address and 4096 in all, with some more kept for people at home. A connection that sends far too
+  connection on, without a restart, and a removed one isn't used any more within seconds. Without one, HomePort makes one up,
+  and the browser warns.
+- At most 500 connections per address and 4096 in all, with some more kept for people at home. Visitors whose address is unknown
+  share three quarters of them. Setting up a secure connection may take 5 seconds at most. A connection that sends far too
   many requests gets `429`.
-- No HSTS while it's only tested, so going back never locks anyone out.
+- No HSTS while it's only tested, so going back never locks anyone out. HomePort also takes it out of your apps' answers there.
 
 A [restored backup](backup.md) doesn't change any of this: the ports and the address belong to the server.
 
@@ -177,7 +204,8 @@ HomePort can't try these from inside. Do them while it's being tested:
 3. **From the internet you're not at home:** the page shows your public address, or "unknown". If it shows a private address
    without a warning, stop: your router hides visitors in a way HomePort can't see. Don't use LAN rules then.
 4. **At home you are:** it shows your own device's address and "at home".
-5. **The http port is closed on the LAN address:** `curl http://192.168.1.250:8080/healthz` from another device fails.
+5. **The http port is closed on the LAN address:** `curl http://192.168.1.250:8080/healthz` from another device fails. If the server
+   has IPv6 there too, try that address as well: `curl "http://[2001:db8::250]:8080/healthz"`.
 6. **The apps still open**, and so do the directory, single sign-on, the widgets and mail.
 7. **The address for emergencies works:** `https://` with the address, from a device at home.
 8. **After a restart of the container and of the server**, all of this again. The default route above all.

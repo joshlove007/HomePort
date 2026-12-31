@@ -147,7 +147,7 @@ public sealed class EdgeTests : IAsyncDisposable
         var visitors = _factory.Services.GetRequiredService<SeenVisitors>();
         foreach (var (peer, client2, why) in new (string, string?, UnknownPeer?)[]
         {
-            ("203.0.113.7", "203.0.113.7", null), ("192.168.1.50", "192.168.1.50", null),
+            ("203.0.113.7", "203.0.113.7", null), ("192.168.1.50", null, UnknownPeer.UnlistedProxy),
             ("192.168.1.1", null, UnknownPeer.Gateway), ("10.250.80.1", null, UnknownPeer.TrustedProxy),
         })
         {
@@ -247,7 +247,11 @@ public sealed class EdgeTests : IAsyncDisposable
         })
         {
             using var request = Get(App, "/nothing-here", peer: peer);
-            request.Headers.Add("X-Forwarded-For", "192.168.1.50");
+            if (peer != "192.168.1.50")
+            {
+                request.Headers.Add("X-Forwarded-For", "192.168.1.50");
+            }
+
             using var response = await client.SendAsync(request, Ct);
             Assert.Equal(status, response.StatusCode);
         }
@@ -331,19 +335,23 @@ public sealed class EdgeTests : IAsyncDisposable
         await UntilAsync(status => status is { Https: true, Redirect: true, Problem: null });
     }
 
-    [Fact]
-    public async Task Too_many_connections_or_requests_are_turned_away()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Too_many_connections_or_requests_are_turned_away(bool unknown)
     {
         await StartAsync();
         var limits = _factory.Services.GetRequiredService<EdgeLimits>();
         var before = limits.OpenNow;
-        limits.Limits = (PerAddress: 500, Total: before + 1, ForHome: 0);
+        // Someone on this machine is a visitor HomePort doesn't know.
+        limits.Limits = (PerAddress: 500, Total: unknown ? 500 : before + 1, ForUnknown: unknown ? before + 1 : 500, ForHome: 0);
         using (var one = Client(out _))
         {
             using var fine = await one.SendAsync(Get(Portal, "/healthz"), Ct);
             Assert.Equal(HttpStatusCode.OK, fine.StatusCode);
             using var two = Client(out _);
-            await Assert.ThrowsAnyAsync<HttpRequestException>(() => two.SendAsync(Get(Portal, "/healthz"), Ct));
+            // HttpClient notices at one moment or another that the connection is gone.
+            Assert.True(await Record.ExceptionAsync(() => two.SendAsync(Get(Portal, "/healthz"), Ct)) is HttpRequestException or SocketException);
         }
 
         var until = Environment.TickCount64 + (long)Guard.TotalMilliseconds;
@@ -460,7 +468,7 @@ public sealed class EdgeTests : IAsyncDisposable
     public async Task Only_an_admin_on_the_page_who_confirms_changes_it_and_impossible_ports_and_addresses_are_refused()
     {
         var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
-        var good = new HttpsEdit(HttpsState.Testing, _https, _redirect, null, null);
+        var good = new HttpsEdit(HttpsState.Testing, _https, _redirect, null, null, new HttpsSettings().Version());
         await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = true }, Ct));
         Assert.NotNull(await SaveAsync(admin, good));
         await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false }, Ct));
@@ -484,6 +492,10 @@ public sealed class EdgeTests : IAsyncDisposable
         await UntilAsync(status => status.Https);
         Assert.Equal((HttpsState.Testing, "127.0.0.1"), ((await SavedAsync()).State, (await SavedAsync()).Address));
         Assert.Single(await _factory.AuditAsync(HttpsAdmin.UpdateAction));
+
+        // A page from before that doesn't undo it.
+        Assert.Equal("https.changed", (await SaveAsync(admin, good))?.Code);
+        Assert.Equal("127.0.0.1", (await SavedAsync()).Address);
     }
 
     [Fact]
@@ -492,9 +504,9 @@ public sealed class EdgeTests : IAsyncDisposable
         var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
         await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false }, Ct));
         var http = new IPEndPoint(IPAddress.Parse("192.168.1.10"), 8080);
-        Assert.Null(await SaveAsync(admin, new HttpsEdit(HttpsState.Off, _https, _redirect, "192.168.1.10", null)));
+        Assert.Null(await SaveAsync(admin, new HttpsEdit(HttpsState.Off, _https, _redirect, "192.168.1.10", null, new HttpsSettings().Version())));
         Assert.True(Listeners.IsClosed(http));
-        Assert.Equal("address.pending", (await SaveAsync(admin, new HttpsEdit(HttpsState.Testing, _https, _redirect, null, null)))?.Code);
+        Assert.Equal("address.pending", (await SaveAsync(admin, new HttpsEdit(HttpsState.Testing, _https, _redirect, null, null, (await SavedAsync()).Version())))?.Code);
 
         var changes = _factory.Services.GetRequiredService<AddressChanges>();
         await using (var scope = _factory.Services.CreateAsyncScope())
@@ -507,6 +519,246 @@ public sealed class EdgeTests : IAsyncDisposable
         await changes.RefreshAsync(Ct);
         Assert.False(Listeners.IsClosed(http));
         Assert.Null((await SavedAsync()).Address);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Closing_the_https_port_waits_too_and_only_counts_as_confirmed_over_a_new_connection(bool off)
+    {
+        var state = off ? HttpsState.Off : HttpsState.Testing;
+        await StartAsync();
+        var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false }, Ct));
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Guard };
+        var cookies = new List<string>();
+        async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content = null)
+        {
+            using var request = new HttpRequestMessage(method, new Uri(HttpPorts[0], path)) { Content = content };
+            request.Headers.Host = Portal;
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, "10.250.80.1");
+            request.Headers.Add("X-Forwarded-Proto", "https");
+            request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+            request.Headers.Add("Origin", "https://" + Portal);
+            if (cookies.Count > 0)
+            {
+                request.Headers.Add("Cookie", string.Join("; ", cookies));
+            }
+
+            var response = await client.SendAsync(request, Ct);
+            cookies.AddRange((response.Headers.TryGetValues("Set-Cookie", out var set) ? set : []).Select(cookie => cookie.Split(';')[0]));
+            return response;
+        }
+
+        (await SendAsync(HttpMethod.Get, $"/test/signin?user={admin.Id}")).Dispose();
+        var before = await SavedAsync();
+        Assert.Null(await SaveAsync(admin, new HttpsEdit(state, off ? _https : FreePort(), _redirect, before.Address, null, before.Version())));
+        Assert.Equal(state, Listeners.Settings.State);
+
+        string id;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            id = (await AddressSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Ct)).Settings.Pending!.Id;
+        }
+
+        string token;
+        using (var page = await SendAsync(HttpMethod.Get, "/admin/address"))
+        {
+            token = System.Text.RegularExpressions.Regex.Match(await page.Content.ReadAsStringAsync(Ct), "name=\"__RequestVerificationToken\" value=\"([^\"]+)").Groups[1].Value;
+        }
+
+        FormUrlEncodedContent Form() => new([new("__RequestVerificationToken", token), new(AddressEndpoints.IdField, id)]);
+
+        // Still the connection from before the change: the browser is asked to send it again over another one.
+        Uri again;
+        using (var old = await SendAsync(HttpMethod.Post, AddressEndpoints.ConfirmPath, Form()))
+        {
+            Assert.Equal((HttpStatusCode.TemporaryRedirect, true), (old.StatusCode, old.Headers.ConnectionClose));
+            again = old.Headers.Location!;
+        }
+
+        using (var confirmed = await SendAsync(HttpMethod.Post, again.ToString(), Form()))
+        {
+            Assert.Equal("/admin/address?confirmed=yes", confirmed.Headers.Location!.ToString());
+        }
+
+        Assert.Equal(state, (await SavedAsync()).State);
+    }
+
+    [Fact]
+    public async Task Connections_on_a_port_that_closes_are_ended()
+    {
+        async Task<TcpClient> OpenAsync(Uri address)
+        {
+            var tcp = new TcpClient();
+            await tcp.ConnectAsync(IPAddress.Parse(address.Host), address.Port, Ct);
+            Assert.True(await AnswersAsync(tcp));
+            return tcp;
+        }
+
+        async Task<bool> AnswersAsync(TcpClient tcp)
+        {
+            try
+            {
+                await tcp.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"GET /healthz HTTP/1.1\r\nHost: {Portal}\r\n\r\n"), Ct);
+                return await tcp.GetStream().ReadAsync(new byte[4096], Ct).AsTask().WaitAsync(Guard, Ct) > 0;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
+        var (first, second) = (HttpPorts.Single(uri => uri.Host == "127.0.0.1"), HttpPorts.Single(uri => uri.Host == "127.0.0.2"));
+        using var stays = await OpenAsync(first);
+        using var goes = await OpenAsync(second);
+        await Listeners.ApplyAsync(JsonSerializer.Serialize(Settings(HttpsState.Off, second.Host), JsonSerializerOptions.Web), Ct);
+        Assert.False(await AnswersAsync(goes));
+        Assert.True(await AnswersAsync(stays));
+    }
+
+    [Fact]
+    public async Task The_admin_command_turns_it_off_and_opens_the_http_port_again_whatever_waits()
+    {
+        var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false }, Ct));
+        await SetAsync(HttpsState.Testing);
+        var before = await SavedAsync();
+        Assert.Null(await SaveAsync(admin, new HttpsEdit(HttpsState.Testing, _https, _redirect, "192.168.1.10", null, before.Version())));
+
+        for (var round = 0; round < 2; round++)
+        {
+            Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-https"])!, _factory.Services, TextReader.Null, TextWriter.Null));
+            await _factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+            var saved = await SavedAsync();
+            Assert.Equal((HttpsState.Off, null, _https), (saved.State, saved.Address, saved.Port));
+            Assert.False(Listeners.IsClosed(new IPEndPoint(IPAddress.Parse("192.168.1.10"), 8080)));
+        }
+
+        Assert.Equal("command line", Assert.Single(await _factory.AuditAsync(HttpsAdmin.ResetAction)).Username);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        Assert.Null((await AddressSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Ct)).Settings.Pending);
+    }
+
+    [Fact]
+    public async Task Whoever_forwards_others_without_being_a_known_proxy_is_nobody_at_home_and_the_list_goes_with_https()
+    {
+        await StartAsync();
+        using var client = Client(out _);
+        var visitors = _factory.Services.GetRequiredService<SeenVisitors>();
+        async Task<SeenVisitor> SeenAsync(string peer, bool forwards)
+        {
+            using var request = Get(Portal, "/signin", peer: peer);
+            if (forwards)
+            {
+                request.Headers.Add("X-Forwarded-For", "203.0.113.9");
+            }
+
+            using var response = await client.SendAsync(request, Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return visitors.Latest().Select(seen => seen.Visitor).First(seen => seen.Peer == peer);
+        }
+
+        Assert.True((await SeenAsync("192.168.1.60", false)).AtHome);
+        visitors.Clear();
+        Assert.Equal(((string?)null, false, UnknownPeer.UnlistedProxy), await FactsAsync("192.168.1.60", true));
+
+        // Also what it doesn't say so about.
+        visitors.Clear();
+        Assert.Equal(((string?)null, false, UnknownPeer.UnlistedProxy), await FactsAsync("192.168.1.60", false));
+        Assert.True((await SeenAsync("192.168.1.50", false)).AtHome);
+        // From the internet it's only an address like any other.
+        Assert.Equal("203.0.113.7", (await SeenAsync("203.0.113.7", true)).Address);
+
+        await SetAsync(HttpsState.Off);
+        Assert.Empty(visitors.Latest());
+
+        async Task<(string?, bool, UnknownPeer?)> FactsAsync(string peer, bool forwards) => await SeenAsync(peer, forwards) is var seen ? (seen.Address, seen.AtHome, seen.Why) : default;
+    }
+
+    [Fact]
+    public async Task Apps_never_take_an_unknown_visitor_for_someone_at_home_nor_make_the_browser_insist_on_https()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
+            db.GatedApps.Add(new GatedApp { Host = App, BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, MinGroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Ct);
+        });
+        await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        await StartAsync();
+        using var client = Client(out _);
+        foreach (var (peer, told) in new[] { ("203.0.113.7", "203.0.113.7"), ("192.168.1.50", "192.168.1.50"), ("192.168.1.1", EdgeRequests.NobodysAddress.ToString()) })
+        {
+            using var request = Get(App, "/?h=Strict-Transport-Security:max-age%3D31536000", peer: peer);
+            using var response = await client.SendAsync(request, Ct);
+            var headers = JsonElement.Parse(await response.Content.ReadAsStringAsync(Ct)).GetProperty("headers");
+            Assert.Equal((told, told), (headers.GetProperty("x-forwarded-for").GetString(), headers.GetProperty("x-real-ip").GetString()));
+            Assert.False(response.Headers.Contains("Strict-Transport-Security"));
+        }
+
+        Assert.False(SetupOptions.IsLocal(EdgeRequests.NobodysAddress));
+    }
+
+    [Fact]
+    public async Task A_removed_certificate_stops_soon_a_damaged_one_comes_back_and_the_made_up_one_stays_the_same()
+    {
+        var wildcard = await AddCertificateAsync("wildcard", "*.example.com");
+        var portal = await AddCertificateAsync("portal", Portal);
+        var folder = _factory.Services.GetRequiredService<CertificateFiles>().Folder;
+        var aside = Directory.CreateDirectory(Path.Combine(_factory.DataPath, "aside")).FullName;
+        foreach (var file in Directory.GetFiles(folder))
+        {
+            File.Move(file, Path.Combine(aside, Path.GetFileName(file)));
+        }
+
+        await StartAsync();
+        var madeUp = await ShownAsync(Portal);
+        Assert.DoesNotContain(madeUp, new[] { wildcard, portal });
+        Listeners.CertificatesChanged();
+        await Task.Delay(200, Ct);
+        Assert.Equal(madeUp, await ShownAsync(Portal));
+
+        // Nobody says so, but it's tried again well before the usual look.
+        foreach (var file in Directory.GetFiles(aside))
+        {
+            File.Move(file, Path.Combine(folder, Path.GetFileName(file)));
+        }
+
+        await ShowsAsync(portal);
+        await _factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var settings = await store.GetAsync<CertificateSettings>(CertificateSettings.Section, Ct);
+            settings.Items.RemoveAll(item => item.Id == "portal");
+            await store.SaveAsync(CertificateSettings.Section, settings, Ct);
+        });
+        Listeners.CertificatesChanged();
+        await ShowsAsync(wildcard);
+
+        async Task ShowsAsync(string certificate)
+        {
+            var until = Environment.TickCount64 + 15_000;
+            while (await ShownAsync(Portal) != certificate)
+            {
+                Assert.True(Environment.TickCount64 < until, "Another certificate is still used.");
+                await Task.Delay(50, Ct);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task The_http_port_closes_on_the_cards_other_addresses_too()
+    {
+        var lan = IPAddress.Parse("192.168.1.10");
+        var (v6, other) = (IPAddress.Parse("2001:db8::10"), IPAddress.Parse("10.250.80.10"));
+        Networks.Read = () => new NetworkFacts(
+            [(lan, IPNetwork.Parse("192.168.1.0/24")), (v6, IPNetwork.Parse("2001:db8::/64")), (other, IPNetwork.Parse("10.250.80.0/24"))], [], Container: true, [[lan, v6], [other]]);
+        Networks.Refresh();
+        await Listeners.ApplyAsync(JsonSerializer.Serialize(Settings(HttpsState.Testing, lan.ToString()), JsonSerializerOptions.Web), Ct);
+        Assert.Equal((true, true, false, false),
+            (Listeners.IsClosed(new IPEndPoint(lan, 8080)), Listeners.IsClosed(new IPEndPoint(v6, 8080)), Listeners.IsClosed(new IPEndPoint(other, 8080)), Listeners.IsClosed(new IPEndPoint(lan, _https))));
     }
 
     private sealed class Stopped : TimeProvider

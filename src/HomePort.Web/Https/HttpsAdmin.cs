@@ -9,7 +9,8 @@ using HomePort.Web.Hosting;
 namespace HomePort.Web.Https;
 
 /// <summary>What the HTTPS page asks for; empty addresses mean none.</summary>
-internal sealed record HttpsEdit(HttpsState State, int Port, int RedirectPort, string? Address, string? LocalAddress);
+/// <param name="Seen">The <see cref="HttpsSettings.Version"/> the page showed.</param>
+internal sealed record HttpsEdit(HttpsState State, int Port, int RedirectPort, string? Address, string? LocalAddress, string Seen);
 
 /// <summary>
 /// Every change to HomePort's own https, by an Admin on its page who confirmed it's them. Run it inside
@@ -18,6 +19,7 @@ internal sealed record HttpsEdit(HttpsState State, int Port, int RedirectPort, s
 internal static class HttpsAdmin
 {
     public const string UpdateAction = "https.update";
+    public const string ResetAction = "https.reset";
     public const string CodePurpose = "https-code";
 
     public static async Task<AdminError?> SaveAsync(AdminCall call, HttpsEdit edit, string? requestHost, string? code, CancellationToken cancellationToken)
@@ -32,6 +34,11 @@ internal static class HttpsAdmin
         if ((await AddressSettings.ReadAsync(call.Db, cancellationToken)).Settings.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true)
         {
             return new AdminError(StatusCodes.Status409Conflict, "The last change is still waiting. Confirm or undo it on Address and network first.", Code: "address.pending");
+        }
+
+        if (edit.Seen != before.Version())
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "These settings were changed after you opened the page. Reload it to see them, then make your change.", Code: "https.changed");
         }
 
         var (address, addressProblem) = Parse(edit.Address);
@@ -53,8 +60,10 @@ internal static class HttpsAdmin
         detail += string.Create(CultureInfo.InvariantCulture, $", ports {next.Port} and {next.RedirectPort}");
         detail += next.Address is null ? string.Empty : $", only on {next.Address}, where the http port is closed";
 
-        // Closing the http port on an address can lock out the very person who does it, so that's tried like an address change.
-        if (next.Address != before.Address && address is not null && !IPAddress.IsLoopback(address))
+        // Whatever closes a way in can lock out the very person who does it, or everybody, so that's tried like an address change:
+        // the http port on a chosen address, and https where it answers now.
+        var moves = next.Address != before.Address && address is not null;
+        if ((moves && !IPAddress.IsLoopback(address!)) || (before.State != HttpsState.Off && (next.State == HttpsState.Off || next.Port != before.Port || moves)))
         {
             return await call.Services.GetRequiredService<AddressChanges>()
                 .TryAsync(call, HttpsSettings.Section, next, UpdateAction, detail, requestHost, code, checksConnection: false, cancellationToken);
@@ -68,6 +77,36 @@ internal static class HttpsAdmin
         AdminAudit.Add(call, UpdateAction, detail);
         await store.SaveAsync(HttpsSettings.Section, next, cancellationToken);
         return null;
+    }
+
+    /// <summary>
+    /// For the <c>admin</c> command, when the settings lock everybody out: https off and on no address in particular, so the
+    /// http port answers everywhere again, whatever is waiting. The ports stay written down. False when it was so already.
+    /// </summary>
+    public static async Task<bool> ResetAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var (addresses, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var waiting = addresses.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true;
+        if (waiting)
+        {
+            // Or the undo would bring back what was there before it.
+            await addresses.UndoAsync(call.Db, call.Now, cancellationToken);
+            await store.SaveAsync(AddressSettings.Section, addresses, cancellationToken);
+        }
+
+        var saved = HttpsSettings.Parse((await call.Db.Settings.FindAsync([HttpsSettings.Section], cancellationToken))?.Json);
+        if (saved is { State: HttpsState.Off, Address: null } && !waiting)
+        {
+            return false;
+        }
+
+        saved ??= new HttpsSettings();
+        (saved.State, saved.Address) = (HttpsState.Off, null);
+        await store.SaveAsync(HttpsSettings.Section, saved, cancellationToken);
+        AdminAudit.Add(call, ResetAction, "HomePort's own HTTPS off, and its http port open on every address again");
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     /// <summary>This machine's own addresses that https could be limited to, for the page to offer.</summary>
@@ -103,14 +142,16 @@ internal static class HttpsAdmin
 
         var networks = services.GetRequiredService<HostNetworks>();
         networks.Refresh();
-        var own = (networks.Facts?.Own ?? []).Where(own => own.Address.Equals(address)).ToList();
-        if (own.Count == 0)
+        // With the card's other addresses: the http port closes on those too.
+        var card = networks.Facts?.CardOf(address) ?? [];
+        var own = (networks.Facts?.Own ?? []).Where(own => card.Contains(own.Address)).ToList();
+        if (!own.Exists(own => own.Address.Equals(address)))
         {
             return $"{address} isn't one of this server's own addresses. In a container, it has to be the container's.";
         }
 
         // The proxy reaches HomePort's http port there, so closing that would take HomePort off the air.
-        return services.GetRequiredService<HomePortOptions>().Address.Networks.Any(proxy => own.Any(o => o.Network.Contains(proxy.BaseAddress) || proxy.Contains(address)))
+        return services.GetRequiredService<HomePortOptions>().Address.Networks.Any(proxy => own.Exists(o => o.Network.Contains(proxy.BaseAddress) || proxy.Contains(o.Address)))
             ? $"Your reverse proxy reaches HomePort over the network of {address}, and that would stop. Choose an address on another network, or none."
             : null;
     }

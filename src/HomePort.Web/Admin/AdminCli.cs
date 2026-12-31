@@ -38,6 +38,8 @@ internal static class AdminCli
           setup-token                        Print a fresh install's setup token (from <data>/setup-token)
           reset-address                      Go back to the Compose values for HomePort's address, trusted proxies,
                                              frame sites, cookie domain and names, when a saved one locks you out
+          reset-https                        Turn HomePort's own HTTPS off and open its http port on every address
+                                             again, when those settings lock you out
           approve-plan <id> [--for <user>] [--code <code>]
                                              Show and confirm a plan; High risk needs an Admin's current
                                              two-factor code (prompted when --code is omitted)
