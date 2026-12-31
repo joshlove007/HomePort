@@ -29,7 +29,7 @@
 
     @if (_error is not null)
     {
-        <p class="hp-account-note hp-account-note-warn" role="alert" id="@_error.Id">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error.Message</span></p>
+        <p class="hp-account-note hp-account-note-warn" role="alert" id="@_error.Id" @attributes="@_error.MessageAttributes()">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error.Message</span></p>
     }
 
     @if (_offer == PasswordChangeOffer.Directory && _surface is { } surface && !ManageHomePortTwoFactor)
@@ -495,7 +495,9 @@
         var status = await PasswordSignIn.CheckTwoFactorAsync(HttpContext, settings, _user, DisableCode, _user.SecurityStamp, Aborted);
         if (status != SignInStatus.Success)
         {
-            _error = new FormError("security-error", status == SignInStatus.LockedOut ? "Too many attempts. Please wait a minute and try again." : "That code didn't work.", "totp-disable-code");
+            _error = status == SignInStatus.LockedOut
+                ? new FormError("security-error", "Too many attempts. Please wait a minute and try again.")
+                : new FormError("security-error", "That code didn't work.", "totp-disable-code");
             return;
         }
 

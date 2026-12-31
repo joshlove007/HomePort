@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
@@ -459,9 +460,36 @@ public sealed class SetupTokenTests
         Assert.Contains("id=\"signin-password\"", html, StringComparison.Ordinal);
     }
 
-    private static async Task<HttpResponseMessage> SetupFormAsync(HttpClient client, string ip, string token, string password, string confirm, string mode = PortalMode.Full) =>
+    private static async Task<HttpResponseMessage> SetupFormAsync(HttpClient client, string ip, string token, string password, string confirm, string mode = PortalMode.Full,
+        string username = "josh", string email = "josh@example.test") =>
         await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "setup",
-            ("SetupToken", token), ("Username", "josh"), ("Email", "josh@example.test"), ("Password", password), ("Confirm", confirm), ("Mode", mode));
+            ("SetupToken", token), ("Username", username), ("Email", email), ("Password", password), ("Confirm", confirm), ("Mode", mode));
+
+    [Theory]
+    [InlineData("josh", "not-an-email", "firstrun-email")]
+    [InlineData("josh", "kid@example.test", "firstrun-email")]
+    [InlineData("kid", "josh@example.test", "firstrun-username")]
+    [InlineData(" ", "josh@example.test", "firstrun-username")]
+    [InlineData("jo\u0007sh", "josh@example.test", "firstrun-username")]
+    [InlineData("josh", "jo\u0007sh@example.test", "firstrun-email")]
+    public async Task The_first_run_card_marks_the_user_name_or_the_email_whichever_was_refused(string username, string email, string field)
+    {
+        using var factory = new HomePortFactory { Settings = [SetupOn] };
+        var token = await TokenFileAsync(factory);
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Username = "kid", Email = "kid@example.test", GroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var client = factory.AnonymousClient();
+
+        using var response = await SetupFormAsync(client, "192.168.1.20", token, Password, Password, username: username, email: email);
+        var page = await response.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Matches($"<input id=\"{field}\"[^>]* aria-describedby=\"firstrun-error\" aria-invalid=\"true\" autofocus", page);
+        Assert.Equal(1, Regex.Count(page, "aria-invalid"));
+        Assert.Equal(1, Regex.Count(page, " autofocus"));
+    }
 
     [Theory]
     [InlineData(PortalMode.Full, false)]

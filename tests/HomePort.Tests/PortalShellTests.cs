@@ -366,7 +366,7 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
     }
 
     [Theory]
-    [InlineData("fr", " lang=\"fr\"", " lang=\"und\"", "Applications", "Menu du compte de Header Person", "Compte", "Se déconnecter", "Sombre", "(s’ouvre dans une nouvelle fenêtre)")]
+    [InlineData("fr", " lang=\"fr\"", " lang=\"und\"", "Applications", "Menu du compte\u00a0: Header Person", "Compte", "Se déconnecter", "Sombre", "(s’ouvre dans une nouvelle fenêtre)")]
     [InlineData("en", "", "", "Apps", "Account menu for Header Person", "Account", "Sign out", "Dark", "(opens in a new window)")]
     public async Task The_header_and_launcher_follow_the_browser_language_but_names_dont(
         string language, string lang, string nameLang, string apps, string accountMenu, string account, string signOut, string dark, string newWindow)
