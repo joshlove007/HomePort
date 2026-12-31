@@ -422,7 +422,7 @@ public sealed class ShipDirectoryTests : IDisposable
         using var coAdmin = await _test.SignedInClientAsync(await _test.AddUserAsync("helper", GroupLevels.CoAdmin));
         var path = new Uri(ShipDirectoryPage.Path, UriKind.Relative);
 
-        Assert.Contains("it never changes an account", WebUtility.HtmlDecode(await admin.GetStringAsync(path, Ct)), StringComparison.Ordinal);
+        Assert.Contains("Nothing changes before you turn it on", WebUtility.HtmlDecode(await admin.GetStringAsync(path, Ct)), StringComparison.Ordinal);
         Assert.Contains($"href=\"{ShipDirectoryPage.Path}\"", await admin.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct), StringComparison.Ordinal);
         using var refused = await coAdmin.GetAsync(path, Ct);
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);

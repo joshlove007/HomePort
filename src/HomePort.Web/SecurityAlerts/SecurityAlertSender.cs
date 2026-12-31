@@ -16,14 +16,16 @@ internal sealed record SecurityAlertRetry(IReadOnlyList<TimeSpan> Delays)
 
 /// <summary>
 /// Delivers queued alerts in the background through every channel that's on, a few at a time. Urgent alerts
-/// (<see cref="IsUrgent"/>) have a queue of their own that is always read first, and <see cref="Reserved"/> places a
-/// flood of anything else can't take. An alert that doesn't fit is counted, never anyone held up, and the count goes out
-/// as one summary as soon as there's room again.
+/// (<see cref="IsUrgent"/>) go first, new ones before their retries and both before anything else, new or retried, and
+/// have <see cref="Reserved"/> places a flood of anything else can't take. So nothing waits for ever, what has waited
+/// longest is passed over at most <see cref="PassOver"/> times in a row. An alert that doesn't fit is counted, never
+/// anyone held up, and the count goes out as one summary as soon as there's room again.
 /// <para>
 /// Each delivery reads the settings and secrets once (<see cref="SecurityAlertConfig"/>) and every retry uses that same
 /// snapshot. Email goes to each of the chosen admins' addresses separately, so only the addresses that failed are
 /// retried and audited. A
-/// retry waits for its backoff without taking a worker, so a failing channel never holds up other alerts. Every
+/// retry waits for its backoff without taking a worker and then in line like a new alert, so a failing channel never
+/// holds up other alerts, nor a pile of due retries an urgent one. Every
 /// delivery is listed for the Security alerts page; one that failed for good is audited too (channel and reason, no
 /// payload). Alerts not finished yet (<see cref="Pending"/>) and the held-back count are saved with the watcher's
 /// checkpoint and sent again after a restart.
@@ -41,10 +43,14 @@ internal sealed partial class SecurityAlertSender(
 
     /// <summary>How many deliveries run at once.</summary>
     internal const int Parallel = 4;
+
+    /// <summary>How many starts in a row may go ahead of the work that has waited longest.</summary>
+    internal const int PassOver = 8;
+
     private static readonly TimeSpan Keep = TimeSpan.FromDays(30);
 
-    private readonly Queue<SecurityAlert> _urgent = new();
-    private readonly Queue<SecurityAlert> _normal = new();
+    // What waits for a worker, first line first: new urgent alerts, urgent retries, everything else.
+    private readonly Queue<Work>[] _lines = [new(), new(), new()];
     private readonly SemaphoreSlim _available = new(0);
     private readonly SemaphoreSlim _running = new(Parallel, Parallel);
     private readonly SemaphoreSlim _copying = new(Parallel, Parallel);
@@ -53,6 +59,8 @@ internal sealed partial class SecurityAlertSender(
     private readonly HashSet<Guid> _tests = [];
     private readonly Lock _lock = new();
     private long _version;
+    private long _order;
+    private int _passedOver;
     private CancellationToken _stopping = CancellationToken.None;
 
     /// <summary>
@@ -154,6 +162,18 @@ internal sealed partial class SecurityAlertSender(
         }
     }
 
+    /// <summary>How many alerts and due retries wait for a worker (for tests).</summary>
+    internal int Waiting
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lines.Sum(line => line.Count);
+            }
+        }
+    }
+
     /// <summary>Completes once <paramref name="id"/> is no longer pending (delivered, failed for good, or never queued).</summary>
     internal Task FinishedAsync(Guid id)
     {
@@ -210,11 +230,28 @@ internal sealed partial class SecurityAlertSender(
             return false;
         }
 
-        (urgent ? _urgent : _normal).Enqueue(alert);
-        _open[alert.Id] = new Open(alert);
+        var open = _open[alert.Id] = new Open(alert);
         _version++;
-        _available.Release();
+        Enqueue(alert, retry: false, stopping => BeginAsync(open, stopping));
         return true;
+    }
+
+    // Under _lock.
+    private void Enqueue(SecurityAlert alert, bool retry, Func<CancellationToken, Task> run)
+    {
+        _lines[!IsUrgent(alert) ? 2 : retry ? 1 : 0].Enqueue(new Work(_order++, run));
+        _available.Release();
+    }
+
+    // The first line with something in it, unless what has waited longest was passed over often enough. Under _lock, with
+    // something waiting.
+    private Work Dequeue()
+    {
+        var waiting = _lines.Where(line => line.Count > 0).ToList();
+        var oldest = waiting.MinBy(line => line.Peek().Order)!;
+        var next = _passedOver < PassOver ? waiting[0] : oldest;
+        _passedOver = next == oldest ? 0 : _passedOver + 1;
+        return next.Dequeue();
     }
 
     // One alert for everything that didn't fit, once the flood has drained enough for ordinary alerts to fit again.
@@ -248,15 +285,13 @@ internal sealed partial class SecurityAlertSender(
         {
             while (true)
             {
-                // A worker first, then the alert: whatever is urgent by then goes before the rest.
+                // A worker first, then the work: whatever is urgent by then goes before the rest.
                 await _running.WaitAsync(stoppingToken);
                 await _available.WaitAsync(stoppingToken);
-                SecurityAlert alert;
-                Open open;
+                Work work;
                 lock (_lock)
                 {
-                    alert = _urgent.Count > 0 ? _urgent.Dequeue() : _normal.Dequeue();
-                    open = _open[alert.Id];
+                    work = Dequeue();
                     FlushHeldBack();
                 }
 
@@ -264,7 +299,7 @@ internal sealed partial class SecurityAlertSender(
                 {
                     try
                     {
-                        await BeginAsync(open, stoppingToken);
+                        await work.Run(stoppingToken);
                     }
                     finally
                     {
@@ -280,7 +315,8 @@ internal sealed partial class SecurityAlertSender(
 
     /// <summary>
     /// Sends <paramref name="alert"/> through every channel that's on now, with its retries, and records the outcome;
-    /// finishes once every channel has. For callers that want to wait for it (tests); the queue doesn't.
+    /// finishes once every channel has. For callers that want to wait for it (tests); the queue doesn't. Retries wait in
+    /// line, so they need the sender started.
     /// </summary>
     public async Task DeliverAsync(SecurityAlert alert, CancellationToken cancellationToken)
     {
@@ -310,7 +346,7 @@ internal sealed partial class SecurityAlertSender(
         catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             LogTryAgain(logger, exception.GetType().Name);
-            _ = LaterAsync(retry.Recover, _running, stopping => BeginAsync(open, stopping));
+            _ = LaterAsync(retry.Recover, open.Alert, stopping => BeginAsync(open, stopping));
             return;
         }
 
@@ -396,7 +432,7 @@ internal sealed partial class SecurityAlertSender(
         {
             if (job.Outcome is null && await TryAsync(job, cancellationToken) is { } backoff)
             {
-                _ = LaterAsync(backoff, WorkersFor(job), stopping => AttemptAsync(job, stopping));
+                _ = AgainAsync(backoff, job);
                 return;
             }
 
@@ -406,7 +442,7 @@ internal sealed partial class SecurityAlertSender(
         catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             LogTryAgain(logger, exception.GetType().Name);
-            _ = LaterAsync(retry.Recover, WorkersFor(job), stopping => AttemptAsync(job, stopping));
+            _ = AgainAsync(retry.Recover, job);
             return;
         }
 
@@ -414,7 +450,9 @@ internal sealed partial class SecurityAlertSender(
     }
 
     // Copies are retried among copies too, so they never take a worker new alerts wait for.
-    private SemaphoreSlim WorkersFor(Job job) => job.IsCopy ? _copying : _running;
+    private Task AgainAsync(TimeSpan delay, Job job) => job.IsCopy
+        ? CopyLaterAsync(delay, job)
+        : LaterAsync(delay, job.Open.Alert, stopping => AttemptAsync(job, stopping));
 
     // Sends the job once, unless its admin may no longer get alerts, and sets its outcome; returns the backoff instead
     // when the try failed and may be retried.
@@ -455,23 +493,32 @@ internal sealed partial class SecurityAlertSender(
         return null;
     }
 
-    // Waits out the delay without a worker, then takes one of <paramref name="workers"/> for the work. Stopping leaves the
-    // alert pending, so the checkpoint keeps it for the next run.
-    private async Task LaterAsync(TimeSpan delay, SemaphoreSlim workers, Func<CancellationToken, Task> work)
+    // Waits out the delay without a worker, then in line for one. Stopping leaves the alert pending, so the checkpoint
+    // keeps it for the next run.
+    private async Task LaterAsync(TimeSpan delay, SecurityAlert alert, Func<CancellationToken, Task> run)
+    {
+        try
+        {
+            await Task.Delay(delay, time, _stopping);
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            Enqueue(alert, retry: true, run);
+        }
+    }
+
+    private async Task CopyLaterAsync(TimeSpan delay, Job job)
     {
         var stopping = _stopping;
         try
         {
             await Task.Delay(delay, time, stopping);
-            await workers.WaitAsync(stopping);
-            try
-            {
-                await work(stopping);
-            }
-            finally
-            {
-                workers.Release();
-            }
+            await SendCopiesAsync([job]);
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -551,6 +598,9 @@ internal sealed partial class SecurityAlertSender(
         var cutoff = now - Keep;
         await db.SecurityAlertDeliveries.Where(d => d.Time < cutoff).ExecuteDeleteAsync(cancellationToken);
     }
+
+    // Something that waits for a worker, numbered in the order it came.
+    private sealed record Work(long Order, Func<CancellationToken, Task> Run);
 
     // An alert between being queued and every channel being done with it.
     private sealed class Open(SecurityAlert alert)

@@ -20,7 +20,7 @@ internal static class UserSignIns
     /// <summary>The links <see cref="RemoveLinksAsync"/> removed, and whether the account can still sign in another way.</summary>
     /// <param name="Removed">How many links went.</param>
     /// <param name="CanStillSignIn">Whether there is another way in.</param>
-    /// <param name="ComesBack">HomePort follows SHIP and knows the person another way, so their next sign-in links it again.</param>
+    /// <param name="ComesBack">A link to the SHIP that HomePort follows was removed, and HomePort knows the person another way, so their next sign-in links it again.</param>
     internal sealed record Removal(int Removed, bool CanStillSignIn, bool ComesBack = false);
 
     /// <summary>Turns off the user's two-factor sign-in (<see cref="TwoFactorReset"/>), for a lost phone.</summary>
@@ -35,6 +35,11 @@ internal static class UserSignIns
         if (await db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken))
         {
             return new AdminError(StatusCodes.Status409Conflict, LocalAccount.KeepsTwoFactor);
+        }
+
+        if (TwoFactorReset.IsOwn(caller, userId))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, TwoFactorReset.OwnNeedsCode);
         }
 
         return await TwoFactorReset.ResetAsync(db, services.GetRequiredService<SecretStore>(), services.GetRequiredService<TimeProvider>(), userId, caller, cancellationToken)
@@ -169,7 +174,7 @@ internal static class UserSignIns
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        var comesBack = canStillSignIn && links.Any(l => ExternalLoginKinds.IsSso(l.Provider)) && await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken);
+        var comesBack = canStillSignIn && !user.IsLocalAccount && await Auth.ShipDirectory.ShipMode.HasShipLinkAsync(db, links, cancellationToken);
         return (new Removal(links.Count, canStillSignIn, comesBack), null);
     }
 

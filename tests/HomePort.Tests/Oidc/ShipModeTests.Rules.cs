@@ -1,0 +1,290 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.DirectoryGroups;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Mail;
+using HomePort.Web.SelfService;
+using HomePort.Web.Users;
+using HomePort.Web.Users.Identity;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>Rules a later check would mostly make up for, each where only that rule decides.</summary>
+public sealed partial class ShipModeTests
+{
+    private const string MfaAcr = "urn:example:acr:mfa";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ship_is_asked_for_the_second_step_whatever_the_providers_switch_says(bool trusted)
+    {
+        var id = Ship.Person("alex");
+        await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        await StartAsync(p => (p.TrustProviderTwoFactor, p.TwoFactor, p.TwoFactorAcr) = (trusted, OidcProviderSettings.TwoFactorAdmins, MfaAcr));
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+
+        using var first = await _test.SignInAsync(client, OidcPresets.Ship);
+        Assert.Equal(MfaAcr, QueryHelpers.ParseQuery(first.Headers.Location!.Query)["acr_values"].ToString());
+
+        // Still only a password: refused, and the words don't send them to another way in, because there is none.
+        using var second = await BackAsync(client, first.Headers.Location);
+        var page = WebUtility.HtmlDecode(await second.Content.ReadAsStringAsync(Ct));
+        Assert.Contains("Set it up in SHIP", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sign in another way", page, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+
+        using var again = await _test.SignInAsync(client, OidcPresets.Ship);
+        _test.Idp.Claims["acr"] = MfaAcr;
+        using var done = await BackAsync(client, again.Headers.Location!);
+        Assert.Equal(OidcAssurance.ByProvider, await _test.WithDbAsync(db => db.Sessions.Select(s => s.SecondFactor).SingleAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task While_its_off_the_switch_still_decides_whether_the_provider_is_asked()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => (p.TrustProviderTwoFactor, p.TwoFactor, p.TwoFactorAcr) = (false, OidcProviderSettings.TwoFactorEveryone, MfaAcr));
+        _test.Idp.Claims = FakeIdp.Person(Guid.NewGuid().ToString(), "sam", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
+        using var client = _test.Client();
+
+        using var refused = await _test.SignInAsync(client, OidcPresets.Ship);
+
+        Assert.Contains("Sign in another way", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Somebody_with_a_homeport_code_is_asked_for_it_when_ship_proves_nothing()
+    {
+        var id = Ship.Person("alex");
+        var user = await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        await SetSecretAsync(PasswordSignIn.TotpSecretName(user.Id), Totp.NewSecret());
+        await StartAsync(p => (p.TrustProviderTwoFactor, p.TwoFactor, p.TwoFactorAcr) = (false, OidcProviderSettings.TwoFactorAdmins, MfaAcr));
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client, OidcPresets.Ship);
+
+        Assert.StartsWith(AuthSetup.SignInPath, response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("provider")]
+    [InlineData("single sign-on")]
+    public async Task Users_warns_when_sign_in_with_ship_is_switched_off(string off)
+    {
+        var id = Ship.Person("alex");
+        var root = await _test.AddUserAsync("root", GroupLevels.Admin);
+        await _test.AddUserAsync("alex", GroupLevels.User, change: u => u.DirectoryObjectId = id);
+        await StartAsync();
+        using var client = await _test.SignedInClientAsync(root);
+        const string warning = "Sign-in with SHIP is switched off";
+        const string way = "hp-access-pill hp-access-method\"";
+        var before = await client.GetStringAsync(new Uri("/admin/users", UriKind.Relative), Ct);
+        Assert.DoesNotContain(warning, before, StringComparison.Ordinal);
+
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+            if (off == "provider")
+            {
+                var section = OidcProviderSettings.SectionFor(OidcPresets.Ship);
+                var provider = await store.GetAsync<OidcProviderSettings>(section, Ct);
+                provider.Enabled = false;
+                await store.SaveAsync(section, provider, Ct);
+            }
+            else
+            {
+                var settings = await store.GetAsync<OidcSettings>(OidcSettings.Section, Ct);
+                settings.Enabled = false;
+                await store.SaveAsync(OidcSettings.Section, settings, Ct);
+            }
+        }
+
+        var after = await client.GetStringAsync(new Uri("/admin/users", UriKind.Relative), Ct);
+        Assert.Contains(warning, after, StringComparison.Ordinal);
+        Assert.Contains(way, before, StringComparison.Ordinal);
+        Assert.DoesNotContain(way, after, StringComparison.Ordinal);
+
+        // Nothing to say once HomePort doesn't follow SHIP.
+        await SetAsync(on: false);
+        Assert.DoesNotContain(warning, await client.GetStringAsync(new Uri("/admin/users", UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Only_a_removed_ship_link_is_said_to_come_back()
+    {
+        var id = Ship.Person("alex");
+        var user = await _test.AddUserAsync("alex", GroupLevels.User, change: u => u.DirectoryObjectId = id);
+        await StartAsync();
+        await LinkAsync(user.Id, id);
+        await LinkAsync(user.Id, Guid.NewGuid(), "google", "https://accounts.example.com");
+
+        var google = await CommandAsync("unlink", "alex", "google");
+        Assert.Contains("Removed alex's google link", google, StringComparison.Ordinal);
+        Assert.DoesNotContain("links it again", google, StringComparison.Ordinal);
+        Assert.Contains("links it again", await CommandAsync("unlink", "alex", OidcPresets.Ship), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_password_card_names_ship_only_while_its_on(bool on)
+    {
+        var id = Ship.Person("alex");
+        var alex = await _test.AddUserAsync("alex", GroupLevels.User, change: u => (u.DirectoryObjectId, u.PasswordHash) = (id, UserRules.HashPassword(u, Password)));
+        await StartAsync();
+        using var client = await _test.SignedInClientAsync(alex);
+        await SetAsync(on);
+
+        var page = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+
+        Assert.Equal(on, page.Contains("changed in SHIP", StringComparison.Ordinal));
+        Assert.Equal(on, page.Contains("Managed in SHIP", StringComparison.Ordinal));
+        Assert.Equal(!on, page.Contains("password-confirm", StringComparison.Ordinal));
+        Assert.DoesNotContain("LDAP or Active Directory", page, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// For somebody SHIP decides about, the check of the account stops a link as well. The Local account isn't one of them,
+    /// so only the first check stops a link it still had from before.
+    /// </summary>
+    [Fact]
+    public async Task No_reset_link_works_while_its_on_not_even_one_for_the_local_account()
+    {
+        var local = await _test.AddUserAsync("rescue", GroupLevels.Admin, "rescue@example.com", u => (u.IsLocalAccount, u.PasswordHash) = (true, UserRules.HashPassword(u, Password)));
+        await UseRecoveryAsync();
+        await SetAsync(on: true);
+        var token = await _test.WithDbAsync(async db =>
+        {
+            var issued = AccountTokens.Issue(db,
+                new AccountToken { Purpose = AccountToken.ResetPurpose, TokenHash = string.Empty, UserId = local.Id, Email = "rescue@example.com", SecurityStamp = local.SecurityStamp },
+                _test.Time.GetUtcNow().UtcDateTime, AccountTokens.ResetLifetime);
+            await db.SaveChangesAsync(Ct);
+            return issued;
+        });
+
+        Assert.Equal(ResetResult.InvalidLink, await WithHttpAsync(http => PasswordRecovery.ResetAsync(http, token, Password + "2", Password + "2")));
+        await SetAsync(on: false);
+        Assert.Equal(ResetResult.Changed, await WithHttpAsync(http => PasswordRecovery.ResetAsync(http, token, Password + "2", Password + "2")));
+    }
+
+    [Fact]
+    public async Task A_reset_asked_for_before_its_on_sends_nothing_afterwards()
+    {
+        await _test.AddUserAsync("alex", GroupLevels.User, "alex@example.com", u => u.PasswordHash = UserRules.HashPassword(u, Password));
+        await UseRecoveryAsync();
+
+        await SetAsync(on: true);
+        Assert.Equal(0, await AfterAsync());
+        await SetAsync(on: false);
+        Assert.NotEqual(0, await AfterAsync());
+
+        // What a queued request did: it audits everything, also a mail that says to look elsewhere.
+        async Task<int> AfterAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await PasswordRecovery.ProcessAsync(scope.ServiceProvider, "alex", "192.0.2.9", Ct);
+            return await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action.StartsWith(PasswordRecovery.RequestAction), Ct));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Directory_groups_move_and_refuse_nobody_while_its_on(bool on)
+    {
+        var user = await _test.AddUserAsync("alex", GroupLevels.User, change: u => (u.AuthSource, u.PasswordHash) = (DirectoryIdentity.Provider, "kept"));
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = "ldap://ldap.example.com", Subject = "alex", UserId = user.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        await SetAsync(on);
+        var link = new IdentityLink(DirectoryIdentity.Provider, "ldap://ldap.example.com", "alex");
+        var decision = new DirectoryGroupDecision(DirectoryGroupOutcome.Mapped, GroupLevels.PowerUser, null, []);
+
+        var refusal = await _test.WithDbAsync(db => DirectoryGroupSync.RefuseAsync(db, user.Id, link, user.SecurityStamp, "kept", DateTime.UtcNow, NullLogger.Instance, Ct));
+        Assert.Equal(on ? DirectoryRefusal.Denied : DirectoryRefusal.Refused, refusal);
+        Assert.Equal(on ? "kept" : null, (await UserAsync(user.Id)).PasswordHash);
+
+        var change = await _test.WithDbAsync(db => DirectoryGroupSync.ApplyAsync(db, new DirectoryGroupSettings(), user.Id, link, null, decision, DateTime.UtcNow, NullLogger.Instance, Ct));
+        Assert.Equal(on, change is null);
+        Assert.Equal(on ? GroupLevels.User : GroupLevels.PowerUser, (await UserAsync(user.Id)).GroupId);
+    }
+
+    /// <summary>The checks inside the writes refuse the directory's answer too, but then the password saved here would count.</summary>
+    [Fact]
+    public async Task A_slow_directory_sign_in_never_falls_back_to_the_homeport_password()
+    {
+        using var directory = new SigninFixture();
+        await directory.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = ["ldap.example.com"], BaseDn = "dc=example,dc=com" });
+        directory.Ldap.Accounts["alex"] = Password;
+        directory.Ldap.People["alex"] = new LdapPerson("alex@example.com", "Alex", null);
+        await directory.AddUserAsync("alex", Password);
+        directory.Ldap.DuringBind = () => directory.SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = true, Issuer = FakeIdp.Issuer });
+
+        Assert.NotEqual(SignInStatus.Success, await CheckAsync());
+        directory.Ldap.DuringBind = null;
+        await directory.SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings());
+        Assert.Equal(SignInStatus.Success, await CheckAsync());
+
+        Task<SignInStatus> CheckAsync() => directory.WithScopeAsync(async services =>
+        {
+            var signIn = services.GetRequiredService<PasswordSignIn>();
+            return (await signIn.CheckPasswordAsync(new DefaultHttpContext { RequestServices = services }, await signIn.GetSettingsAsync(Ct), "alex", Password, Ct)).Status;
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_recheck_answered_by_another_issuer_ends_the_session_only_while_its_on(bool on)
+    {
+        // The provider points at the SHIP HomePort follows, but its tokens say they're from somewhere else.
+        _test.Idp.TokenIssuer = OtherShip;
+        await _test.AddUserAsync("alex", GroupLevels.User);
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => (p.TrustUsernames, p.RecheckHours) = (true, 4));
+        _test.Idp.Claims = FakeIdp.Person(Guid.NewGuid().ToString(), "alex", null);
+        using var client = _test.Client();
+        using (await _test.SignInAsync(client, OidcPresets.Ship))
+        {
+        }
+
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.Select(s => s.Revoked).SingleAsync(Ct)));
+        await SetAsync(on);
+        _test.Time.Offset += TimeSpan.FromHours(5);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/account/security", UriKind.Relative));
+        request.Headers.Accept.ParseAdd("text/html");
+        request.Headers.Add("Sec-Fetch-Mode", "navigate");
+        request.Headers.Add("Sec-Fetch-Dest", "document");
+        using var asked = await client.SendAsync(request, Ct);
+        Assert.StartsWith(FakeIdp.Issuer + "/authorize", asked.Headers.Location!.OriginalString, StringComparison.Ordinal);
+
+        using var back = await BackAsync(client, asked.Headers.Location);
+
+        Assert.Equal(on, await _test.WithDbAsync(db => db.Sessions.Select(s => s.Revoked).SingleAsync(Ct)));
+    }
+
+    private async Task<HttpResponseMessage> BackAsync(HttpClient client, Uri authorize) =>
+        await client.GetAsync(new Uri($"/api/v2/oidc/ship/callback?code={_test.Idp.Approve(authorize)}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
+
+    private async Task UseRecoveryAsync()
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(SelfServiceSettings.Section, new SelfServiceSettings { RecoveryEnabled = true, RecoveryForAdmins = true }, Ct);
+        await store.SaveAsync(MailSettings.Section, new MailSettings { Host = "smtp.example.com", FromAddress = "homeport@example.com", PortalUrl = "https://portal.example.com" }, Ct);
+    }
+}

@@ -73,12 +73,16 @@ internal static class ShipDirectoryAdmin
                 u.Email,
                 u.GroupId,
                 u.Disabled,
+                u.Locked,
+                u.LastLogin,
                 u.IdentifiersTrusted,
                 u.DirectoryObjectId,
                 u.IsLocalAccount,
                 OwnPassword = u.PasswordHash != null && u.PasswordFromDirectory != true,
             })
             .ToListAsync(cancellationToken);
+        var following = (await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
+        var followed = await db.ShipAccounts.AsNoTracking().ToDictionaryAsync(a => a.UserId, cancellationToken);
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var jellyfin = await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
         var seerr = await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken);
@@ -88,7 +92,14 @@ internal static class ShipDirectoryAdmin
                     ShipIds(links[(u.Id, true)]), [.. tokens[u.Id]], u.IsLocalAccount)
                 {
                     DirectoryId = u.DirectoryObjectId,
-                    OldShipIds = ShipIds(links[(u.Id, false)]),
+                    // Who HomePort followed them as before counts like an earlier sign-in.
+                    OldShipIds = followed.GetValueOrDefault(u.Id)?.ShipId is { } known ? [.. ShipIds(links[(u.Id, false)]).Append(known).Distinct()] : ShipIds(links[(u.Id, false)]),
+                    FollowedAs = followed.GetValueOrDefault(u.Id)?.ShipId,
+                    WasUnmatched = followed.TryGetValue(u.Id, out var before) && before.ShipId is null,
+                    Locked = u.Locked,
+                    LastSignIn = u.LastLogin,
+                    AsksBack = u.Disabled && !following,
+                    BlockedByShip = u.Disabled && followed.GetValueOrDefault(u.Id)?.BlockedReason is not null,
                 }),
             ],
             ldap.UsedForSignIn, jellyfin.Enabled, jellyfin.QuickConnectForOidc, seerr.Enabled);
@@ -113,6 +124,25 @@ internal static class ShipDirectoryAdmin
                 };
             }),
         ];
+
+    /// <summary>
+    /// The groups whose name says which level they're for, such as "HomePort Users", for the levels that have none. Never
+    /// for Admins: an Admin picks that one.
+    /// </summary>
+    public static List<ShipLinkChoice> Suggest(ShipSnapshot snapshot, IReadOnlyCollection<int> openLevels, IReadOnlyCollection<Guid> used)
+    {
+        var names = snapshot.Groups.Values.Where(g => !g.Hidden && !used.Contains(g.Id))
+            .ToLookup(g => string.Concat(g.Name!.Where(char.IsAsciiLetter)).ToLowerInvariant(), g => g.Id);
+        return
+        [
+            .. new (int Level, string Name)[] { (GroupLevels.CoAdmin, "homeportcoadmin"), (GroupLevels.User, "homeportuser"), (GroupLevels.Guest, "homeportguest") }
+                .Where(l => openLevels.Contains(l.Level))
+                .Select(l => (l.Level, Ids: names[l.Name].Concat(names[l.Name + "s"]).ToList()))
+                // Two with the same name: only a person can tell.
+                .Where(l => l.Ids.Count == 1)
+                .Select(l => new ShipLinkChoice(l.Level, l.Ids[0])),
+        ];
+    }
 
     /// <summary>
     /// The groups saved inside a level's group that SHIP no longer mentions, which an Admin may accept as taken out on

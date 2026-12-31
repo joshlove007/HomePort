@@ -1324,7 +1324,9 @@ publish):
   upstream help content, Organizr's own pages and settings forms, mailing users) answer **501** with a "not supported
   in HomePort" message after the spec's level check, and never fetch or run anything.
 - Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
-  reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
+  reuse HomePort's own rules. **2FA**: `POST /2fa/google` first wants the person to confirm it's them
+  (`Auth/Oidc/SignInProof.cs`, as on the account page): `current_password` in the body, or what its 403 says to do. The
+  set-up then only works for that session and security stamp. It's kept for 15 minutes in the secret
   `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code
   against it, `PUT /2fa` turns 2FA on only after a checked code (or with `code` in its body) and answers the recovery
   codes once, `DELETE /2fa` needs a current or recovery code in its JSON body, counts towards the sign-in lockout, and checks
@@ -1477,11 +1479,11 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row); what doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
-  sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
+  sends one server's token to another. Two retries with backoff, waited out without holding a worker and then in line with the rest, through email
   (`Mailer`, to each address of each chosen account still in the Admin group separately, so only a refused address is
   retried and audited; each account's further addresses go after everything else without holding a worker; each try first checks the
   account is still an Admin, enabled, unlocked and has that address), a webhook (JSON `POST`, header

@@ -45,11 +45,13 @@ internal sealed record UserMenuFacts(
 /// </summary>
 internal static class UserMenu
 {
+    // Changing their own password or turning off their own two-factor sign-in is on the account page, which asks for the
+    // current password or a code.
     public static IReadOnlyList<UserMenuItem> For(UserMenuFacts user)
     {
         var name = user.Username;
         var items = new List<UserMenuItem>();
-        if (user.CanManage && user.HasPassword)
+        if (user.CanManage && user.HasPassword && !user.IsSelf)
         {
             // Opens the password dialog, which is its own confirmation.
             items.Add(new(UserAction.ResetPassword, "Reset password…", MudBlazor.Icons.Material.Outlined.Password));
@@ -64,7 +66,7 @@ internal static class UserMenu
                     : $"End all of {name}'s sessions? They'll have to sign in again.", "Sign out")));
         }
 
-        if (user.CallerIsAdmin && user.HasTwoFactor)
+        if (user.CallerIsAdmin && user.HasTwoFactor && !user.IsSelf)
         {
             items.Add(new(UserAction.ResetTwoFactor, "Reset two-factor sign-in…", MudBlazor.Icons.Material.Outlined.PhonelinkErase,
                 new("Reset two-factor sign-in", $"Turn off {name}'s two-factor sign-in? They sign in with their password alone until they set it up again.", "Reset")));

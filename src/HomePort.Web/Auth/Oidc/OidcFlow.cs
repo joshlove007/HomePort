@@ -59,7 +59,7 @@ internal static partial class OidcFlow
         }
 
         var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
-            http.RequestServices.GetRequiredService<OidcSlots>().Next(http), confirm: options?.Confirm is not null) with
+            http.RequestServices.GetRequiredService<OidcSlots>().Next(http), confirm: options?.Confirm is not null, forSignIns: options?.ForSignIns == true) with
         {
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
@@ -149,7 +149,7 @@ internal static partial class OidcFlow
         // One whose cookie is gone (answered already, or too many started since): back to where confirming ends, to try again.
         if (pending is null && OidcPending.IsConfirmation(state) && CurrentUser.From(http).SessionId is not null)
         {
-            return OidcConfirm.Lost(http, providerId);
+            return OidcConfirm.Lost(http, providerId, OidcPending.IsForSignIns(state));
         }
 
         if (!string.IsNullOrEmpty(query["error"]))
@@ -308,13 +308,15 @@ internal static partial class OidcFlow
 
         // The second step, judged on the group the person landed in after group mapping.
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
-        // Only SHIP signs people in then, so its word is enough and HomePort's own code isn't asked as well.
-        provider.TrustProviderTwoFactor |= proved && await ShipMode.SecondStepCountsAsync(db, providerId, identity.Issuer, provider, cancellationToken);
+        var counts = await ShipMode.SecondStepCountsAsync(db, providerId, identity.Issuer, provider, cancellationToken);
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
         // Linking an admin always asks for their HomePort code when they have one, unless the provider proved a second step.
-        var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) &&
+        var needsCodeAnswer = !(counts && proved) &&
                               (!provider.TrustProviderTwoFactor || linkingAdmin || OidcAssurance.Requires(provider.TwoFactor, group));
         var hasCode = needsCodeAnswer && user is not null && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
+        // Only SHIP signs people in while HomePort follows it, so its second step is enough whatever the switch says, and
+        // whoever has no HomePort code is asked for one there. Otherwise this is the switch itself.
+        provider.TrustProviderTwoFactor |= counts && (proved || !hasCode);
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
@@ -326,7 +328,7 @@ internal static partial class OidcFlow
             case TwoFactorStep.Refuse:
                 await AuditAsync(db, now, user?.Id, user?.Username ?? newAccount!.Username, "signin.oidc-refused",
                     $"{providerId} didn't confirm a second sign-in step{(user is null ? "; no account was made" : null)}", cancellationToken);
-                throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
+                throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, following));
             case TwoFactorStep.AskHomePortCode:
                 // Only an account with a code gets here, so never a new one.
                 return Results.Redirect(OidcTwoStep.Begin(http, user!, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
@@ -382,7 +384,8 @@ internal static partial class OidcFlow
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
         // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
-        if (!await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken))
+        Task<bool> MayFinishAsync() => ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken);
+        if (!await MayFinishAsync())
         {
             throw new OidcSignInException(EndedWhileFinishing);
         }
@@ -397,18 +400,18 @@ internal static partial class OidcFlow
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
-            throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name));
+            throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, await ShipMode.IsOnAsync(db, cancellationToken)));
         }
-
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
         // The session and its sign-in entry are saved together, so the entry can name the session.
         var session = await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
             new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {info.ProviderId}" },
             describe: session => info.ApplyTo(session, now));
-        // Read again now the session exists: a logout or "sign out everywhere" that ran meanwhile can't have missed it.
+        // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that ran meanwhile
+        // can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
-        if (stampNow != expectedStamp || loggedOut())
+        if (stampNow != expectedStamp || loggedOut() || !await MayFinishAsync())
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);
@@ -591,7 +594,7 @@ internal static partial class OidcFlow
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
 internal sealed record OidcStartOptions(
     string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
-    string? Confirm = null, int? MaxAge = null)
+    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";
