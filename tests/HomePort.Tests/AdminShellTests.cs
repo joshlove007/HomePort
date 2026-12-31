@@ -87,6 +87,19 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.True(html.IndexOf("hp-admin-breadcrumb", StringComparison.Ordinal) < html.IndexOf("<h1", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("/admin/oidc", "Single sign-on · Admin · HomePort")]
+    [InlineData("/admin/oidc/keycloak", "Keycloak · Single sign-on · Admin · HomePort")]
+    [InlineData("/admin/oidc/ship/setup", "Sign in with SHIP · Admin · HomePort")]
+    public async Task Single_sign_on_pages_say_admin_in_their_title_like_the_other_admin_pages(string path, string title)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-title{path.Replace('/', '-')}", GroupLevels.Admin));
+
+        var html = System.Net.WebUtility.HtmlDecode(await GetHtmlAsync(client, path));
+
+        Assert.Contains($"<title>{title}</title>", html, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Menu_pages_have_no_breadcrumb()
     {
