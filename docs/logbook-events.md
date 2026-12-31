@@ -252,7 +252,7 @@ HomePort checks in this order and answers with the first failure:
 | --- | --- | --- | --- |
 | 0 | The body is at most 16,384 bytes. Checked first, before the token, by `Content-Length` and again while reading. | longer | `413 request.too-large` |
 | 1 | `Content-Type` as in [2.1](#21-the-request), and no `Content-Encoding` | otherwise | `415 request.media-type` |
-| 2 | HomePort accepts the bearer token | it doesn't (unknown, ended, revoked, not allowed from this address, its Admin can't sign in, or the address is locked out after refused tokens); HomePort doesn't say which | `401` with the bearer layer's code (`auth.required`, `auth.token-refused`) |
+| 2 | HomePort accepts the bearer token | it doesn't (unknown, ended, revoked, not allowed from this address, its Admin can't sign in, or the address is locked out after refused tokens); HomePort doesn't say which, also once the rest of the admin API [tells revoked and expired tokens apart](admin-api.md#what-changes-for-todays-calls) | `401` with the bearer layer's code (`auth.required`, `auth.token-refused`) |
 | 3 | Per-token limit, before any parsing or verifying (about 300 requests a minute) | over it | `429 rate-limited` |
 | 4 | The token has the `logbook:write` scope, and its owner is a sender kind | it doesn't | `403 auth.scope` |
 | 5 | The token has a registration, and it is approved | none / pending / revoked | `403 source-unregistered` / `403 source-pending` / `403 source-revoked` |

@@ -150,9 +150,10 @@ else
             // Only an address an Admin approved (§2.6): a pending or rejected registration's mustn't become a link.
             var sourceUrl = entry is null ? null : await ReadAsync(db => db.LogbookSources.AsNoTracking()
                 .Where(s => s.Source == entry.Source && s.Approved != null).OrderByDescending(s => s.Id).Select(s => s.SourceUrl).FirstOrDefaultAsync());
+            var link = await ReadAsync(db => HomePort.Web.Dock.DockApps.OutsideAsync(new SettingsStore(db, Time), entry is null ? null : Link(entry.Body, sourceUrl), CancellationToken.None));
             if (load == _loads)
             {
-                (_entry, _data, _link) = (entry, entry is null ? null : Data(entry.Body), entry is null ? null : Link(entry.Body, sourceUrl));
+                (_entry, _data, _link) = (entry, entry is null ? null : Data(entry.Body), link);
                 _loading = false;
             }
 

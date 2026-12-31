@@ -378,6 +378,7 @@ internal static class DockConnect
             return new AdminError(StatusCodes.Status409Conflict, refused.Error!);
         }
 
+        var icons = current is not null && HasSections(current) ? await DockIcons.CopyAsync(services, fresh, current, host, cancellationToken) : [];
         AdminError? error = null;
         await AdminWrite.RunAsync(db, async () =>
         {
@@ -403,6 +404,7 @@ internal static class DockConnect
                 }
 
                 dock.Manifest = fresh.Json;
+                dock.SectionIcons = icons;
                 dock.ManifestBase = fresh.Base ?? dock.ManifestBase;
                 dock.ManifestFetched = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
                 dock.Grants = DockRules.Join(DockRules.Tokens(dock.Grants).Where(fresh.Capabilities.Contains));
@@ -429,6 +431,49 @@ internal static class DockConnect
         }, cancellationToken);
         return error;
     }
+
+    /// <summary>
+    /// "Check for updates" with the same manifest: copies the section icons again, since their files may have changed (or
+    /// the app was docked before HomePort showed them). Whether anything changed.
+    /// </summary>
+    public static async Task<bool> RefreshIconsAsync(IServiceProvider services, CurrentUser caller, int tabId, DockManifest fresh, Uri host, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin ||
+            await DockApps.FindAsync(settings, tabId, cancellationToken) is not { } current ||
+            current.Origin != fresh.Origin || current.Manifest != fresh.Json || !HasSections(current))
+        {
+            return false;
+        }
+
+        var icons = await DockIcons.CopyAsync(services, fresh, current, host, cancellationToken);
+        var changed = false;
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            await DockApps.UpdateAsync(db, settings, apps =>
+            {
+                changed = apps.Apps.GetValueOrDefault(tabId) is { } dock && dock.Origin == fresh.Origin && dock.Manifest == fresh.Json &&
+                    (dock.SectionIcons.Count != icons.Count || icons.Any(icon => dock.SectionIcons.GetValueOrDefault(icon.Key) != icon.Value));
+                if (changed)
+                {
+                    apps.Apps[tabId].SectionIcons = icons;
+                }
+
+                return Task.FromResult(changed);
+            }, cancellationToken);
+            if (changed)
+            {
+                Audit(services, admin, "tab.dock.update", $"Updated the section icons of tab {DockRules.Number(tabId)} from {fresh.Origin}");
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return null;
+        }, cancellationToken);
+        return changed;
+    }
+
+    private static bool HasSections(DockApp dock) => DockRules.Tokens(dock.Grants).Contains("sections");
 
     /// <summary>The checks of <see cref="FinishAsync"/> and manual pairing: framing first, then the tab and its Dock entry in one transaction.</summary>
     private static async Task<DockOutcome> SaveAsync(IServiceProvider services, CurrentUser admin, Uri host, DockManifest manifest, DockRequest request, Tab draft,
@@ -491,6 +536,9 @@ internal static class DockConnect
                 $"{DockRules.Number(surfaces.Count)} allowed, {DockRules.Number(refusedSurfaces.Count)} refused");
         }
 
+        var icons = request.Capabilities.Contains("sections") && manifest.Capabilities.Contains("sections")
+            ? await DockIcons.CopyAsync(services, manifest, draft.Id == 0 ? null : await DockApps.FindAsync(settings, draft.Id, cancellationToken), host, cancellationToken)
+            : [];
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var tabId = 0;
         var gateChanged = false;
@@ -565,6 +613,7 @@ internal static class DockConnect
                 ManifestBase = manifest.Base,
                 Manifest = manifest.Json,
                 ManifestFetched = now,
+                SectionIcons = icons,
                 Grants = DockRules.Join(DockGrants.Known(request.Capabilities, DockGrants.Capabilities).Where(manifest.Capabilities.Contains)
                     .Where(token => token != "surfaces" || surfaces.Count > 0).Where(token => token != "status" || DockStatus.Possible(manifest, host))),
                 Surfaces = DockRules.Join(surfaces),

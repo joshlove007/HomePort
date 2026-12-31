@@ -89,6 +89,7 @@
                             <MudSelectItem T="string" Value="@("none")">None</MudSelectItem>
                             <MudSelectItem T="string" Value="@("subtle")">Subtle</MudSelectItem>
                         </MudSelect>
+                        <MudSwitch T="bool" @bind-Value="_settings.SectionIcons" Disabled="_busy" Color="Color.Primary" Label="Show icons beside docked apps' sections, when the app has them" />
                         @if (_savedMode != PortalMode.FrontDoor)
                         {
                             <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Disabled="_busy" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
@@ -274,11 +275,12 @@
                 stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
                 stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
                 stored["iconBackgrounds"] = edited.SubtleIconTiles ? "subtle" : "none";
+                stored["sectionIcons"] = edited.SectionIcons;
                 var frameSources = edited.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
                 stored["frameSources"] = frameSources;
                 stored["frameSourcesList"] = string.Join('\n', extra);
                 AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
-                    "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, " +
+                    "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, sectionIcons, " +
                     FrameSourcesAudit(before, frameSources, extra));
                 await store.SaveAsync(PortalSettings.Section, stored);
                 return null;

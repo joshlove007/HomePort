@@ -53,11 +53,12 @@ internal static class BarApps
 
         var portal = SignInLinks.PortalBase(http);
         var menu = await PortalMenu.GetAsync(http);
-        await response.WriteAsJsonAsync(new SignedIn(true, portal + "/", portal + "/account", Groups(menu, portal, app.IsCurrent))
+        var docks = await Dock.DockApps.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
+        await response.WriteAsJsonAsync(new SignedIn(true, portal + "/", portal + "/account", Groups(menu, portal, docks, app.IsCurrent))
         {
             // The tab the app was made for, when the person sees it: the top bar's title and icon. Several tabs may point at
             // the same host; this one is the app's own.
-            Here = app.TabId is { } tabId && menu.Tabs.FirstOrDefault(tab => tab.Tab.Id == tabId) is { } own ? ToApp(own, portal, app.IsCurrent) : null,
+            Here = app.TabId is { } tabId && menu.Tabs.FirstOrDefault(tab => tab.Tab.Id == tabId) is { } own ? ToApp(own, portal, docks, app.IsCurrent) : null,
             Theme = HeaderTheme.From(http),
             Avatar = menu.Avatar is { } avatar && Uri.TryCreate(new Uri(portal + "/"), avatar, out var image) &&
                      image.Scheme is "http" or "https" ? image.AbsoluteUri : null,
@@ -170,16 +171,16 @@ internal static class BarApps
         portal.IsDefaultPort ? $"{portal.Scheme}://{host}" : $"{portal.Scheme}://{host}:{portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
     /// <summary>The launcher's groups, as the portal header shows them.</summary>
-    internal static List<BarGroup> Groups(PortalMenu menu, string portal, Func<Uri, bool> isCurrent) =>
-        [.. menu.LauncherGroups.Select(group => new BarGroup(group.Heading, [.. group.Tabs.Select(tab => ToApp(tab, portal, isCurrent))]))];
+    internal static List<BarGroup> Groups(PortalMenu menu, string portal, Dock.DockApps docks, Func<Uri, bool> isCurrent) =>
+        [.. menu.LauncherGroups.Select(group => new BarGroup(group.Heading, [.. group.Tabs.Select(tab => ToApp(tab, portal, docks, isCurrent))]))];
 
-    private static BarApp ToApp(MenuTab tab, string portal, Func<Uri, bool> isCurrent)
+    private static BarApp ToApp(MenuTab tab, string portal, Dock.DockApps docks, Func<Uri, bool> isCurrent)
     {
         var stored = tab.Kind == TabKind.NewWindow ? StoredAddress(tab.Tab, portal) : null;
         var url = tab.Kind switch
         {
             // With variables, or anything that isn't a plain http(s) address: HomePort's tab route sends people there.
-            TabKind.NewWindow => stored ?? portal + TabLink.Href(tab.Name),
+            TabKind.NewWindow => docks.Outside(stored) ?? portal + TabLink.Href(tab.Name),
             TabKind.AdminSettings => portal + "/admin",
             _ => portal + TabLink.Href(tab.Name),
         };

@@ -785,9 +785,11 @@
   // The address shows the app's page (#SHIP/people), always by replacing the current entry: the frame's own navigation
   // already added one to the browser's history. The window title and Open in a new window follow the page too.
   const dockPage = pane => (pane.dataset.dockOrigin && window.HomePortDock?.state(pane).location) || null;
+  // Where a pane's app opens outside its tab. A docked app is told so, or it may send the person straight back here.
+  const outside = (pane, url) => (url && (pane.dataset.dockOrigin || pane.dataset.dockPause) && window.HomePortDock ? window.HomePortDock.standalone(url) : url);
   const frameUrl = pane => {
     const page = dockPage(pane);
-    return page ? pane.dataset.dockOrigin + page.path : frameOf(pane)?.dataset.src ?? null;
+    return outside(pane, page ? pane.dataset.dockOrigin + page.path : frameOf(pane)?.dataset.src ?? null);
   };
   const setTitle = pane => {
     const page = dockPage(pane);
@@ -797,7 +799,7 @@
 
   // The pane's own "Open in a new window" links (FramePaneStatus.razor) follow the app's page too.
   const paneLinks = (pane, url) => pane.querySelectorAll('[data-hp-pane-newwindow]').forEach(link => {
-    link.href = url;
+    link.href = outside(pane, url);
   });
 
   const reportLocation = (pane, detail) => {
@@ -942,7 +944,7 @@
       // preload. Its pane keeps the card.
       const frame = frameOf(pane);
       if (frame && knownFailure(pane, frame)) {
-        window.open(frame.dataset.src, '_blank', 'noopener');
+        window.open(outside(pane, frame.dataset.src), '_blank', 'noopener');
       }
       if (pane !== current) {
         history.pushState(null, '', tabHash(pane));
