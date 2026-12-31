@@ -565,18 +565,19 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   `js/dropzone.js` (chosen file chip, picture preview with `PreviewId`, and a hint for a file that's too big or of the
   wrong type); on an interactive page give it `OnChange` (Blazor's `InputFile`; files over `MaxBytes` are stopped
   before upload). The server still checks every file.
-- Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. Both follow
-  the design tokens shared with SHIP ([branding/tokens.md](branding/tokens.md)): links, selected items and the focus
+- Colors and fonts come from the [shared library](#shared-library): its `ownwaters.css` has them as `--ow-*` variables, and
+  its `OwnWatersTheme` is the same for MudBlazor. HomePort's own CSS uses them as `--hp-*`: `wwwroot/app.css` gives each
+  variable its `--hp-` name, and adds the few only HomePort has (`--hp-scroll-shadow`, `--hp-icon-tile*`). Values follow
+  the shared design tokens ([branding/tokens.md](branding/tokens.md)): links, selected items and the focus
   ring in the primary colour (`#1d4ed8` light, `#60a5fa` dark), field outlines `--hp-input-border` (3:1), corners 12px
   on cards and 8px on buttons and fields, monospace text in `--hp-font-mono`. The font is
-  Inter, self-hosted (`wwwroot/fonts/InterVariable.woff2`, SIL OFL 1.1, license beside it); there is no second heading
-  font. In `HomePortTheme.cs` write font names without quotes: MudBlazor quotes the ones with a space itself.
+  Inter, self-hosted by the library (SIL OFL 1.1, license beside it); there is no second heading font.
   `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
 - **Empty states** look the same everywhere: `<EmptyState Icon="@Icons.Material.Outlined.Bookmarks" Text="No bookmarks
-  yet. …" />` (`Components/Layout/EmptyState.razor`, plain HTML so static and MudBlazor pages can both use it) draws a
+  yet. …" />` (the shared library's, plain HTML so static and MudBlazor pages can both use it) draws a
   48px muted icon, one sentence and an optional primary action (`<Action>`, a filled button). Leave the action out when
   the same button is already in view just above. Not a blue info alert: those read as warnings.
-- **Motion** tokens live in `app.css`: `--hp-ease` (`cubic-bezier(.2, 0, 0, 1)`) and `--hp-motion-fast/-medium/-slow`
+- **Motion** tokens come from the library too: `--hp-ease` (`cubic-bezier(.2, 0, 0, 1)`) and `--hp-motion-fast/-medium/-slow`
   (120/160/200ms). Menus and popovers (the launcher, the account menu, MudBlazor popovers) scale-fade from the corner
   they hang from, categories open and close, the open tab fades in, the phone menu slides. Everything is inside
   `prefers-reduced-motion: no-preference`; under `reduce`, transitions end at once and decorative animations stop
@@ -586,9 +587,11 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   the safe zone, and a 180px `apple-touch-icon`), and a service worker that only keeps versioned static files; see
   [Installable app](#installable-app).
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
-  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "System · Light · Dark"
-  row of text buttons under it (the same `homeport_theme` cookie; System deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
-  error page (`Auth/Oidc/OidcErrors.cs`) builds the same markup through `SignInChrome`. Each step has exactly one filled
+  `Components/Layout/SignInLayout.razor`, which puts them in the shared library's `SignInFrame`: no header or menu, the
+  brand above one card (`ow-signin-card`) and a small "System · Light · Dark" row of text buttons under it (the same
+  `homeport_theme` cookie; System deletes it). The frame's styles and the theme row's script are the library's
+  (`ownwaters-signin.css` and `.js`); the forms' are HomePort's (`wwwroot/signin.css` and `signin.js`). The single sign-on
+  error page (`Auth/Oidc/OidcErrors.cs`) builds the same markup with the library's `SignInChrome` and `HomePortSignIn`. Each step has exactly one filled
   (`hp-button`) action; everything else is outlined (`hp-signin-secondary`) or a link. Admins can upload a background
   photo on `/admin/signin` (JPEG, PNG or WebP up to 8 MB, checked with `ImageCheck`); it's kept in
   `<DataPath>/images/signin` under its content hash and served to everyone at `/signin/background/<hash>.<ext>`, cached
@@ -1306,7 +1309,7 @@ exactly) so moving between the portal and admin feels like one app.
 
 ### Status colours
 
-One set of status colours for the portal and the admin pages, as `app.css` tokens. Each has a `-bg` tint for panels,
+One set of status colours for the portal and the admin pages, from the shared library. Each has a `-bg` tint for panels,
 chips and banners. Every colour is at least 4.5:1 (WCAG AA for small text) against `--hp-surface`, `--hp-bg` and its
 own `-bg` in its theme, so status *text* can use them directly; a test (`HomepageChromeTests`) checks the ratios.
 
@@ -1321,10 +1324,9 @@ own `-bg` in its theme, so status *text* can use them directly; a test (`Homepag
   "available": `--hp-teal` is 3.7:1 on white). On a status-coloured fill (a dot with a symbol in it) write the symbol
   in `--hp-surface`.
 - Red is for blocking errors and destructive actions only; something that will probably fix itself is amber.
-- Change a value in all four theme blocks of `app.css` (`:root`, the dark media query, `[data-theme="light"]`,
-  `[data-theme="dark"]`), in the two `:root:has(.hp-admin[data-theme=...])` blocks that carry them into admin
-  dialogs, and in `HomePortTheme.cs` (MudBlazor's `Success`, `Warning`, `Error` and `Info`, with their `...Darken`
-  strong shade and `...ContrastText`), and keep the ratios.
+- Values change in the shared library, not here. Only the two `:root:has(.hp-admin[data-theme=...])` blocks of `app.css`,
+  which carry them into admin dialogs, repeat them; a test (`HomepageChromeTests`) says when they no longer match.
+
 ### Icon fonts
 
 Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts

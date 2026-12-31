@@ -72,7 +72,7 @@
 .hp-token-extra-phone { display: none; }
 .hp-token-used, .hp-token-status { font-size: .8125rem; }
 .hp-token-used { overflow: hidden; text-overflow: ellipsis; }
-.hp-token-status .hp-status { margin-right: 5px; }
+.hp-token-status .ow-status { margin-right: 5px; }
 .hp-token-end { color: var(--mud-palette-text-secondary); }
 .hp-token-chevron { color: var(--mud-palette-text-secondary); text-align: right; }
 
@@ -161,7 +161,7 @@
   .hp-token-table th:nth-child(4) { width: 23%; }
   .hp-token-table th:last-child { width: 5%; }
   .hp-token-table th, .hp-token-table td { padding-right: 8px; padding-left: 8px; }
-  .hp-token-status .hp-status { margin-right: 0; }
+  .hp-token-status .ow-status { margin-right: 0; }
   .hp-token-end { display: block; }
 }
 
@@ -180,7 +180,7 @@
   .hp-token-chevron { grid-column: 3; grid-row: 1 / 4; }
   .hp-token-end { display: inline; font-size: .6875rem; }
   .hp-token-end-year { display: none; }
-  .hp-token-status .hp-status { margin-right: 4px; }
+  .hp-token-status .ow-status { margin-right: 4px; }
   .hp-token-table .hp-token-second, .hp-token-table .hp-token-extra { display: none; }
   .hp-token-table .hp-token-extra-phone { display: inline; }
   .hp-token-table .hp-token-scope { padding: 0 6px; line-height: 16px; font-size: .6875rem; }

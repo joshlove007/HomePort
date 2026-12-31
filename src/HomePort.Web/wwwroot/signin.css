@@ -1,4 +1,4 @@
-/* Forms shared by the sign-in pages and the account pages, then the sign-in layout (Components/Layout/SignInLayout.razor). */
+/* Forms shared by the sign-in pages and the account pages, then what only the sign-in pages have (Components/Layout/SignInLayout.razor). */
 .hp-signin-form {
   display: flex;
   flex-direction: column;
@@ -117,240 +117,8 @@
   padding-left: 1.2rem;
 }
 
-/* --- Sign-in layout -------------------------------------------------------------------------------------------- */
-/* Light or dark follows the system unless the visitor picked one (the shared homeport_theme cookie, data-theme). The
-   colours are app.css's tokens; only what the sign-in card adds is defined here. */
-.hp-signin-page {
-  --hp-signin-field-border: #7b8794;
-  --hp-signin-link: #1d4ed8;
-  --hp-signin-focus: #1d4ed8;
-  --hp-signin-glass: rgba(255, 255, 255, .82);
-  --hp-signin-glass-border: rgba(255, 255, 255, .55);
-  --hp-signin-shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 12px 32px rgba(15, 23, 42, .10);
-  --hp-signin-error-bg: #fef2f2;
-  --hp-signin-error-border: #fca5a5;
-  --hp-signin-error-text: #991b1b;
-  --hp-signin-shape: .12;
-}
-
-@media (prefers-color-scheme: dark) {
-  .hp-signin-page {
-    --hp-signin-field-border: #64748b;
-    --hp-signin-link: #60a5fa;
-    --hp-signin-focus: #60a5fa;
-    --hp-signin-glass: rgba(17, 26, 46, .86);
-    --hp-signin-glass-border: rgba(255, 255, 255, .10);
-    --hp-signin-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .35);
-    --hp-signin-error-bg: #3b1219;
-    --hp-signin-error-border: #7f1d1d;
-    --hp-signin-error-text: #fecaca;
-    --hp-signin-shape: .22;
-  }
-}
-
-.hp-signin-page[data-theme="light"] {
-  color-scheme: light;
-  --hp-bg: #f6f8fb;
-  --hp-surface: #ffffff;
-  --hp-text: #0f172a;
-  --hp-muted: #475569;
-  --hp-border: #e2e8f0;
-  --hp-signin-field-border: #7b8794;
-  --hp-signin-link: #1d4ed8;
-  --hp-signin-focus: #1d4ed8;
-  --hp-signin-glass: rgba(255, 255, 255, .82);
-  --hp-signin-glass-border: rgba(255, 255, 255, .55);
-  --hp-signin-shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 12px 32px rgba(15, 23, 42, .10);
-  --hp-signin-error-bg: #fef2f2;
-  --hp-signin-error-border: #fca5a5;
-  --hp-signin-error-text: #991b1b;
-  --hp-signin-shape: .12;
-}
-
-.hp-signin-page[data-theme="dark"] {
-  color-scheme: dark;
-  --hp-bg: #0b1220;
-  --hp-surface: #111a2e;
-  --hp-text: #e2e8f0;
-  --hp-muted: #94a3b8;
-  --hp-border: #1e293b;
-  --hp-signin-field-border: #64748b;
-  --hp-signin-link: #60a5fa;
-  --hp-signin-focus: #60a5fa;
-  --hp-signin-glass: rgba(17, 26, 46, .86);
-  --hp-signin-glass-border: rgba(255, 255, 255, .10);
-  --hp-signin-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .35);
-  --hp-signin-error-bg: #3b1219;
-  --hp-signin-error-border: #7f1d1d;
-  --hp-signin-error-text: #fecaca;
-  --hp-signin-shape: .22;
-}
-
-.hp-signin-page {
-  position: relative;
-  isolation: isolate;
-  box-sizing: border-box;
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3rem 1rem;
-  color: var(--hp-text);
-  font-family: var(--hp-font);
-  line-height: 1.5;
-  /* The default background: two soft brand-coloured glows in opposite corners. */
-  background-color: var(--hp-bg);
-  background-image:
-    radial-gradient(48rem 36rem at 0% 0%, rgb(37 99 235 / var(--hp-signin-shape)), transparent 70%),
-    radial-gradient(44rem 34rem at 100% 100%, rgb(13 148 136 / var(--hp-signin-shape)), transparent 70%);
-  background-attachment: fixed;
-}
-
-.hp-signin-main {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  max-width: 400px;
-}
-
-/* An uploaded photo, dimmed by a navy overlay (strength set on Admin > Sign-in) so the frosted card and brand stay readable. */
-.hp-signin-photo {
-  background: var(--hp-navy);
-}
-
-.hp-signin-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background-position: center;
-  background-size: cover;
-}
-
-.hp-signin-backdrop::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: rgb(15 23 42 / var(--hp-signin-dim, .45));
-}
-
-.hp-signin-brand {
-  display: flex;
-  align-items: center;
-  gap: .75rem;
-  margin-bottom: 1.5rem;
-}
-
-.hp-signin-brand > div {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
-}
-
-.hp-signin-brand-name {
-  font-family: var(--hp-heading-font);
-  font-size: 1.6rem;
-  font-weight: 700;
-  letter-spacing: -.01em;
-}
-
-.hp-signin-tagline {
-  margin-top: .2rem;
-  color: var(--hp-muted);
-  font-size: .8rem;
-}
-
-/* System · Light · Dark: a quiet row of text buttons under the card. */
-.hp-signin-theme {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-top: 1rem;
-  color: var(--hp-muted);
-  font-size: .8125rem;
-}
-
-.hp-signin-theme button {
-  min-height: 28px;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--hp-muted);
-  font: inherit;
-  cursor: pointer;
-}
-
-.hp-signin-theme button:hover {
-  color: var(--hp-text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.hp-signin-theme button[aria-pressed="true"] {
-  color: var(--hp-text);
-  font-weight: 600;
-}
-
-.hp-signin-theme button:focus-visible {
-  outline: 2px solid var(--hp-signin-focus);
-  outline-offset: 2px;
-}
-.hp-signin-page .hp-card {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0;
-  padding: 2rem;
-  border: 1px solid var(--hp-border);
-  border-radius: var(--hp-radius);
-  background: var(--hp-surface);
-  box-shadow: var(--hp-signin-shadow);
-}
-
-/* Frosted glass over a photo: the card, the brand and the theme row. */
-.hp-signin-photo .hp-card,
-.hp-signin-photo .hp-signin-brand,
-.hp-signin-photo .hp-signin-theme {
-  border-color: var(--hp-signin-glass-border);
-  background: var(--hp-signin-glass);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  backdrop-filter: blur(18px) saturate(1.4);
-}
-
-/* The row never sits on the photo itself either. */
-.hp-signin-photo .hp-signin-theme {
-  padding: 2px 6px;
-  border: 1px solid var(--hp-signin-glass-border);
-  border-radius: 999px;
-}
-
-/* The mark never sits on the photo itself. */
-.hp-signin-photo .hp-signin-brand {
-  padding: .5rem 1.1rem .5rem .6rem;
-  border: 1px solid var(--hp-signin-glass-border);
-  border-radius: 999px;
-  box-shadow: var(--hp-signin-shadow);
-}
-
-.hp-signin-photo .hp-signin-brand img {
-  width: 36px;
-  height: 36px;
-}
-
-.hp-signin-photo .hp-signin-brand-name {
-  font-size: 1.3rem;
-}
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .hp-signin-photo .hp-card,
-  .hp-signin-photo .hp-signin-brand,
-  .hp-signin-photo .hp-signin-theme {
-    background: var(--hp-surface);
-  }
-}
-
-.hp-signin-page h1 {
+/* --- Sign-in pages, inside the shared library's frame (_content/OwnWaters.UI/ownwaters-signin.css) ------------------ */
+.ow-signin-page h1 {
   margin: 0;
   font-family: var(--hp-heading-font);
   font-size: 1.5rem;
@@ -365,75 +133,75 @@
 }
 
 /* Fields */
-.hp-signin-page .hp-signin-form {
+.ow-signin-page .hp-signin-form {
   gap: .3rem;
   margin-top: 1.25rem;
 }
 
-.hp-signin-page .hp-signin-form label {
+.ow-signin-page .hp-signin-form label {
   font-size: .875rem;
 }
 
-.hp-signin-page .hp-signin-form input:not([type="checkbox"]):not([type="hidden"]) {
+.ow-signin-page .hp-signin-form input:not([type="checkbox"]):not([type="hidden"]) {
   box-sizing: border-box;
   width: 100%;
   min-height: 44px;
   margin-bottom: .7rem;
   padding: .55rem .8rem;
-  border: 1px solid var(--hp-signin-field-border);
+  border: 1px solid var(--ow-signin-field-border);
   border-radius: 8px;
   background: var(--hp-surface);
   transition: border-color .15s ease, box-shadow .15s ease;
 }
 
-.hp-signin-page .hp-signin-form input:not([type="checkbox"]):not([type="hidden"]):hover {
+.ow-signin-page .hp-signin-form input:not([type="checkbox"]):not([type="hidden"]):hover {
   border-color: var(--hp-muted);
 }
 
 /* The field a refused form is about (FormError.cs); the message above the form says why. */
-.hp-signin-page .hp-signin-form input[aria-invalid="true"]:not([type="checkbox"]):not([type="hidden"]) {
+.ow-signin-page .hp-signin-form input[aria-invalid="true"]:not([type="checkbox"]):not([type="hidden"]) {
   border-color: var(--hp-error);
 }
 
-.hp-signin-page .hp-signin-form input:not([type="checkbox"]):focus-visible {
-  border-color: var(--hp-signin-focus);
-  outline: 2px solid var(--hp-signin-focus);
+.ow-signin-page .hp-signin-form input:not([type="checkbox"]):focus-visible {
+  border-color: var(--ow-signin-focus);
+  outline: 2px solid var(--ow-signin-focus);
   outline-offset: 0;
 }
 
-.hp-signin-page .hp-signin-form .hp-signin-remember {
+.ow-signin-page .hp-signin-form .hp-signin-remember {
   margin: 0 0 1rem;
   cursor: pointer;
 }
 
-.hp-signin-page .hp-signin-remember input {
+.ow-signin-page .hp-signin-remember input {
   width: 18px;
   height: 18px;
   margin: 0;
   accent-color: var(--hp-blue);
 }
 
-.hp-signin-page .hp-signin-remember input:focus-visible {
-  outline: 2px solid var(--hp-signin-focus);
+.ow-signin-page .hp-signin-remember input:focus-visible {
+  outline: 2px solid var(--ow-signin-focus);
   outline-offset: 2px;
 }
 
-.hp-signin-page .hp-signin-code {
+.ow-signin-page .hp-signin-code {
   font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
   letter-spacing: .12em;
   text-align: center;
 }
 
-.hp-signin-page .hp-signin-hint {
+.ow-signin-page .hp-signin-hint {
   margin: -.3rem 0 1rem;
   color: var(--hp-muted);
   font-size: .85rem;
 }
 
 /* Buttons: one filled (.hp-button) per step, the rest outlined. */
-.hp-signin-page .hp-button,
-.hp-signin-page .hp-signin-secondary {
+.ow-signin-page .hp-button,
+.ow-signin-page .hp-signin-secondary {
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -450,54 +218,54 @@
   transition: filter .15s ease, background-color .15s ease, border-color .15s ease, transform .05s ease;
 }
 
-.hp-signin-page .hp-button {
+.ow-signin-page .hp-button {
   border: 0;
   color: #fff;
   background: var(--hp-action-gradient);
 }
 
-.hp-signin-page .hp-signin-secondary {
-  border: 1px solid var(--hp-signin-field-border);
+.ow-signin-page .hp-signin-secondary {
+  border: 1px solid var(--ow-signin-field-border);
   color: var(--hp-text);
   background: var(--hp-surface);
 }
 
-.hp-signin-page .hp-signin-secondary:hover {
-  border-color: var(--hp-signin-focus);
+.ow-signin-page .hp-signin-secondary:hover {
+  border-color: var(--ow-signin-focus);
   background: color-mix(in srgb, var(--hp-blue) 8%, var(--hp-surface));
 }
 
-.hp-signin-page .hp-button:active,
-.hp-signin-page .hp-signin-secondary:active {
+.ow-signin-page .hp-button:active,
+.ow-signin-page .hp-signin-secondary:active {
   transform: translateY(1px);
 }
 
-.hp-signin-page .hp-button:focus-visible,
-.hp-signin-page .hp-signin-secondary:focus-visible,
-.hp-signin-page .hp-signin-local > summary:focus-visible,
-.hp-signin-page .hp-signin-links a:focus-visible,
-.hp-signin-page .hp-signin-reveal:focus-visible {
-  outline: 2px solid var(--hp-signin-focus);
+.ow-signin-page .hp-button:focus-visible,
+.ow-signin-page .hp-signin-secondary:focus-visible,
+.ow-signin-page .hp-signin-local > summary:focus-visible,
+.ow-signin-page .hp-signin-links a:focus-visible,
+.ow-signin-page .hp-signin-reveal:focus-visible {
+  outline: 2px solid var(--ow-signin-focus);
   outline-offset: 2px;
 }
 
-.hp-signin-page button:disabled {
+.ow-signin-page button:disabled {
   cursor: progress;
   opacity: .7;
 }
 
-.hp-signin-page .hp-signin-sso {
+.ow-signin-page .hp-signin-sso {
   gap: .6rem;
   margin: 1.5rem 0 0;
 }
 
-.hp-signin-page .hp-signin-sso-below {
+.ow-signin-page .hp-signin-sso-below {
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.hp-signin-page .hp-signin-sso-button {
+.ow-signin-page .hp-signin-sso-button {
   min-height: 48px;
   font-size: 1rem;
 }
@@ -521,23 +289,23 @@
 }
 
 /* "Sign in with a password": a quiet disclosure under the single sign-on button. */
-.hp-signin-page .hp-signin-local > summary {
+.ow-signin-page .hp-signin-local > summary {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: .5rem;
   min-height: 44px;
   border-radius: 8px;
-  color: var(--hp-signin-link);
+  color: var(--ow-signin-link);
   font-weight: 600;
   list-style: none;
 }
 
-.hp-signin-page .hp-signin-local > summary::-webkit-details-marker {
+.ow-signin-page .hp-signin-local > summary::-webkit-details-marker {
   display: none;
 }
 
-.hp-signin-page .hp-signin-local > summary::after {
+.ow-signin-page .hp-signin-local > summary::after {
   content: "";
   width: .45rem;
   height: .45rem;
@@ -548,34 +316,34 @@
   transition: transform .15s ease;
 }
 
-.hp-signin-page .hp-signin-local[open] > summary::after {
+.ow-signin-page .hp-signin-local[open] > summary::after {
   margin-top: .2rem;
   transform: rotate(-135deg);
 }
 
-.hp-signin-page .hp-signin-local > summary:hover {
+.ow-signin-page .hp-signin-local > summary:hover {
   background: color-mix(in srgb, var(--hp-blue) 8%, transparent);
 }
 
-.hp-signin-page .hp-signin-local > .hp-signin-form {
+.ow-signin-page .hp-signin-local > .hp-signin-form {
   margin-top: .75rem;
 }
 
 /* Errors */
-.hp-signin-page .hp-signin-error {
+.ow-signin-page .hp-signin-error {
   display: flex;
   align-items: flex-start;
   gap: .6rem;
   margin: 1.25rem 0 0;
   padding: .7rem .85rem;
-  border: 1px solid var(--hp-signin-error-border);
+  border: 1px solid var(--ow-signin-error-border);
   border-radius: 8px;
-  background: var(--hp-signin-error-bg);
-  color: var(--hp-signin-error-text);
+  background: var(--ow-signin-error-bg);
+  color: var(--ow-signin-error-text);
   font-size: .9rem;
 }
 
-.hp-signin-page .hp-signin-error::before {
+.ow-signin-page .hp-signin-error::before {
   content: "!";
   display: inline-flex;
   flex: none;
@@ -585,14 +353,14 @@
   height: 1.2rem;
   margin-top: .1rem;
   border-radius: 50%;
-  background: var(--hp-signin-error-text);
-  color: var(--hp-signin-error-bg);
+  background: var(--ow-signin-error-text);
+  color: var(--ow-signin-error-bg);
   font-size: .75rem;
   font-weight: 700;
 }
 
 /* Forgot password / create account */
-.hp-signin-page .hp-signin-links {
+.ow-signin-page .hp-signin-links {
   flex-wrap: wrap;
   justify-content: center;
   gap: .5rem 1.5rem;
@@ -600,17 +368,17 @@
   font-size: .875rem;
 }
 
-.hp-signin-page .hp-signin-links a {
+.ow-signin-page .hp-signin-links a {
   border-radius: 4px;
-  color: var(--hp-signin-link);
+  color: var(--ow-signin-link);
   text-decoration: none;
 }
 
-.hp-signin-page .hp-signin-links a:hover {
+.ow-signin-page .hp-signin-links a:hover {
   text-decoration: underline;
 }
 
-.hp-signin-page .hp-signin-continue {
+.ow-signin-page .hp-signin-continue {
   margin-top: 1.25rem;
 }
 
@@ -619,11 +387,11 @@
   position: relative;
 }
 
-.hp-signin-page .hp-signin-password input:not([type="checkbox"]) {
+.ow-signin-page .hp-signin-password input:not([type="checkbox"]) {
   padding-right: 3rem;
 }
 
-.hp-signin-page .hp-signin-form .hp-signin-reveal {
+.ow-signin-page .hp-signin-form .hp-signin-reveal {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -640,18 +408,18 @@
   cursor: pointer;
 }
 
-.hp-signin-page .hp-signin-form .hp-signin-reveal[hidden] {
+.ow-signin-page .hp-signin-form .hp-signin-reveal[hidden] {
   display: none;
 }
 
-.hp-signin-page .hp-signin-form .hp-signin-reveal:hover,
-.hp-signin-page .hp-signin-form .hp-signin-reveal[aria-pressed="true"] {
+.ow-signin-page .hp-signin-form .hp-signin-reveal:hover,
+.ow-signin-page .hp-signin-form .hp-signin-reveal[aria-pressed="true"] {
   color: var(--hp-text);
 }
 
 .hp-signin-caps {
   margin: -.4rem 0 .6rem;
-  color: var(--hp-signin-error-text);
+  color: var(--ow-signin-error-text);
   font-size: .85rem;
   font-weight: 600;
 }
@@ -661,7 +429,7 @@
 }
 
 /* Provider logos: in a white tile on the filled button (Microsoft's mark stays on white), bare on outlined ones. */
-.hp-signin-page .hp-signin-sso-button {
+.ow-signin-page .hp-signin-sso-button {
   gap: .65rem;
 }
 
@@ -675,48 +443,48 @@
   border-radius: 6px;
 }
 
-.hp-signin-page .hp-button .hp-signin-provider {
+.ow-signin-page .hp-button .hp-signin-provider {
   background: #fff;
   color: var(--hp-navy);
 }
 
-.hp-signin-page .hp-signin-secondary .hp-signin-provider {
+.ow-signin-page .hp-signin-secondary .hp-signin-provider {
   width: 20px;
 }
 @media (max-width: 480px) {
-  .hp-signin-page {
+  .ow-signin-page {
     align-items: flex-start;
     padding: 2rem .75rem;
   }
 
-  .hp-signin-page .hp-card {
+  .ow-signin-page .ow-signin-card {
     padding: 1.5rem 1.25rem;
   }
 
-  .hp-signin-brand {
+  .ow-signin-brand {
     margin-bottom: 1.25rem;
   }
 
-  .hp-signin-brand img {
+  .ow-signin-brand img {
     width: 36px;
     height: 36px;
   }
 
-  .hp-signin-brand-name {
+  .ow-signin-brand-name {
     font-size: 1.35rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hp-signin-page *,
-  .hp-signin-page *::after {
+  .ow-signin-page *,
+  .ow-signin-page *::after {
     transition: none !important;
   }
 }
 
 /* Password reset and registration pages (Components/Portal/RecoverPassword.razor and friends): a success note and an aside link. */
 
-.hp-signin-page .hp-signin-note {
+.ow-signin-page .hp-signin-note {
   margin: 1rem 0 0;
   padding: .7rem .85rem;
   border: 1px solid var(--hp-ok);
@@ -726,49 +494,49 @@
   line-height: 1.5;
 }
 
-.hp-signin-page .hp-signin-note + .hp-signin-intro {
+.ow-signin-page .hp-signin-note + .hp-signin-intro {
   margin-top: .85rem;
 }
 
-.hp-signin-page .hp-signin-aside {
+.ow-signin-page .hp-signin-aside {
   margin: 1.25rem 0 0;
   line-height: 1.5;
 }
 
-.hp-signin-page .hp-signin-aside a {
-  color: var(--hp-signin-link);
+.ow-signin-page .hp-signin-aside a {
+  color: var(--ow-signin-link);
   font-weight: 600;
 }
 
-.hp-signin-page .hp-signin-aside a:focus-visible {
-  outline: 2px solid var(--hp-signin-focus);
+.ow-signin-page .hp-signin-aside a:focus-visible {
+  outline: 2px solid var(--ow-signin-focus);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
 /* First run (Components/Portal/FirstRunSetup.razor): a wider card, numbered steps and copyable commands. */
-.hp-signin-main:has(.hp-firstrun) {
+.ow-signin-main:has(.hp-firstrun) {
   max-width: 560px;
 }
 
-.hp-signin-page .hp-firstrun-steps {
+.ow-signin-page .hp-firstrun-steps {
   margin: 1.25rem 0 0;
   padding: 0;
   list-style: none;
   counter-reset: hp-firstrun;
 }
 
-.hp-signin-page .hp-firstrun-steps > li {
+.ow-signin-page .hp-firstrun-steps > li {
   position: relative;
   padding-left: 2.25rem;
   counter-increment: hp-firstrun;
 }
 
-.hp-signin-page .hp-firstrun-steps > li + li {
+.ow-signin-page .hp-firstrun-steps > li + li {
   margin-top: 1.25rem;
 }
 
-.hp-signin-page .hp-firstrun-steps > li::before {
+.ow-signin-page .hp-firstrun-steps > li::before {
   content: counter(hp-firstrun);
   position: absolute;
   top: 0;
@@ -785,29 +553,29 @@
   font-weight: 700;
 }
 
-.hp-signin-page .hp-firstrun-steps h2 {
+.ow-signin-page .hp-firstrun-steps h2 {
   margin: 0 0 .5rem;
   font-family: var(--hp-heading-font);
   font-size: 1.05rem;
   line-height: 1.6rem;
 }
 
-.hp-signin-page .hp-firstrun-steps .hp-signin-hint {
+.ow-signin-page .hp-firstrun-steps .hp-signin-hint {
   margin: 0 0 .5rem;
 }
 
-.hp-signin-page .hp-firstrun-steps .hp-signin-form {
+.ow-signin-page .hp-firstrun-steps .hp-signin-form {
   margin-top: 0;
 }
 
-.hp-signin-page .hp-firstrun-command {
+.ow-signin-page .hp-firstrun-command {
   display: flex;
   align-items: stretch;
   gap: .5rem;
   margin: 0 0 .75rem;
 }
 
-.hp-signin-page .hp-firstrun-command code {
+.ow-signin-page .hp-firstrun-command code {
   flex: 1;
   min-width: 0;
   padding: .55rem .7rem;
@@ -818,90 +586,90 @@
   overflow-wrap: anywhere;
 }
 
-.hp-signin-page .hp-firstrun-command .hp-signin-secondary {
+.ow-signin-page .hp-firstrun-command .hp-signin-secondary {
   width: auto;
   flex: none;
   padding: .4rem .9rem;
 }
 
-.hp-signin-page .hp-firstrun-more {
+.ow-signin-page .hp-firstrun-more {
   margin-top: 1.5rem;
   padding-top: 1rem;
   border-top: 1px solid var(--hp-border);
   font-size: .9rem;
 }
 
-.hp-signin-page .hp-firstrun-more > summary {
+.ow-signin-page .hp-firstrun-more > summary {
   border-radius: 4px;
-  color: var(--hp-signin-link);
+  color: var(--ow-signin-link);
   font-weight: 600;
   cursor: pointer;
 }
 
-.hp-signin-page .hp-firstrun-more > summary:focus-visible,
-.hp-signin-page .hp-firstrun-more a:focus-visible {
-  outline: 2px solid var(--hp-signin-focus);
+.ow-signin-page .hp-firstrun-more > summary:focus-visible,
+.ow-signin-page .hp-firstrun-more a:focus-visible {
+  outline: 2px solid var(--ow-signin-focus);
   outline-offset: 2px;
 }
 
-.hp-signin-page .hp-firstrun-more ul {
+.ow-signin-page .hp-firstrun-more ul {
   margin: .75rem 0 0;
   padding-left: 1.1rem;
 }
 
-.hp-signin-page .hp-firstrun-more li + li {
+.ow-signin-page .hp-firstrun-more li + li {
   margin-top: .6rem;
 }
 
-.hp-signin-page .hp-firstrun-more a {
-  color: var(--hp-signin-link);
+.ow-signin-page .hp-firstrun-more a {
+  color: var(--ow-signin-link);
 }
 
-.hp-signin-page .hp-firstrun-more .hp-firstrun-command {
+.ow-signin-page .hp-firstrun-more .hp-firstrun-command {
   margin: .4rem 0 0;
 }
 
 /* How HomePort will be used: two choices, each a card with its radio button. */
-.hp-signin-page .hp-firstrun-mode {
+.ow-signin-page .hp-firstrun-mode {
   margin: .25rem 0 1rem;
   padding: 0;
   border: 0;
 }
 
-.hp-signin-page .hp-firstrun-mode legend {
+.ow-signin-page .hp-firstrun-mode legend {
   margin-bottom: .5rem;
   padding: 0;
   font-weight: 600;
 }
 
-.hp-signin-page .hp-signin-form .hp-firstrun-choice {
+.ow-signin-page .hp-signin-form .hp-firstrun-choice {
   display: flex;
   align-items: flex-start;
   gap: .65rem;
   margin-bottom: .5rem;
   padding: .75rem .9rem;
-  border: 1px solid var(--hp-signin-field-border);
+  border: 1px solid var(--ow-signin-field-border);
   border-radius: 8px;
   font-size: .95rem;
   font-weight: 400;
   cursor: pointer;
 }
 
-.hp-signin-page .hp-firstrun-choice > span {
+.ow-signin-page .hp-firstrun-choice > span {
   display: grid;
   gap: .15rem;
 }
 
-.hp-signin-page .hp-firstrun-choice > span > span {
+.ow-signin-page .hp-firstrun-choice > span > span {
   color: var(--hp-muted);
 }
 
-.hp-signin-page .hp-firstrun-choice:has(input:checked) {
+.ow-signin-page .hp-firstrun-choice:has(input:checked) {
   border-color: var(--hp-blue);
   background: var(--hp-selected-bg);
 }
 
-.hp-signin-page .hp-signin-form .hp-firstrun-choice input[type="radio"] {
+.ow-signin-page .hp-signin-form .hp-firstrun-choice input[type="radio"] {
   flex: none;
   width: 18px;
   height: 18px;
@@ -911,15 +679,15 @@
   accent-color: var(--hp-blue);
 }
 
-.hp-signin-page .hp-signin-form .hp-firstrun-choice input[type="radio"]:focus-visible {
-  outline: 2px solid var(--hp-signin-focus);
+.ow-signin-page .hp-signin-form .hp-firstrun-choice input[type="radio"]:focus-visible {
+  outline: 2px solid var(--ow-signin-focus);
   outline-offset: 2px;
 }
 
-.hp-signin-page .hp-firstrun-mode .hp-signin-hint {
+.ow-signin-page .hp-firstrun-mode .hp-signin-hint {
   margin: .25rem 0 0;
 }
 /* The sign-in loop card (Components/Portal/SignInLoopCard.razor): what to change sits apart from what happened. */
-.hp-signin-page .hp-signin-loop .hp-signin-hint {
+.ow-signin-page .hp-signin-loop .hp-signin-hint {
   margin: .75rem 0 1.25rem;
 }

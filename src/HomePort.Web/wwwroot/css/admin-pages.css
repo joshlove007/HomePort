@@ -1,6 +1,6 @@
 /* Shared admin page patterns (docs/development.md, "Settings forms"): the page header, the Overview dashboard, the
-   unsaved-changes bar, duration fields and snackbars. Colors are MudBlazor's palette (HomePortTheme.cs, which mirrors
-   app.css) and the shared status tokens (--hp-ok, --hp-warn and their -bg variants) where they exist. */
+   unsaved-changes bar, duration fields and snackbars. Colors are MudBlazor's palette (the library's OwnWatersTheme,
+   which mirrors app.css) and the shared status tokens (--hp-ok, --hp-warn and their -bg variants) where they exist. */
 
 /* Page header: title and one line of description on the left, the page's main action on the right. */
 .hp-page-header {
@@ -637,7 +637,7 @@
   text-decoration: underline;
 }
 
-/* Alert text (and its icon) in the status colour's strong shade (HomePortTheme's ...Darken, docs/branding/tokens.md):
+/* Alert text (and its icon) in the status colour's strong shade (OwnWatersTheme's ...Darken, docs/branding/tokens.md):
    6:1 or more on its tint in both themes. MudBlazor's variables follow the admin's light/dark choice, dialogs included. */
 .mud-alert.mud-alert-text-info,
 .mud-alert.mud-alert-outlined-info,
@@ -698,47 +698,6 @@
 .hp-page-icon {
   display: inline-flex;
   flex-shrink: 0;
-}
-
-/* The status vocabulary (StatusBadge): Off, Needs setup, OK, Problem. One colour each from the shared status tokens,
-   which are 4.5:1 or more on the surface in both themes, and a dot so it never rests on colour alone. */
-.hp-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: .8125rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.hp-status::before {
-  content: "";
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.hp-status-off {
-  color: var(--mud-palette-text-secondary);
-}
-
-.hp-status-setup {
-  color: var(--hp-warn);
-}
-
-.hp-status-ok {
-  color: var(--hp-ok);
-}
-
-.hp-status-problem {
-  color: var(--hp-error);
-}
-
-.hp-status-detail {
-  color: var(--mud-palette-text-secondary);
-  font-weight: 400;
 }
 
 /* Selected and primary chips: MudBlazor's primary on its own tint is just under 4.5:1 in both themes, so the text takes

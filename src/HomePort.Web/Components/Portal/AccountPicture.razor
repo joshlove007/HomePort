@@ -1,7 +1,7 @@
 @page "/account/picture"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @using HomePort.Web.Components.Layout
-@using HomePort.Web.Components.Shared
+@using DropZone = HomePort.Web.Components.Shared.DropZone
 @using HomePort.Web.Users.Avatars
 @using Microsoft.EntityFrameworkCore
 @inject HomePortDb Db
@@ -31,7 +31,7 @@
             </div>
             <form method="post" action="@AvatarEndpoints.UploadPath" enctype="multipart/form-data" class="hp-account-form hp-picture-form" data-enhance="false">
                 <AntiforgeryToken />
-                <DropZone Id="avatar-picture" Name="picture" What="a picture" Accept="image/jpeg,image/png,image/gif,image/webp"
+                <HomePort.Web.Components.Shared.DropZone Id="avatar-picture" Name="picture" What="a picture" Accept="image/jpeg,image/png,image/gif,image/webp"
                           Hint="JPEG, PNG, GIF or WebP" MaxBytes="AvatarFiles.MaxBytes" Required="true" PreviewId="avatar-preview" />
                 <div class="hp-account-actions">
                     <button type="submit" class="hp-account-button hp-account-primary">Upload</button>

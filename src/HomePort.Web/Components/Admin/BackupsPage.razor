@@ -7,7 +7,7 @@
 @using System.Globalization
 @using HomePort.Web.Admin
 @using HomePort.Web.Backups
-@using HomePort.Web.Components.Shared
+@using DropZone = HomePort.Web.Components.Shared.DropZone
 @using HomePort.Web.Hosting
 @using Microsoft.EntityFrameworkCore
 
@@ -230,7 +230,7 @@
                         <ol class="hp-backup-steps">
                             <li>
                                 <h3 class="hp-backup-step">Open the archive</h3>
-                                <DropZone @key="_dropZoneKey" Id="restore-archive" What="an export (.hpbackup)" Accept="@BackupExport.Extension" Hint="A .hpbackup file"
+                                <HomePort.Web.Components.Shared.DropZone @key="_dropZoneKey" Id="restore-archive" What="an export (.hpbackup)" Accept="@BackupExport.Extension" Hint="A .hpbackup file"
                                           MaxBytes="RestoreUpload.MaxArchiveBytes" Disabled="_busy" OnChange="UploadAsync" Selected="@_uploadName" />
                                 <div class="hp-backup-open">
                                     <MudTextField T="string" Immediate="true" @bind-Value="_restorePassphrase" Label="Its passphrase" InputType="InputType.Password"

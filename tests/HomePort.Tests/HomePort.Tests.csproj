@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="OwnWaters.UI.Status.SuiteStatus" Alias="AdminStatus" />
   </ItemGroup>
 
   <ItemGroup>

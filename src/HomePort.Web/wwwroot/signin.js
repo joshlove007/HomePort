@@ -1,60 +1,10 @@
-// Sign-in pages (Components/Layout/SignInLayout.razor): the System / Light / Dark row, a busy state for submitted
-// forms, passwords typed twice, and on the sign-in page itself the password field's helpers, #local and auto-redirect.
+// Sign-in pages (Components/Layout/SignInLayout.razor): a busy state for submitted forms, passwords typed
+// twice, and on the sign-in page itself the password field's helpers, #local and auto-redirect.
 // An address ending in #local shows the password form (SSO-first and SSO-only layouts), whether the page was opened
 // that way or #local was added afterwards. With auto-redirect on, the page goes straight on to the single sign-on
 // provider unless the address has #local or #noredirect (docs/spec/auth-and-sso.md §6.3).
 (function () {
-  var page = document.querySelector('.hp-signin-page');
-
-  // System / Light / Dark, in the same homeport_theme cookie the portal reads; System deletes it. The browser's
-  // <meta name="theme-color"> follows, as js/header.js does it: one tag for a choice, a light and a dark one for System.
-  function setThemeColor(choice) {
-    var colors = { light: '#ffffff', dark: '#0b1220' };
-    document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {
-      meta.parentNode.removeChild(meta);
-    });
-    function add(content, media) {
-      var meta = document.createElement('meta');
-      meta.name = 'theme-color';
-      meta.content = content;
-      if (media) {
-        meta.media = media;
-      }
-      document.head.appendChild(meta);
-    }
-    if (choice === 'light' || choice === 'dark') {
-      add(colors[choice]);
-    } else {
-      add(colors.light, '(prefers-color-scheme: light)');
-      add(colors.dark, '(prefers-color-scheme: dark)');
-    }
-  }
-
-  function setUpThemeSwitch() {
-    if (!page) {
-      return;
-    }
-
-    var buttons = document.querySelectorAll('[data-hp-theme]');
-    buttons.forEach(function (button) {
-      button.addEventListener('click', function () {
-        var choice = button.getAttribute('data-hp-theme');
-        var secure = window.location.protocol === 'https:' ? '; secure' : '';
-        if (choice === 'light' || choice === 'dark') {
-          page.setAttribute('data-theme', choice);
-          document.cookie = 'homeport_theme=' + choice + '; path=/; max-age=31536000; samesite=lax' + secure;
-        } else {
-          page.removeAttribute('data-theme');
-          document.cookie = 'homeport_theme=; path=/; max-age=0; samesite=lax' + secure;
-        }
-        setThemeColor(choice);
-
-        buttons.forEach(function (other) {
-          other.setAttribute('aria-pressed', other === button ? 'true' : 'false');
-        });
-      });
-    });
-  }
+  var page = document.querySelector('.ow-signin-page');
 
   // Show or hide the password, and say when Caps Lock is on while typing it.
   function setUpPasswordField() {
@@ -188,7 +138,6 @@
     });
   }
 
-  setUpThemeSwitch();
   setUpBusyButtons();
   setUpPasswordField();
   setUpMatchingFields();

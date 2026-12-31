@@ -4,7 +4,7 @@
 @attribute [AdminNav("Sign-in", Icon = Icons.Material.Filled.Login, Group = "Sign-in", Order = 30)]
 @using HomePort.Integrations
 @using HomePort.Web.Admin
-@using HomePort.Web.Components.Shared
+@using DropZone = HomePort.Web.Components.Shared.DropZone
 @using Microsoft.EntityFrameworkCore
 @inject SettingsStore Settings
 @inject SecretStore Secrets
@@ -139,7 +139,7 @@
                         <div style="position:absolute;left:50%;top:50%;width:34%;height:56%;transform:translate(-50%,-50%);border-radius:8px;background:rgba(255,255,255,.82);backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(15,23,42,.2);"></div>
                     </div>
                     <div class="mt-3" style="max-width:480px">
-                        <DropZone Id="signin-background" What="@(_backgroundUrl is null ? "a photo" : "a new photo")" Accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                        <HomePort.Web.Components.Shared.DropZone Id="signin-background" What="@(_backgroundUrl is null ? "a photo" : "a new photo")" Accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                                   Hint="JPEG, PNG or WebP" MaxBytes="SigninBackground.MaxBytes" Disabled="_busy" OnChange="e => UploadBackgroundAsync(e.File)" />
                     </div>
                     @if (_backgroundUrl is not null)

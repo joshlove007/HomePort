@@ -21,7 +21,7 @@ internal static class DonatePages
     {
         var encoder = HtmlEncoder.Default;
         var root = http.Request.PathBase;
-        var theme = SignInChrome.ThemeFrom(http.Request) is { } choice ? $" data-theme=\"{choice}\"" : string.Empty;
+        var theme = ThemeCookie.Chosen(http.Request) is { } choice ? $" data-theme=\"{choice}\"" : string.Empty;
         var html = $"""
             <!DOCTYPE html>
             <html lang="en">
@@ -31,14 +31,13 @@ internal static class DonatePages
             <meta name="color-scheme" content="light dark" />
             <title>{encoder.Encode(heading)} · HomePort</title>
             <link rel="icon" type="image/svg+xml" href="{encoder.Encode(root + "/homeport-logo.svg")}" />
-            <link rel="stylesheet" href="{encoder.Encode(root + "/app.css")}" />
-            <link rel="stylesheet" href="{encoder.Encode(root + "/signin.css")}" />
+            {HomePortSignIn.Stylesheets(root)}
             </head>
             <body>
-            <div class="hp-signin-page"{theme}>
-            <main class="hp-signin-main">
-            {SignInChrome.Brand(root + "/homeport-logo.svg")}
-            <section class="hp-card hp-signin">
+            <div class="ow-signin-page"{theme}>
+            <main class="ow-signin-main">
+            {HomePortSignIn.Brand(root + "/homeport-logo.svg")}
+            <section class="ow-signin-card hp-signin">
             <h1>{encoder.Encode(heading)}</h1>
             <p>{encoder.Encode(message)}</p>
             <a class="hp-button hp-signin-continue" href="{encoder.Encode(root + "/")}">Back to HomePort</a>

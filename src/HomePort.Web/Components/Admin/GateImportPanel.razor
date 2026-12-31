@@ -1,6 +1,6 @@
 @* Admin > Gate: import gate rules from a JSON file (Gate/Proxy/GateImport.cs, docs/gate.md "Importing gate rules"). *@
 @using HomePort.Web.Gate.Proxy
-@using HomePort.Web.Components.Shared
+@using DropZone = HomePort.Web.Components.Shared.DropZone
 @using Microsoft.AspNetCore.Components.Forms
 
 <MudCard Outlined="true" Class="hp-form-column">
@@ -23,7 +23,7 @@
                           HelperText="@($"Paste up to {GateImport.MaxPasteLength:N0} characters; upload a bigger file below.")"
                           Class="hp-gate-import-text mb-3" Disabled="_draft.Busy" spellcheck="false" />
         }
-        <DropZone @key="_dropZoneKey" Id="gate-import-file" What="@(_draft.FileName is null ? "a gate rules file" : "another file")" Accept=".json,application/json"
+        <HomePort.Web.Components.Shared.DropZone @key="_dropZoneKey" Id="gate-import-file" What="@(_draft.FileName is null ? "a gate rules file" : "another file")" Accept=".json,application/json"
                   Hint="A .json file" MaxBytes="GateImport.MaxLength" Disabled="_draft.Busy" OnChange="UploadAsync" OnRejected="Rejected" Selected="@_draft.FileName" />
         @if (_draft.FileName is not null)
         {

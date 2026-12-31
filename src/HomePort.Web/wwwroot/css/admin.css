@@ -1,6 +1,6 @@
 /* Admin shell (AdminLayout). The header is the portal's (HomePortHeader, styled by app.css; contract in
    docs/development.md, "Header"); this file only fits it above MudBlazor's layout and styles what the admin adds.
-   MudBlazor's own colors come from HomePortTheme.cs, which mirrors app.css's --hp-* tokens. */
+   MudBlazor's own colors come from the library's OwnWatersTheme, which mirrors app.css's --hp-* tokens. */
 
 /* The shared header, fixed above the drawer. */
 .hp-admin-header {

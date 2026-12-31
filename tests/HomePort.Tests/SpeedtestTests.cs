@@ -456,7 +456,7 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
             using var asUser = await user.GetAsync(Path("/tab/Speed%20off"), Ct);
             var userHome = await user.GetStringAsync(Path("/"), Ct);
 
-            Assert.Contains("class=\"hp-empty\" data-hp-empty", asCoAdmin, StringComparison.Ordinal);
+            Assert.Contains("class=\"ow-empty\" data-ow-empty", asCoAdmin, StringComparison.Ordinal);
             Assert.Contains("The speed test is turned off. Turn it on to let people measure their connection to HomePort.", asCoAdmin, StringComparison.Ordinal);
             Assert.Contains("<a class=\"hp-button\" href=\"/admin/plugins/speedtest\">Speed test settings</a>", asCoAdmin, StringComparison.Ordinal);
             Assert.DoesNotContain("data-speedtest", asCoAdmin, StringComparison.Ordinal);

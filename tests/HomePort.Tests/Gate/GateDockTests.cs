@@ -201,7 +201,7 @@ public sealed class GateDockTests
         var html = await page.Content.ReadAsStringAsync(Ct);
 
         Assert.Contains("href=\"/signin.css\"", html, StringComparison.Ordinal);
-        Assert.Contains("class=\"hp-signin-page\" data-theme=\"dark\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"ow-signin-page\" data-theme=\"dark\"", html, StringComparison.Ordinal);
     }
 
     [Fact]

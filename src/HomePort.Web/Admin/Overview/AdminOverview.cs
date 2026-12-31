@@ -448,9 +448,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     // The same line as the Security alerts page's status strip.
     private static HealthRow AlertsRow(SecurityAlertStatus alerts) => alerts.Status switch
     {
-        Components.Admin.AdminStatus.Ok => new("Security alerts", alerts.Summary, HealthLevel.Ok, alerts.EventsText),
+        AdminStatus.Ok => new("Security alerts", alerts.Summary, HealthLevel.Ok, alerts.EventsText),
         null => new("Security alerts", alerts.Summary, HealthLevel.Neutral, "Send a test to find out whether it works.", "/admin/security-alerts", "Send a test"),
-        Components.Admin.AdminStatus.Off => new("Security alerts", alerts.Summary, HealthLevel.Neutral, Href: "/admin/security-alerts", LinkText: "Security alerts"),
+        AdminStatus.Off => new("Security alerts", alerts.Summary, HealthLevel.Neutral, Href: "/admin/security-alerts", LinkText: "Security alerts"),
         _ => new("Security alerts", alerts.Summary, HealthLevel.Warn, alerts.EventsText, "/admin/security-alerts", alerts.Delivering ? "Check" : "Set up"),
     };
 

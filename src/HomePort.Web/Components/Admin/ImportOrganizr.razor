@@ -4,7 +4,7 @@
 @attribute [AdminNav("Import from Organizr", Icon = Icons.Material.Filled.Upload, Group = "System", Parent = "/admin/backups", Order = 61)]
 @implements IDisposable
 @using HomePort.Import
-@using HomePort.Web.Components.Shared
+@using DropZone = HomePort.Web.Components.Shared.DropZone
 @using HomePort.Web.Hosting
 @using HomePort.Web.Import
 @inject IServiceScopeFactory ScopeFactory
@@ -44,7 +44,7 @@
                         <MudText Typo="Typo.subtitle1">Organizr database</MudText>
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">The <code>.db</code> file named by <code>dbLocation</code> and <code>dbName</code>, up to @(MaxDatabaseBytes / 1024 / 1024) MB.</MudText>
                         <div class="mt-2">
-                            <DropZone Id="import-database" What="organizr.db" Accept=".db,.sqlite,.sqlite3" Hint=".db, .sqlite or .sqlite3"
+                            <HomePort.Web.Components.Shared.DropZone Id="import-database" What="organizr.db" Accept=".db,.sqlite,.sqlite3" Hint=".db, .sqlite or .sqlite3"
                                       MaxBytes="MaxDatabaseBytes" Disabled="_busy" OnChange="UploadDatabaseAsync" Selected="@_databaseName" />
                         </div>
                     </div>
@@ -52,7 +52,7 @@
                         <MudText Typo="Typo.subtitle1">config.php</MudText>
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">From <code>data/config/</code> in Organizr's web root.</MudText>
                         <div class="mt-2">
-                            <DropZone Id="import-config" What="config.php" Accept=".php" Hint="The .php file"
+                            <HomePort.Web.Components.Shared.DropZone Id="import-config" What="config.php" Accept=".php" Hint="The .php file"
                                       MaxBytes="MaxConfigBytes" Disabled="_busy" OnChange="UploadConfigAsync" Selected="@_configName" />
                         </div>
                     </div>
