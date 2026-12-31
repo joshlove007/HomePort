@@ -20,6 +20,35 @@
     try { localStorage.setItem(dockSignIn, String(Date.now())); } catch { /* No channel or storage: the frame offers Reload. */ }
   }
 
+  // --- Up/down dots (TabLink.razor) ---------------------------------------------------------------------------
+  // The gate checks its apps once a minute, so ask that often, but only while the page is looked at, and at once when it's
+  // looked at again. Without an answer (HomePort down, signed out) an old "up" would be a guess, so it's unknown.
+  const healthLinks = [...document.querySelectorAll('a[data-hp-health]')];
+  if (healthLinks.length > 0) {
+    const every = 60000;
+    let asked = Date.now();
+    const askHealth = async () => {
+      if (document.visibilityState === 'hidden' || Date.now() - asked < every - 1000) {
+        return;
+      }
+      asked = Date.now();
+      const states = await fetch('/api/tabs/health', {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(10000),
+      }).then(response => (response.ok ? response.json() : null)).catch(() => null);
+      healthLinks.forEach(link => {
+        const said = states?.[link.dataset.hpHealth];
+        const state = ['up', 'down'].includes(said) ? said : 'unknown';
+        link.dataset.health = state;
+        const text = link.querySelector('[data-hp-health-text]');
+        text.textContent = text.dataset[state];
+      });
+    };
+    setInterval(askHealth, every);
+    document.addEventListener('visibilitychange', askHealth);
+  }
+
   // --- Sidebar and its menu button ----------------------------------------------------------------------------
   // Wide screens: the menu button hides and shows the sidebar, remembered per account in local storage (the same hash
   // of the user id as the categories below; js/portal-start.js applies it before the first paint). Narrow screens:

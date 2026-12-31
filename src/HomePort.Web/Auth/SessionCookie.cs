@@ -65,13 +65,20 @@ internal static class SessionCookie
     }
 
     /// <summary>
+    /// A request an open page makes by itself, with nobody there: the portal's minute-by-minute question about its up/down
+    /// dots. It never renews a session, nor counts as "Last active".
+    /// </summary>
+    internal static bool IsUnattended(HttpRequest request) => request.Path.Equals(Tabs.TabsEndpoints.HealthPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Cookie event: an old ticket is never renewed as it is (it runs before <see cref="ValidateAsync"/>, which renews an
     /// accepted one with the marker). Otherwise a session kept behind the lock screen, which is refused without being
-    /// signed out, would get a fresh unmarked ticket every few days and outlive the migration.
+    /// signed out, would get a fresh unmarked ticket every few days and outlive the migration. An
+    /// unattended request (<see cref="IsUnattended"/>) never renews one either.
     /// </summary>
     public static Task CheckSlidingAsync(CookieSlidingExpirationContext context)
     {
-        if (!context.Properties.Items.ContainsKey(HostOnlyMarker))
+        if (!context.Properties.Items.ContainsKey(HostOnlyMarker) || IsUnattended(context.Request))
         {
             context.ShouldRenew = false;
         }

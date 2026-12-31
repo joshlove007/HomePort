@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230021359_AddSessionConfirmation";
+    public override string LastMigrationId => "20261231054423_AddGateHeaderRules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -708,6 +708,30 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.Property<int?>("TabId")
                     .HasColumnType("INTEGER");
+
+                b.ComplexCollection(typeof(List<Dictionary<string, object>>), "HeaderRules", "HomePort.Data.GatedApp.HeaderRules#GateHeaderRule", b1 =>
+                    {
+                        b1.IsRequired();
+
+                        b1.Property<string>("Action")
+                            .IsRequired();
+
+                        b1.Property<string>("Direction")
+                            .IsRequired();
+
+                        b1.Property<string>("Name")
+                            .IsRequired();
+
+                        b1.Property<bool>("Secret");
+
+                        b1.Property<string>("SecretKey");
+
+                        b1.Property<string>("Value");
+
+                        b1
+                            .ToJson("HeaderRules")
+                            .HasColumnType("TEXT");
+                    });
 
                 b.ComplexCollection(typeof(List<Dictionary<string, object>>), "PathRules", "HomePort.Data.GatedApp.PathRules#GatePathRule", b1 =>
                     {

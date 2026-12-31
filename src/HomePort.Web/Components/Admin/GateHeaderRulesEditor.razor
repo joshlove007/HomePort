@@ -1,0 +1,180 @@
+@* Admin > Gate > app > Advanced: header rules (Gate/Proxy/GateHeaderRules.cs, docs/gate.md "Header rules"). Edits the form's list in place. *@
+@using HomePort.Web.Gate.Proxy
+
+<section aria-labelledby="gate-headers-label" class="my-3">
+    <MudText Typo="Typo.subtitle2" HtmlTag="h3" id="gate-headers-label">Header rules</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+        Add, set or remove a header on requests to the app, or on its answers to the browser. Rules run from top to bottom.
+        A value may use @foreach (var (name, index) in GateHeaderRules.Placeholders.Select((name, index) => (name, index)))
+        {<text>@(index == 0 ? "" : ", ")</text><code>@name</code>}. Headers that sign-in depends on can't be changed.
+    </MudText>
+    <ProxyOnlyHint />
+
+    <div role="list" aria-label="Header rules" class="mt-2">
+        @foreach (var (rule, index) in Rules.Select((rule, index) => (rule, index)))
+        {
+            var refusal = string.IsNullOrWhiteSpace(rule.Name) ? null : GateHeaderRules.Refusal(rule.Name.Trim());
+            <div role="listitem" class="hp-gate-header-rule" @key="rule">
+                <div class="hp-gate-header-on">
+                    <MudSelect T="GateHeaderDirection" Label="Where" Value="rule.Direction" ValueChanged="value => SetDirectionAsync(rule, value)">
+                        <MudSelectItem Value="GateHeaderDirection.Request">To the app</MudSelectItem>
+                        <MudSelectItem Value="GateHeaderDirection.Response">To the browser</MudSelectItem>
+                    </MudSelect>
+                </div>
+                <div class="hp-gate-header-action">
+                    <MudSelect T="GateHeaderAction" Label="Do" Value="rule.Action" ValueChanged="value => SetActionAsync(rule, value)">
+                        <MudSelectItem Value="GateHeaderAction.Set">Set</MudSelectItem>
+                        <MudSelectItem Value="GateHeaderAction.Add">Add</MudSelectItem>
+                        <MudSelectItem Value="GateHeaderAction.Remove">Remove</MudSelectItem>
+                    </MudSelect>
+                </div>
+                <div class="hp-gate-header-name">
+                    <MudTextField T="string" Immediate="true" Label="Header" Value="rule.Name" ValueChanged="value => SetNameAsync(rule, value)"
+                                  Placeholder="X-Api-Key" MaxLength="GateHeaderRules.MaxNameLength" Error="@(refusal is not null)" ErrorText="@(refusal ?? string.Empty)" />
+                </div>
+                @if (rule.Action != GateHeaderAction.Remove)
+                {
+                    <div class="hp-gate-header-value">
+                        <MudTextField T="string" Immediate="true" Label="@(rule.Secret ? "Secret value" : "Value")" Value="rule.Value" ValueChanged="value => ChangeAsync(() => rule.Value = value)"
+                                      InputType="@(rule.Secret ? InputType.Password : InputType.Text)" autocomplete="@(rule.Secret ? "new-password" : "off")"
+                                      MaxLength="GateHeaderRules.MaxValueLength" HelperText="@ValueHelp(rule)" />
+                        @if (rule.Direction == GateHeaderDirection.Request)
+                        {
+                            <MudCheckBox T="bool" Value="rule.Secret" ValueChanged="value => SetSecretAsync(rule, value)" Color="Color.Primary" Dense="true"
+                                         Label="Secret: store it encrypted and never show it again" />
+                        }
+                        @if (rule.Secret && OpenToAnyone)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">
+                                Part of this app opens without signing in. The app gets this secret for those visitors too, so whatever it
+                                unlocks is open to them.
+                            </MudAlert>
+                        }
+                        @if (GateHeaderRules.IsHsts(rule.Name) && rule.Direction == GateHeaderDirection.Response)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">
+                                <strong>Hard to undo.</strong> Browsers that saw this refuse plain http and any certificate problem on
+                                @(string.IsNullOrWhiteSpace(Host) ? "this host" : Host)@(PathPrefix is null ? "" : ", which is HomePort's own address,") for
+                                as long as <code>max-age</code> says (in seconds), even after you delete the rule. Start with a day (86400) and raise it
+                                once https has worked for a while. <code>includeSubDomains</code> does the same to every name below it. To take it
+                                back, send <code>max-age=0</code> over https until everyone has opened the app again.
+                            </MudAlert>
+                        }
+                    </div>
+                }
+                <div class="hp-gate-header-remove">
+                    <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small" Disabled="@(index == 0)" aria-label="@($"Move the rule for {Named(rule)} up")"
+                                   OnClick="() => MoveUpAsync(index)" />
+                    <MudIconButton Class="hp-danger-icon" Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" aria-label="@($"Delete the rule for {Named(rule)}")"
+                                   OnClick="() => ChangeAsync(() => Rules.Remove(rule))" />
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (Rules.Count < GateHeaderRules.MaxRules)
+    {
+        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="() => ChangeAsync(() => Rules.Add(new GateHeaderRule()))">Add header rule</MudButton>
+        <MudMenu Label="Add a common one" Variant="Variant.Text" EndIcon="@Icons.Material.Filled.ArrowDropDown" Dense="true">
+            @foreach (var preset in Presets)
+            {
+                <MudMenuItem OnClick="() => AddPresetAsync(preset)">
+                    <MudText Typo="Typo.body2">@preset.Title</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@preset.Note</MudText>
+                </MudMenuItem>
+            }
+        </MudMenu>
+    }
+</section>
+
+@code {
+    internal sealed record Preset(string Title, string Note, GateHeaderDirection Direction, GateHeaderAction Action, string Name, string? Value = null, bool Secret = false);
+
+    internal static readonly IReadOnlyList<Preset> Presets =
+    [
+        new("Always use https (HSTS)", "Hard to undo; starts with one day", GateHeaderDirection.Response, GateHeaderAction.Set, "Strict-Transport-Security", "max-age=86400"),
+        new("Don't guess file types", "X-Content-Type-Options: nosniff", GateHeaderDirection.Response, GateHeaderAction.Set, "X-Content-Type-Options", "nosniff"),
+        new("Don't tell other sites the page's address", "Referrer-Policy: same-origin", GateHeaderDirection.Response, GateHeaderAction.Set, "Referrer-Policy", "same-origin"),
+        new("No camera, microphone or location", "Permissions-Policy; not for apps that use them", GateHeaderDirection.Response, GateHeaderAction.Set, "Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+        new("Hide the server's name", "Removes Server", GateHeaderDirection.Response, GateHeaderAction.Remove, "Server"),
+        new("Hide what the app is made with", "Removes X-Powered-By", GateHeaderDirection.Response, GateHeaderAction.Remove, "X-Powered-By"),
+        new("Send the app an API key", "X-Api-Key, stored as a secret", GateHeaderDirection.Request, GateHeaderAction.Set, "X-Api-Key", Secret: true),
+    ];
+
+    [Parameter, EditorRequired]
+    public List<GateHeaderRule> Rules { get; set; } = [];
+
+    [Parameter]
+    public string? Host { get; set; }
+
+    /// <summary>Path mode: the app shares HomePort's own host, so HSTS covers HomePort too.</summary>
+    [Parameter]
+    public string? PathPrefix { get; set; }
+
+    /// <summary>Some of the app opens without signing in, which a secret header should be weighed against.</summary>
+    [Parameter]
+    public bool OpenToAnyone { get; set; }
+
+    /// <summary>Raised after any change, so the panel's hint and unsaved-changes check follow.</summary>
+    [Parameter]
+    public EventCallback RulesChanged { get; set; }
+
+    private Task ChangeAsync(Action change)
+    {
+        change();
+        return RulesChanged.InvokeAsync();
+    }
+
+    private Task AddPresetAsync(Preset preset) => ChangeAsync(() =>
+        Rules.Add(new GateHeaderRule { Direction = preset.Direction, Action = preset.Action, Name = preset.Name, Value = preset.Value, Secret = preset.Secret }));
+
+    private Task MoveUpAsync(int index) => ChangeAsync(() => (Rules[index - 1], Rules[index]) = (Rules[index], Rules[index - 1]));
+
+    // A stored secret belongs to its header's name: renamed, it has to be typed again.
+    private Task SetNameAsync(GateHeaderRule rule, string? name) => ChangeAsync(() =>
+    {
+        if (SecretStore.IsMasked(rule.Value) && !string.Equals(rule.Name.Trim(), name?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            rule.Value = null;
+        }
+
+        rule.Name = name ?? string.Empty;
+    });
+
+    // The browser sees its own headers, so only one to the app can be a secret; what was typed as one is never shown.
+    private Task SetDirectionAsync(GateHeaderRule rule, GateHeaderDirection direction) => ChangeAsync(() =>
+    {
+        rule.Direction = direction;
+        if (direction == GateHeaderDirection.Response && rule.Secret)
+        {
+            (rule.Secret, rule.Value) = (false, null);
+        }
+    });
+
+    private Task SetActionAsync(GateHeaderRule rule, GateHeaderAction action) => ChangeAsync(() =>
+    {
+        rule.Action = action;
+        if (action == GateHeaderAction.Remove)
+        {
+            (rule.Secret, rule.Value) = (false, null);
+        }
+    });
+
+    private Task SetSecretAsync(GateHeaderRule rule, bool secret) => ChangeAsync(() =>
+    {
+        rule.Secret = secret;
+        if (!secret)
+        {
+            rule.Value = null;
+        }
+    });
+
+    private static string Named(GateHeaderRule rule) => string.IsNullOrWhiteSpace(rule.Name) ? "this header" : rule.Name;
+
+    private static string ValueHelp(GateHeaderRule rule) =>
+        rule.Secret
+            ? SecretStore.IsMasked(rule.Value) ? "Stored. Type a new value to replace it."
+              : string.IsNullOrEmpty(rule.Value) ? "The rule does nothing until it has a value." : string.Empty
+            : rule.Direction == GateHeaderDirection.Request && HomePort.Web.Admin.Audit.AuditRedaction.LooksSecret(rule.Name + ": x")
+                ? "This looks like a password or key: tick Secret so it isn't stored or shown as plain text." : string.Empty;
+}

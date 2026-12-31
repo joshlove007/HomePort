@@ -5,7 +5,11 @@ using HomePort.Web.Gate.Proxy;
 namespace HomePort.Web.Gate;
 
 /// <summary>What the gate would do with one request (Admin &gt; Gate &gt; Try a request).</summary>
-internal sealed record GateTrial(bool Allowed, string Verdict, IReadOnlyList<string> Reasons);
+internal sealed record GateTrial(bool Allowed, string Verdict, IReadOnlyList<string> Reasons)
+{
+    /// <summary>What the app's header rules do to it, one line a rule; empty when it isn't let in or there are none.</summary>
+    public IReadOnlyList<string> Headers { get; init; } = [];
+}
 
 /// <summary>Decides a made-up request the way the gate (or a forward-auth check, while it's off) would, without sending it.</summary>
 internal static class GateSimulator
@@ -71,7 +75,11 @@ internal static class GateSimulator
             reasons.Add($"The app is told it's {caller!.Username}.");
         }
 
-        return new GateTrial(true, "Let in", reasons);
+        // Another proxy doesn't run the rules, so with the gate off there's nothing to show.
+        return new GateTrial(true, "Let in", reasons)
+        {
+            Headers = config.Enabled ? GateHeaderRules.Trial(route, address.Scheme == Uri.UriSchemeHttps, from) : [],
+        };
     }
 
     // The path and query as typed (what another proxy passes on), without the fragment a browser never sends.

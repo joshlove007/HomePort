@@ -401,12 +401,12 @@ The built-in gate's apps, health, settings and import; details and examples in
 | --- | --- | --- |
 | `GET /gate/apps` | `gate:read` (Admins) | Every app: its settings in the import file's words, `whoGetsIn`, `health` and `owner`/`ownerRef`. |
 | `GET /gate/apps/{id}` | `gate:read` (Admins) | One app, with its `ETag`. |
-| `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`, and so does turning `identityHeaders` on (sending the app who's signed in; turning it off is Normal). Making an app public (`"mode": "open"`, or `"paths"` without `/`; here, in an import or through a plan) raises the "An app was made public" security alert; opening only some paths (a public path rule, say) raises "A path on … was made public" ([Security alerts](gate.md#security-alerts)). LAN networks are checked as on the gate page ([LAN networks](gate.md#lan-networks)). |
+| `PATCH /gate/apps/{id}` | `gate:write` (Admins) | Change the fields the body gives. Takes `If-Match`. Changing who gets in needs `admin:high`, and so does turning `identityHeaders` on (sending the app who's signed in; turning it off is Normal) or changing [`headerRules`](gate.md#header-rules). A secret header's value also needs `secrets:write`; it can't go in a plan or an import. Making an app public (`"mode": "open"`, or `"paths"` without `/`; here, in an import or through a plan) raises the "An app was made public" security alert; opening only some paths (a public path rule, say) raises "A path on … was made public" ([Security alerts](gate.md#security-alerts)). LAN networks are checked as on the gate page ([LAN networks](gate.md#lan-networks)). |
 | `DELETE /gate/apps/{id}` | `gate:write` (Admins) | Delete an app, as the gate page does: one made for a tab gives that tab its own address back, opening in a new window. Takes `If-Match`. `204`. A token limited to an owner deletes only that owner's apps (and the tab must be its too). Path-mode apps are the tab editor's. |
 | `GET /gate/health` | `gate:read` (Admins) | Each app's backend: `up`, `down` or `unknown`, and the status code. |
 | `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
 | `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks (only your own networks: see [LAN networks](gate.md#lan-networks)). Takes `If-Match`. |
-| `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps, access changes or `identityHeaders` turned on needs `admin:high`. |
+| `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps, access changes, `identityHeaders` turned on or changed `headerRules` needs `admin:high`. |
 
 ## Tabs, categories and groups
 
@@ -443,6 +443,8 @@ A tab as read (and, without `id`, `order`, `owner`, `gatedAppId` and `docked`, a
 }
 ```
 
+- `ping`: show an up/down dot in the menu, from the gate's own check of the app; a tab the gate doesn't check shows none.
+  `pingUrl` is kept for Organizr-compatible clients, and nothing contacts it.
 - `opens`: `portal` (inside HomePort), `new-window`, `this-window` (with a HomePort bar) or `homeport-page`.
 - `categoryId` is the category's `categoryId` (what tabs point at), not its row `id`; `0` is none (Unsorted).
 - `group` is the least privileged group that sees the tab and `groupMax` the most privileged one, each a level or a
