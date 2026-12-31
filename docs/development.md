@@ -1006,9 +1006,10 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   loading cover, nothing of HomePort's goes over a frame that has said hello (§12.1).
 - **Outside the tab** (§9.1). Every link that opens a docked app outside its frame adds `dock_standalone=1`
   (`DockRules.Standalone`, `HomePortDock.standalone`), so an app that sends direct visits back to its tab leaves that one
-  alone: the header's and the pane's Open in a new window, the same in Admin > Tabs and the tab editor, and the sign-in
-  link for account status. Links an admin typed in or that point at an app some other way go through `DockApps.Outside`,
-  which adds it when the address is on a docked app's origin: new-window tabs (in the HomePort bar's launcher
+  alone: the header's and the pane's Open in a new window, the same in Admin > Tabs and the tab editor, the sign-in
+  link for account status, and the gate's "can't keep you signed in" page. Links an admin typed in or that point at an app some other way go through `DockApps.Outside`,
+  which adds it when the address is on a docked app's origin (and under its base path, when its manifest was found under
+  one, so another app on that host is left alone): new-window tabs (in the HomePort bar's launcher
   too), bookmarks, the SHIP and Monitorr cards, "Opens at" in the
   tab editor, a logbook entry's "In the app", and the sign-in, password and account links, in emails too. A new link
   needs it too. The other homepage cards link to apps that don't speak Dock and don't use it, and neither do links written

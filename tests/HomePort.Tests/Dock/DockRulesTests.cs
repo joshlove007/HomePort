@@ -41,6 +41,25 @@ public sealed class DockRulesTests
     public void Only_a_link_to_a_docked_apps_origin_says_its_outside_the_tab(string? url, string? expected) =>
         Assert.Equal(expected, new DockApps { Apps = { [1] = new() { Origin = App } } }.Outside(url));
 
+    [Theory]
+    [InlineData("/ship", true)]
+    [InlineData("/ship/", true)]
+    [InlineData("/ship/people?q=a#top", true)]
+    [InlineData("/ship?q=a", true)]
+    [InlineData("/shipping", false)]
+    [InlineData("/files/report.pdf", false)]
+    [InlineData("/ship/../files", false)]
+    [InlineData("/", false)]
+    public void Another_app_on_the_same_origin_isnt_the_docked_one(string path, bool docked)
+    {
+        var apps = new DockApps { Apps = { [1] = new() { Origin = App, ManifestBase = App + "/ship/" } } };
+
+        Assert.Equal(docked, apps.Outside(App + path)!.Contains("dock_standalone=1", StringComparison.Ordinal));
+        // An app at the root has the whole origin.
+        apps.Apps[1].ManifestBase = App + "/";
+        Assert.Contains("dock_standalone=1", apps.Outside(App + path), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Paths_are_limited_to_2048_characters()
     {
