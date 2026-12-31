@@ -23,7 +23,7 @@ internal static class MaintenanceCompatEndpoints
     {
         api.MapGet("/backup", ListBackups).RequireCompatGroup(GroupLevels.Admin);
         api.MapPost("/backup", CreateBackupAsync).RequireCompatGroup(GroupLevels.Admin).RequireCompatFormKey();
-        api.MapGet("/backup/{filename}", DownloadBackupAsync).RequireCompatGroup(GroupLevels.Admin);
+        api.MapGet("/backup/{filename}", DownloadBackup).RequireCompatGroup(GroupLevels.Admin);
         api.MapDelete("/backup/{filename}", DeleteBackupAsync).RequireCompatGroup(GroupLevels.Admin).RequireSameOrigin();
 
         api.MapGet("/database/journal", ReadJournalAsync).RequireCompatGroup(GroupLevels.Admin);
@@ -63,17 +63,10 @@ internal static class MaintenanceCompatEndpoints
         return OrganizrResponse.Success(Row(backup), "Backup created");
     }
 
-    private static async Task<IResult> DownloadBackupAsync(string filename, HttpContext http, HomePortDb db, TimeProvider time)
-    {
-        if (DatabaseBackups.Find(db, filename) is not { } path)
-        {
-            return OrganizrResponse.Error("Backup not found", StatusCodes.Status404NotFound);
-        }
-
-        AdminAudit.Add(db, CompatCaller.From(http), time, "database.backup.download", $"Backup {filename}");
-        await db.SaveChangesAsync(http.RequestAborted);
-        return Results.File(path, "application/vnd.sqlite3", filename);
-    }
+    // On purpose, unlike Organizr: a copy of the database holds everyone's password hashes, so only a person who confirmed
+    // it's them gets one, on the page.
+    private static IResult DownloadBackup() =>
+        OrganizrResponse.Error("Backups can't be downloaded here. An Admin downloads them on HomePort's Backup & restore page.", StatusCodes.Status403Forbidden);
 
     private static async Task<IResult> DeleteBackupAsync(string filename, HttpContext http, HomePortDb db, TimeProvider time)
     {

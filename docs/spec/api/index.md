@@ -127,7 +127,7 @@ Sections are named after the area (core route group or `plugin:<name>`).
 |---|---|---|---|---|---|
 | GET | `/api/v2/backup` | 1 |  | Later | List backups. |
 | POST | `/api/v2/backup` | 1 |  | Later | Create backup zip. |
-| GET | `/api/v2/backup/{filename}` | 1 |  | Later | Download backup. |
+| GET | `/api/v2/backup/{filename}` | 1 |  | Differs | Always 403 in HomePort, on purpose: an Admin downloads backups on *Backup & restore*. |
 | DELETE | `/api/v2/backup/{filename}` | 1 |  | Later | Delete backup. |
 
 ### categories

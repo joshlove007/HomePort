@@ -11,6 +11,8 @@
 @inject HomePortOptions Options
 @inject TimeProvider Time
 @inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
 
 <PageTitle>Import from Organizr · Admin · HomePort</PageTitle>
 
@@ -353,11 +355,13 @@
         }
     }
 
-    private Task DryRunAsync() => RunAsync(apply: false);
+    private Task DryRunAsync() => RunAsync(apply: false, null);
 
     private async Task ApplyAsync()
     {
-        await RunAsync(apply: true);
+        await ConfirmYouDialog.AskAsync(Dialogs, "Import from Organizr?",
+            "Organizr's accounts, with their passwords and groups, and its sign-in settings come into HomePort.",
+            "Import", code => RunAsync(apply: true, code));
         if (_report?.Applied == true)
         {
             _uploads.Delete();
@@ -367,20 +371,19 @@
         }
     }
 
-    private async Task RunAsync(bool apply)
+    // False when the person hasn't confirmed it's them: nothing ran, and the dialog stays open.
+    private async Task<bool> RunAsync(bool apply, string? code)
     {
         _busy = true;
         _error = null;
-        _confirmed = false;
         // For exactly what the page showed: the import itself stops, and the page asks again, if that's no longer it.
         var agreed = apply && AgreedToJoining ? _report?.JoiningKey : null;
-        _joiningAgreed.Clear();
         try
         {
             if (await CallerAsync() is not { } user)
             {
                 _report = null;
-                return;
+                return true;
             }
 
             var options = new ImportOptions
@@ -393,7 +396,26 @@
                 ActorUsername = user.Username,
             };
 
-            var (report, error) = await ImportRunner.RunAsync(ScopeFactory, apply, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
+            ImportReport? report;
+            string? error;
+            if (apply)
+            {
+                (report, error, var refused) = await ImportRunner.ApplyAsync(
+                    ScopeFactory, user, Time, code, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
+                if (refused is not null)
+                {
+                    Snackbar.Add(refused.Message, Severity.Error);
+                    return false;
+                }
+            }
+            else
+            {
+                (report, error) = await ImportRunner.RunAsync(ScopeFactory, apply, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
+            }
+
+            // What was ticked was for the report before this one.
+            _confirmed = false;
+            _joiningAgreed.Clear();
             _report = report;
             if (report?.Applied == true)
             {
@@ -401,6 +423,7 @@
                 Tabs.TabFrameSweep.Start(ScopeFactory, user, new Uri(Navigation.BaseUri), tabIds: null, "the Organizr import");
             }
             _error = error is ImportRunner.UnexpectedError ? error + " The details are in HomePort's log." : error;
+            return true;
         }
         finally
         {

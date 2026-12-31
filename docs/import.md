@@ -13,7 +13,8 @@ The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec)
 
 **In the browser:** *Admin > System > Backup & restore > Import from Organizr* (`/admin/import`, Admin group only; also linked from the Overview and found with Ctrl K). Upload the database
 (up to 256 MB) and `config.php` (up to 1 MB), and optionally your own images, tab images and avatars in separate fields (see [Images](#images)). *Check what
-would be imported* runs a dry run and shows the report; tick the confirmation and *Import* to apply it. The uploads
+would be imported* runs a dry run and shows the report; tick the confirmation, choose *Import* and confirm it's you to apply it: it
+brings accounts, passwords and sign-in settings. The uploads
 live in an owner-only folder `<data folder>/import/upload-*` only while the page is open and are deleted after the import (folders left by
 a closed page are removed an hour later).
 
