@@ -25,6 +25,10 @@ internal sealed record OidcDiscovery(
     [JsonPropertyName("prompt_values_supported")]
     public IReadOnlyList<string>? PromptValuesSupported { get; init; }
 
+    /// <summary>Whether the provider reads the <c>claims</c> request parameter (OpenID Connect Core §5.5).</summary>
+    [JsonPropertyName("claims_parameter_supported")]
+    public bool? ClaimsParameterSupported { get; init; }
+
     /// <summary>Whether <c>prompt=<paramref name="value"/></c> may be sent: the provider lists it, or lists nothing.</summary>
     public bool SupportsPrompt(string value) => PromptValuesSupported is null || PromptValuesSupported.Contains(value, StringComparer.Ordinal);
 

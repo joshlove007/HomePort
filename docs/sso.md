@@ -331,10 +331,18 @@ Single sign-on counts only when all of these hold:
 - you signed in there within the window: the ID token's `auth_time`, or when it has none, the moment you signed in to
   HomePort (or confirmed). A re-check that comes back without a second step doesn't move it.
 
-When it doesn't count, the page offers **Confirm with {provider}**: you're sent there with `prompt=login` and
-`max_age=0` (and the acr value, if one is set), and come back to the same page. Only this session is updated, only when
-the answer is for an identity already yours, proves a second step, and (when the provider reports `auth_time`) is from
-this sign-in. It never signs anyone in, links an account or changes groups. It's recorded as `stepup.confirm`.
+When it doesn't count, the page offers **Confirm with {provider}**. On admin pages it opens in a new tab, so what you
+filled in stays; close that tab when it says it's you, and tick the box. Setting up a HomePort code at Account >
+Security does it in the same tab. You're sent there with `prompt=login` and `max_age=0` (and the acr value, if one is
+set). Only this session is updated, only when the answer is for an identity already yours, proves a second step, and
+(when the provider reports `auth_time`) is from this sign-in. It never signs anyone in, links an account or changes
+groups. It's recorded as `stepup.confirm`. You have 10 minutes; after that, start again.
+
+`auth_time` is asked for but not required, because not every provider sends it (Entra only as an optional claim, and
+Microsoft doesn't promise it for `max_age`). HomePort also asks for it in the `claims` parameter when the provider's
+discovery document says it reads that. Without it HomePort can't tell a new sign-in from one the provider still
+remembered, so someone at your unlocked browser could confirm without your password. The audit log then says the
+provider didn't say when they signed in. To close that gap, make the provider send `auth_time`.
 
 Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,
 is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change

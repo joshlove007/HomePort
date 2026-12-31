@@ -185,6 +185,64 @@ public sealed class StepUpTests : IDisposable
     }
 
     [Fact]
+    public async Task Auth_time_is_asked_for_but_not_required()
+    {
+        await SignedInAsync("pwd", "mfa");
+        Assert.False(QueryHelpers.ParseQuery((await StartConfirmAsync(_client!)).Query).ContainsKey("claims"));
+
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        _test.Idp.Discovery["claims_parameter_supported"] = true;
+        await scope.ServiceProvider.GetRequiredService<OidcHttp>().GetDiscoveryAsync(FakeIdp.DiscoveryUrl, fresh: true, Ct);
+        var authorize = await StartConfirmAsync(_client!);
+        Assert.Equal("""{"id_token":{"auth_time":null}}""", QueryHelpers.ParseQuery(authorize.Query)["claims"]);
+
+        _test.Idp.Claims.Remove("auth_time");
+        using var back = await CallbackAsync(_client!, authorize);
+
+        Assert.Equal("/admin/plans/pl_1", back.Headers.Location!.OriginalString);
+        Assert.NotNull((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt);
+        Assert.Contains("didn't say when", await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcConfirm.AuditAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_confirmation_that_took_too_long_goes_back_to_the_page_and_changes_nothing()
+    {
+        await SignedInAsync("pwd", "mfa");
+        var authorize = await StartConfirmAsync(_client!);
+        _test.Time.Offset = TimeSpan.FromMinutes(11);
+
+        using var back = await CallbackAsync(_client!, authorize);
+
+        Assert.Equal("/admin/plans/pl_1?confirm=expired", back.Headers.Location!.OriginalString);
+        Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt);
+    }
+
+    [Fact]
+    public async Task A_confirmation_in_a_new_tab_ends_on_a_page_that_says_how_it_went()
+    {
+        await SignedInAsync("pwd", "mfa");
+
+        using var done = await CallbackAsync(_client!, await StartConfirmAsync(_client!, OidcConfirm.DonePath));
+        Assert.Equal("/oidc/confirmed?confirm=ok", done.Headers.Location!.OriginalString);
+        var page = await _client!.GetStringAsync(done.Headers.Location, Ct);
+        Assert.Contains("Close this tab and carry on", page, StringComparison.Ordinal);
+        Assert.Contains("/js/confirm-done.js\" data-result=\"ok\"", page, StringComparison.Ordinal);
+
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var refused = await CallbackAsync(_client!, await StartConfirmAsync(_client!, OidcConfirm.DonePath));
+        Assert.Equal("/oidc/confirmed?confirm=mfa", refused.Headers.Location!.OriginalString);
+        Assert.Contains("confirm a second step", await _client!.GetStringAsync(refused.Headers.Location, Ct), StringComparison.Ordinal);
+
+        // Opened by hand, or with a word it doesn't know, it never says it worked, and shows only its own words.
+        foreach (var address in new[] { "/oidc/confirmed", "/oidc/confirmed?confirm=%22%3E%3Cb%3Eno" })
+        {
+            var other = await _client!.GetStringAsync(new Uri(address, UriKind.Relative), Ct);
+            Assert.Contains("work. Try again.", other, StringComparison.Ordinal);
+            Assert.DoesNotContain("<b>no", other, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task A_confirmation_started_by_another_session_is_ignored()
     {
         await SignedInAsync("pwd", "mfa");
@@ -259,9 +317,9 @@ public sealed class StepUpTests : IDisposable
 
     private Task<T> UpdateAsync<T>(Func<HomePortDb, Task<T>> change) => _test.WithDbAsync(change);
 
-    private static async Task<Uri> StartConfirmAsync(HttpClient client)
+    private static async Task<Uri> StartConfirmAsync(HttpClient client, string returnTo = "/admin/plans/pl_1")
     {
-        using var start = await client.GetAsync(new Uri("/oidc/keycloak/confirm?rd=%2Fadmin%2Fplans%2Fpl_1", UriKind.Relative), Ct);
+        using var start = await client.GetAsync(new Uri("/oidc/keycloak/confirm?rd=" + Uri.EscapeDataString(returnTo), UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         return start.Headers.Location!;
     }

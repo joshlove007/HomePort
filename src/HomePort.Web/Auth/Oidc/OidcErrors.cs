@@ -76,15 +76,26 @@ internal static partial class OidcErrors
     public static IResult ContinuePage(string title, string heading, string text, string url, string linkText) =>
         new ChromePage(title, heading, text, url, linkText, url);
 
-    private sealed class ChromePage(string title, string heading, string message, string link, string linkText, string? refreshTo) : IResult
+    /// <summary>Where confirming in a new tab ends: js/confirm-done.js tells the page that opened it <paramref name="result"/>.</summary>
+    public static IResult ConfirmedPage(string title, string heading, string message, bool failed, string result) =>
+        new ChromePage(title, heading, message, null, null, null) { Failed = failed, ConfirmResult = result };
+
+    private sealed class ChromePage(string title, string heading, string message, string? link, string? linkText, string? refreshTo) : IResult
     {
+        public bool Failed { get; init; } = refreshTo is null;
+
+        public string? ConfirmResult { get; init; }
+
         public async Task ExecuteAsync(HttpContext http)
         {
             var encoder = HtmlEncoder.Default;
             var root = http.Request.PathBase;
             var themeChoice = SignInChrome.ThemeFrom(http.Request);
             // A local link is relative to HomePort's path base; the page that continues elsewhere links there as it is.
-            var linkHref = link.StartsWith('/') ? root + link : link;
+            var linkHref = link?.StartsWith('/') == true ? root + link : link;
+            var button = linkHref is null ? string.Empty : $"<a class=\"hp-button hp-signin-continue\" href=\"{encoder.Encode(linkHref)}\">{encoder.Encode(linkText!)}</a>";
+            var confirmed = ConfirmResult is null ? string.Empty
+                : $"\n<script src=\"{encoder.Encode(root + "/js/confirm-done.js")}\" data-result=\"{encoder.Encode(ConfirmResult)}\"></script>";
             var refresh = refreshTo is null ? string.Empty : $"\n<meta http-equiv=\"refresh\" content=\"0;url={encoder.Encode(refreshTo)}\" />";
             var theme = themeChoice is null ? string.Empty : $" data-theme=\"{themeChoice}\"";
             var background = http.RequestServices.GetRequiredService<SigninBackground>();
@@ -113,14 +124,14 @@ internal static partial class OidcErrors
                 {SignInChrome.Brand(root + "/homeport-logo.svg")}
                 <section class="hp-card hp-signin">
                 <h1>{encoder.Encode(heading)}</h1>
-                <p class="{(refreshTo is null ? "hp-signin-error" : "hp-signin-intro")}" role="{(refreshTo is null ? "alert" : "status")}">{encoder.Encode(message)}</p>
-                <a class="hp-button hp-signin-continue" href="{encoder.Encode(linkHref)}">{encoder.Encode(linkText)}</a>
+                <p class="{(Failed ? "hp-signin-error" : "hp-signin-intro")}" role="{(Failed ? "alert" : "status")}">{encoder.Encode(message)}</p>
+                {button}
                 <p class="hp-signin-links"><a href="{encoder.Encode(root + "/")}">Back to HomePort</a></p>
                 </section>
                 {SignInChrome.ThemeSwitcher(themeChoice)}
                 </main>
                 </div>
-                <script src="{encoder.Encode(root + "/signin.js")}"></script>
+                <script src="{encoder.Encode(root + "/signin.js")}"></script>{confirmed}
                 </body>
                 </html>
                 """;

@@ -9,13 +9,20 @@ namespace HomePort.Web.Auth.Oidc;
 /// "Confirm with &lt;provider&gt;" for a sensitive action: the signed-in person signs in at the provider again
 /// (<c>prompt=login</c>, <c>max_age=0</c>), and only if it comes back as an identity already theirs, with a second
 /// step, is this session's proof updated (<see cref="Session.ConfirmedAt"/>). It never signs anyone in, links anything or
-/// changes groups. The outcome travels back to the page in <c>?confirm=</c>.
+/// changes groups. The outcome travels back to the page in <c>?confirm=</c>. Admin pages open it in a new tab that ends on
+/// <see cref="DonePath"/>, so what's half filled in stays; that page tells them it's done (js/confirm-done.js).
 /// </summary>
 internal static partial class OidcConfirm
 {
     public const string Path = "/oidc/{provider}/confirm";
 
     public const string ResultParameter = "confirm";
+
+    /// <summary>Where a confirmation opened in a new tab ends.</summary>
+    public const string DonePath = "/oidc/confirmed";
+
+    /// <summary>The result <see cref="DonePath"/> gets when it worked; other pages come back without one then.</summary>
+    public const string Done = "ok";
 
     public const string AuditAction = "stepup.confirm";
 
@@ -24,6 +31,32 @@ internal static partial class OidcConfirm
 
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
+
+    /// <summary>What to tell the person when it didn't work.</summary>
+    public static string Words(string result) => result switch
+    {
+        "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
+        "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
+        "stale" => "Your provider didn't ask you to sign in again. Try once more.",
+        "cancelled" => "Confirming was cancelled.",
+        "unavailable" => "That sign-in can't confirm this.",
+        "expired" => "Confirming took longer than 10 minutes. Try again.",
+        _ => "Confirming didn't work. Try again.",
+    };
+
+    /// <summary>The last page of a confirmation in a new tab.</summary>
+    public static IResult DonePage(string? result) => result == Done
+        ? OidcErrors.ConfirmedPage("Confirmed", "It's you", "Close this tab and carry on where you were.", failed: false, Done)
+        : OidcErrors.ConfirmedPage("Not confirmed", "That didn't work", $"{Words(result ?? string.Empty)} Close this tab to go back to where you were.", failed: true, result ?? "failed");
+
+    /// <summary>An answer that came too late or was already used: back to the page, in the session that asked, with nothing changed.</summary>
+    public static IResult Unfinished(HttpContext http, OidcPending pending, bool expired)
+    {
+        var returnUrl = pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString();
+        return CurrentUser.From(http).SessionId is { } sessionId && SessionConsole.Handle(sessionId) == pending.Confirm
+            ? Back(returnUrl, expired ? "expired" : "failed")
+            : Results.Redirect(returnUrl);
+    }
 
     public static async Task<IResult> StartAsync(HttpContext http, string providerId, string? rd)
     {
@@ -133,11 +166,11 @@ internal static partial class OidcConfirm
             UserId = userId,
             Username = caller.Username,
             Action = AuditAction,
-            Detail = $"Confirmed it's them with {providerId}",
+            Detail = $"Confirmed it's them with {providerId}{(info.AuthTime is null ? " (it didn't say when they signed in there)" : null)}",
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);
-        return Results.Redirect(returnUrl);
+        return returnUrl == http.Request.PathBase + DonePath ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
     }
 
     private static async Task<bool> MayUseAsync(HttpContext http, string providerId, int userId, string sessionId)

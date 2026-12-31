@@ -89,6 +89,11 @@ internal static partial class OidcFlow
         if (options?.MaxAge is { } maxAge)
         {
             parameters["max_age"] = maxAge.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (discovery.ClaimsParameterSupported == true)
+            {
+                // Asked for, not required: a provider may leave auth_time out, and the sign-in still works.
+                parameters["claims"] = """{"id_token":{"auth_time":null}}""";
+            }
         }
 
         if (options?.IdTokenHint is { } idTokenHint)
@@ -134,9 +139,9 @@ internal static partial class OidcFlow
         }
 
         // Confirming a sensitive action: errors included, it goes back to the page and never signs anyone in.
-        if (firstUse && pending!.Confirm is not null)
+        if (stateMatches && pending!.Confirm is not null)
         {
-            return await OidcConfirm.CompleteAsync(http, providerId, pending);
+            return firstUse ? await OidcConfirm.CompleteAsync(http, providerId, pending) : OidcConfirm.Unfinished(http, pending, expired);
         }
 
         if (!string.IsNullOrEmpty(query["error"]))
