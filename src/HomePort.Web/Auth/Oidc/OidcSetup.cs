@@ -18,6 +18,7 @@ internal static class OidcSetup
         builder.Services.AddSingleton<OidcLogoutLimiter>(services => new OidcLogoutLimiter(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddOidcHttp();
         ShipDirectory.ShipFeed.Add(builder.Services);
+        ShipDirectory.ShipSync.Add(builder.Services);
 
         var hooks = builder.SignInHooks();
         hooks.AddButtons(ButtonsAsync);

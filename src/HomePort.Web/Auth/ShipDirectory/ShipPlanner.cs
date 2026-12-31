@@ -29,12 +29,18 @@ internal static class ShipPlanner
         levels.Reverse();
         int[] frozen = [.. levels.Where(l => l.Frozen).Select(l => l.GroupId)];
         var directory = new Accounts(accounts, snapshot);
-        var sameName = snapshot.People.Values.GroupBy(p => UserIdentity.Key(p.Username)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        var sameName = snapshot.People.Values.Where(p => !p.Removed).GroupBy(p => UserIdentity.Key(p.Username)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
 
         var rows = new List<ShipPlanRow>();
         var handled = new HashSet<int>();
         foreach (var person in snapshot.People.Values.OrderBy(p => p.Username, StringComparer.OrdinalIgnoreCase))
         {
+            // Somebody SHIP removed only counts for the account that's theirs. Their name may be somebody else's by now.
+            if (person.Removed && !directory.Knows(person.Id))
+            {
+                continue;
+            }
+
             var target = Target(person);
             var nameUsedTwice = sameName.Contains(UserIdentity.Key(person.Username));
             var match = directory.Match(person, nameUsedTwice);
@@ -173,7 +179,7 @@ internal static class ShipPlanner
 
         if (people.All(p => !p.Enabled) && !directory.HasUnlistedLink(account))
         {
-            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = $"Disabled in SHIP. {problem}" };
+            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = $"{Gone(people[0])} {problem}" };
         }
 
         var best = people.Min(targetOf);
@@ -204,7 +210,7 @@ internal static class ShipPlanner
         // Disabled is SHIP's own word about this person, so a missing group doesn't matter.
         if (!person.Enabled)
         {
-            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = Join("Disabled in SHIP.", Join(match.NameTaken, moved)) };
+            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = Join(Gone(person), Join(match.NameTaken, moved)) };
         }
 
         return target is null ? Keep(row with { Outcome = ShipOutcome.NotInLinkedGroup, Detail = note }, frozen)
@@ -250,6 +256,8 @@ internal static class ShipPlanner
 
     private static readonly string TooLong = $"The user name is longer than the {IdentityValues.UsernameLimit} characters HomePort allows. Shorten it in SHIP.";
 
+    private static string Gone(ShipPerson person) => person.Removed ? "Removed in SHIP." : "Disabled in SHIP.";
+
     private const string LockedNote = "Locked in SHIP: they can't sign in until that ends.";
 
     private static int? Level(ShipPlanAccount? account) => account is null or { Disabled: true } ? null : account.GroupId;
@@ -281,6 +289,8 @@ internal static class ShipPlanner
         }
 
         public int UnknownIds { get; }
+
+        public bool Knows(Guid shipId) => _byShipId.Contains(shipId);
 
         /// <summary>
         /// Everybody in SHIP's answer this account is tied to by an id. An id nobody has there says nothing, once another

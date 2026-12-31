@@ -65,6 +65,13 @@ internal static partial class AuditAlerts
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
                 break;
+            case Auth.ShipDirectory.ShipSync.FailedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "HomePort can't read SHIP",
+                    $"HomePort hasn't been able to read people and groups from SHIP for a while, so someone disabled there can still use HomePort. {entry.Detail} " +
+                    "See Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:failed", entry.Username)
+                { Always = true });
+                break;
             case Auth.LocalAccount.UsedAction:
                 // Every time: it's for emergencies, so nobody should be surprised to hear about it.
                 scan.Raise(new SecurityAlert(SecurityEvent.NewDevice, "The Local account signed in",

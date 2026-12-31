@@ -1,12 +1,14 @@
 namespace HomePort.Web.Auth.ShipDirectory;
 
 /// <summary>
-/// Which SHIP group stands for which HomePort level (<c>/admin/oidc/ship/people</c>). So far this only feeds the preview:
-/// nothing signs anyone in, or changes an account, because of it.
+/// Which SHIP group stands for which HomePort level (<c>/admin/oidc/ship/people</c>), and whether HomePort follows SHIP.
 /// </summary>
 internal sealed class ShipDirectorySettings
 {
     public const string Section = "shipDirectory";
+
+    /// <summary>Whether HomePort follows SHIP's people and groups. Off unless an Admin turned it on.</summary>
+    public bool On { get; set; }
 
     /// <summary>The SHIP the links were made with. Group ids mean nothing on another one.</summary>
     public string? Issuer { get; set; }
@@ -30,6 +32,23 @@ internal sealed class ShipLevelLink
     /// this is how HomePort notices one is gone.
     /// </summary>
     public List<ShipNestedGroup> Nested { get; set; } = [];
+}
+
+/// <summary>How far the copy of SHIP's feed is. Saved together with the copy, so a restored backup never has one without the other.</summary>
+internal sealed class ShipDirectoryState
+{
+    public const string Section = "shipDirectoryState";
+
+    /// <summary>The SHIP the copy came from. A cursor means nothing on another one.</summary>
+    public string? Issuer { get; set; }
+
+    public string? Cursor { get; set; }
+
+    /// <summary>When the cursor was saved. It's only saved with a change or once an hour, because SHIP takes a cursor for a day.</summary>
+    public DateTime? CursorAt { get; set; }
+
+    /// <summary>When everybody was last read, not only what changed.</summary>
+    public DateTime? SnapshotAt { get; set; }
 }
 
 internal sealed class ShipNestedGroup

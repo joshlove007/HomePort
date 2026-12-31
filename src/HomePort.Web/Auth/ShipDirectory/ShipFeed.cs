@@ -27,6 +27,9 @@ internal enum ShipFeedFailure
     /// <summary>What was being read changed under way. Start again from a new snapshot.</summary>
     Resync,
 
+    /// <summary>A SHIP from before it refused to answer when it can't find a group: it leaves people out without a word.</summary>
+    TooOld,
+
     /// <summary>The answer breaks the contract.</summary>
     BadAnswer,
 }
@@ -99,7 +102,22 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
 
     /// <summary>Everyone and every group, complete and checked, or a <see cref="ShipFeedException"/>.</summary>
-    public async Task<ShipSnapshot> ReadSnapshotAsync(ShipFeedTarget target, CancellationToken cancellationToken)
+    public Task<ShipSnapshot> ReadSnapshotAsync(ShipFeedTarget target, CancellationToken cancellationToken) =>
+        ReadAsync(target, async (token, limit) =>
+        {
+            var snapshot = await SettledAsync(target, token, limit);
+            LogRead(logger, snapshot.People.Count, snapshot.Groups.Count);
+            return snapshot;
+        }, cancellationToken);
+
+    /// <summary>
+    /// What changed since <paramref name="cursor"/>, complete and checked. <see cref="ShipFeedFailure.Resync"/> when SHIP
+    /// can't go on from it: only a snapshot helps then.
+    /// </summary>
+    public Task<ShipChanges> ReadChangesAsync(ShipFeedTarget target, string cursor, CancellationToken cancellationToken) =>
+        ReadAsync(target, (token, limit) => ChangesAsync(target, token, cursor, limit), cancellationToken);
+
+    private async Task<T> ReadAsync<T>(ShipFeedTarget target, Func<string, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
     {
         if (!OidcHttp.IsSecureUrl(target.Issuer))
         {
@@ -111,9 +129,7 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
         try
         {
             var token = await TokenAsync(target, limit.Token);
-            var snapshot = await SettledAsync(target, token, limit.Token);
-            LogRead(logger, snapshot.People.Count, snapshot.Groups.Count);
-            return snapshot;
+            return await read(token, limit.Token);
         }
         catch (ShipFeedException exception)
         {
@@ -206,23 +222,63 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
             }
 
             var query = next is null ? $"?limit={PageSize}" : $"?limit={PageSize}&page={Uri.EscapeDataString(next)}";
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(target.Issuer + "/api/directory/v1/snapshot" + query));
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var response = await http.SendAsync(request, cancellationToken);
-            var body = await JsonAsync(response, cancellationToken);
-            ThrowIfTrouble(response, OidcHttp.StringOf(body, "error"));
-            next = response.StatusCode switch
-            {
-                HttpStatusCode.OK => builder.Add(body),
-                HttpStatusCode.Gone => throw new ShipFeedException(ShipFeedFailure.Resync, ShipSnapshotBuilder.KeepsChanging),
-                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => throw NotShared(),
-                HttpStatusCode.NotFound => throw new ShipFeedException(ShipFeedFailure.NotShared, $"SHIP has no directory feed for HomePort. Update SHIP if it's an older one, then {TurnOn}."),
-                _ => throw ShipSnapshotBuilder.Bad($"it answered {(int)response.StatusCode}"),
-            };
+            next = builder.Add(await PageAsync(target, token, "snapshot" + query, cancellationToken));
         }
         while (next is not null);
 
         return builder;
+    }
+
+    private async Task<ShipChanges> ChangesAsync(ShipFeedTarget target, string token, string cursor, CancellationToken cancellationToken)
+    {
+        // The last word on each person or group counts.
+        var items = new Dictionary<Guid, ShipItem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal) { cursor };
+        for (var pages = 1; ; pages++)
+        {
+            var body = await PageAsync(target, token, $"changes?limit={PageSize}&cursor={Uri.EscapeDataString(cursor)}", cancellationToken);
+            if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("items", out var list) || list.ValueKind != JsonValueKind.Array ||
+                !body.TryGetProperty("more", out var more) || more.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                throw ShipSnapshotBuilder.Bad("its changes have no list of items");
+            }
+
+            cursor = ShipSnapshotBuilder.Token(body, "cursor") ?? throw ShipSnapshotBuilder.Bad("its changes have no cursor");
+            foreach (var json in list.EnumerateArray())
+            {
+                var item = ShipSnapshotBuilder.Read(json);
+                items[item.Id] = item;
+            }
+
+            if (more.ValueKind == JsonValueKind.False)
+            {
+                return new ShipChanges(items.Values, cursor);
+            }
+
+            if (!seen.Add(cursor) || pages > ShipSnapshotBuilder.MaxItems / PageSize * 4 || items.Count > ShipSnapshotBuilder.MaxItems)
+            {
+                throw ShipSnapshotBuilder.Bad("its changes never end");
+            }
+        }
+    }
+
+    private async Task<JsonElement> PageAsync(ShipFeedTarget target, string token, string call, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(target.Issuer + "/api/directory/v1/" + call));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await http.SendAsync(request, cancellationToken);
+        var body = await JsonAsync(response, cancellationToken);
+        ThrowIfTrouble(response, OidcHttp.StringOf(body, "error"));
+        return response.StatusCode switch
+        {
+            HttpStatusCode.OK => body,
+            HttpStatusCode.Gone => throw new ShipFeedException(ShipFeedFailure.Resync, ShipSnapshotBuilder.KeepsChanging),
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => throw NotShared(),
+            HttpStatusCode.NotFound => throw new ShipFeedException(ShipFeedFailure.NotShared, $"SHIP has no directory feed for HomePort. Update SHIP if it's an older one, then {TurnOn}."),
+            // A cursor SHIP can't read at all: start again, as with 410.
+            HttpStatusCode.BadRequest when call.StartsWith("changes", StringComparison.Ordinal) => throw new ShipFeedException(ShipFeedFailure.Resync, ShipSnapshotBuilder.KeepsChanging),
+            _ => throw ShipSnapshotBuilder.Bad($"it answered {(int)response.StatusCode}"),
+        };
     }
 
     // What's the same for the token and the feed: SHIP having trouble, and an address that isn't SHIP's own.
