@@ -349,7 +349,7 @@ else
         _busy = true;
         try
         {
-            if (_isAdmin && OidcAdminRights.Question(_stored, _settings!) is { } question &&
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now with { Global = _settings! }, CancellationToken.None) is { } question &&
                 !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
             {
                 return;

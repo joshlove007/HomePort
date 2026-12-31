@@ -1,44 +1,42 @@
-using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin.Oidc;
+using HomePort.Web.Homepage;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
-/// The question the single sign-on pages ask before a save that makes people Admins or Co-Admins, as Directory groups
-/// does (<see cref="DirectoryGroups.DirectoryGroupsAdmin"/>). Only the question: the server confirms who's asking anyway.
+/// The question the single sign-on pages ask before a save that makes more people Admins or Co-Admins, as Directory groups
+/// does. Only the question: the server confirms who's asking anyway.
 /// </summary>
 internal static class OidcAdminRights
 {
-    /// <summary>Who gets admin rights under <paramref name="after"/>, when that isn't what <paramref name="before"/> says; else null.</summary>
-    public static string? Question(OidcSettings? before, OidcSettings after) =>
-        Question(before is { Enabled: true } ? Grants(before.GroupMappings, before.DefaultGroupId, before.GroupClaim) : null,
-            after.Enabled ? Grants(after.GroupMappings, after.DefaultGroupId, after.GroupClaim) : null);
-
-    /// <summary>The same for one provider's own mappings, which replace or join the shared ones.</summary>
-    public static string? Question(OidcProviderSettings? before, OidcProviderSettings after) =>
-        Question(before is { Enabled: true } ? Grants(before.GroupMappings, null, before.GroupClaim) : null,
-            after.Enabled ? Grants(after.GroupMappings, null, after.GroupClaim) : null);
-
-    private sealed record Rights(string Claim, SortedDictionary<string, int> Mappings, int? DefaultGroup);
-
-    private static Rights? Grants(Dictionary<string, int>? mappings, int? defaultGroup, string claim)
+    /// <summary>The question for saving what <paramref name="change"/> makes of the settings as they're stored now, or null.</summary>
+    public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken)
     {
-        var privileged = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (group, level) in mappings ?? [])
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        return await SettingsSnapshot.ReadAsync(db, async () =>
         {
-            if (GroupLevels.Allows(level, GroupLevels.CoAdmin))
+            // While HomePort follows SHIP, SHIP's groups decide and none of this counts.
+            if (await ShipMode.IsOnAsync(db, cancellationToken))
             {
-                privileged[group.Trim()] = level;
+                return null;
             }
-        }
 
-        var everyoneElse = defaultGroup is { } id && GroupLevels.Allows(id, GroupLevels.CoAdmin) ? defaultGroup : null;
-        return privileged.Count == 0 && everyoneElse is null ? null : new Rights(claim.Trim(), privileged, everyoneElse);
+            var before = await OidcConfig.LoadAsync(store, cancellationToken);
+            return Question(before, change(before), await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
+        }, cancellationToken);
     }
 
-    private static string? Question(Rights? before, Rights? after)
+    /// <summary>Who gets admin rights under <paramref name="after"/> but not under <paramref name="before"/>, over every provider that's on; null when nobody does.</summary>
+    public static string? Question(OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
     {
-        if (after is null || JsonSerializer.Serialize(before) == JsonSerializer.Serialize(after))
+        var had = Grants(before, groups);
+        var gained = Grants(after, groups).Select(grant => grant.Without(had)).Where(grant => grant.Existing || grant.New).ToList();
+        if (gained.Count == 0)
         {
             return null;
         }
@@ -46,19 +44,82 @@ internal static class OidcAdminRights
         var parts = new List<string>();
         foreach (var (level, role) in new[] { (GroupLevels.Admin, "an Admin"), (GroupLevels.CoAdmin, "a Co-Admin") })
         {
-            var groups = after.Mappings.Where(m => m.Value == level).Select(m => $"\"{m.Key}\"").ToList();
-            if (groups.Count > 0)
+            if (Names(gained.Where(g => g.Level == level && g.Existing)) is { } everyone)
             {
-                parts.Add($"everyone in {Join(groups, "or")} becomes {role}");
+                parts.Add($"everyone in {everyone} becomes {role} at their next single sign-on");
             }
 
-            if (after.DefaultGroup == level)
+            if (Names(gained.Where(g => g.Level == level && !g.Existing && g.Group is not null)) is { } people)
             {
-                parts.Add($"everyone no mapping matches becomes {role}");
+                parts.Add($"a new account for anyone in {people} starts as {role}");
+            }
+
+            if (gained.Any(g => g.Level == level && g.Group is null))
+            {
+                parts.Add($"a new account for anyone no mapping matches starts as {role}");
             }
         }
 
-        return $"With these settings, {Join(parts, "and")} at their next single sign-on. Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
+        var others = gained.Any(g => g.Existing) ? string.Empty : " People who already have an account keep their group.";
+        return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
+    }
+
+    /// <summary>One way to admin rights: a provider's group, or no group for whoever no mapping matches.</summary>
+    /// <param name="Source">The provider, where it's found and the claim: the same group name elsewhere is other people.</param>
+    /// <param name="Mode">Which mapping wins for somebody in several groups; null when there's only one.</param>
+    /// <param name="Existing">Accounts that are there already get them too.</param>
+    /// <param name="New">New accounts get them.</param>
+    private sealed record Grant(string Source, string? Mode, string? Group, int Level, bool Existing, bool New)
+    {
+        /// <summary>What's left of this when <paramref name="had"/> was already so.</summary>
+        public Grant Without(List<Grant> had)
+        {
+            var same = had.Where(g => g.Source == Source && string.Equals(g.Group, Group, StringComparison.OrdinalIgnoreCase) && g.Level <= Level &&
+                (g.Mode is null || Mode is null || g.Mode == Mode || Mode == OidcSettings.ModeLowest)).ToList();
+            return this with { Existing = Existing && !same.Exists(g => g.Existing), New = New && !same.Exists(g => g.New) };
+        }
+    }
+
+    private static List<Grant> Grants(OidcConfig config, IReadOnlyList<Group> groups)
+    {
+        var grants = new List<Grant>();
+        foreach (var (preset, provider) in config.UsableProviders())
+        {
+            var shared = config.Global;
+            var place = $"{preset.Id}\n{provider.DiscoveryUrl.Trim()}\n{provider.TenantId.Trim()}";
+            // As sign-in takes them: the provider's own, else the shared ones, and the first of two spellings.
+            var mappings = (provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? [])
+                .GroupBy(m => m.Key.Trim(), StringComparer.OrdinalIgnoreCase).Select(same => (Group: same.Key, Id: same.First().Value)).ToList();
+            // SHIP only sends groups when they're asked for.
+            if (preset.Id == OidcPresets.Ship && !preset.ScopesFor(provider).Contains("groups"))
+            {
+                mappings = [];
+            }
+
+            foreach (var (group, id) in mappings)
+            {
+                Add(new($"{place}\n{preset.GroupClaimFor(provider, shared)}", mappings.Count > 1 ? shared.GroupMappingMode : null, group,
+                    GroupMappingRows.GroupSignInGives(id, shared.DefaultGroupId, groups), provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers));
+            }
+
+            Add(new(place, null, null, GroupMappingRows.GroupSignInGives(null, shared.DefaultGroupId, groups), Existing: false, shared.AutoCreateUsers));
+        }
+
+        return grants;
+
+        void Add(Grant grant)
+        {
+            if (GroupLevels.Allows(grant.Level, GroupLevels.CoAdmin))
+            {
+                grants.Add(grant);
+            }
+        }
+    }
+
+    private static string? Names(IEnumerable<Grant> grants)
+    {
+        var names = grants.Select(g => g.Group!).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(name => $"\"{name}\"").ToList();
+        return names.Count == 0 ? null : Join(names, "or");
     }
 
     private static string Join(List<string> items, string last) =>
