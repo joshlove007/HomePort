@@ -42,6 +42,8 @@ public sealed partial class EdgeTests : IAsyncLifetime
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> GivenOut = new();
 
     private readonly MadeCertificates _made = new();
+    private readonly BackgroundRoundTests.FailingReads _noCertificates = new("a time-out") { Only = CertificateSettings.Section };
+    private readonly BackgroundRoundTests.FailingReads _noSettings = new("a time-out") { Only = HttpsSettings.Section };
     private readonly HomePortFactory _factory;
     private readonly int _https = FreePort();
     private readonly int _redirect = FreePort();
@@ -50,7 +52,11 @@ public sealed partial class EdgeTests : IAsyncLifetime
     {
         _factory = new HomePortFactory
         {
-            TestServices = services => services.AddSingleton(new CertificateRoots([_made.Root])),
+            TestServices = services =>
+            {
+                services.AddSingleton(new CertificateRoots([_made.Root]));
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(_noCertificates, _noSettings));
+            },
             Settings =
             [
                 ("environment", "Production"), ("urls", "http://127.0.0.1:0;http://127.0.0.2:0"), ("HomePort:PublicUrl", "https://" + Portal),
@@ -899,6 +905,52 @@ public sealed partial class EdgeTests : IAsyncLifetime
             [("203.0.113.7", null, null), ("192.168.1.50", null, null), (null, "192.168.1.1", "Gateway")],
             log.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonElement.Parse(line)).Select(line => (
                 line.GetProperty("client").GetString(), line.TryGetProperty("passedOnBy", out var by) ? by.GetString() : null, line.TryGetProperty("clientUnknown", out var why) ? why.GetString() : null)));
+    }
+
+    [Fact]
+    public async Task Certificates_that_cant_be_read_are_the_reason_shown_and_logged_once()
+    {
+        _noCertificates.On = true;
+        await SetAsync(HttpsState.Testing);
+        await UntilAsync(status => status.Problem is not null);
+        await AgainAsync();
+        Assert.Equal((false, false), (Listeners.Status.Https, Listeners.Status.Redirect));
+        Assert.Contains("couldn't read its certificates", Listeners.Status.Problem, StringComparison.Ordinal);
+        Assert.Equal(1, Logged());
+
+        _noCertificates.On = false;
+        await UntilAsync(status => status is { Https: true, Redirect: true, Problem: null });
+
+        // Open ones stay open.
+        _noCertificates.On = true;
+        Listeners.CertificatesChanged();
+        await UntilAsync(status => status.Problem is not null);
+        await AgainAsync();
+        Assert.Equal((true, true), (Listeners.Status.Https, Listeners.Status.Redirect));
+        Assert.Contains("couldn't read its certificates", Listeners.Status.Problem, StringComparison.Ordinal);
+        Assert.Equal(2, Logged());
+
+        // Past the first wait of 2 seconds.
+        Task AgainAsync() => Task.Delay(TimeSpan.FromSeconds(3), Ct);
+
+        int Logged() => _factory.Logs.Entries.Count(entry => entry.Category == typeof(EdgeListeners).FullName && entry.Message.Contains("failed", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 4)]
+    [InlineData(4, 16)]
+    [InlineData(5, 30)]
+    [InlineData(1000, 30)]
+    public void Certificates_that_cant_be_read_are_tried_less_and_less_often(int failed, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), EdgeListeners.ReadAgainAfter(failed));
+
+    [Fact]
+    public async Task Settings_that_cant_be_read_at_the_start_dont_keep_homeport_from_starting()
+    {
+        _noSettings.On = true;
+        await Listeners.LoadAsync(Ct);
+        Assert.Equal(HttpsState.Off, Listeners.Settings.State);
     }
 
     [Fact]

@@ -35,7 +35,7 @@ internal sealed partial class CredentialReminderWorker(IServiceScopeFactory scop
             await CredentialReminders.RemindAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(),
                 services.GetRequiredService<HomepageWidgets>(), time.GetUtcNow().UtcDateTime, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // The next look tries again; a busy database (a restore, a long import) shouldn't stop the reminders for good.
             LogLookFailed(logger, exception);
