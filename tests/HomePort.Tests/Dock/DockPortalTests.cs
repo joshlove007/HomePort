@@ -226,6 +226,37 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Other_links_to_a_docked_app_say_its_outside_the_tab_too()
+    {
+        await DockedTabAsync("https://ship.example.test/");
+        var second = "Second " + Guid.NewGuid().ToString("N")[..6];
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = second, Url = "https://ship.example.test/second", Enabled = true, GroupId = GroupLevels.User, Type = TabType.NewWindow });
+            db.BookmarkCategories.Add(new BookmarkCategory { Name = "Dock links", CategoryId = 77 });
+            db.Bookmarks.Add(new Bookmark { Name = "Bookmarked", Url = "https://ship.example.test/marked", CategoryId = 77, Enabled = true, GroupId = GroupLevels.User });
+            db.Bookmarks.Add(new Bookmark { Name = "Elsewhere", Url = "https://router.example.test/", CategoryId = 77, Enabled = true, GroupId = GroupLevels.User });
+            var store = new SettingsStore(db, TimeProvider.System);
+            var signin = await store.GetAsync<Web.Auth.SigninSettings>(Web.Auth.SigninSettings.Section, Ct);
+            (signin.ResetUrl, signin.RegisterUrl) = ("https://ship.example.test/forgot", "https://elsewhere.example.test/register");
+            await store.SaveAsync(Web.Auth.SigninSettings.Section, signin, Ct);
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-links-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
+        using var guest = _factory.CreateClient();
+
+        var portal = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+        var signIn = await guest.GetStringAsync(new Uri("/signin", UriKind.Relative), Ct);
+        var bookmarks = await _factory.QueryAsync(db => Web.Bookmarks.BookmarkPage.LoadAsync(db, GroupLevels.User, Ct));
+
+        Assert.Contains("href=\"https://ship.example.test/second?dock_standalone=1\"", portal, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://ship.example.test/forgot?dock_standalone=1\"", signIn, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://elsewhere.example.test/register\"", signIn, StringComparison.Ordinal);
+        Assert.Equal(["https://ship.example.test/marked?dock_standalone=1", "https://router.example.test/"],
+            bookmarks.Single(section => section.Name == "Dock links").Bookmarks.Select(bookmark => bookmark.Url));
+    }
+
+    [Fact]
     public async Task The_new_window_links_open_the_deep_linked_page()
     {
         var name = await DockedTabAsync("https://ship.example.test/");

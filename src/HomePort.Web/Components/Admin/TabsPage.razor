@@ -143,7 +143,7 @@ else
                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {context.Name}")" Dense="true"
                                      AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                                 <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(context)">Edit</MudMenuItem>
-                                @if (OpenHref(context, Caller.GroupId, _docked.Contains(context.Id)) is { } href)
+                                @if (_docks.Outside(OpenHref(context, Caller.GroupId)) is { } href)
                                 {
                                     <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@href" Target="_blank">Open in a new window</MudMenuItem>
                                 }
@@ -181,6 +181,7 @@ else
     private List<Category> _categories = [];
     private List<Group> _groups = [];
     private HashSet<int> _docked = [];
+    private HomePort.Web.Dock.DockApps _docks = new();
     private string? _query;
     private int? _pendingEdit;
 
@@ -245,8 +246,8 @@ else
             await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(),
             await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
-        var docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
-        _docked = [.. _tabs.Where(t => docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
+        _docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
+        _docked = [.. _tabs.Where(t => _docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
         _lastRead = [.. _tabs.Select(t => t.Copy())];
         _container?.Refresh();
     }
@@ -320,10 +321,9 @@ else
     /// <summary>
     /// Where "Open in a new window" goes: an iframe or new-window tab's http(s) address or site path; an internal page
     /// through the portal (<c>/tab/&lt;name&gt;</c>), only when it's on and the caller sees it there. Never anything else,
-    /// and nothing for the settings tab: that's the admin area, already open. A <paramref name="docked"/> tab's app is told
-    /// it's outside its tab (<see cref="HomePort.Web.Dock.DockRules.Standalone"/>).
+    /// and nothing for the settings tab: that's the admin area, already open.
     /// </summary>
-    internal static string? OpenHref(Tab tab, int callerGroupId, bool docked = false)
+    internal static string? OpenHref(Tab tab, int callerGroupId)
     {
         var kind = Kind(tab);
         if (kind == TabKind.AdminSettings)
@@ -338,7 +338,7 @@ else
 
         var url = string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url;
         return url is null || url.Contains('{', StringComparison.Ordinal) ? null
-            : FrameCheck.IsCheckableUrl(url, out var uri) ? docked ? HomePort.Web.Dock.DockRules.Standalone(uri.AbsoluteUri) : uri.AbsoluteUri
+            : FrameCheck.IsCheckableUrl(url, out var uri) ? uri.AbsoluteUri
             : url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal) ? url
             : null;
     }

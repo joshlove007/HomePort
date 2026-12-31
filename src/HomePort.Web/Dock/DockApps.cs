@@ -75,6 +75,20 @@ public sealed class DockApps
         (await LoadAsync(settings, cancellationToken)).Apps.GetValueOrDefault(tabId);
 
     /// <summary>
+    /// <paramref name="url"/> for a link that leaves HomePort: with <see cref="DockRules.Standalone"/> when it opens a docked
+    /// app, by origin (a link may go to another page than the tab's), else as it is.
+    /// </summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(url))]
+    internal string? Outside(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Scheme is ("http" or "https") && DockRules.Origin(address) is { } origin &&
+        Apps.Values.Any(app => app.Origin == origin) ? DockRules.Standalone(url!) : url;
+
+    /// <summary><see cref="Outside"/> for one link.</summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(url))]
+    internal static async Task<string?> OutsideAsync(SettingsStore settings, string? url, CancellationToken cancellationToken) =>
+        url is null ? null : (await LoadAsync(settings, cancellationToken)).Outside(url);
+
+    /// <summary>
     /// Whether <paramref name="app"/> still applies to <paramref name="tab"/>: an iframe tab whose stored address has no
     /// URL variables and opens the entry's origin. Anything else (an address changed elsewhere, say) isn't docked, in
     /// the portal, the editor and the list alike.

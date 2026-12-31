@@ -30,6 +30,17 @@ public sealed class DockRulesTests
     [InlineData("javascript:alert(1)")]
     public void Paths_that_could_leave_the_app_are_refused(string path) => Assert.Null(DockRules.Path(path, App));
 
+    [Theory]
+    [InlineData("https://ship.example.test/me", "https://ship.example.test/me?dock_standalone=1")]
+    [InlineData("https://SHIP.example.test:443/", "https://SHIP.example.test:443/?dock_standalone=1")]
+    [InlineData("https://ship.example.test:8443/", "https://ship.example.test:8443/")]
+    [InlineData("http://ship.example.test/", "http://ship.example.test/")]
+    [InlineData("https://other.example.test/", "https://other.example.test/")]
+    [InlineData("/signin/recover", "/signin/recover")]
+    [InlineData(null, null)]
+    public void Only_a_link_to_a_docked_apps_origin_says_its_outside_the_tab(string? url, string? expected) =>
+        Assert.Equal(expected, new DockApps { Apps = { [1] = new() { Origin = App } } }.Outside(url));
+
     [Fact]
     public void Paths_are_limited_to_2048_characters()
     {

@@ -202,6 +202,8 @@ internal sealed class PortalMenu
         var visible = TabVisibility.Visible(tabs, caller.GroupId)
             .Select(tab => ToMenuTab(tab, variables))
             .OfType<MenuTab>()
+            // A tab that opens a docked app in a window of its own (its docked tab is another one) leaves HomePort like any other link.
+            .Select(tab => tab.Kind == TabKind.NewWindow ? tab with { Url = docks.Outside(tab.Url) } : tab)
             .ToList();
 
         var docked = visible.Where(tab => tab.Kind == TabKind.Iframe).Select(tab => (tab.Tab.Id, Dock: Dock.DockedTab.For(tab, docks)))

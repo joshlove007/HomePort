@@ -916,7 +916,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, document revision 1.2.1 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), and of 1.3.0 everything but section icons (the spec;
+HomePort is a Dock host: wire version 1, document revision 1.2.1 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), and part of 1.3.0 (see [docking.md](docking.md); the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -997,7 +997,10 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **Outside the tab** (§9.1). Every link that opens a docked app outside its frame adds `dock_standalone=1`
   (`DockRules.Standalone`, `HomePortDock.standalone`), so an app that sends direct visits back to its tab leaves that one
   alone: the header's and the pane's Open in a new window, the same in Admin > Tabs and the tab editor, and the sign-in
-  link for account status. A new link needs it too. The frame never gets it, nor does the pairing page.
+  link for account status. Links an admin typed in or that point at an app some other way go through `DockApps.Outside`,
+  which adds it when the address is on a docked app's origin: new-window tabs, bookmarks, the SHIP card, "Opens at" in the
+  tab editor, a logbook entry's "In the app", and the sign-in, password and account links, in emails too. A new link
+  needs it too. The other homepage cards link to apps that don't speak Dock and don't use it. The frame never gets it, nor does the pairing page.
 - **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
   people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the

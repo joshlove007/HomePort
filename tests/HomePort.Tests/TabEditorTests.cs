@@ -88,8 +88,10 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
     {
         var tab = new Tab { Name = "SHIP", Type = TabType.Iframe, Url = "https://ship.example.test/", Enabled = true };
 
-        Assert.Equal("https://ship.example.test/?dock_standalone=1", HomePort.Web.Components.Admin.TabsPage.OpenHref(tab, GroupLevels.Admin, docked: true));
-        Assert.Equal("https://ship.example.test/", HomePort.Web.Components.Admin.TabsPage.OpenHref(tab, GroupLevels.Admin));
+        var docks = new HomePort.Web.Dock.DockApps { Apps = { [7] = new() { Origin = "https://ship.example.test" } } };
+
+        Assert.Equal("https://ship.example.test/?dock_standalone=1", docks.Outside(HomePort.Web.Components.Admin.TabsPage.OpenHref(tab, GroupLevels.Admin)));
+        Assert.Equal("https://ship.example.test/", new HomePort.Web.Dock.DockApps().Outside(HomePort.Web.Components.Admin.TabsPage.OpenHref(tab, GroupLevels.Admin)));
     }
 
     [Fact]
