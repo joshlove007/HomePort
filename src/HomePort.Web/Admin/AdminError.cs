@@ -10,6 +10,12 @@ namespace HomePort.Web.Admin;
 /// </param>
 internal sealed record AdminError(int Status, string Message, object? Data = null, string? Code = null)
 {
+    /// <summary>For the admin API's <c>detail</c>, where its contract promises one: what it's about and what to do.</summary>
+    public string? Detail { get; init; }
+
+    /// <summary>More members its contract promises, such as <c>name</c>. Never a secret.</summary>
+    public IDictionary<string, object?>? Extra { get; init; }
+
     /// <summary>
     /// This refusal as RFC 9457 problem details for <c>/api/admin/v1</c>. <see cref="Data"/> (the compat payload) is never
     /// included, and neither is anything the caller sent.
@@ -19,7 +25,7 @@ internal sealed record AdminError(int Status, string Message, object? Data = nul
         var code = Code ?? AdminApi.AdminProblem.CodeFor(Status);
         return Data is AdminApi.ETags.CurrentETag current
             ? AdminApi.ETags.With(AdminApi.AdminProblem.Result(Status, code, Message, extra: new Dictionary<string, object?> { ["etag"] = current.Value }), current.Value)
-            : AdminApi.AdminProblem.Result(Status, code, Message);
+            : AdminApi.AdminProblem.Result(Status, code, Message, extra: Extra, detail: Detail);
     }
 
     public static AdminError NotSupplied(string what) => new(StatusCodes.Status422UnprocessableEntity, $"{what} was not supplied");

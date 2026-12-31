@@ -56,8 +56,9 @@ HTTP too.
   the previous one hasn't.
 - **Delete the previous one** drops that way back and deletes its key. Do this when a key may have leaked.
 - **Remove** deletes the certificate and all its keys. HomePort can't bring a key back.
-- **The last certificate** HomePort can use stays while its own [HTTPS](https.md) is on or being tested. Add another one first,
-  or turn HTTPS off.
+- **The last valid certificate for HomePort's own public name** stays while its own [HTTPS](https.md) is on, also when you replace
+  it twice by one for other names. If none is valid, the last one HomePort has the key of stays, so it can still be renewed. Add another one for that name first, or
+  turn HTTPS off. For your apps' names the page only warns that nothing else is valid there.
 
 If someone changed a certificate after you opened the page, HomePort refuses your change and shows how it is now, so an
 old page can't delete a newer key.
