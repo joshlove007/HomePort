@@ -32,9 +32,10 @@ internal sealed class BackupSettings
         _ => null,
     };
 
-    /// <summary>Whether there would be fewer backups than with <paramref name="before"/>.</summary>
+    /// <summary>Whether there would be fewer backups than with <paramref name="before"/>, or they'd go back less far: seven daily ones cover a week, seven weekly ones seven.</summary>
     public bool KeepsLessThan(BackupSettings before) =>
-        (Interval ?? TimeSpan.MaxValue) > (before.Interval ?? TimeSpan.MaxValue) || (KeepLast > 0 && (before.KeepLast == 0 || KeepLast < before.KeepLast));
+        (Interval ?? TimeSpan.MaxValue) > (before.Interval ?? TimeSpan.MaxValue) || (KeepLast > 0 && (before.KeepLast == 0 || KeepLast < before.KeepLast)) ||
+        (KeepLast > 0 && Interval is { } every && before.Interval is { } old && every * KeepLast < old * before.KeepLast);
 
     /// <summary>Why these settings can't be saved and in which field, or null.</summary>
     public (string Field, string Message)? Problem() =>

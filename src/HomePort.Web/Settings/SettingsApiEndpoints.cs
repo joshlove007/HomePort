@@ -125,9 +125,9 @@ internal static partial class SettingsApiEndpoints
         Map<ChatArea, ChatArea>(settings, "chat", "the Chat plugin", GroupLevels.CoAdmin, ReadChatAsync, SaveChatAsync);
         Map<ProfilePicturesArea, ProfilePicturesArea>(settings, "profile-pictures", "profile picture sync", GroupLevels.Admin, ReadPicturesAsync, SavePicturesAsync);
         Map<MailArea, MailChange>(settings, "mail", "the email server HomePort sends through (High risk to change), except its password", GroupLevels.Admin,
-            ReadMailAsync, SaveMailAsync, "changing the email server or where its links point", ["password"], GroupLevels.Admin);
-        Map<AlertsArea, AlertsChange>(settings, "security-alerts", "which events alert the Admins and where to (High risk to alert less)", GroupLevels.Admin,
-            ReadAlertsAsync, SaveAlertsAsync, "switching security alerts off or sending them somewhere else",
+            ReadMailAsync, SaveMailAsync, "changing the email server, its sender address or where its links point", ["password"], GroupLevels.Admin);
+        Map<AlertsArea, AlertsChange>(settings, "security-alerts", "which events alert the Admins and where to (High risk to alert less or somewhere else)", GroupLevels.Admin,
+            ReadAlertsAsync, SaveAlertsAsync, "switching security alerts off or changing where they go",
             ["webhookUrl", "webhookSecret", "ntfyTopic", "ntfyToken"], GroupLevels.Admin);
         Map<BackupsArea, BackupsArea>(settings, "backups", "the backup schedule and how many to keep (High risk to have fewer)", GroupLevels.Admin,
             ReadBackupsAsync, SaveBackupsAsync, readLevel: GroupLevels.Admin);
@@ -314,7 +314,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<PortalArea> ReadPortalAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await Store(call).GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
         return new PortalArea
         {
             NavigationStyle = PortalNavigation.Resolve(saved.NavigationStyle, null),
@@ -381,7 +381,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<BookmarksArea> ReadBookmarksAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await Store(call).GetAsync<BookmarksSettings>(BookmarksSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<BookmarksSettings>(BookmarksSettings.Section, cancellationToken);
         return new BookmarksArea { Enabled = saved.PluginEnabled, Header = saved.Header?.Trim() ?? string.Empty, ShowHeader = saved.ShowTitle };
     }
 
@@ -390,7 +390,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<SpeedtestArea> ReadSpeedtestAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await Store(call).GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken);
         return new SpeedtestArea { Enabled = saved.Enabled, MenuGroupId = saved.MenuGroupId };
     }
 
@@ -399,7 +399,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<ChatArea> ReadChatAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await Store(call).GetAsync<ChatSettings>(ChatSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<ChatSettings>(ChatSettings.Section, cancellationToken);
         return new ChatArea { Enabled = saved.Enabled, GroupId = saved.GroupId, MessageLoadLimit = saved.MessageLoadLimit, RetentionDays = saved.RetentionDays };
     }
 
@@ -422,7 +422,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<ProfilePicturesArea> ReadPicturesAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await Store(call).GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
         return new ProfilePicturesArea
         {
             Sync = saved.Sync,

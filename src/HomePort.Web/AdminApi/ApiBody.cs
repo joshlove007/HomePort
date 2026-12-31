@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace HomePort.Web.AdminApi;
 
@@ -16,7 +17,20 @@ internal static class ApiBody
         AllowTrailingCommas = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 8,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { WithoutIgnored } },
     };
+
+    // A field that's never in an answer is an unknown one in a body, not one that's quietly skipped.
+    private static void WithoutIgnored(JsonTypeInfo type)
+    {
+        for (var i = type.Properties.Count - 1; i >= 0; i--)
+        {
+            if (type.Properties[i].AttributeProvider?.GetCustomAttributes(typeof(JsonIgnoreAttribute), inherit: true) is [JsonIgnoreAttribute { Condition: JsonIgnoreCondition.Always }])
+            {
+                type.Properties.RemoveAt(i);
+            }
+        }
+    }
 
     /// <summary>
     /// The body as <typeparamref name="T"/> with the fields it gave (any case; <c>null</c> ones too), or the problem to

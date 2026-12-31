@@ -150,7 +150,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<MailArea> ReadMailAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await Store(call).GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<MailSettings>(MailSettings.Section, cancellationToken);
         var secrets = await SecretsSetAsync(call, [MailSettings.PasswordSecret], cancellationToken);
         return new MailArea
         {
@@ -171,7 +171,7 @@ internal static partial class SettingsApiEndpoints
     // Only what's different is set, so an address shown without its login isn't saved without it by a change to something else.
     private static async Task<AdminError?> SaveMailAsync(AdminCall call, MailArea before, MailArea next, MailChange body, CancellationToken cancellationToken)
     {
-        var mail = await Store(call).GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
+        var mail = await Store(call).GetCheckedAsync<MailSettings>(MailSettings.Section, cancellationToken);
         // The file and the server together would send what's in any file HomePort can read somewhere.
         if (call.IsToken && !string.IsNullOrWhiteSpace(next.PasswordFile) && next.PasswordFile != before.PasswordFile)
         {
@@ -193,7 +193,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<AlertsArea> ReadAlertsAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await SecurityAlertSettings.LoadAsync(Store(call), cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, cancellationToken);
         var secrets = await SecretsSetAsync(call,
             [SecurityAlertSettings.WebhookUrlName, SecurityAlertSettings.WebhookSecretName, SecurityAlertSettings.NtfyTopicName, SecurityAlertSettings.NtfyTokenName], cancellationToken);
         return new AlertsArea
@@ -259,7 +259,7 @@ internal static partial class SettingsApiEndpoints
             return ApiBody.FieldError("emailUserIds", "Each one is the id of an account in the Admin group.");
         }
 
-        var alerts = await SecurityAlertSettings.LoadAsync(Store(call), cancellationToken);
+        var alerts = await Store(call).GetCheckedAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, cancellationToken);
         alerts.NewAdmin = next.NewAdmin;
         alerts.FailedSignIns = next.FailedSignIns;
         alerts.FailedSignInCount = next.FailedSignInCount;
@@ -290,7 +290,7 @@ internal static partial class SettingsApiEndpoints
 
     private static async Task<BackupsArea> ReadBackupsAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await Store(call).GetAsync<BackupSettings>(BackupSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<BackupSettings>(BackupSettings.Section, cancellationToken);
         return new BackupsArea { Schedule = saved.Schedule, KeepLast = saved.KeepLast };
     }
 

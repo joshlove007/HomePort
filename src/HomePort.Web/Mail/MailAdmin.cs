@@ -22,7 +22,7 @@ internal static class MailAdmin
         "reference and save, then set it again.";
 
     private const string HighRefusal =
-        "Which server HomePort's email goes through and where its links point is High risk: changing it needs a token with admin:high, or a person.";
+        "Which server and sender address HomePort's email uses, and where its links point, is High risk: changing it needs a token with admin:high, or a person.";
 
     public const int TestsPerWindow = 5;
     public static readonly TimeSpan TestWindow = TimeSpan.FromMinutes(10);
@@ -108,7 +108,7 @@ internal static class MailAdmin
         }
 
         if ((Moves(saved, submitted) || !SecretStore.KeepsStored(password)) &&
-            (call.HighRisk("Changing the email server or where its links point", HighRefusal) ?? await call.ConfirmAsync(cancellationToken)) is { } refused)
+            (call.HighRisk("Changing the email server, its sender address or where its links point", HighRefusal) ?? await call.ConfirmAsync(cancellationToken)) is { } refused)
         {
             return refused;
         }
@@ -126,10 +126,12 @@ internal static class MailAdmin
         return null;
     }
 
-    // Password reset links go through this server and point at this address. Only the sender's name and address don't matter.
+    // Password reset links and security alerts go through this server, and a server may drop mail from a sender it doesn't
+    // know. Only the sender's name doesn't matter.
     private static bool Moves(MailSettings before, MailSettings after) =>
         MovesCredential(before, after) || before.UseCustomCertificate != after.UseCustomCertificate || before.Username != after.Username ||
-        before.PasswordFile != after.PasswordFile || before.PortalUrl.Trim() != after.PortalUrl;
+        before.PasswordFile != after.PasswordFile || before.PortalUrl.Trim() != after.PortalUrl ||
+        !string.Equals(before.FromAddress.Trim(), after.FromAddress, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The credential-binding rule (<see cref="Settings.CredentialBindings"/>) for the mail server: the stored password

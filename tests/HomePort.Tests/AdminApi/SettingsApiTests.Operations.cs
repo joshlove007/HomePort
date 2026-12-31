@@ -4,6 +4,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
+using HomePort.Web.Backups;
 using HomePort.Web.Mail;
 using HomePort.Web.SecurityAlerts;
 using Microsoft.EntityFrameworkCore;
@@ -95,9 +96,14 @@ public sealed partial class SettingsApiTests
     [InlineData("mail", """{"host":"smtp.example.net"}""")]
     [InlineData("mail", """{"portalUrl":"https://other.example.com"}""")]
     [InlineData("mail", """{"password":"another made-up one"}""")]
+    [InlineData("mail", """{"fromAddress":"other@example.com"}""")]
     [InlineData("security-alerts", """{"webhookEnabled":false}""")]
     [InlineData("security-alerts", """{"newAdmin":false}""")]
     [InlineData("security-alerts", """{"webhookUrl":"https://other.example.com/x","webhookSecret":"another made-up secret"}""")]
+    [InlineData("security-alerts", """{"webhookUrl":"https://hooks.example.com/made-up/path"}""")]
+    [InlineData("security-alerts", """{"webhookSecret":"a made-up signing secret"}""")]
+    [InlineData("security-alerts", """{"webhookAllowLan":true}""")]
+    [InlineData("security-alerts", """{"ntfyEnabled":true,"ntfyTopic":"made-up"}""")]
     [InlineData("backups", """{"schedule":"off"}""")]
     [InlineData("backups", """{"keepLast":1}""")]
     public async Task What_asks_a_person_is_high_risk_for_a_token(string area, string body)
@@ -225,17 +231,99 @@ public sealed partial class SettingsApiTests
 
         // These don't ask.
         Assert.Equal(HttpStatusCode.OK, (await ChangeAsync("mail", """{"fromName":"Home"}""")).Status);
-        Assert.Equal(HttpStatusCode.OK, (await ChangeAsync("security-alerts", WebhookSetUp)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await ChangeAsync("security-alerts", """{"failedSignInCount":3}""")).Status);
         Assert.Equal(HttpStatusCode.OK, (await ChangeAsync("backups", """{"schedule":"off"}""")).Status);
 
         // These do.
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), await ChangeAsync("mail", MailSetUp));
         Assert.Null(await SecretAsync(MailSettings.PasswordSecret));
+        Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), await ChangeAsync("security-alerts", WebhookSetUp));
+        Assert.Equal((HttpStatusCode.OK, null), await ChangeAsync("security-alerts", $$"""{{WebhookSetUp.Trim()[..^1]}},"currentPassword":"{{Password}}"}"""));
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), await ChangeAsync("security-alerts", """{"webhookEnabled":false}"""));
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.password"), await ChangeAsync("security-alerts", """{"webhookEnabled":false,"currentPassword":"wrong"}"""));
         Assert.Equal(HttpStatusCode.OK, (await ChangeAsync("security-alerts", $$"""{"webhookEnabled":false,"currentPassword":"{{Password}}"}""")).Status);
         Assert.DoesNotContain(await _factory.AuditAsync("alerts.settings"), entry => entry.Detail!.Contains(Password, StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task The_answer_and_the_audit_log_are_the_same_whatever_secret_is_stored()
+    {
+        var high = await TokenAsync(GroupLevels.Admin, Everything);
+        using var ready = await PatchAsync("security-alerts", high, WebhookSetUp, (await GetAsync("security-alerts", high)).ETag);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var known = (await _factory.AuditAsync("alerts.settings")).Count;
+
+        async Task<string> SendAsync(string path)
+        {
+            var (_, etag) = await GetAsync("security-alerts", high);
+            using var saved = await PatchAsync("security-alerts", high, $$"""{"webhookUrl":"https://hooks.example.com/{{path}}"}""", etag);
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            Assert.NotEqual(etag, saved.Headers.ETag!.ToString());
+            return await saved.Content.ReadAsStringAsync(Cancel);
+        }
+
+        Assert.Equal(await SendAsync("made-up/path"), await SendAsync("another"));
+
+        var audit = (await _factory.AuditAsync("alerts.settings")).Select(entry => entry.Detail).ToList();
+        Assert.Equal(known + 2, audit.Count);
+        Assert.Equal(2, audit.Count(detail => detail!.StartsWith("Changed: nothing changed.", StringComparison.Ordinal) && detail.Contains("webhook address changed", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_is_stored_when_is_an_unknown_field(bool read)
+    {
+        var reader = await TokenAsync(GroupLevels.Admin, Everything);
+        using var ready = await PatchAsync("security-alerts", reader, WebhookSetUp, (await GetAsync("security-alerts", reader)).ETag);
+        var token = await TokenAsync(GroupLevels.Admin, [AgentScopes.ConfigApply, AgentScopes.SecretsWrite, .. read ? new[] { AgentScopes.Read } : []]);
+
+        foreach (var area in new[] { "mail", "security-alerts" })
+        {
+            using var refused = await PatchAsync(area, token, """{"secretsSet":{}}""", (await GetAsync(area, reader)).ETag);
+
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+            Assert.DoesNotContain("securityAlerts.", await refused.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("mail", MailSettings.Section, """{"host":null}""", """{"fromName":"Home"}""")]
+    [InlineData("security-alerts", SecurityAlertSettings.Section, """{"email":null}""", """{"newDevice":true}""")]
+    [InlineData("security-alerts", SecurityAlertSettings.Section, """{"ntfy":{"server":null}}""", """{"newDevice":true}""")]
+    [InlineData("backups", "backups", """{"schedule":null}""", """{"keepLast":20}""")]
+    [InlineData("profile-pictures", "avatars", """{"cronSchedule":null}""", """{"overwrite":true}""")]
+    public async Task A_null_in_what_is_saved_is_unreadable(string area, string section, string json, string body)
+    {
+        await SaveRawAsync(section, json);
+        var token = await TokenAsync(GroupLevels.Admin, Everything);
+
+        using var read = await SendAsync(HttpMethod.Get, area, token);
+        using var change = await PatchAsync(area, token, body, "\"any\"");
+
+        foreach (var response in new[] { read, change })
+        {
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("settings.unreadable", (await ReadAsync(response)).GetProperty("code").GetString());
+        }
+
+        Assert.Equal(json, await RawAsync(section));
+    }
+
+    [Theory]
+    [InlineData("weekly", 14, "daily", 14, true)]
+    [InlineData("weekly", 4, "daily", 27, true)]
+    [InlineData("weekly", 4, "daily", 28, false)]
+    [InlineData("weekly", 0, "daily", 1000, true)]
+    [InlineData("daily", 14, "weekly", 14, true)]
+    [InlineData("daily", 14, "weekly", 0, true)]
+    [InlineData("daily", 14, "daily", 13, true)]
+    [InlineData("daily", 14, "off", 14, true)]
+    [InlineData("weekly", 14, "daily", 0, false)]
+    [InlineData("off", 14, "daily", 14, false)]
+    [InlineData("daily", 14, "daily", 14, false)]
+    public void Fewer_backups_or_a_shorter_history_is_less(string schedule, int keep, string nextSchedule, int nextKeep, bool less) =>
+        Assert.Equal(less, new BackupSettings { Schedule = nextSchedule, KeepLast = nextKeep }.KeepsLessThan(new BackupSettings { Schedule = schedule, KeepLast = keep }));
 
     private async Task<string?> SecretAsync(string name)
     {

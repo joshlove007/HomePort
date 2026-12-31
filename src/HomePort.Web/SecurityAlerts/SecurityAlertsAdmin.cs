@@ -24,7 +24,7 @@ internal static partial class SecurityAlertsAdmin
     public const string ReenterNtfy = "Enter the ntfy topic and token again (or clear them) when you change the ntfy server.";
     private const string ChooseAdmin = "Choose at least one admin to email.";
     private const string HighRefusal =
-        "Switching security alerts off, or sending them somewhere else, is High risk: it needs a token with admin:high, or a person.";
+        "Alerting less, turning a channel on, and where a channel sends to are High risk: that needs a token with admin:high, or a person.";
 
     public const int MinSecretLength = 16;
     public const int TestsPerWindow = 10;
@@ -84,6 +84,11 @@ internal static partial class SecurityAlertsAdmin
             WebhookSecret = SecretStore.Cleaned(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret),
             NtfyToken = SecretStore.Cleaned(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken),
         };
+        typed = new SecurityAlertSecrets(
+            await SentAsync(SecurityAlertSettings.WebhookUrlName, typed.WebhookUrl),
+            await SentAsync(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret),
+            await SentAsync(SecurityAlertSettings.NtfyTopicName, typed.NtfyTopic),
+            await SentAsync(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken));
         if (Problem(submitted) is { } problem)
         {
             return Invalid(problem.Field, problem.Message);
@@ -140,9 +145,8 @@ internal static partial class SecurityAlertsAdmin
             }
         }
 
-        if ((Quiets(saved, submitted) ||
-                (saved.Webhook.Enabled && (await ChangesAsync(SecurityAlertSettings.WebhookUrlName, typed.WebhookUrl) || await ChangesAsync(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret))) ||
-                (saved.Ntfy.Enabled && (serverChanged || await ChangesAsync(SecurityAlertSettings.NtfyTopicName, typed.NtfyTopic) || await ChangesAsync(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken)))) &&
+        // A secret that's sent always asks, and is always stored and audited as a new one, whatever is stored now.
+        if ((Quiets(saved, submitted) || SendsElsewhere(saved, submitted) || typed != new SecurityAlertSecrets(null, null, null, null)) &&
             (call.HighRisk("Alerting less, or somewhere else", HighRefusal) ?? await call.ConfirmAsync(CancellationToken.None)) is { } refused)
         {
             return refused;
@@ -165,17 +169,23 @@ internal static partial class SecurityAlertsAdmin
         await db.SaveChangesAsync();
         return null;
 
-        async Task<bool> ChangesAsync(string name, string? value) =>
-            !SecretStore.KeepsStored(value) && value.Trim() != (await secrets.GetAsync(name) ?? string.Empty);
+        // Null for a secret that stays as it is: the mask, or an empty field where nothing is stored.
+        async Task<string?> SentAsync(string name, string? value) =>
+            SecretStore.KeepsStored(value) || (string.IsNullOrWhiteSpace(value) && !await secrets.ExistsAsync(name)) ? null : value;
     }
 
-    // Whether somebody who heard about something wouldn't any more. A channel's other address counts too (SaveAsync).
+    // Whether alerts reach somebody or something they didn't before. A channel's new secret counts too (SaveAsync).
+    private static bool SendsElsewhere(SecurityAlertSettings before, SecurityAlertSettings after) =>
+        (after.Email.Enabled && (!before.Email.Enabled || after.Email.UserIds.Except(before.Email.UserIds).Any())) ||
+        (after.Webhook.Enabled && (!before.Webhook.Enabled || before.Webhook.AllowLan != after.Webhook.AllowLan)) ||
+        (after.Ntfy.Enabled && (!before.Ntfy.Enabled || before.Ntfy.AllowLan != after.Ntfy.AllowLan || !SecurityAlertNetwork.SameServer(before.Ntfy.Server, after.Ntfy.Server)));
+
+    // Whether somebody who heard about something wouldn't any more.
     private static bool Quiets(SecurityAlertSettings before, SecurityAlertSettings after) =>
         Enum.GetValues<SecurityEvent>().Any(kind => kind != SecurityEvent.Test && before.IsOn(kind) && !after.IsOn(kind)) ||
         after.FailedSignInCount > before.FailedSignInCount || after.FailedSignInMinutes < before.FailedSignInMinutes ||
         (before.Email.Enabled && (!after.Email.Enabled || before.Email.UserIds.Except(after.Email.UserIds).Any())) ||
-        (before.Webhook.Enabled && (!after.Webhook.Enabled || (before.Webhook.AllowLan && !after.Webhook.AllowLan))) ||
-        (before.Ntfy.Enabled && (!after.Ntfy.Enabled || (before.Ntfy.AllowLan && !after.Ntfy.AllowLan)));
+        (before.Webhook.Enabled && !after.Webhook.Enabled) || (before.Ntfy.Enabled && !after.Ntfy.Enabled);
 
     /// <summary>
     /// Puts back the saved channel, but for being off, when it's off, and keeps its secrets as stored: email its chosen

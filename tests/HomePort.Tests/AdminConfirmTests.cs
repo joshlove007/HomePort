@@ -70,6 +70,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("mail: server")]
     [InlineData("mail: password")]
     [InlineData("mail: links")]
+    [InlineData("mail: sender address")]
     [InlineData("recovery: registration")]
     [InlineData("recovery: admins")]
     [InlineData("recovery: portal")]
@@ -87,6 +88,14 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("alerts: another ntfy token")]
     [InlineData("alerts: no ntfy token")]
     [InlineData("alerts: no LAN addresses")]
+    [InlineData("alerts: the same webhook")]
+    [InlineData("alerts: the same signing secret")]
+    [InlineData("alerts: the same ntfy topic")]
+    [InlineData("alerts: the same ntfy token")]
+    [InlineData("alerts: someone else too")]
+    [InlineData("alerts: channel on")]
+    [InlineData("alerts: another ntfy server")]
+    [InlineData("alerts: ntfy on the LAN")]
     [InlineData("logbook: shorter")]
     [InlineData("logbook: later silence warning")]
     [InlineData("groups: co-admin by default")]
@@ -136,7 +145,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("mail: nothing")]
     [InlineData("recovery: nothing")]
     [InlineData("alerts: nothing")]
-    [InlineData("alerts: the same with spaces")]
+    [InlineData("alerts: nothing where nothing is stored")]
     public async Task Saving_something_unchanged_does_not_ask(string change) => Assert.Null(await RunAsync(change, await SetUpAsync()));
 
     [Fact]
@@ -338,11 +347,18 @@ public sealed partial class AdminConfirmTests : IDisposable
                 return await SelfServiceAdmin.SaveAsync(services, current, settings, SecretStore.Masked, call.ConfirmAsync);
             }
 
-            async Task<AdminError?> Alerts(Action<SecurityAlertSettings> edit, string? webhook = SecretStore.Masked, string? signing = SecretStore.Masked, string? ntfy = SecretStore.Masked)
+            async Task<AdminError?> Alerts(Action<SecurityAlertSettings> edit, string? webhook = SecretStore.Masked, string? signing = SecretStore.Masked, string? ntfy = SecretStore.Masked, string? topic = SecretStore.Masked)
             {
                 var settings = await store.GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, Ct);
                 edit(settings);
-                return await SecurityAlertsAdmin.SaveAsync(call, settings, new SecurityAlertSecrets(webhook, signing, SecretStore.Masked, ntfy));
+                return await SecurityAlertsAdmin.SaveAsync(call, settings, new SecurityAlertSecrets(webhook, signing, topic, ntfy));
+            }
+
+            async Task AlertsAreAsync(Action<SecurityAlertSettings> edit)
+            {
+                var settings = await store.GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, Ct);
+                edit(settings);
+                await store.SaveAsync(SecurityAlertSettings.Section, settings, Ct);
             }
 
             Task<AdminError?> Retention(int days) => AuditRetention.SetDaysAsync(call.Db, current, days, TimeProvider.System, call.ConfirmAsync, Ct);
@@ -406,6 +422,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "mail: server": return await Mail(m => m.Host = "smtp.example.net");
                 case "mail: password": return await Mail(_ => { }, "synthetic-new");
                 case "mail: links": return await Mail(m => m.PortalUrl = "https://elsewhere.example.net");
+                case "mail: sender address": return await Mail(m => m.FromAddress = "nobody@example.net");
                 case "mail: sender": return await Mail(m => m.FromName = "Our home");
                 case "mail: nothing": return await Mail(_ => { });
                 case "recovery: registration": return await Recovery(s => s.Registration = SelfServiceSettings.RegistrationOpen);
@@ -437,7 +454,21 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "alerts: no LAN addresses": return await Alerts(s => s.Webhook.AllowLan = false);
                 case "alerts: more": return await Alerts(s => (s.ImportRun, s.FailedSignInCount) = (true, 3));
                 case "alerts: nothing": return await Alerts(_ => { });
-                case "alerts: the same with spaces": return await Alerts(_ => { }, signing: " synthetic-signing-secret \n", ntfy: "synthetic-ntfy ");
+                case "alerts: the same webhook": return await Alerts(_ => { }, "https://hooks.example.com/one");
+                case "alerts: the same signing secret": return await Alerts(_ => { }, signing: "synthetic-signing-secret");
+                case "alerts: the same ntfy topic": return await Alerts(_ => { }, topic: "synthetic-topic");
+                case "alerts: the same ntfy token": return await Alerts(_ => { }, ntfy: "synthetic-ntfy");
+                case "alerts: someone else too":
+                    await AlertsAreAsync(s => s.Email.UserIds = [current.Id!.Value]);
+                    return await Alerts(s => (s.ImportRun, s.Email.UserIds) = (true, [current.Id!.Value, call.Db.Users.Single(u => u.Username == "bob").Id]));
+                case "alerts: channel on":
+                    await AlertsAreAsync(s => s.Webhook.Enabled = false);
+                    return await Alerts(s => (s.ImportRun, s.Webhook.Enabled) = (true, true));
+                case "alerts: another ntfy server": return await Alerts(s => s.Ntfy.Server = "https://ntfy.example.net", ntfy: "synthetic-ntfy", topic: "synthetic-topic");
+                case "alerts: ntfy on the LAN": return await Alerts(s => s.Ntfy.AllowLan = true);
+                case "alerts: nothing where nothing is stored":
+                    await services.GetRequiredService<SecretStore>().RemoveAsync(SecurityAlertSettings.NtfyTokenName, Ct);
+                    return await Alerts(_ => { }, ntfy: "");
                 case "groups: co-admin by default": return await Default(GroupLevels.CoAdmin);
                 case "groups: ordinary by default": return await Default(GroupLevels.PowerUser);
                 default: throw new ArgumentOutOfRangeException(nameof(change), change, "Not a change");

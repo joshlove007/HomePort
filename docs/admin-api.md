@@ -412,7 +412,7 @@ The settings of some admin pages, one area each. A change is checked, saved and 
   - **`If-Match` is required:** without it, or with `*`, it's `428` `precondition-required`. An old one is `412`.
   - It's all or nothing: an unknown field or one wrong value is `422`, and nothing is saved. `errors` names the field when
     a value isn't allowed.
-  - Sending what's already there changes nothing and isn't audited. The audit entry names the fields that changed.
+  - Sending what's already there changes nothing and isn't audited. A secret you send always counts as a change. The audit entry names the fields that changed.
   - A token without `read` gets back only the fields it sent, and no `ETag`, also not with a `412`.
 - **Secrets** (the write-only fields) are never read back, not even masked: a `…Set` field says whether one is stored. To
   set one, a token needs `secrets:write` too (`403` `auth.scope`). Empty text removes it, `null` is `422`. A new secret
@@ -423,10 +423,11 @@ The settings of some admin pages, one area each. A change is checked, saved and 
   signed-in person confirms it's them when more may be shown than before (a new site, or `any` instead of `tabs`), as on
   the page: `currentPassword` or `code` in the body, with the same answers as for
   [people](#people-and-groups) (`403` `stepup.confirm` says what to send). The other fields don't ask. It's the same for
-  - `mail`: everything except `fromAddress` and `fromName`;
-  - `security-alerts`: when somebody who gets alerts now wouldn't get all of them any more, or a channel in use changes
-    its address or secret.
-- **High risk for a token only:** `backups` made less often, or fewer kept. A person isn't asked, as on the page.
+  - `mail`: everything except `fromName`;
+  - `security-alerts`: when somebody who gets alerts now wouldn't get all of them any more, a channel is turned on, gets
+    another address or recipient or another `…AllowLan`, or one of its secrets is sent.
+- **High risk for a token only:** `backups` made less often, fewer kept, or going back less far (a daily one instead of a
+  weekly one with the same `keepLast`, say). A person isn't asked, as on the page.
 - A token limited to one [owner](#owners) can read these but not change them (`403` `owner.not-yours`).
 - Settings that can't be read are never overwritten: `409` `settings.unreadable`. Restoring a backup from when they could
   brings them back.
