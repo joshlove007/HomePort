@@ -63,7 +63,7 @@ internal static partial class OidcAccounts
         if (await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null)
         {
             throw new OidcSignInException(
-                $"Your {providerName} username is already the principal name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
+                $"Your {providerName} username is already the long sign-in name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
         }
 
         // Only an address the provider vouches for, and only one no other account has as a name or address: an

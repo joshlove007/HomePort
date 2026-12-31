@@ -24,4 +24,10 @@ internal sealed class AvatarSettings
 
     /// <summary><c>avatarSyncCronSchedule</c>: five-field cron expression, in the server's time zone.</summary>
     public string CronSchedule { get; set; } = DefaultSchedule;
+
+    /// <summary>
+    /// Show people's pictures from gravatar.com (<see cref="Users.Avatars.Gravatar"/>). On when it was never saved, as it
+    /// always was; a new install starts with it saved as off (<c>NewInstallDefaults</c> in HomePort.Data).
+    /// </summary>
+    public bool Gravatar { get; set; } = true;
 }

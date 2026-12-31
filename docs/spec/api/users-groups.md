@@ -48,6 +48,8 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
   either value), `"String is over limit of: N"` (username 50, email 50, password 200).
 * Effects: new row with default group, bcrypt password, Gravatar URL for the email
   (`https://www.gravatar.com/avatar/<md5(lowercase trimmed email)>?s=100&d=mm`), `register_date` now (UTC).
+  While Gravatar is off (*Admin > Profiles*, new installs), the URL is still stored but every answer leaves it out: `image`
+  is null, or empty in the signed-in user's object.
 * **200** `"User created"`, `data: null`.
 * While the default group is Co-Admin, a session MUST confirm it's them (`current_password` or `code`) and a token or API
   key gets **403** (deliberate divergence, security).

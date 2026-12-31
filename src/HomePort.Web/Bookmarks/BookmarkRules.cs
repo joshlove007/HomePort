@@ -90,21 +90,34 @@ internal static partial class BookmarkRules
         return new Bookmark { Name = string.Empty, Url = string.Empty, GroupId = groupId, CategoryId = categoryId, Enabled = false, Order = order + 1 };
     }
 
+    /// <summary>What an error calls each field of a bookmark.</summary>
+    internal sealed record Words(string Name, string Url, string Image, string BackgroundColor, string TextColor)
+    {
+        /// <summary>Organizr's, for the compat routes: it keeps bookmarks as a kind of tab.</summary>
+        public static readonly Words Organizr = new("Tab name", "Tab url", "Tab image", "Tab background color", "Tab text color");
+
+        /// <summary>As the admin page labels them.</summary>
+        public static readonly Words Page = new("Name", "Address", "Icon", "Background colour", "Text colour");
+    }
+
+    /// <summary>A bookmark someone else deleted meanwhile, for the admin page.</summary>
+    internal static readonly AdminError Gone = new(StatusCodes.Status404NotFound, "This bookmark isn't there any more. Reload the page.");
+
     /// <summary>Every rule a complete bookmark must pass, in the order the compat routes check them.</summary>
-    public static async Task<AdminError?> ValidateAsync(HomePortDb db, Bookmark bookmark, CancellationToken cancellationToken) =>
-        await CheckNameAsync(db, bookmark.Name, bookmark.Id, cancellationToken)
-        ?? CheckUrl(bookmark.Url)
-        ?? CheckImage(bookmark.Image)
-        ?? CheckColor(bookmark.BackgroundColor, "background")
-        ?? CheckColor(bookmark.TextColor, "text")
+    public static async Task<AdminError?> ValidateAsync(HomePortDb db, Bookmark bookmark, Words words, CancellationToken cancellationToken) =>
+        await CheckNameAsync(db, bookmark.Name, bookmark.Id, words, cancellationToken)
+        ?? CheckUrl(bookmark.Url, words)
+        ?? CheckImage(bookmark.Image, words)
+        ?? CheckColor(bookmark.BackgroundColor, words.BackgroundColor)
+        ?? CheckColor(bookmark.TextColor, words.TextColor)
         ?? CheckGroup(bookmark.GroupId);
 
     /// <summary>Required, at most 50 characters, unique ignoring case. <paramref name="bookmarkId"/> is the one being edited (0 for a new one).</summary>
-    public static async Task<AdminError?> CheckNameAsync(HomePortDb db, string? name, int bookmarkId, CancellationToken cancellationToken)
+    public static async Task<AdminError?> CheckNameAsync(HomePortDb db, string? name, int bookmarkId, Words words, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            return AdminError.NotSupplied("Tab name");
+            return AdminError.NotSupplied(words.Name);
         }
 
         if (name.Length > NameLimit)
@@ -114,27 +127,27 @@ internal static partial class BookmarkRules
 
         // NOCASE compares like the other name columns: ASCII letters without case.
         return await db.Bookmarks.AnyAsync(b => EF.Functions.Collate(b.Name, "NOCASE") == name && b.Id != bookmarkId, cancellationToken)
-            ? new AdminError(StatusCodes.Status409Conflict, $"Tab name: {name} is already taken")
+            ? new AdminError(StatusCodes.Status409Conflict, $"{words.Name}: {name} is already taken")
             : null;
     }
 
-    public static AdminError? CheckUrl(string? url) =>
-        string.IsNullOrWhiteSpace(url) ? AdminError.NotSupplied("Tab url")
+    public static AdminError? CheckUrl(string? url, Words words) =>
+        string.IsNullOrWhiteSpace(url) ? AdminError.NotSupplied(words.Url)
         : url.Length > UrlLimit ? AdminError.OverLimit(UrlLimit)
         : IsWebUrl(url) ? null
-        : new AdminError(StatusCodes.Status422UnprocessableEntity, "Tab url must be an http or https address");
+        : new AdminError(StatusCodes.Status422UnprocessableEntity, $"{words.Url} must be an http or https address");
 
-    public static AdminError? CheckImage(string? image) =>
-        string.IsNullOrWhiteSpace(image) ? AdminError.NotSupplied("Tab image")
+    public static AdminError? CheckImage(string? image, Words words) =>
+        string.IsNullOrWhiteSpace(image) ? AdminError.NotSupplied(words.Image)
         : image.Length > ImageLimit ? AdminError.OverLimit(ImageLimit)
         : IsIconReference(image) ? null
-        : AdminError.Invalid("Tab image");
+        : AdminError.Invalid(words.Image);
 
-    /// <summary><paramref name="which"/> is <c>background</c> or <c>text</c>, as in the spec's messages.</summary>
-    public static AdminError? CheckColor(string? color, string which) =>
-        string.IsNullOrWhiteSpace(color) ? AdminError.NotSupplied($"Tab {which} color")
+    /// <param name="what">The field's name in <see cref="Words"/>.</param>
+    public static AdminError? CheckColor(string? color, string what) =>
+        string.IsNullOrWhiteSpace(color) ? AdminError.NotSupplied(what)
         : BookmarkColors.IsHexColor(color) ? null
-        : new AdminError(StatusCodes.Status422UnprocessableEntity, $"Tab {which} color is invalid");
+        : AdminError.Invalid(what);
 
     public static AdminError? CheckGroup(int groupId) =>
         groupId is < 0 or > GroupLevels.Max ? AdminError.Invalid("group_id") : null;
@@ -181,7 +194,7 @@ internal static partial class BookmarkRules
         var moved = await db.Bookmarks.FirstOrDefaultAsync(b => b.Id == bookmarkId, cancellationToken);
         if (moved is null)
         {
-            return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+            return Gone;
         }
 
         moved.CategoryId = categoryId;

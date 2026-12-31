@@ -77,8 +77,10 @@
     {
         var id = CurrentUser.From(HttpContext).Id;
         var user = id is null ? null : await Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => new { u.Username, u.Image }).FirstOrDefaultAsync(HttpContext.RequestAborted);
-        _hasPicture = !string.IsNullOrWhiteSpace(user?.Image);
-        _picture = PortalMenu.AvatarUrl(user?.Image);
+        // A Gravatar picture that isn't shown isn't theirs to remove either.
+        var image = await Gravatar.VisibleAsync(Settings, user?.Image, HttpContext.RequestAborted);
+        _hasPicture = !string.IsNullOrWhiteSpace(image);
+        _picture = PortalMenu.AvatarUrl(image, gravatar: true);
         Initial = user?.Username is { Length: > 0 } name ? name[..1].ToUpperInvariant() : "?";
         _settings = await Settings.GetAsync<AvatarSettings>(AvatarSettings.Section, HttpContext.RequestAborted);
     }

@@ -166,7 +166,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
 
     /// <summary>Every check that got no usable answer gives this, whatever the reason.</summary>
     internal static FrameCheckResult CouldNotTell { get; } = new(FrameVerdict.Unknown,
-        "HomePort couldn't tell whether this app can be shown inside it: no usable answer came back. Check the address; if the tab stays blank, open it in a new window.");
+        "HomePort couldn't reach this address, so it can't tell whether the app can be shown inside it. Check the address; if the tab stays blank, open it in a new window.");
 
     internal static FrameCheckResult MixedContent { get; } = new(FrameVerdict.Blocked,
         "HomePort is on https, and browsers don't show an http:// page inside an https:// one. Use the app's https address, or open it in a new window.");

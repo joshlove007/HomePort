@@ -1226,6 +1226,7 @@ security use them (without camera, microphone and screen capture); imported tabs
 | `sync` | bool | `syncUserAvatars` | `true` |
 | `overwrite` | bool | `syncUserAvatarsOverwrite` | `false` |
 | `fromDirectory` | bool | `syncUserAvatarsFromDirectory` | `true` |
+| `gravatar` | bool | none | On when it was never saved, so an install from before the switch keeps its pictures. A new install starts with it saved as off, and an import doesn't change it. |
 | `cronEnabled` | bool | `avatarSyncCronEnabled` | `false` |
 | `cronSchedule` | string | `avatarSyncCronSchedule` | `30 3 * * *` |
 

@@ -104,7 +104,7 @@ internal static class BarProfile
         }
 
         var portal = SignInLinks.PortalBase(http);
-        var fallback = PortalMenu.AvatarUrl(user.Image);
+        var fallback = await PortalMenu.AvatarUrlAsync(http.RequestServices.GetRequiredService<SettingsStore>(), user.Image, http.RequestAborted);
         var avatar = local is { } image ? $"{basePath}{AvatarPath}?v={Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(image.File)))[..12]}" :
             fallback is not null && Uri.TryCreate(new Uri(portal + "/"), fallback, out var address) && address.Scheme is "http" or "https" ? address.AbsoluteUri : null;
         await http.Response.WriteAsJsonAsync(new

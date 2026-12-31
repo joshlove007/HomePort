@@ -491,7 +491,7 @@ internal static class AdminCommands
 
     private static string Taken(string username, string? email) =>
         email is null
-            ? $"The user name '{username}' is already used by another account (as a user name, principal name or email)."
+            ? $"The user name '{username}' is already used by another account (as a user name, long sign-in name or email)."
             : $"The user name '{username}' or the email '{email}' is already used by another account.";
 
     /// <summary>Why a password typed for the command can't be used, or null. Never repeats the password.</summary>

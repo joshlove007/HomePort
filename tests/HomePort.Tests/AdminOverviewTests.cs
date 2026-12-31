@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Admin.Overview;
+using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Homepage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -151,6 +152,22 @@ public sealed class AdminOverviewTests : IDisposable
     [InlineData("apitoken.update", "bob", "bob changed an API token")]
     public void Audit_actions_read_as_sentences(string action, string? user, string expected) =>
         Assert.Equal(expected, ActivityText.Describe(action, user));
+
+    [Fact]
+    public void Everything_the_audit_log_has_words_for_reads_as_a_sentence_too()
+    {
+        string[] others =
+        [
+            "gate.addresses", "gate.app.trust", "gate.wildcard", "homepage.request.approve", "homepage.request.create", "homepage.request.delete", "homepage.request.deny",
+            "mail.test", "mail.test.failed", "shuckstop.email-error", "signin.attributes", "signin.attributes-preview", "signin.oidc-refused", "tab.dock.check",
+            "tab.dock.manifest", "tab.dock.pair", "tab.dock.remove", "tab.dock.start", "tab.dock.update", "tab.dots", "tab.framecheck", "user.attributes",
+            "user.attributes-collision", "user.attributes-refused", "user.register",
+        ];
+
+        var codes = AuditText.KnownActions.Concat(others).Where(action => ActivityText.Describe(action, "bob").Contains(action, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Empty(codes);
+    }
 
     [Fact]
     public void Activity_folds_a_persons_sign_ins_per_day_leaves_out_checks_and_keeps_changes_and_failures()

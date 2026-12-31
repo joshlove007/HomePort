@@ -25,6 +25,17 @@
         </MudPaper>
 
         <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="hp-settings-card-title">Gravatar</MudText>
+            <MudText Class="hp-settings-card-help">
+                Gravatar is a website where people keep a picture for their email address. While this is on, everyone who sees
+                an account with a Gravatar picture loads it from gravatar.com, which gets a code made from that person's email
+                address. While it's off, nothing is loaded from there and people without a picture of their own show their
+                first letter.
+            </MudText>
+            <MudSwitch T="bool" @bind-Value="_settings.Gravatar" Color="Color.Primary" Disabled="!_isAdmin" Label="Show pictures from Gravatar" />
+        </MudPaper>
+
+        <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
             <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="hp-settings-card-title">Scheduled directory refresh</MudText>
             <MudText Class="hp-settings-card-help">Re-reads everyone's directory photo with the LDAP lookup account (set on the sign-in page).</MudText>
             <MudSwitch T="bool" @bind-Value="_settings.CronEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Refresh on a schedule" />
@@ -131,7 +142,11 @@
             }
 
             var result = await Sync.RefreshPhotosAsync(CancellationToken.None);
-            if (result.Stopped)
+            if (result.NotRun is { } why)
+            {
+                Snackbar.Add(why, Severity.Warning);
+            }
+            else if (result.Stopped)
             {
                 Snackbar.Add($"The photo refresh stopped early ({result.Updated} picture(s) updated): the lookup account couldn't search the directory, or the directory settings changed meanwhile. Check the lookup account on the Sign-in page.", Severity.Warning);
             }

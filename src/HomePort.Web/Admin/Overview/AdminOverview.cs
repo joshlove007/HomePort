@@ -434,7 +434,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     // With their numbers, to tell them apart.
     private static HealthRow AlikeRow(IReadOnlyList<IReadOnlyList<(int Id, string Username)>> alike) =>
         new("Account names", string.Join("; ", alike.Select(set => string.Join(", ", set.Select(user => $"{user.Username} (user {user.Id})")))), HealthLevel.Warn,
-            "The user name, principal name or email of these accounts only differs in how accents are written. They keep working as they are. Change all but one.", "/admin/users", "Users");
+            "The user name, long sign-in name or email of these accounts only differs in how accents are written. They keep working as they are. Change all but one.", "/admin/users", "Users");
 
     private static HealthRow CredentialsRow(IReadOnlyList<CredentialDue> due) => due.Count switch
     {

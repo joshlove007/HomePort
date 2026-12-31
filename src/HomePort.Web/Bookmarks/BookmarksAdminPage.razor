@@ -456,7 +456,7 @@
         bookmark.Image = bookmark.Image?.Trim();
         bookmark.BackgroundColor = bookmark.BackgroundColor?.Trim();
         bookmark.TextColor = bookmark.TextColor?.Trim();
-        if (await BookmarkRules.ValidateAsync(db, bookmark, CancellationToken.None) is { } error)
+        if (await BookmarkRules.ValidateAsync(db, bookmark, BookmarkRules.Words.Page, CancellationToken.None) is { } error)
         {
             return error;
         }
@@ -476,7 +476,7 @@
             var existing = await db.Bookmarks.FindAsync(bookmark.Id);
             if (existing is null)
             {
-                return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+                return BookmarkRules.Gone;
             }
 
             var entry = db.Entry(existing);
@@ -495,7 +495,7 @@
         var existing = await db.Bookmarks.FindAsync(bookmark.Id);
         if (existing is null)
         {
-            return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+            return BookmarkRules.Gone;
         }
 
         existing.Enabled = enabled;
