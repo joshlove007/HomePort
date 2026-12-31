@@ -217,8 +217,8 @@ public sealed class SettingsApiTests : IAsyncDisposable
 
         using var chat = await PatchAsSessionAsync("chat", """{"enabled":true}""");
         Assert.Equal(HttpStatusCode.OK, chat.StatusCode);
-        using var frames = await PatchAsSessionAsync("portal", """{"frameSources":"tabs"}""");
-        Assert.Equal(HttpStatusCode.OK, frames.StatusCode);
+        using var menu = await PatchAsSessionAsync("portal", """{"autoCollapseCategories":true}""");
+        Assert.Equal(HttpStatusCode.OK, menu.StatusCode);
 
         using var who = await PatchAsSessionAsync("chat", """{"retentionDays":3,"groupId":4}""");
         Assert.Equal(HttpStatusCode.Forbidden, who.StatusCode);
@@ -228,6 +228,56 @@ public sealed class SettingsApiTests : IAsyncDisposable
         Assert.Equal("auth.antiforgery", (await ReadAsync(forged)).GetProperty("code").GetString());
 
         Assert.Equal(0, (await ReadAsync(await client.GetAsync(Url("chat"), Cancel))).GetProperty("retentionDays").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_person_confirms_its_them_before_changing_what_may_be_framed()
+    {
+        const string Password = "correct horse battery";
+        var user = await _factory.AddUserAsync("settings-frames", GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            var saved = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+            saved.PasswordHash = HomePort.Web.Auth.LocalPasswords.Hash(saved, Password);
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var client = await _factory.SignedInClientAsync(user);
+        using var read = await client.GetAsync(Url("portal"), Cancel);
+        var etag = read.Headers.ETag!.ToString();
+
+        async Task<(HttpStatusCode Status, JsonElement Body)> SendAsync(string body, string ifMatch)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Patch, Url("portal")) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+            await AntiforgeryAsync(client, request);
+            using var response = await client.SendAsync(request, Cancel);
+            return (response.StatusCode, await ReadAsync(response));
+        }
+
+        foreach (var (body, ifMatch, status, code) in new[]
+        {
+            ("""{"unsortedTabs":"bottom","frameSources":"tabs"}""", etag, HttpStatusCode.Forbidden, "stepup.confirm"),
+            ("""{"unsortedTabs":"bottom","frameSources":"tabs","currentPassword":"wrong"}""", etag, HttpStatusCode.Forbidden, "stepup.password"),
+            // What's wrong with the request is said first, without a password being checked.
+            ("""{"frameSources":"some"}""", etag, HttpStatusCode.UnprocessableEntity, "validation"),
+            ("""{"frameSources":"tabs"}""", "\"old\"", HttpStatusCode.PreconditionFailed, "precondition-failed"),
+        })
+        {
+            var refused = await SendAsync(body, ifMatch);
+            Assert.Equal(status, refused.Status);
+            Assert.Equal(code, refused.Body.GetProperty("code").GetString());
+        }
+
+        using (var unchanged = await client.GetAsync(Url("portal"), Cancel))
+        {
+            Assert.Equal(etag, unchanged.Headers.ETag!.ToString());
+        }
+
+        var saved = await SendAsync($$"""{"frameSources":"tabs","currentPassword":"{{Password}}"}""", etag);
+        Assert.Equal(HttpStatusCode.OK, saved.Status);
+        Assert.Equal("tabs", saved.Body.GetProperty("frameSources").GetString());
+        Assert.False(saved.Body.TryGetProperty("currentPassword", out _));
+        Assert.DoesNotContain(await _factory.AuditAsync("config.update"), entry => entry.Detail!.Contains(Password, StringComparison.Ordinal));
     }
 
     private static string Url(string area) => "/api/admin/v1/settings/" + area;

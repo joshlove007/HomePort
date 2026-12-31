@@ -408,7 +408,9 @@ The settings of some admin pages, one area each. A change is checked, saved and 
   - It's all or nothing: an unknown field or one wrong value is `422`, and nothing is saved. `errors` names the field when
     a value isn't allowed.
   - Sending what's already there changes nothing and isn't audited.
-- **High risk:** changing `frameSources` or `frameSourcesList` needs `admin:high` from a token (`403` `auth.high-risk`).
+- **High risk:** changing `frameSources` or `frameSourcesList` needs `admin:high` from a token (`403` `auth.high-risk`). A
+  signed-in person confirms it's them: `currentPassword` or `code` in the body, with the same answers as for
+  [people](#people-and-groups) (`403` `stepup.confirm` says what to send). The other fields don't ask.
 - A token limited to one [owner](#owners) can read these but not change them (`403` `owner.not-yours`).
 - Settings that can't be read are never overwritten: `409` `settings.unreadable`.
 - Not here: the portal's mode ([`PUT /portal/mode`](#portal-mode)). [Plans](#plans) have no step for settings.

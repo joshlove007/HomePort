@@ -2,6 +2,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Bookmarks;
 using HomePort.Web.Plugins.Chat;
 using HomePort.Web.Plugins.Speedtest;
@@ -20,7 +21,7 @@ internal static class SettingsApiEndpoints
 {
     // What each area answers, and what a change may name: the same fields. Classes with defaults, so OpenAPI says no field is required.
 
-    internal sealed class PortalArea
+    internal class PortalArea
     {
         /// <summary><c>sidebar</c> or <c>launcher</c>.</summary>
         public string? NavigationStyle { get; set; }
@@ -41,6 +42,15 @@ internal static class SettingsApiEndpoints
         public string? FrameSources { get; set; }
 
         public List<string>? FrameSourcesList { get; set; }
+    }
+
+    /// <summary>What a signed-in person sends: with these, they confirm it's them before changing what may be framed.</summary>
+    internal sealed class PortalChange : PortalArea
+    {
+        public string? CurrentPassword { get; set; }
+
+        /// <summary>From their authenticator app, for someone who has one.</summary>
+        public string? Code { get; set; }
     }
 
     internal sealed class BookmarksArea
@@ -86,22 +96,29 @@ internal static class SettingsApiEndpoints
     }
 
     private const string FrameRefusal =
-        "Which sites HomePort may show in a frame is High risk: changing it needs a token with admin:high, or a person on the Portal settings page.";
+        "Which sites HomePort may show in a frame is High risk: changing it needs a token with admin:high, or a person.";
 
     public static void MapSettingsAdminApi(this RouteGroupBuilder api)
     {
         var settings = api.MapGroup("/settings").WithTags("Settings");
-        Map(settings, "portal", "the portal's menu, and which sites it may show in a frame (High risk to change)", GroupLevels.CoAdmin, ReadPortalAsync, SavePortalAsync);
-        Map(settings, "bookmarks", "the Bookmarks plugin", GroupLevels.CoAdmin, ReadBookmarksAsync, SaveBookmarksAsync);
-        Map(settings, "speedtest", "the Speed test plugin", GroupLevels.CoAdmin, ReadSpeedtestAsync, SaveSpeedtestAsync);
-        Map(settings, "chat", "the Chat plugin", GroupLevels.CoAdmin, ReadChatAsync, SaveChatAsync);
-        Map(settings, "profile-pictures", "profile picture sync", GroupLevels.Admin, ReadPicturesAsync, SavePicturesAsync);
+        Map<PortalArea, PortalChange>(settings, "portal", "the portal's menu, and which sites it may show in a frame (High risk to change)", GroupLevels.CoAdmin,
+            ReadPortalAsync, SavePortalAsync, new(ChangesFrames, "changing which sites HomePort may show in a frame", body => (body.Code, body.CurrentPassword)));
+        Map<BookmarksArea, BookmarksArea>(settings, "bookmarks", "the Bookmarks plugin", GroupLevels.CoAdmin, ReadBookmarksAsync, SaveBookmarksAsync);
+        Map<SpeedtestArea, SpeedtestArea>(settings, "speedtest", "the Speed test plugin", GroupLevels.CoAdmin, ReadSpeedtestAsync, SaveSpeedtestAsync);
+        Map<ChatArea, ChatArea>(settings, "chat", "the Chat plugin", GroupLevels.CoAdmin, ReadChatAsync, SaveChatAsync);
+        Map<ProfilePicturesArea, ProfilePicturesArea>(settings, "profile-pictures", "profile picture sync", GroupLevels.Admin, ReadPicturesAsync, SavePicturesAsync);
     }
 
+    /// <summary>When a signed-in person has to confirm it's them (<see cref="SignInProof"/>), before what, and the body's code and password.</summary>
+    private sealed record Proof<T, TBody>(Func<T, T, bool> Needed, string What, Func<TBody, (string? Code, string? Password)> Given);
+
+    /// <typeparam name="T">What the area answers.</typeparam>
+    /// <typeparam name="TBody">What a change may name: the same fields, and what confirms it's them where that's asked for.</typeparam>
     /// <param name="level">The lowest group that may change the area; its page can be read from Co-Admin up.</param>
-    private static void Map<T>(RouteGroupBuilder settings, string area, string what, int level,
-        Func<SettingsStore, CancellationToken, Task<T>> read, Func<AdminCall, T, T, CancellationToken, Task<AdminError?>> save)
-        where T : class, new()
+    private static void Map<T, TBody>(RouteGroupBuilder settings, string area, string what, int level,
+        Func<SettingsStore, CancellationToken, Task<T>> read, Func<AdminCall, T, T, CancellationToken, Task<AdminError?>> save, Proof<T, TBody>? proof = null)
+        where T : class
+        where TBody : class, T
     {
         settings.MapGet("/" + area, async (AdminCall call, CancellationToken cancellationToken) =>
             {
@@ -122,11 +139,11 @@ internal static class SettingsApiEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         settings.MapPatch("/" + area, async (AdminCall call, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken) =>
-                await PatchAsync(call, request, ifMatch, read, save, cancellationToken))
+                await PatchAsync(call, request, ifMatch, read, save, proof, cancellationToken))
             .RequireAdminApi(AgentScopes.ConfigApply, level)
             .WithName($"settings.{area}.update")
             .WithSummary($"Change {what}: only the fields the body gives. Needs If-Match")
-            .Accepts<T>("application/json")
+            .Accepts<TBody>("application/json")
             .Produces<T>()
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -135,16 +152,18 @@ internal static class SettingsApiEndpoints
             .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
     }
 
-    private static async Task<IResult> PatchAsync<T>(AdminCall call, HttpRequest request, string? ifMatch,
-        Func<SettingsStore, CancellationToken, Task<T>> read, Func<AdminCall, T, T, CancellationToken, Task<AdminError?>> save, CancellationToken cancellationToken)
-        where T : class, new()
+    private static async Task<IResult> PatchAsync<T, TBody>(AdminCall call, HttpRequest request, string? ifMatch,
+        Func<SettingsStore, CancellationToken, Task<T>> read, Func<AdminCall, T, T, CancellationToken, Task<AdminError?>> save, Proof<T, TBody>? proof,
+        CancellationToken cancellationToken)
+        where T : class
+        where TBody : class, T
     {
         if (call.MayChange(ItemOwner.HomePort) is { } owner)
         {
             return owner.ToProblem();
         }
 
-        var (body, sent, problem) = await ApiBody.ReadAsync<T>(request, cancellationToken);
+        var (body, sent, problem) = await ApiBody.ReadAsync<TBody>(request, cancellationToken);
         if (body is null)
         {
             return problem!;
@@ -154,30 +173,42 @@ internal static class SettingsApiEndpoints
         AdminError? error;
         try
         {
+            // Before the write transaction, because a directory can be slow to check a password.
+            string? stamp = null;
+            if (proof is not null && !call.IsToken)
+            {
+                var (before, next, refused) = await NextAsync(call, ifMatch, body, sent, read, cancellationToken);
+                if (refused is not null)
+                {
+                    return refused.ToProblem();
+                }
+
+                if (proof.Needed(before, next))
+                {
+                    var (code, password) = proof.Given(body);
+                    (stamp, refused) = await SignInProof.ForApiAsync(request.HttpContext, call.Caller, code, password, proof.What);
+                    if (refused is not null)
+                    {
+                        return refused.ToProblem();
+                    }
+
+                    // The check may have left the account tracked, as it was before the transaction.
+                    call.Db.ChangeTracker.Clear();
+                }
+            }
+
             error = await AdminWrite.RunAsync(call.Db, async () =>
             {
-                view = await read(Store(call), cancellationToken);
+                (view, var next, var refused) = await NextAsync(call, ifMatch, body, sent, read, cancellationToken);
+                if (refused is null && proof is not null && !call.IsToken && proof.Needed(view, next))
+                {
+                    refused = await SignInProof.StillAsync(call.Db, call.Caller, stamp, cancellationToken);
+                }
+
                 var etag = ETags.For(view);
-                if (string.IsNullOrWhiteSpace(ifMatch) || ifMatch.Split(',', StringSplitOptions.TrimEntries).Contains("*"))
+                if ((refused ?? await save(call, view, next, cancellationToken)) is { } error)
                 {
-                    return new AdminError(StatusCodes.Status428PreconditionRequired,
-                        "Send the ETag of the settings you read in If-Match (not *), so you don't undo a change you haven't seen.");
-                }
-
-                if (ETags.Mismatch(etag, ifMatch) is { } changedSince)
-                {
-                    return changedSince;
-                }
-
-                var next = await read(Store(call), cancellationToken);
-                foreach (var field in typeof(T).GetProperties().Where(field => sent.Contains(field.Name)))
-                {
-                    field.SetValue(next, field.GetValue(body));
-                }
-
-                if (await save(call, view, next, cancellationToken) is { } refused)
-                {
-                    return refused;
+                    return error;
                 }
 
                 // Judged by what was saved, so other spaces or the same site twice don't count as a change either.
@@ -191,6 +222,27 @@ internal static class SettingsApiEndpoints
         }
 
         return error is not null && error != NothingChanged ? error.ToProblem() : ETags.With(TypedResults.Ok(view), ETags.For(view));
+    }
+
+    /// <summary>The settings now, and as the body wants them; or why <paramref name="ifMatch"/> doesn't allow a change.</summary>
+    private static async Task<(T Now, T Next, AdminError? Refused)> NextAsync<T>(AdminCall call, string? ifMatch, T body, HashSet<string> sent,
+        Func<SettingsStore, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
+        where T : class
+    {
+        var now = await read(Store(call), cancellationToken);
+        var next = await read(Store(call), cancellationToken);
+        if (string.IsNullOrWhiteSpace(ifMatch) || ifMatch.Split(',', StringSplitOptions.TrimEntries).Contains("*"))
+        {
+            return (now, next, new AdminError(StatusCodes.Status428PreconditionRequired,
+                "Send the ETag of the settings you read in If-Match (not *), so you don't undo a change you haven't seen."));
+        }
+
+        foreach (var field in typeof(T).GetProperties().Where(field => sent.Contains(field.Name)))
+        {
+            field.SetValue(next, field.GetValue(body));
+        }
+
+        return (now, next, ETags.Mismatch(ETags.For(now), ifMatch));
     }
 
     // ---- The areas -------------------------------------------------------------------------------------------
@@ -213,12 +265,33 @@ internal static class SettingsApiEndpoints
 
     private static async Task<AdminError?> SavePortalAsync(AdminCall call, PortalArea before, PortalArea next, CancellationToken cancellationToken)
     {
+        var (edited, invalid) = CheckPortal(next);
+        if (edited is null)
+        {
+            return invalid;
+        }
+
+        if (ChangesFrames(before, next) && call.HighRisk("Changing which sites HomePort may show in a frame", FrameRefusal) is { } high)
+        {
+            return high;
+        }
+
+        return await PortalSettingsAdmin.SaveAsync(call, edited, cancellationToken);
+    }
+
+    /// <summary>Whether <paramref name="next"/> changes which sites may be framed. Not when it can't be saved anyway.</summary>
+    private static bool ChangesFrames(PortalArea before, PortalArea next) =>
+        CheckPortal(next).Edited is { } edited &&
+        (PortalSettingsAdmin.FrameSources(edited) != before.FrameSources || !edited.ExtraFrameSources().SequenceEqual(before.FrameSourcesList!, StringComparer.Ordinal));
+
+    private static (PortalSettings? Edited, AdminError? Invalid) CheckPortal(PortalArea next)
+    {
         if ((OneOf("navigationStyle", next.NavigationStyle, PortalNavigation.Sidebar, PortalNavigation.Launcher)
             ?? OneOf("unsortedTabs", next.UnsortedTabs, "top", "bottom")
             ?? OneOf("iconBackgrounds", next.IconBackgrounds, "none", "subtle")
             ?? OneOf("frameSources", next.FrameSources, PortalSettings.AnyFrameSources, PortalSettings.TabFrameSources)) is { } invalid)
         {
-            return invalid;
+            return (null, invalid);
         }
 
         var edited = new PortalSettings
@@ -235,19 +308,10 @@ internal static class SettingsApiEndpoints
 
         // The page leaves out what it can't read while any site is allowed; a caller of the API is told instead.
         var wrong = new List<string>();
-        var sites = edited.ExtraFrameSources(wrong);
-        if (wrong.Count > 0 || next.FrameSourcesList?.Any(string.IsNullOrWhiteSpace) == true)
-        {
-            return ApiBody.FieldError("frameSourcesList", "Each site is an origin such as https://app.example.com, without a path.");
-        }
-
-        if ((PortalSettingsAdmin.FrameSources(edited) != before.FrameSources || !sites.SequenceEqual(before.FrameSourcesList!, StringComparer.Ordinal))
-            && call.HighRisk("Changing which sites HomePort may show in a frame", FrameRefusal) is { } high)
-        {
-            return high;
-        }
-
-        return await PortalSettingsAdmin.SaveAsync(call, edited, cancellationToken);
+        edited.ExtraFrameSources(wrong);
+        return wrong.Count > 0 || next.FrameSourcesList?.Any(string.IsNullOrWhiteSpace) == true
+            ? (null, ApiBody.FieldError("frameSourcesList", "Each site is an origin such as https://app.example.com, without a path."))
+            : (edited, null);
     }
 
     private static async Task<BookmarksArea> ReadBookmarksAsync(SettingsStore store, CancellationToken cancellationToken)
