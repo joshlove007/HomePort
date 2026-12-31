@@ -284,7 +284,7 @@ internal static class AdminCommands
 
         await output.WriteLineAsync(string.Join(Environment.NewLine,
         [
-            $"The Local account {Printable(command.User.Trim())} is ready. It signs in only at {LocalAccount.SignInPath} on HomePort.",
+            $"The Local account {Printable(command.User!.Trim())} is ready. It signs in only at {LocalAccount.SignInPath} on HomePort.",
             $"Add this key to your authenticator app: {secret}",
             "Recovery codes, each works once. Keep them somewhere safe; they won't be shown again:",
             .. codes!.Select(code => "  " + code),
