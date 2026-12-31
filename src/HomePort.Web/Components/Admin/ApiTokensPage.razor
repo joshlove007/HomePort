@@ -404,10 +404,10 @@
             {
                 <tr @key="token.Id">
                     <td class="hp-token-name-cell">
-                        <a class="hp-token-link" href="@($"/admin/api-tokens/{token.Id}")" title="@token.Name" aria-label="@token.Name">
-                            <span class="hp-token-name">@token.Name</span>
+                        <a class="hp-token-link" href="@($"/admin/api-tokens/{token.Id}")">
+                            <span class="hp-token-name" title="@token.Name">@token.Name</span>
                             <span class="hp-token-subtitle">
-                                @if (token.Shown is { } shown) { <code>@shown</code><span aria-hidden="true"> · </span> }
+                                @if (token.Shown is { } shown) { <code>@shown</code><span> · </span> }
                                 <span>@KindWords(token)</span>
                             </span>
                         </a>
@@ -471,5 +471,5 @@
         ? (token.LastUsedFrom is { } from ? $"From {from} · " : string.Empty) + used.ToString("d MMM yyyy, HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture)
         : null;
 
-    private static RenderFragment EndDate(DateTime date) => @<time datetime="@date.ToString("O")" title="@date.ToString("d MMM yyyy 'UTC'", System.Globalization.CultureInfo.InvariantCulture)">@date.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)<span class="hp-token-end-year"> @date.ToString("yyyy", System.Globalization.CultureInfo.InvariantCulture)</span></time>;
+    private static RenderFragment EndDate(DateTime date) => @<time datetime="@date.ToString("O")" title="@date.ToString("d MMM yyyy 'UTC'", System.Globalization.CultureInfo.InvariantCulture)">@date.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture) <span class="hp-token-end-year">@date.ToString("yyyy", System.Globalization.CultureInfo.InvariantCulture)</span></time>;
 }

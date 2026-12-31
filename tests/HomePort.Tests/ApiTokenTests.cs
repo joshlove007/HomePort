@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
@@ -478,6 +480,25 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
         Assert.Contains(ApiTokenScopes.HomepageRead, html, StringComparison.Ordinal);
         Assert.DoesNotContain(token, html, StringComparison.Ordinal);
         Assert.DoesNotContain(token[3..], html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rows_link_names_its_prefix_and_kind_and_its_end_date_reads_with_a_space()
+    {
+        var (token, id, owner) = await CreateAsync(ApiTokenScopes.ConfigRead);
+        var expires = await _factory.QueryAsync(db => db.ApiTokens.Where(t => t.Id == id).Select(t => t.Expires).SingleAsync(Cancel));
+        using var client = await _factory.SignedInClientAsync(owner);
+
+        var html = await client.GetStringAsync(new Uri("/admin/api-tokens", UriKind.Relative), Cancel);
+
+        // Its text is its accessible name: an aria-label would replace the prefix and kind with less.
+        var link = Regex.Match(html, $"(?s)<a [^>]*href=\"/admin/api-tokens/{id}\".*?</a>").Value;
+        Assert.DoesNotContain("aria-", link, StringComparison.Ordinal);
+        Assert.Matches($"{Regex.Escape(token[..6])}(…|&#x2026;) (·|&#xB7;) Script$", Text(link));
+        var row = html[html.IndexOf(link, StringComparison.Ordinal)..];
+        Assert.Contains("ends " + expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture), Text(row[..row.IndexOf("</tr>", StringComparison.Ordinal)]), StringComparison.Ordinal);
+
+        static string Text(string markup) => Regex.Replace(Regex.Replace(markup, "<[^>]*>", string.Empty), @"\s+", " ").Trim();
     }
 
     [Fact]
