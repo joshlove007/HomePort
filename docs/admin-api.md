@@ -790,7 +790,7 @@ Match on `code`; `message` is for people. Status answers have no `ETag`. `GET /g
 
 ### What this HomePort can do
 
-`GET /gate/capabilities`, scope `gate:read`. Shortened:
+`GET /gate/capabilities`, scope `gate:read`, `certificates:read` or `certificates:write`. Shortened:
 
 ```json
 {
@@ -1033,11 +1033,16 @@ public.
   equal, or be under, HomePort's app domain, its cookie domain or the host of its public address.
 - **While a request waits,** the same `id` and `names` get that request again. Other `names` are `409`
   `certificates.request-pending`. `"newKey": true` always makes a new key and deletes the waiting one.
+- **A request whose key is gone isn't waiting any more,** for example after a restore on a new server, because keys aren't
+  in backups. A `POST` for its `id` makes a new one (`201`), also with `"newKey": false` and with other `names`. The old
+  one's `PUT` is `404` `certificates.request-not-found`. So you never get a CSR signed that HomePort can't use.
 - A request expires after 7 days, and its key is deleted.
-- **At most 10 pending requests per token at a time.** One is freed when it completes or expires. The refusal says "This
+- **At most 10 pending requests per token at a time.** One is freed when it completes or expires, and one whose key is gone
+  doesn't count. The refusal says "This
   token already has 10 pending requests in HomePort", so nobody takes it for Let's Encrypt's limit.
 - **[`Idempotency-Key`](#idempotency)** works as on every other `POST`. After `409` `idempotency.answer-lost`, send the
-  request again with `"newKey": false` and a new `Idempotency-Key`: you get the pending request with its CSR.
+  request again with `"newKey": false` and a new `Idempotency-Key`: you get the pending request with its CSR. A restore
+  forgets all keys sent before it, so it never brings back an old answer with a CSR that no longer works.
 
 ### Send the chain
 
@@ -1073,8 +1078,8 @@ nothing changes.
 - "The same certificate" means the same DER, so the same `fingerprint`.
 - The key, the certificate and `previous` never change here, and there's no install or renewal alert. The change is in
   the audit log.
-- `404` `certificates.request-not-found` is for a request that never existed, expired or was replaced, and for a closed
-  one whose certificate is gone.
+- `404` `certificates.request-not-found` is for a request that never existed, expired or was replaced, for a waiting one
+  whose key is gone, and for a closed one whose certificate is gone.
 
 ### Read certificates
 
@@ -1104,11 +1109,15 @@ them:
 2. `expired`: the current certificate has expired.
 3. `ok`.
 
-An id that never had one is in one of these:
+An id that never had one is in the first of these that applies:
 
-- `refused`: its request is still open, and the last chain sent for it was refused.
-- `pending`: its request is waiting for a chain.
-- `needs-certificate`: its request is still listed, but HomePort lost the key, for example after a restore.
+1. `needs-certificate`: HomePort lost the key of its request, for example after a restore. Ask for a new one.
+2. `refused`: its request is still open, and the last chain sent for it was refused.
+3. `pending`: its request is waiting for a chain.
+
+For such an id `names`, `issuer`, `notBefore`, `notAfter`, `fingerprint` and `previous` are `null`, and `usedFor` is empty.
+The names you asked for are in `pending`. `pending` is `null` for any id whose request lost its key, since nothing is
+waiting then.
 
 The state is about the **current** certificate. If the previous one is standing in for a current one that can't be used,
 the state is still `needs-certificate` or `expired`, because it has to be replaced.
@@ -1138,10 +1147,12 @@ These come on top of the [common ones](#errors).
 | --- | --- | --- |
 | `owner.not-yours` | 403 | Someone else's certificate. Never retry. |
 | `certificates.not-found` | 404 | No certificate with that id. |
+| `certificates.no-previous` | 404 | There's no previous certificate to delete, for example because an Admin did it first. |
 | `certificates.request-not-found` | 404 | See [Send the chain](#send-the-chain). |
 | `certificates.request-pending` | 409 | A request with other names is waiting for that id. |
 | `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
 | `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
+| `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
 | `certificates.last-one` | 409 | The last certificate, while HTTPS is on. |
 | `request.too-large` | 413 | The chain is over 64 KiB. |
 | `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
@@ -1165,8 +1176,8 @@ routine renewal, which an Admin can quiet), `certificate.unusable` and `certific
 
 ### What this HomePort can do with certificates
 
-In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `certificates:read` or `certificates:write`
-may read too:
+In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `gate:read`, `certificates:read` or
+`certificates:write` may read:
 
 ```json
 { "families": { "certificates": { "features": ["requests"], "kinds": ["public"] } } }
