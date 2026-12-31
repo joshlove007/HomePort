@@ -701,7 +701,8 @@
                 }
                 else
                 {
-                    <MudText Typo="Typo.body2" Class="mb-2">@Summary(plan) @SignedOutText HomePort makes a backup first, and you can turn this off again.</MudText>
+                    @ChangeList(plan)
+                    <MudText Typo="Typo.body2" Class="mb-2">HomePort makes a backup first, and you can turn this off again.</MudText>
                     <StepUpField AllowWithoutFactor="true" @ref="_onField" @bind-Ready="_onReady" ConfirmLabel="Yes, follow SHIP" />
                     <div class="d-flex gap-2 mt-3">
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="TurnOnAsync" Disabled="@(_busy || !_onReady)">Turn on now</MudButton>
@@ -810,24 +811,37 @@
     private string? SignedOutText =>
         _plan is { } plan && ShipSwitch.SignedOut(plan, _ticks, _signedInOtherwise, Caller.Id) is > 0 and var people ? $"{Count(people, "person has", "people have")} to sign in again, with SHIP." : null;
 
-    private string Summary(ShipPlan plan)
-    {
-        var parts = new List<string>();
-        void Add(int count, string one, string many)
+    private const int NamedPeople = 10;
+
+    // The last thing to read before "Turn on now": what happens, and to whom.
+    private RenderFragment ChangeList(ShipPlan plan) => @<ul class="hp-ship-changes mud-typography-body2">
+        @if (ShipPreview.Changes(plan, _ticks) is { Count: > 0 } changes)
         {
-            if (count > 0)
+            @foreach (var change in changes)
             {
-                parts.Add(Count(count, one, many));
+                <li>
+                    <strong>@Count(change.Rows.Count, change.One, change.Many):</strong>
+                    @string.Join(", ", change.Rows.Take(NamedPeople).Select(ChangeName))@(change.Rows.Count > NamedPeople ? $" and {change.Rows.Count - NamedPeople} more. " : ".")
+                    @if (change.Rows.Count > NamedPeople)
+                    {
+                        <MudLink Href="@($"{Path}#people")" Typo="Typo.body2">See everybody below</MudLink>
+                    }
+                </li>
             }
         }
+        else
+        {
+            <li>Nobody's access changes.</li>
+        }
+        @if (SignedOutText is { } signedOut)
+        {
+            <li>@signedOut</li>
+        }
+    </ul>;
 
-        Add(plan.Rows.Count(r => (r.IsLoss && r.After is null) || (r is { IsOldAccount: true, Before: not null } && !_ticks.Contains(r.AccountId!.Value))), "account loses access", "accounts lose access");
-        Add(plan.Rows.Count(r => r.IsLoss && r.After is not null), "account gets a lower level", "accounts get a lower level");
-        Add(plan.Rows.Count(r => r.Outcome == ShipOutcome.LevelChange && !r.IsLoss), "account gets a higher level", "accounts get a higher level");
-        Add(plan.Rows.Count(r => r.Outcome == ShipOutcome.GetsAccessBack && (!r.NeedsTick || _ticks.Contains(r.AccountId!.Value))), "account gets access back", "accounts get access back");
-        Add(plan.Rows.Count(r => r.Outcome == ShipOutcome.NewAccount), "new account is made", "new accounts are made");
-        return parts.Count == 0 ? "Nobody's access changes." : string.Join(", ", parts) + ".";
-    }
+    private string ChangeName(ShipPlanRow row) => row is { Outcome: ShipOutcome.LevelChange, Before: not null, After: not null }
+        ? $"{row.Name} ({LevelName(row.Before)} becomes {LevelName(row.After)})"
+        : row.Before is null && row.After is not null ? $"{row.Name} ({LevelName(row.After)})" : row.Name;
 
     private RenderFragment FollowingPanel => @<text>
         <BrowserZone>
