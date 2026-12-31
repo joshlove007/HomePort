@@ -1116,11 +1116,13 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   tab editor, a logbook entry's "In the app", and the sign-in, password and account links, in emails too. A new link
   needs it too. The other homepage cards link to apps that don't speak Dock and don't use it, and neither do links written
   inside an announcement or custom HTML: those are the author's text. The frame never gets it, nor does the pairing page.
-- **Trying again.** After `nohello` (or no load at all within 15 s, longer with each try) `dock-host.js` loads the frame
+- **Trying again.** After `nohello` (or no load at all within 60 s) `dock-host.js` loads the frame
   again after 5, 10, 20 and 40 s, only while the page is visible, and at once when the window gets the focus or the
   network back. After the last try the network, and for a card the focus too, still brings one quiet try. A docked tab that has said hello or been clicked
   into is never loaded again by itself; a card's frame is hidden without a hello, so it always may be. The browser can't
   say why there was no hello, so neither does the text, and it changes only twice, so screen readers hear it once.
+  A try waits while somebody types in HomePort, and an app that then puts the cursor in its own field gives it back;
+  a card that isn't shown yet never keeps it.
 - **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
   people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the

@@ -614,7 +614,12 @@
       fresh.add(pane);
     }
     watch(pane);
-    frame.src = frame.dataset.src;
+    if (frame.getAttribute('src') && frame.dataset.src.includes('#') && window.HomePortDock) {
+      // The same address again would only jump to its # part.
+      window.HomePortDock.loadAgain(frame, frame.dataset.src);
+    } else {
+      frame.src = frame.dataset.src;
+    }
   };
 
   // timeout "reload": reload a tab every timeout-ms, counted from when its iframe first loads.

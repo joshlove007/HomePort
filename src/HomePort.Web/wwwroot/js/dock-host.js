@@ -11,7 +11,7 @@
 //   open      { path }: a card is about to open that page in the app's tab.
 //   nohello   no hello within 4 s of the frame's load (again after each try that fails, see "Trying again").
 // API (window.HomePortDock): docked(pane), state(pane), granted(pane, token), navigate(pane, path), search(query),
-//   leaveAlone(pane), dropQueued(), cancelSearch(), searchPanes(), searchLimits(pane), cleanPath(path, origin), cleanText(text, limit).
+//   leaveAlone(pane), loadAgain(frame, url), dropQueued(), cancelSearch(), searchPanes(), searchLimits(pane), cleanPath(path, origin), cleanText(text, limit).
 (() => {
   'use strict';
 
@@ -34,11 +34,15 @@
   const TONES = ['info', 'warning', 'danger'];
   const MAX_BYTES = 16 * 1024;
   const NO_HELLO_MS = 4000;
-  // Trying again: the waits before each try, how long a frame may take to load anything at all (longer with each try), and
-  // the least time between two tries that the window's focus or the network brings on.
+  // Trying again: the waits before each try, how long a frame may take to load anything at all (an app that's only slow
+  // must not be broken off), and the least time between two tries that the window's focus or the network brings on.
   const RETRY_WAITS = [5000, 10000, 20000, 40000];
-  const NO_LOAD_MS = 15000;
+  const NO_LOAD_MS = 60000;
   const RETRY_GAP_MS = 5000;
+  // Somebody typing in HomePort: no try until they've stopped for this long, and what was typed this recently shows that a
+  // frame took the focus and wasn't clicked into.
+  const TYPING_MS = 10000;
+  const JUST_TYPED_MS = 1500;
   const encoder = new TextEncoder();
 
   // --- Values (§6, §9) -------------------------------------------------------------------------------------------
@@ -157,6 +161,10 @@
         // Since the frame got its address: it said hello, or somebody clicked into it.
         spoke: false,
         touched: false,
+        // The frame shows what a try loaded, and nobody has gone into it yet.
+        byItself: false,
+        // The address loadAgain just gave the frame for a try, so it isn't taken for a new start.
+        ownSrc: null,
       };
       states.set(pane, s);
     }
@@ -513,8 +521,64 @@
   const expectLoad = pane => {
     const s = state(pane);
     clearTimeout(s.noLoad);
-    const wait = NO_LOAD_MS + (s.retry?.tries ? RETRY_WAITS[Math.min(s.retry.tries, RETRY_WAITS.length) - 1] : 0);
-    s.noLoad = setTimeout(() => noHello(pane), wait);
+    s.noLoad = setTimeout(() => noHello(pane), NO_LOAD_MS);
+  };
+
+  // --- Whose keyboard it is: an app that puts the cursor in its own field takes it from whoever is typing in HomePort.
+  // A try can do that at any moment, so it waits for a pause, and the focus goes back.
+  const FIELDS = 'input, textarea, select, [contenteditable]';
+  const JUST_LEFT_MS = 300;
+  const focus = { last: null, leftAt: null, typedAt: -Infinity, tabAt: -Infinity };
+  document.addEventListener('focusin', event => {
+    if (event.target instanceof Element && !(event.target instanceof HTMLIFrameElement)) {
+      focus.last = event.target;
+      focus.leftAt = null;
+    }
+  });
+  document.addEventListener('focusout', event => {
+    if (event.target === focus.last) {
+      focus.leftAt = performance.now();
+    }
+  });
+  document.addEventListener('keydown', event => {
+    focus[event.key === 'Tab' ? 'tabAt' : 'typedAt'] = performance.now();
+  }, true);
+  const inField = () => Boolean(focus.last?.matches(FIELDS));
+  // How long a try still has to wait: a tab's until the field is left, a card's until nothing was typed for a while, since
+  // a dialog may keep the cursor in a field beside the card.
+  const typingFor = pane => {
+    if (!inField() || document.activeElement !== focus.last) {
+      return 0;
+    }
+    return isSurface(pane) ? Math.max(0, focus.typedAt + TYPING_MS - performance.now()) : TYPING_MS;
+  };
+  // Whether the app took the focus. A click into the frame looks the same from here (not even the pointer shows), so only
+  // somebody who was typing this very moment counts, and a card nobody can see yet.
+  const wasTaken = pane => {
+    const now = performance.now();
+    if (isSurface(pane) && pane.dataset.state !== 'ready') {
+      return true;
+    }
+    return state(pane).byItself && inField() && (focus.leftAt === null || now - focus.leftAt < JUST_LEFT_MS) && now - focus.tabAt > JUST_LEFT_MS &&
+      now - focus.typedAt < JUST_TYPED_MS;
+  };
+  const giveBack = frame => {
+    if (focus.last?.isConnected && (focus.leftAt === null || performance.now() - focus.leftAt < JUST_LEFT_MS)) {
+      focus.last.focus({ preventScroll: true });
+    } else {
+      frame.blur();
+    }
+  };
+
+  // Loads url even when the frame has that address already. One with a # would only jump to that part, so the frame is
+  // taken out and put back, which starts it anew.
+  const loadAgain = (frame, url) => {
+    const { parentNode, nextSibling } = frame;
+    frame.remove();
+    if (frame.getAttribute('src') !== url) {
+      frame.src = url;
+    }
+    parentNode.insertBefore(frame, nextSibling);
   };
 
   const tryNow = pane => {
@@ -533,11 +597,23 @@
       retry.due = true;
       return;
     }
+    const typing = typingFor(pane);
+    if (typing > 0) {
+      retry.timer = setTimeout(() => tryNow(pane), typing);
+      return;
+    }
     Object.assign(retry, { tries: retry.tries + 1, due: false, loading: true, at: performance.now() });
     clearTimeout(s.noHello);
     expectLoad(pane);
-    // Not by its src: each try would add an entry to the browser's history, for Back to go through.
-    frame.contentWindow.location.replace(isSurface(pane) ? frame.getAttribute('src') : frame.dataset.src);
+    s.byItself = true;
+    const url = isSurface(pane) ? frame.getAttribute('src') : frame.dataset.src;
+    if (url.includes('#')) {
+      s.ownSrc = frame.getAttribute('src') === url ? null : url;
+      loadAgain(frame, url);
+    } else {
+      // Not by its src: each try would add an entry to the browser's history, for Back to go through.
+      frame.contentWindow.location.replace(url);
+    }
   };
 
   const noHello = pane => {
@@ -563,9 +639,14 @@
   // A frame that somebody else gave an address (the tab was opened, reloaded or closed, a card was drawn): a new start.
   const started = pane => {
     const s = state(pane);
+    if (s.ownSrc !== null && s.ownSrc === frameOf(pane)?.getAttribute('src')) {
+      s.ownSrc = null;
+      return;
+    }
     forgetTries(pane);
     s.spoke = false;
     s.touched = false;
+    s.byItself = false;
     if (isSurface(pane) && pane.dataset.state === 'nohello') {
       pane.dataset.state = 'pending';
       pane.querySelector('[data-dock-said]')?.replaceChildren();
@@ -591,10 +672,13 @@
       cameBack(event);
     }
   });
-  // A click into a frame takes the focus away from this page.
+  // A click into a frame takes the focus away from this page, and so does an app that helps itself to it.
   window.addEventListener('blur', () => setTimeout(() => {
-    const pane = hosts().find(host => frameOf(host) === document.activeElement);
-    if (pane) {
+    const frame = document.activeElement;
+    const pane = hosts().find(host => frameOf(host) === frame);
+    if (pane && wasTaken(pane)) {
+      giveBack(frame);
+    } else if (pane) {
       leaveAlone(pane);
     }
   }, 0));
@@ -602,6 +686,7 @@
   const leaveAlone = pane => {
     const s = state(pane);
     s.touched = true;
+    s.byItself = false;
     if (s.retry && !s.retry.over && !mayTry(pane)) {
       giveUp(pane);
     }
@@ -821,6 +906,14 @@
     granted: grantedTo,
     navigate,
     leaveAlone,
+    // For any tab's frame. The address may stay the same, which nobody else would notice as a new start.
+    loadAgain: (frame, url) => {
+      loadAgain(frame, url);
+      const pane = hosts().find(host => frameOf(host) === frame);
+      if (pane) {
+        started(pane);
+      }
+    },
     search,
     searchPanes,
     searchLimits,

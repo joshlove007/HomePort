@@ -12,7 +12,7 @@ const APP = 'https://ship.example.test';
 class FakeFrame {
   constructor(pane) {
     this.pane = pane;
-    this.dataset = { loaded: 'true' };
+    this.dataset = { loaded: 'true', src: APP + '/' };
     this.style = {};
     this.attributes = { src: APP + '/' };
     this.contentWindow = { sent: [], postMessage(message, targetOrigin) { this.sent.push({ message, targetOrigin }); } };
@@ -832,7 +832,7 @@ test('a try that never loads anything counts as failed, and Try again starts ove
   host.runAfter(4000);
   for (const wait of [5000, 10000, 20000, 40000]) {
     host.runAfter(wait);
-    host.runAfter(15000 + wait);
+    host.runAfter(60000);
   }
   assert.equal(surface.said.textContent, 'No answer');
 
@@ -843,6 +843,64 @@ test('a try that never loads anything counts as failed, and Try again starts ove
   host.load(surface);
   host.runAfter(4000);
   same(host.waiting(), [10000]);
+});
+
+test('a try waits while somebody types in HomePort, and an app that takes the focus gives it back', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  const loads = countLoads(surface);
+  const field = Object.assign(new FakeElement(), { isConnected: true, matches: () => true, focus() { host.document.activeElement = field; } });
+  const fire = (type, target, more = {}) => {
+    const event = Object.assign(new Event(type), more);
+    Object.defineProperty(event, 'target', { value: target });
+    host.document.dispatchEvent(event);
+  };
+  const taken = () => {
+    fire('focusout', field);
+    host.document.activeElement = surface.frame;
+    host.window.dispatchEvent(new Event('blur'));
+    host.runAfter(0);
+    return host.document.activeElement === field;
+  };
+  host.load(surface);
+  host.runAfter(4000);
+  field.focus();
+  fire('focusin', field);
+  fire('keydown', field, { key: 'a' });
+
+  host.runAfter(5000);
+  assert.equal(loads(), 0);
+  assert.ok(taken(), 'a card that is still hidden');
+
+  host.document.activeElement = null;
+  host.window.dispatchEvent(new Event('online'));
+  assert.equal(loads(), 0, 'too soon after the first one');
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  assert.ok(!taken(), 'a card that somebody opened and that loaded by itself keeps it');
+});
+
+test('a tab with a # in its address is taken out and put back, and that ends no round of tries', () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const host = page(pane);
+  const url = APP + '/#/page';
+  pane.frame.attributes.src = url;
+  pane.frame.dataset.src = url;
+  const steps = [];
+  pane.frame.remove = () => steps.push('out');
+  pane.frame.parentNode = { insertBefore: () => steps.push('in') };
+  host.load(pane);
+  host.runAfter(4000);
+  host.runAfter(5000);
+
+  same(steps, ['out', 'in']);
+  host.load(pane);
+  host.runAfter(4000);
+  same(host.waiting(), [10000]);
+
+  // The bar's Try again.
+  host.dock.loadAgain(pane.frame, url);
+  same(host.waiting(), [60000]);
+  assert.equal(pane.attributes.has('data-dock-trying'), false);
 });
 
 test('a tab is tried again too, unless it said hello or somebody clicked into it', () => {
