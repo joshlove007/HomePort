@@ -92,7 +92,7 @@ internal sealed partial class SecurityAlertWatcher(
                     return;
                 }
 
-                var passed = throttle.TryPass(alert, out var extra);
+                var passed = throttle.TryPass(alert, now, out var extra);
                 raised.AddRange(extra);
                 if (passed)
                 {
@@ -156,7 +156,7 @@ internal sealed partial class SecurityAlertWatcher(
                 // Whatever this look got to: alerts already through the throttle must go out, or they'd be lost.
                 AuditAlerts.RaiseFailures(scan.FailureAlerts, clock, Raise);
                 // A summary is for an event that's still switched on.
-                raised.AddRange(throttle.Due(clock).Where(alert => alert.Always || settings.IsOn(alert.Event)));
+                raised.AddRange(throttle.Due(clock, now).Where(alert => alert.Always || settings.IsOn(alert.Event)));
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
                 if (settings.AnyChannel)
                 {
@@ -171,7 +171,7 @@ internal sealed partial class SecurityAlertWatcher(
                 // Also when deliveries finished (or were queued) since the last save, so the checkpoint never lists an
                 // alert that was already sent.
                 if (scan.StateChanged || raised.Count > 0 || sender.PendingVersion != _pendingSaved ||
-                    (cursorMoved && now - _stateWritten >= CursorWriteInterval))
+                    (cursorMoved && ClockAhead.HasPassed(CursorWriteInterval, _stateWritten, now)))
                 {
                     SaveState(now);
                 }
@@ -208,7 +208,7 @@ internal sealed partial class SecurityAlertWatcher(
                 saved.Tls.TryAdd(section, json);
             }
 
-            _failures = await RecountFailuresAsync(db, saved.AuditCursor, AuditAlerts.FailureWindow(settings), cancellationToken);
+            _failures = await RecountFailuresAsync(db, saved.AuditCursor, AuditAlerts.FailureWindow(settings), now, cancellationToken);
             _state = saved;
             _stateWritten = now;
             sender.Restore(saved.Pending, saved.HeldBack);
@@ -234,7 +234,7 @@ internal sealed partial class SecurityAlertWatcher(
     /// count is built on its own and only used once every page was read: a start that fails part way and is tried again
     /// never counts a failure twice.
     /// </summary>
-    private static async Task<FailedSignInCounter> RecountFailuresAsync(HomePortDb db, long cursor, TimeSpan window, CancellationToken cancellationToken)
+    private static async Task<FailedSignInCounter> RecountFailuresAsync(HomePortDb db, long cursor, TimeSpan window, DateTime now, CancellationToken cancellationToken)
     {
         var counted = new FailedSignInCounter();
         var end = await db.AuditLog.AsNoTracking().Where(a => a.Id <= cursor).OrderByDescending(a => a.Id).Select(a => (DateTime?)a.Time).FirstOrDefaultAsync(cancellationToken);
@@ -244,7 +244,8 @@ internal sealed partial class SecurityAlertWatcher(
         }
 
         // Every one in the window, a page at a time in order, so no account or address loses failures that still count.
-        var since = until - window;
+        // An entry from a clock that ran ahead would leave out the real ones before it.
+        var since = (ClockAhead.IsAhead(until, now) ? now : until) - window;
         var after = 0L;
         while (true)
         {

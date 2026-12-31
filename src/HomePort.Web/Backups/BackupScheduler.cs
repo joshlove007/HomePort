@@ -109,7 +109,7 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
         var unnoted = services.GetRequiredService<UnnotedBackups>().Made;
         var latest = BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled).Select(b => BackupCatalog.Stamp(b.Name))
             .Append(state.LastRun).Concat(unnoted.Select(made => (DateTime?)made.Time))
-            .Where(made => made is { } at && !BackupCatalog.IsAhead(at, now)).Max();
+            .Where(made => made is { } at && !ClockAhead.IsAhead(at, now)).Max();
         string? name = null;
         if (latest is not { } last || now - last >= interval - Slack)
         {

@@ -1,3 +1,5 @@
+using HomePort.Web.Hosting;
+
 namespace HomePort.Web.SecurityAlerts;
 
 /// <summary>
@@ -30,11 +32,7 @@ internal sealed class FailedSignInCounter
         }
 
         times.Enqueue(time);
-        while (times.Count > 0 && time - times.Peek() >= window)
-        {
-            times.Dequeue();
-        }
-
+        Forget(times, time, window);
         return times.Count;
     }
 
@@ -43,14 +41,29 @@ internal sealed class FailedSignInCounter
     {
         foreach (var (key, times) in _failures.ToList())
         {
-            while (times.Count > 0 && now - times.Peek() >= window)
-            {
-                times.Dequeue();
-            }
-
+            Forget(times, now, window);
             if (times.Count == 0)
             {
                 _failures.Remove(key);
+            }
+        }
+    }
+
+    private static void Forget(Queue<DateTime> times, DateTime now, TimeSpan window)
+    {
+        while (times.Count > 0 && now - times.Peek() >= window)
+        {
+            times.Dequeue();
+        }
+
+        // From a clock that ran ahead they'd never get old, and keep later ones from it. When they really happened isn't
+        // known, so they count from now: rather one alert too many than one too few.
+        if (times.Count > 0 && ClockAhead.IsAhead(times.Peek(), now))
+        {
+            for (var left = times.Count; left > 0; left--)
+            {
+                var time = times.Dequeue();
+                times.Enqueue(ClockAhead.IsAhead(time, now) ? now : time);
             }
         }
     }

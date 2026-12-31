@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth;
@@ -39,7 +40,7 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
     /// </summary>
     public void Touch(string sessionId, DateTime? lastSeen, DateTime now)
     {
-        if (lastSeen is { } seen && now - seen < Precision)
+        if (lastSeen is { } seen && !ClockAhead.HasPassed(Precision, seen, now))
         {
             return;
         }
@@ -91,12 +92,13 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
             for (; attempted < batch.Count; attempted++)
             {
                 var (id, seen) = batch[attempted];
-                var stale = seen - Precision;
+                var (stale, ahead) = (seen - Precision, seen + ClockAhead.Slack);
                 try
                 {
-                    // Also refuses to move "last seen" backwards or to write again within the precision.
+                    // Also refuses to move "last seen" backwards (unless it's from a clock that ran ahead) or to write
+                    // again within the precision.
                     written += await db.Sessions
-                        .Where(s => s.Id == id && s.LastSeen <= stale)
+                        .Where(s => s.Id == id && (s.LastSeen <= stale || s.LastSeen > ahead))
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, seen), cancellationToken);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -163,7 +165,7 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
             return;
         }
 
-        _pending.AddOrUpdate(sessionId, seen, (_, noted) => noted > seen ? noted : seen);
+        _pending.AddOrUpdate(sessionId, seen, (_, noted) => noted > seen && !ClockAhead.IsAhead(noted, seen) ? noted : seen);
     }
 
     [LoggerMessage(EventId = 420, Level = LogLevel.Debug, Message = "Couldn't record when {Count} session(s) were last seen ({Error}); trying again with the next batch")]

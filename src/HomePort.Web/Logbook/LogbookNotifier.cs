@@ -101,12 +101,13 @@ internal sealed partial class LogbookNotifier(
             return;
         }
 
-        var since = now - Window;
+        // Up to: an alert sent while the clock ran ahead holds nothing back.
+        var (since, upTo) = (now - Window, now + ClockAhead.Slack);
         var source = entry.Source;
         if (critical)
         {
             if (await db.LogbookEntries.CountAsync(
-                    e => e.Source == source && e.Critical != null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since,
+                    e => e.Source == source && e.Critical != null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since && e.Notified <= upTo,
                     cancellationToken) >= CriticalHourlyLimit)
             {
                 entry.Notify = LogbookNotify.Capped;
@@ -121,7 +122,7 @@ internal sealed partial class LogbookNotifier(
         var subject = entry.Subject;
         if (await db.LogbookEntries.AnyAsync(
                 e => e.Source == source && e.Type == type && e.Subject == subject && e.Critical == null &&
-                     (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since,
+                     (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since && e.Notified <= upTo,
                 cancellationToken))
         {
             entry.Notify = LogbookNotify.Held;
@@ -129,7 +130,7 @@ internal sealed partial class LogbookNotifier(
         }
 
         if (await db.LogbookEntries.CountAsync(
-                e => e.Source == source && e.Critical == null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since,
+                e => e.Source == source && e.Critical == null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since && e.Notified <= upTo,
                 cancellationToken) >= HourlyLimit)
         {
             entry.Notify = LogbookNotify.Capped;
@@ -204,14 +205,14 @@ internal sealed partial class LogbookNotifier(
             return;
         }
 
-        var since = now - Window;
+        var (since, upTo) = (now - Window, now + ClockAhead.Slack);
         var sources = await db.LogbookEntries.Where(e => e.Critical != null && e.Notify == LogbookNotify.Capped)
             .Select(e => e.Source).Distinct().ToListAsync(cancellationToken);
         foreach (var source in sources)
         {
             if (await db.LogbookEntries.AnyAsync(
                     e => e.Source == source && e.Critical != null &&
-                         (e.Notify == LogbookNotify.Reporting || (e.Notify == LogbookNotify.Reported && e.Notified > since)),
+                         (e.Notify == LogbookNotify.Reporting || (e.Notify == LogbookNotify.Reported && e.Notified > since && e.Notified <= upTo)),
                     cancellationToken))
             {
                 continue;
