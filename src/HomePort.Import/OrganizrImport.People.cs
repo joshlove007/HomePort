@@ -245,6 +245,18 @@ public sealed partial class OrganizrImport
         var users = await db.Users.ToDictionaryAsync(u => u.Id, cancellationToken);
         // Keyed like the database compares names (NOCASE: ASCII letters only), so "Änne" and "änne" are two people.
         var idsByName = users.Values.ToDictionary(u => FoldAscii(u.Username), u => u.Id, StringComparer.Ordinal);
+        // The same letters with an accent written another way (é as one character, or e and an accent) are the same name.
+        var idsByKey = users.Values.OrderBy(u => u.Id).GroupBy(u => UserIdentifier.KeyOf(u.Username), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(u => u.Id).ToList(), StringComparer.Ordinal);
+        int? WrittenAnotherWay(string username, int? ownId)
+        {
+            var key = UserIdentifier.KeyOf(username);
+            // Someone who already has the name keeps it.
+            return !idsByKey.TryGetValue(key, out var ids) || (ownId is { } own && ids.Contains(own))
+                ? null
+                : ids.Where(other => UserIdentifier.AsWritten(users[other].Username) != UserIdentifier.AsWritten(username)).Select(other => (int?)other).FirstOrDefault();
+        }
+
         var groupIds = await db.Groups.Select(g => g.Id).ToHashSetAsync(cancellationToken);
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var userSecrets = new List<(string Name, string Value)>();
@@ -319,6 +331,13 @@ public sealed partial class OrganizrImport
                 continue;
             }
 
+            if (WrittenAnotherWay(username, samePerson ? userId : null) is { } holderId)
+            {
+                count.Skipped++;
+                run.Report.Warn($"Skipped user '{username}': HomePort account {holderId} already has that name, and stays as it is.");
+                continue;
+            }
+
             if (!samePerson)
             {
                 userId = id.Value;
@@ -372,10 +391,16 @@ public sealed partial class OrganizrImport
                 // two-factor challenge) ends; the same person's sessions are kept on purpose.
                 user.RotateSecurityStamp();
                 idsByName.Remove(FoldAscii(user.Username));
+                idsByKey[UserIdentifier.KeyOf(user.Username)].Remove(userId);
                 count.Updated++;
             }
 
             idsByName[FoldAscii(username)] = userId;
+            if (!idsByKey.TryAdd(UserIdentifier.KeyOf(username), [userId]))
+            {
+                idsByKey[UserIdentifier.KeyOf(username)].Add(userId);
+            }
+
             run.ImportedUserIds.Add(userId);
             // Also when Organizr's has the same name; not when they're in it already.
             if (run.OwnGroups.ContainsKey(groupId.Value) && Int(row, "group_id") == groupId && !(samePerson && user.GroupId == groupId))
