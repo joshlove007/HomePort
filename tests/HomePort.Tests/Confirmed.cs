@@ -49,7 +49,7 @@ internal static class Confirmed
         IServiceProvider services, User user, string? name, int days, IEnumerable<string> scopes, CancellationToken cancellationToken) =>
         ApiTokensAdmin.CreateAsync(Page(services, user), new ApiTokensAdmin.TokenRequest(name, days, [.. scopes]), cancellationToken);
 
-    /// <summary>A signed-in browser whose person confirms it's them before every <c>PUT /api/v2/config</c>.</summary>
+    /// <summary>A signed-in browser whose person confirms it's them before every <c>PUT /api/v2/config</c> and every change to <c>/api/v2/tabs</c>.</summary>
     public static async Task<HttpClient> ClientAsync(WebApplicationFactory<Program> app, User user, Uri? baseAddress = null)
     {
         var client = app.CreateDefaultClient(baseAddress ?? new Uri("http://localhost"), new CookieContainerHandler(), new ConfirmingHandler(app.Services, user.Id));
@@ -62,7 +62,8 @@ internal static class Confirmed
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.Method == HttpMethod.Put && request.RequestUri!.AbsolutePath == "/api/v2/config")
+            if ((request.Method == HttpMethod.Put && request.RequestUri!.AbsolutePath == "/api/v2/config") ||
+                (request.Method != HttpMethod.Get && request.RequestUri!.AbsolutePath.StartsWith("/api/v2/tabs", StringComparison.Ordinal)))
             {
                 await using var scope = services.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();

@@ -75,7 +75,8 @@ public sealed class DashboardImportTests
         var admin = new CurrentUser(null, "admin", GroupLevels.Admin, null);
         DashboardLink[] links = [new("Plex", "https://plex.example.com", "Media", "dashboard-icons::plex"), new("Sonarr", "https://sonarr.example.com", "media", "fontawesome::link")];
 
-        Assert.Null(await AdminWrite.RunAsync(db, () => DashboardImport.AddAsync(db, admin, TimeProvider.System, links, GroupLevels.AnySignedIn, Cancel), Cancel));
+        Assert.Null(await AdminWrite.RunAsync(db, () => DashboardImport.AddAsync(db, admin, TimeProvider.System, links, GroupLevels.AnySignedIn,
+            scope.ServiceProvider.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>(), Confirmed.Done, Cancel), Cancel));
 
         var category = await db.Categories.AsNoTracking().SingleAsync(c => c.Name == "Media", Cancel);
         var tabs = await db.Tabs.AsNoTracking().Where(t => t.CategoryId == category.CategoryId).OrderBy(t => t.Order).ToListAsync(Cancel);

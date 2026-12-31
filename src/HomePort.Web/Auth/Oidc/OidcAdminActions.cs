@@ -186,6 +186,7 @@ internal static class OidcAdminActions
 
             // The attribute mapping has its own page (User attributes); keep what that saved.
             submitted.Attributes = stored.Attributes;
+            secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
             var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
             if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
             {

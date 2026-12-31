@@ -50,6 +50,15 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: who's signed in")]
     [InlineData("gate: any certificate")]
     [InlineData("gate: header rule for the answers")]
+    [InlineData("gate: header rule for the app")]
+    [InlineData("gate: secret header rule for the app")]
+    [InlineData("gate: header taken out for the app")]
+    [InlineData("gate: changed header rule for the app")]
+    [InlineData("gate: header rules for the app swapped")]
+    [InlineData("gate: header no longer kept from the app")]
+    [InlineData("gate: header rule for the app gone")]
+    [InlineData("gate: header rules for other headers swapped")]
+    [InlineData("gate: ordinary header rule gone")]
     [InlineData("gate: changed header rule")]
     [InlineData("gate: protection no longer sent")]
     [InlineData("gate: app's protection removed")]
@@ -99,8 +108,6 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: who gets in")]
     [InlineData("gate: off")]
     [InlineData("gate: less for the app")]
-    [InlineData("gate: header rule for the app")]
-    [InlineData("gate: ordinary header rule gone")]
     [InlineData("sign-in page: words")]
     [InlineData("import: who gets in")]
     [InlineData("mail: sender")]
@@ -129,6 +136,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("mail: nothing")]
     [InlineData("recovery: nothing")]
     [InlineData("alerts: nothing")]
+    [InlineData("alerts: the same with spaces")]
     public async Task Saving_something_unchanged_does_not_ask(string change) => Assert.Null(await RunAsync(change, await SetUpAsync()));
 
     [Fact]
@@ -172,6 +180,12 @@ public sealed partial class AdminConfirmTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { upstream = "http://192.168.0.99/", currentPassword = "wrong" })).Status);
         var rules = new[] { new { on = "response", action = "set", name = "Link", value = "</app.css>; rel=preload" } };
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { headerRules = rules })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { headerRules = Array.Empty<object>() })).Status);
+        var forTheApp = new[] { new { on = "request", action = "set", name = "X-Team", value = "guest" } };
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { headerRules = forTheApp })).Status);
+        var sameApp = new { format = "homeport-gate/1.1", apps = new[] { new { host = "app.example.com", upstream = "http://192.168.0.20:8989/", group = "User", headerRules = forTheApp } } };
+        (status, body) = await SendAsync(client, HttpMethod.Post, GateUrl + "/import?preview=false", sameApp);
+        Assert.True(status == HttpStatusCode.Forbidden, body);
         var import = new { format = "homeport-gate/1", apps = new[] { new { host = "new.example.com", upstream = "http://192.168.0.31/", group = "User" } } };
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Post, GateUrl + "/import?preview=false", import)).Status);
         Assert.Equal(before, await StateAsync());
@@ -264,7 +278,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             }, Ct);
             db.Secrets.RemoveRange(db.Secrets);
             db.GatedApps.Add(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.168.0.20:8989/", MinGroupId = GroupLevels.User, SendIdentityHeaders = false, ForwardCookies = GateCookieForwarding.OnlyNamed, CookieAllowList = ["lang"],
-                HeaderRules = [Answer("Strict-Transport-Security", "max-age=600"), Answer("X-Frame-Note", "one")] });
+                HeaderRules = [Answer("Strict-Transport-Security", "max-age=600"), Answer("X-Frame-Note", "one"), ToApp("X-Theme", "dark"), ToApp("X-Theme", "light"), ToApp("X-Team", null, GateHeaderAction.Remove)] });
             await db.SaveChangesAsync(Ct);
         });
         await using var scope = _factory.Services.CreateAsyncScope();
@@ -285,6 +299,9 @@ public sealed partial class AdminConfirmTests : IDisposable
 
     private static GateHeaderRule Answer(string name, string? value, GateHeaderAction action = GateHeaderAction.Set) =>
         new() { Direction = GateHeaderDirection.Response, Action = action, Name = name, Value = value };
+
+    private static GateHeaderRule ToApp(string name, string? value, GateHeaderAction action = GateHeaderAction.Set, bool secret = false) =>
+        new() { Direction = GateHeaderDirection.Request, Action = action, Name = name, Value = value, Secret = secret };
 
     private Task<User> UserAsync(string name) => _factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Username == name, Ct));
 
@@ -356,7 +373,14 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: protection no longer sent": return await Gate(f => f.HeaderRules.RemoveAt(0));
                 case "gate: app's protection removed": return await Gate(f => f.HeaderRules.Add(Answer("X-Content-Type-Options", null, GateHeaderAction.Remove)));
                 case "gate: ordinary header rule gone": return await Gate(f => f.HeaderRules.RemoveAt(1));
-                case "gate: header rule for the app": return await Gate(f => f.HeaderRules.Add(new GateHeaderRule { Direction = GateHeaderDirection.Request, Action = GateHeaderAction.Set, Name = "X-Theme", Value = "dark" }));
+                case "gate: header rule for the app": return await Gate(f => f.HeaderRules.Add(ToApp("X-Team", "guest")));
+                case "gate: secret header rule for the app": return await Gate(f => f.HeaderRules.Add(ToApp("Authorization", "synthetic", secret: true)));
+                case "gate: header taken out for the app": return await Gate(f => f.HeaderRules.Add(ToApp("Authorization", null, GateHeaderAction.Remove)));
+                case "gate: changed header rule for the app": return await Gate(f => f.HeaderRules[2].Value = "blue");
+                case "gate: header rules for the app swapped": return await Gate(f => f.HeaderRules.Reverse(2, 2));
+                case "gate: header rules for other headers swapped": return await Gate(f => f.HeaderRules.Reverse(3, 2));
+                case "gate: header rule for the app gone": return await Gate(f => f.HeaderRules.RemoveAt(2));
+                case "gate: header no longer kept from the app": return await Gate(f => f.HeaderRules.RemoveAt(4));
                 case "gate: a slash after the server":
                     await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.BackendUrl, "http://192.168.0.20:8989"), Ct);
                     return await Gate(f => f.ActivityTimeoutSeconds = 45);
@@ -413,6 +437,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "alerts: no LAN addresses": return await Alerts(s => s.Webhook.AllowLan = false);
                 case "alerts: more": return await Alerts(s => (s.ImportRun, s.FailedSignInCount) = (true, 3));
                 case "alerts: nothing": return await Alerts(_ => { });
+                case "alerts: the same with spaces": return await Alerts(_ => { }, signing: " synthetic-signing-secret \n", ntfy: "synthetic-ntfy ");
                 case "groups: co-admin by default": return await Default(GroupLevels.CoAdmin);
                 case "groups: ordinary by default": return await Default(GroupLevels.PowerUser);
                 default: throw new ArgumentOutOfRangeException(nameof(change), change, "Not a change");

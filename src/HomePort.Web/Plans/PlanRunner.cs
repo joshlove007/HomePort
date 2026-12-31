@@ -179,6 +179,12 @@ internal static class PlanRunner
                     return (Unreadable(unreadable!), null, false);
                 }
 
+                // Plans are kept and shown. Whoever approves one confirms it's them on its page.
+                if (body.CurrentPassword is not null || body.Code is not null)
+                {
+                    return (Unreadable("Leave currentPassword and code out of a plan."), null, false);
+                }
+
                 if (step.Category is { } categoryName)
                 {
                     var key = await call.Db.Categories.Where(c => c.Name == categoryName).Select(c => (int?)c.CategoryId).FirstOrDefaultAsync(cancellationToken);

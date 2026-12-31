@@ -68,6 +68,27 @@ public sealed class AdminOverviewTests : IDisposable
     }
 
     [Fact]
+    public async Task Admins_see_accounts_whose_names_only_differ_in_how_an_accent_is_written()
+    {
+        var admin = await _factory.AddUserAsync("overview-accents", GroupLevels.Admin);
+        var coAdmin = await _factory.AddUserAsync("overview-accents-co", GroupLevels.CoAdmin);
+        using var client = await _factory.SignedInClientAsync(admin);
+        using var coClient = await _factory.SignedInClientAsync(coAdmin);
+        Assert.DoesNotContain("<dt>Account names</dt>", await GetAsync(client), StringComparison.Ordinal);
+
+        var one = await _factory.AddUserAsync("Re\u0301mi", GroupLevels.User);
+        var two = await _factory.AddUserAsync("R\u00e9mi", GroupLevels.User);
+
+        var html = System.Net.WebUtility.HtmlDecode(await GetAsync(client));
+        Assert.Contains("<dt>Account names</dt>", html, StringComparison.Ordinal);
+        Assert.Contains($"Re\u0301mi (user {one.Id}), R\u00e9mi (user {two.Id})", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<dt>Account names</dt>", await GetAsync(coClient), StringComparison.Ordinal);
+
+        // The server's own language settings don't count.
+        Assert.Equal(System.Globalization.CultureInfo.InvariantCulture, System.Globalization.CultureInfo.DefaultThreadCurrentCulture);
+    }
+
+    [Fact]
     public async Task Co_admins_only_see_what_they_may_open()
     {
         var coAdmin = await _factory.AddUserAsync("overview-co", GroupLevels.CoAdmin);

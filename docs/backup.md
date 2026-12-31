@@ -256,7 +256,8 @@ chunks
 
 - PBKDF2-HMAC-SHA256 turns the passphrase (Unicode NFC, UTF-8) and salt into 32 bytes; HKDF-SHA256 expands those into
   the AES key (`info` "HomePort backup v1 aes-256-gcm") and the passphrase check ("HomePort backup v1 passphrase
-  check"). The check only tells a wrong passphrase from a damaged file; it costs an attacker as much as trying the key.
+  check"). Archives from before HomePort had ICU have the passphrase as it was typed, so opening tries that too.
+  The check only tells a wrong passphrase from a damaged file; it costs an attacker as much as trying the key.
 - Chunk *i* uses the nonce `nonce prefix ‖ i (uint32, big-endian) ‖ 1 if it is the last chunk, else 0` and the whole
   header as associated data. So the header can't be changed, and chunks can't be reordered, dropped, added or cut off
   without a tag failing.

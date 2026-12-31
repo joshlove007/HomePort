@@ -260,7 +260,8 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
   and new SSO accounts refuse a user name or address that is another account's user name, principal name or primary
   address (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
-  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
+  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. The keys are in `UserIdentifiers`,
+  which every start brings in line with the accounts (`UserIdentifier.FillAsync`). An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
 
 ### Directory groups
@@ -1222,8 +1223,7 @@ response change belongs there too, with a test in `tests/HomePort.Tests/Gate/Gat
 
 The page is still English (`<html lang="en">`). The shared header (its menus, the app launcher and the theme choice), the
 quick switcher and the skip links can also use French when the browser's `Accept-Language` requests it; translated fragments declare their own `lang`. Other UI is English, and missing
-translations fall back to English. This scaffold deliberately doesn't change the web project's invariant globalization
-or require ICU in the Docker image.
+translations fall back to English. The server's culture stays the invariant one, whatever the language (`Program.cs`).
 
 Add a key and English value to `Components/UiText-en.json`, and its French value to `UiText-fr.json`. Read it in
 static Razor with `UiText.For(HttpContext.Request)`, or use `HeaderModel.UiLanguage` when a header survives into
@@ -2092,6 +2092,9 @@ an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads und
   ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
   does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
   never with your own comparison, so the check and the save always agree.
+- `ApplyAsync` takes the spaces and line breaks off the ends of keys, tokens and client secrets, which come along when
+  they're pasted. It goes by the name, so end it in `apiKey`, `token` or `clientSecret`. Passwords stay as typed, since a
+  space can be part of one. Check or compare a typed value after `SecretStore.Cleaned(name, value)`, as it will be stored.
 - A stored credential only stays with the address it was saved for (`Settings/CredentialBindings`): a change to the URL
   (the directory's servers, an OIDC discovery URL or tenant) or weaker TLS needs it typed again or cleared. The config
   API, the importer and the settings pages all apply it; a page compares its form with the stored settings using
