@@ -3,7 +3,7 @@
     <DialogContent>
         <MudStack Spacing="3">
             <MudText>@Message</MudText>
-            <StepUpField SignIn="true" @ref="_field" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+            <StepUpField SignIn="@(!ForSettings)" ForSettings="ForSettings" @ref="_field" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
         </MudStack>
     </DialogContent>
     <DialogActions>
@@ -23,9 +23,21 @@
     [Parameter, EditorRequired]
     public string Yes { get; set; } = string.Empty;
 
+    /// <summary>For the sign-in settings (<see cref="Confirmation"/>) instead of an account or a token.</summary>
+    [Parameter]
+    public bool ForSettings { get; set; }
+
     /// <summary>Makes the change with the code typed, if any; true when it worked.</summary>
     [Parameter, EditorRequired]
     public Func<string?, Task<bool>> Save { get; set; } = default!;
+
+    /// <summary>Asks <paramref name="message"/> and runs <paramref name="save"/> with the code typed, if any; true once it worked.</summary>
+    public static async Task<bool> AskAsync(IDialogService dialogs, string title, string message, string yes, Func<string?, Task<bool>> save, bool forSettings = false)
+    {
+        var parameters = new DialogParameters<ConfirmYouDialog> { { d => d.Message, message }, { d => d.Yes, yes }, { d => d.Save, save }, { d => d.ForSettings, forSettings } };
+        var dialog = await dialogs.ShowAsync<ConfirmYouDialog>(title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        return await dialog.Result is { Canceled: false };
+    }
 
     private StepUpField? _field;
     private bool _ready;

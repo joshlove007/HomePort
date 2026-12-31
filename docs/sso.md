@@ -575,6 +575,9 @@ its 10 minutes:
   so a page opened before someone else's change doesn't undo it.
 - **Loosening these settings**, SHIP's groups for HomePort's levels, and starting or stopping to follow SHIP.
 - **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
+- **Admin › Sign-in**: how passwords are checked, the directory, its lookup password and CA certificate, how long sessions
+  last and which hosts people may return to. What the sign-in page says and links to doesn't ask. `PUT /api/v2/config`
+  with a session asks for the same as `current_password` or `code`, and for every key but the portal's and the homepage's.
 - **Linking a sign-in to an Admin or Co-Admin account.** The page checks it. Every link carries a one-time ticket for this
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
   on the error page repeats the link.
@@ -589,6 +592,8 @@ password or a fresh sign-in covers one change:
   one's password or resetting their two-factor sign-in**. Helping anyone else asks for nothing more. In the
   [admin API](admin-api.md#people-and-groups) and the Organizr-compatible one, a session sends its password or code along.
 - **The [Local account](#the-local-account)**: making, changing or deleting it.
+- **Linking an Admin or Co-Admin to the directory** on the Users page.
+- **A new Organizr API key** on Admin › Sign-in.
 - **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
   `certificates:write`, never expiring and Apply without approval take a second step while one is asked for.
   Revoking a token or taking something away never asks.
