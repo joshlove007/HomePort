@@ -959,6 +959,9 @@ HomePort, so don't give an app a name that's already in use there.
 - An app whose saved settings the gate can't use, such as an address that isn't a valid name, is closed for everybody while
   the other apps keep working. Its Status says so, `GET /gate/health` has the reason in `problem` with `served` false, and
   HomePort's log has the details.
+- Should the proxy refuse the gate's settings as a whole, every app answers "App unavailable" until they load again. Admin >
+  Gate and the Overview's Health card say so, and `GET /gate/health` has the same reason and `served` false for every app.
+  Saving an app or the gate tries again.
 - The health check also notes the app's framing headers for the admin page ([Showing inside HomePort](#showing-inside-homeport)),
   sending the same `Host` live requests do (the public host name when **Send the public host name** is on).
 - Decisions are logged at Debug; denied requests, dropped HomePort cookies and unreadable framing policies are counted
