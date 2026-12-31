@@ -94,14 +94,33 @@
     });
   };
 
+  // An app sends its sections again after every page, mostly the same ones: then only the mark moves, and the links (and
+  // the keyboard's place on them, and an open menu) stay. Other sections of the same app are drawn anew, and the place
+  // is found again by the section's address.
+  let drawn = { pane: null, items: '' };
   const renderSections = () => {
     renderCrumb();
     if (!nav) {
       return;
     }
     const pane = shownPane();
-    nav.replaceChildren();
     const { items, current } = pane && has(pane, 'sections') ? sectionsOf(pane) : { items: [], current: null };
+    const now = { pane, items: JSON.stringify(items.map(item => [item.id, item.label, item.path])) };
+    if (items.length > 0 && now.pane === drawn.pane && now.items === drawn.items) {
+      ['.hp-dock-link', '.hp-dock-menu-link'].forEach(links => nav.querySelectorAll(links).forEach((a, i) => {
+        if (items[i].id === current) {
+          a.setAttribute('aria-current', 'page');
+        } else {
+          a.removeAttribute('aria-current');
+        }
+      }));
+      fit();
+      return;
+    }
+    const focused = now.pane === drawn.pane && nav.contains(document.activeElement) ? document.activeElement : null;
+    const opened = Boolean(focused && nav.querySelector('.hp-dock-more')?.open);
+    drawn = now;
+    nav.replaceChildren();
     nav.hidden = items.length === 0;
     if (items.length === 0) {
       return;
@@ -134,7 +153,14 @@
     items.forEach(item => panel.append(link(pane, item, current, 'hp-dock-menu-link hp-dock-inline-too')));
     more.append(summary, panel);
     nav.append(more);
+    more.open = opened;
     fit();
+    if (focused) {
+      // Only what shows can take the focus: the same link, else More, else the last link.
+      const links = focused.classList.contains('hp-dock-menu-link') ? '.hp-dock-menu-link' : '.hp-dock-link';
+      const again = [...nav.querySelectorAll(links)].find(a => a.dataset.hpDockPath === focused.dataset.hpDockPath);
+      [again, summary, [...nav.querySelectorAll('.hp-dock-link')].at(-1)].find(place => place?.getClientRects().length)?.focus();
+    }
     sizes?.disconnect();
     nav.querySelectorAll('.hp-dock-link').forEach(a => sizes?.observe(a));
   };
@@ -189,7 +215,12 @@
       return;
     }
     event.preventDefault();
-    target.closest('details')?.removeAttribute('open');
+    const menu = target.closest('details');
+    if (menu) {
+      // The link goes out of sight with its menu, and the keyboard's place with it.
+      menu.querySelector('.hp-dock-summary').focus();
+      menu.removeAttribute('open');
+    }
     dock.navigate(pane, target.dataset.hpDockPath);
   });
 
