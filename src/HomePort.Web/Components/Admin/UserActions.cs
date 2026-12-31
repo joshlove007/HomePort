@@ -48,6 +48,9 @@ internal static class UserMenu
 {
     public static string ResetTwoFactorQuestion(string name) => $"Turn off {name}'s two-factor sign-in? They sign in with their password alone until they set it up again.";
 
+    public static string LinkDirectoryQuestion(string name) =>
+        $"Let the directory account named '{name}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.";
+
     // Changing their own password or turning off their own two-factor sign-in is on the account page, which asks for the
     // current password or a code.
     public static IReadOnlyList<UserMenuItem> For(UserMenuFacts user)
@@ -79,7 +82,7 @@ internal static class UserMenu
         if (user.CallerIsAdmin && user.CanLinkDirectory)
         {
             items.Add(new(UserAction.LinkDirectory, "Link to directory…", MudBlazor.Icons.Material.Outlined.AccountTree,
-                new("Link to directory", $"Let the directory account named '{name}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.", "Link")));
+                user.IsAdmin ? null : new("Link to directory", LinkDirectoryQuestion(name), "Link")));
         }
 
         if (user.CallerIsAdmin && user.CanMakeLocal)
