@@ -123,10 +123,10 @@ internal static class ForwardAuthCaller
         }
 
         // The answer can depend on the browser and address (matchUserAgent / matchUserIP), and on where HomePort is
-        // (SessionCookie.PlainCounts), so they're part of the key.
+        // and which side was asked (SessionCookie.PlainCounts), so they're part of the key.
         var address = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().Address;
         var key = "compat:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"{token}\n{http.Request.Headers.UserAgent}\n{http.Connection.RemoteIpAddress}\n{address.HttpsForGood}\n{address.PublicUrl}")));
+            $"{token}\n{http.Request.Headers.UserAgent}\n{http.Connection.RemoteIpAddress}\n{address.HttpsForGood}\n{address.PublicUrl}\n{SessionCookie.UsesSecureName(http)}")));
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
         // Taken before reading, so a change saved meanwhile makes this entry stale at once.
         var generation = await GenerationAsync(http, cache, db);

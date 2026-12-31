@@ -153,6 +153,97 @@ public sealed class AddressCookieTests
         Assert.True(await inside.PassesForwardAuthAsync(Secure));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(".example.test")]
+    public async Task A_name_kept_for_the_home_network_gets_working_cookies_after_the_move_that_open_nothing_over_https(string? cookieDomain)
+    {
+        const string old = "http://nas.example.test:8080";
+        using var factory = await FactoryAsync(old, cookieDomain);
+        var before = new Browser(factory);
+        await before.SignInAsync(old);
+        var early = Compat(before.Sent(old));
+        var id = await SaveAsync(factory, Secure, keepOldHost: true);
+        ((ManualTimers)factory.Services.GetRequiredService<TimeProvider>()).Advance(TimeSpan.FromMinutes(1));
+        await EndAsync(factory, id, Outcome.Confirmed);
+        ((ManualTimers)factory.Services.GetRequiredService<TimeProvider>()).Advance(TimeSpan.FromSeconds(5));
+
+        // From before the move: refused at both.
+        Assert.False(await PassesAsync(early, old));
+        Assert.False(await PassesAsync(early, Secure));
+
+        // Signed in there since: works there, and only there.
+        var home = new Browser(factory);
+        await home.SignInAsync(old);
+        Assert.True(await home.SignedInAsync(old));
+        await OnlyAtTheOldNameAsync(home);
+
+        // Still signed in there from before: the next page brings a new one, so nobody is sent round in circles.
+        Assert.True(await before.SignedInAsync(old));
+        await OnlyAtTheOldNameAsync(before);
+
+        async Task OnlyAtTheOldNameAsync(Browser browser)
+        {
+            var token = Compat(browser.Sent(old));
+            Assert.True(await PassesAsync(token, old));
+            Assert.False(await PassesAsync(token, Secure));
+            Assert.False(await PassesAsync(token, Secure, passesScheme: false));
+            foreach (var cookie in browser.Sent(old))
+            {
+                foreach (var name in new[] { cookie.Name, SessionCookie.SecureName })
+                {
+                    var thief = new Browser(factory);
+                    thief.Plant(name, cookie.Value);
+                    Assert.False(await thief.SignedInAsync(Secure));
+                }
+            }
+        }
+
+        async Task<bool> PassesAsync(Browser.Cookie cookie, string address, bool passesScheme = true)
+        {
+            var other = new Browser(factory) { PassesScheme = passesScheme };
+            other.Plant(cookie.Name, cookie.Value);
+            return await other.PassesForwardAuthAsync(address);
+        }
+    }
+
+    [Fact]
+    public async Task An_undone_move_to_https_leaves_the_old_names_cookies_alone()
+    {
+        const string old = "http://nas.example.test:8080";
+        using var factory = await FactoryAsync(old, null);
+        var browser = new Browser(factory);
+        await browser.SignInAsync(old);
+        await EndAsync(factory, await SaveAsync(factory, Secure, keepOldHost: true), Outcome.Undone);
+
+        Assert.True(await browser.PassesForwardAuthAsync(old));
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.Empty((await AddressSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Ct)).Settings.FormerHttp);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData(".example.test", true)]
+    [InlineData(".example.test", false)]
+    public async Task Moving_between_two_https_names_keeps_the_old_one_signed_in_when_the_proxy_hides_the_scheme(string? cookieDomain, bool passesPort)
+    {
+        var old = passesPort ? "https://old.example.test:8443" : "https://old.example.test";
+        using var factory = await FactoryAsync("https://old.example.test:8443", cookieDomain);
+        var browser = new Browser(factory) { PassesScheme = false };
+        await browser.SignInAsync(old);
+        var id = await SaveAsync(factory, Secure);
+
+        Assert.True(await browser.SignedInAsync(old));
+        await browser.SignOutAsync(old);
+        await browser.SignInAsync(old);
+        Assert.True(await browser.SignedInAsync(old));
+        Assert.Contains(browser.Sent(old), c => c.Name == SessionCookie.SecureName);
+
+        await EndAsync(factory, id, Outcome.Undone);
+        Assert.True(await browser.SignedInAsync(old));
+    }
+
     [Fact]
     public async Task The_retired_old_cookie_still_signs_in_at_the_old_address_while_the_move_waits()
     {
@@ -201,6 +292,12 @@ public sealed class AddressCookieTests
         options.Apply(Snapshot(new PendingAddress { OldPublicUrl = "https://old.example.test" }));
         Assert.Equal("https://old.example.test", SignInLinks.PortalBase(Request("https", "old.example.test")));
         Assert.Equal(Secure, SignInLinks.PortalBase(Request("https", Host)));
+        // Behind a proxy that hides the scheme too, or the port.
+        Assert.Equal("https://old.example.test", SignInLinks.PortalBase(Request("http", "old.example.test")));
+        Assert.Equal(Secure, SignInLinks.PortalBase(Request("http", Host)));
+        options.Apply(Snapshot(new PendingAddress { OldPublicUrl = Secure + ":8443" }));
+        Assert.Equal(Secure + ":8443", SignInLinks.PortalBase(Request("http", Host + ":8443")));
+        Assert.Equal(Secure, SignInLinks.PortalBase(Request("http", Host)));
 
         AddressSnapshot Snapshot(PendingAddress? pending) =>
             AddressSnapshot.From(options.Compose, new AddressSettings { Saved = new AddressValues { PublicUrl = Secure }, Pending = pending }).Snapshot;
@@ -212,6 +309,9 @@ public sealed class AddressCookieTests
             return http;
         }
     }
+
+    private static Browser.Cookie Compat(IEnumerable<Browser.Cookie> cookies) =>
+        cookies.First(c => c.Name.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal));
 
     private static async Task<HomePortFactory> FactoryAsync(string publicUrl, string? cookieDomain)
     {
@@ -231,10 +331,10 @@ public sealed class AddressCookieTests
         return factory;
     }
 
-    private static async Task<string> SaveAsync(HomePortFactory factory, string publicUrl)
+    private static async Task<string> SaveAsync(HomePortFactory factory, string publicUrl, bool keepOldHost = false)
     {
         var changes = factory.Services.GetRequiredService<AddressChanges>();
-        await RunAsync(factory, async call => (await changes.SaveAsync(call, new AddressEdit(new AddressValues { PublicUrl = publicUrl }, new HashSet<string>(), false, true), Host, null, Ct)).Error);
+        await RunAsync(factory, async call => (await changes.SaveAsync(call, new AddressEdit(new AddressValues { PublicUrl = publicUrl }, new HashSet<string>(), keepOldHost, true), Host, null, Ct)).Error);
         await using var scope = factory.Services.CreateAsyncScope();
         return (await AddressSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Ct)).Settings.Pending!.Id;
     }

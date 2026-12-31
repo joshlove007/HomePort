@@ -347,7 +347,9 @@ The session cookie (`Auth/SessionCookie.cs`) is always host-only, whatever `Cook
 over plain http (a LAN address), where a browser would drop a `Secure` cookie. Chunks keep the name (`...C1`, `...C2`).
 While a change between http and https waits to be confirmed, each address keeps its own cookie. Use
 `AddressSnapshot.PublicUrlFor(http)` for a link or cookie that belongs to one request, and `FlowCookies` for the short-lived
-cookies of a sign-in in progress. A cookie issued over plain http says so inside, and never counts over https once HomePort is at an https address.
+cookies of a sign-in in progress. A cookie issued over plain http says so inside. One from HomePort's
+public host, or from the host it had over http, never counts over https once HomePort is at an https address; from that
+former host, Organizr-compatible cookies issued before the move was confirmed count nowhere (`SessionCookie.PlainCounts`).
 Older versions put `homeport_session` on the cookie domain: a request carrying only that is signed in once, the same
 ticket is reissued under the current name, and the old cookie is expired on the cookie domain and on the host. Tickets
 issued since carry a marker, so one that arrives under the old name over https (planted by a sibling subdomain) is

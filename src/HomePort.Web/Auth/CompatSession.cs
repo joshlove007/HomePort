@@ -39,7 +39,7 @@ internal static class CompatSession
     public static Task IssueAsync(SignInEvent signIn, CancellationToken cancellationToken) =>
         IssueAsync(signIn.Http, signIn.User, CurrentUser.From(signIn.Http).SessionId, cancellationToken);
 
-    /// <summary>For a session started at an address on trial, now that it's confirmed: the compat cookie it went without.</summary>
+    /// <summary>The compat cookie for a session that goes without one that counts, since the public address moved.</summary>
     internal static async Task IssueOwedAsync(HttpContext http, System.Security.Claims.ClaimsPrincipal principal, CancellationToken cancellationToken)
     {
         var sessionId = principal.FindFirst(HomePortClaims.SessionId)?.Value;
@@ -144,7 +144,7 @@ internal static class CompatSession
             return new TokenCheck(TokenState.Invalid, null, null, null);
         }
 
-        if (claims.PlainHost is { } plainHost && !SessionCookie.PlainCounts(http, plainHost))
+        if (claims.PlainHost is { } plainHost && !SessionCookie.PlainCounts(http, plainHost, claims.IssuedAt))
         {
             return new TokenCheck(TokenState.NotApproved, claims, null, null);
         }

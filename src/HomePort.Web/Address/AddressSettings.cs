@@ -73,6 +73,9 @@ internal sealed class PendingAddress
     public bool ChecksConnection { get; set; }
 }
 
+/// <summary>A public host HomePort used over plain http until it moved to https, which was confirmed at <see cref="Until"/>.</summary>
+internal sealed record FormerHttpHost(string Host, DateTime Until);
+
 /// <summary>
 /// Settings section <c>address</c> (Admin &gt; Address and network, docs/deploy.md "Address and network"): one row, so the
 /// values and the change waiting to be confirmed are always saved together. Fields this version doesn't know are kept.
@@ -99,8 +102,8 @@ internal sealed class AddressSettings
     /// <summary>Cookie domains used before, whose copies are expired when a cookie is written or deleted (<see cref="CompatCookies"/>).</summary>
     public List<string> FormerCookieDomains { get; set; } = [];
 
-    /// <summary>Public hosts used over http before a move to https: sign-in cookies issued there don't count any more (<see cref="SessionCookie.PlainCounts"/>).</summary>
-    public List<string> FormerHttpHosts { get; set; } = [];
+    /// <summary>Written when a move from http to https is confirmed: what was issued there until then doesn't count any more (<see cref="SessionCookie.PlainCounts"/>).</summary>
+    public List<FormerHttpHost> FormerHttp { get; set; } = [];
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
@@ -172,7 +175,7 @@ internal sealed class AddressSettings
             var settings = (AddressSettings?)SettingsStore.Deserialize(json, typeof(AddressSettings)) ?? new AddressSettings();
             settings.Saved ??= new AddressValues();
             settings.FormerCookieDomains ??= [];
-            settings.FormerHttpHosts ??= [];
+            settings.FormerHttp = [.. (settings.FormerHttp ?? []).Where(former => former?.Host is not null)];
             if (settings.Pending is { } pending)
             {
                 pending.OldHosts ??= [];
@@ -221,7 +224,9 @@ internal sealed class AddressSettings
 /// </summary>
 internal sealed class AddressSnapshot
 {
-    private AddressSnapshot(AddressValues values, PendingAddress? pending, IEnumerable<string> formerCookieDomains, IEnumerable<string> formerHttpHosts)
+    private readonly string? _pendingHost;
+
+    private AddressSnapshot(AddressValues values, PendingAddress? pending, IEnumerable<string> formerCookieDomains, IEnumerable<FormerHttpHost> formerHttp)
     {
         PublicUrl = values.PublicUrl;
         TrustedProxyNetworks = (values.TrustedProxyNetworks ?? []).AsReadOnly();
@@ -232,9 +237,14 @@ internal sealed class AddressSnapshot
         PendingHosts = [.. pending?.OldHosts ?? []];
         Waiting = pending is not null;
         PendingUrl = pending?.OldPublicUrl;
-        PendingOrigin = Uri.TryCreate(PendingUrl, UriKind.Absolute, out var oldUrl) ? GateFramingRewrite.Origin(oldUrl) : null;
+        if (Uri.TryCreate(PendingUrl, UriKind.Absolute, out var oldUrl))
+        {
+            _pendingHost = GateSettings.NormalizeHostName(oldUrl.IdnHost);
+            PendingOrigin = GateFramingRewrite.Origin(oldUrl);
+        }
+
         FormerCookieDomains = [.. formerCookieDomains.Where(domain => !SameDomain(domain, CookieDomain))];
-        FormerHttpHosts = [.. formerHttpHosts];
+        FormerHttp = [.. formerHttp];
         if (Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url))
         {
             PortalHost = GateSettings.NormalizeHostName(url.IdnHost);
@@ -274,8 +284,8 @@ internal sealed class AddressSnapshot
 
     public IReadOnlyList<string> FormerCookieDomains { get; }
 
-    /// <summary><see cref="AddressSettings.FormerHttpHosts"/>.</summary>
-    public IReadOnlyList<string> FormerHttpHosts { get; }
+    /// <summary><see cref="AddressSettings.FormerHttp"/>.</summary>
+    public IReadOnlyList<FormerHttpHost> FormerHttp { get; }
 
     /// <summary><see cref="PublicUrl"/>'s host, lower case.</summary>
     public string? PortalHost { get; }
@@ -339,12 +349,13 @@ internal sealed class AddressSnapshot
             return null;
         }
 
-        return (new AddressSnapshot(saved.Over(compose), settings.Pending, settings.FormerCookieDomains, settings.FormerHttpHosts), unusable);
+        return (new AddressSnapshot(saved.Over(compose), settings.Pending, settings.FormerCookieDomains, settings.FormerHttp), unusable);
     }
 
     /// <summary>
     /// The public address this request belongs to. While a change waits both the old and the new one are in use, each with
-    /// its own cookies and links: the scheme tells them apart, or the whole origin when both have the same scheme.
+    /// its own cookies and links: the scheme tells them apart, or the host when both have the same scheme, or
+    /// the port when they have the same host too.
     /// </summary>
     public string? PublicUrlFor(HttpContext http)
     {
@@ -360,10 +371,12 @@ internal sealed class AddressSnapshot
             return https == IsHttps(PublicUrl) ? PublicUrl : PendingUrl;
         }
 
-        return PendingOrigin is not null && PendingOrigin != PortalOrigin &&
-               GateFramingRewrite.NormalizeOrigin($"{http.Request.Scheme}://{http.Request.Host.Value}") == PendingOrigin
-            ? PendingUrl
-            : PublicUrl;
+        // Not by the request's scheme or a missing port, which a proxy may not pass on.
+        var old = _pendingHost != PortalHost
+            ? _pendingHost is not null && GateSettings.NormalizeHostName(http.Request.Host.Host) == _pendingHost
+            : PendingOrigin is not null && PendingOrigin != PortalOrigin &&
+              GateFramingRewrite.NormalizeOrigin($"{(IsHttps(PublicUrl) ? Uri.UriSchemeHttps : Uri.UriSchemeHttp)}://{http.Request.Host.Value}") == PendingOrigin;
+        return old ? PendingUrl : PublicUrl;
     }
 
     /// <summary>

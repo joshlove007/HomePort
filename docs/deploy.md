@@ -192,7 +192,9 @@ minutes in all, once, so there's time for a two-factor sign-in.
 
 **Moving between http and https** gives each address its own sign-in while the change waits: refreshing, signing out and
 signing in at the old address keep working. Once you keep the change, only the new address's sign-in counts, so everyone
-signs in once more, and a sign-in cookie sent over http before opens nothing over https. Apps that rely on the Organizr or
+signs in once more, and a sign-in cookie sent over http before opens nothing over https. If you keep the old name for
+your home network, people can go on signing in there over http, for the apps there; that sign-in doesn't open the https
+address either. Apps that rely on the Organizr or
 single sign-on cookies keep the old address's until then; people who already signed in at the new address may have to do
 that again for Plex, Jellyfin or Seerr. Browsers don't let an http page replace a cookie set over https, so after moving
 back to http, clear HomePort's cookies in a browser whose apps ask to sign in again.

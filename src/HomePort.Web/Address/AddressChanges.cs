@@ -113,11 +113,6 @@ internal sealed partial class AddressChanges(
             }
         }
 
-        if (AddressSnapshot.IsHttps(movedTo.PublicUrl) && !AddressSnapshot.IsHttps(now.PublicUrl) && old is not null)
-        {
-            settings.FormerHttpHosts = [.. settings.FormerHttpHosts.Prepend(old).Distinct(StringComparer.Ordinal).Take(AddressSettings.MaxFormerCookieDomains)];
-        }
-
         settings.Saved = next;
         AdminAudit.Add(call, UpdateAction, changes.Count == 0
             ? "Where the values come from changed; the values stay the same"
@@ -232,11 +227,24 @@ internal sealed partial class AddressChanges(
             return new AdminError(StatusCodes.Status409Conflict, "That change was already undone.", Code: "address.expired");
         }
 
+        NoteFormerHttp(settings, pending.OldPublicUrl, PublicUrlOf(options, settings), call.Now);
         settings.Pending = null;
         AdminAudit.Add(call, ConfirmAction, "The new address settings are kept");
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         return null;
     }
+
+    // After a move from http to https, what was issued at the old address until now has had its time (SessionCookie.PlainCounts).
+    private static void NoteFormerHttp(AddressSettings settings, string? before, string? after, DateTime now)
+    {
+        if (AddressSnapshot.IsHttps(after) && Uri.TryCreate(before, UriKind.Absolute, out var old) && old.Scheme == Uri.UriSchemeHttp)
+        {
+            settings.FormerHttp = [.. settings.FormerHttp.Prepend(new FormerHttpHost(GateSettings.NormalizeHostName(old.IdnHost), now))
+                .DistinctBy(former => former.Host, StringComparer.Ordinal).Take(AddressSettings.MaxFormerCookieDomains)];
+        }
+    }
+
+    private static string? PublicUrlOf(HomePortOptions options, AddressSettings settings) => AddressSnapshot.From(options.Compose, settings).Snapshot.PublicUrl;
 
     /// <summary>Undoes the waiting change <paramref name="id"/> at once, in the caller's transaction.</summary>
     public static async Task<AdminError?> UndoAsync(AdminCall call, string? id, CancellationToken cancellationToken)
@@ -269,7 +277,10 @@ internal sealed partial class AddressChanges(
 
         // Only the five Compose settings: former cookie domains stay, since browsers still hold cookies there.
         await settings.UndoAsync(call.Db, call.Now, cancellationToken);
+        var options = call.Services.GetRequiredService<HomePortOptions>();
+        var before = PublicUrlOf(options, settings);
         settings.Saved = new AddressValues();
+        NoteFormerHttp(settings, before, PublicUrlOf(options, settings), call.Now);
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         AdminAudit.Add(call, ResetAction, "Address and network settings back to the Compose values");
         await call.Db.SaveChangesAsync(cancellationToken);
@@ -394,7 +405,7 @@ internal sealed partial class AddressChanges(
             try
             {
                 await ApplySectionsAsync(pending.Sections);
-                await ApplyAsync(new AddressSettings { Saved = pending.Previous, FormerCookieDomains = [.. options.Address.FormerCookieDomains], FormerHttpHosts = [.. options.Address.FormerHttpHosts] });
+                await ApplyAsync(new AddressSettings { Saved = pending.Previous, FormerCookieDomains = [.. options.Address.FormerCookieDomains], FormerHttp = [.. options.Address.FormerHttp] });
                 _appliedJson = null;
                 _loaded = false;
             }

@@ -76,19 +76,31 @@ internal static class SessionCookie
     internal static string? PlainHost(HttpContext http) => UsesSecureName(http) ? null : http.Request.Host.Host.ToLowerInvariant();
 
     /// <summary>
-    /// Whether an Organizr-compatible cookie issued over plain http for <paramref name="plainHost"/> still counts: not when
-    /// HomePort is at an https address for good and used that host over http before.
+    /// Whether an Organizr-compatible cookie issued over plain http for <paramref name="plainHost"/> at
+    /// <paramref name="issued"/> still counts. Once HomePort is at an https address for good, one from its public host
+    /// doesn't. Nor does one from the host it had over http: from before the move nowhere, and from after it (the name
+    /// stays in use on the home network) not over https.
     /// </summary>
-    internal static bool PlainCounts(HttpContext http, string plainHost)
+    internal static bool PlainCounts(HttpContext http, string plainHost, DateTimeOffset issued)
     {
         var address = AddressOf(http);
-        return !address.HttpsForGood || !WasPublic(address, plainHost);
+        if (!address.HttpsForGood || !WasPublic(address, plainHost))
+        {
+            return true;
+        }
+
+        return FormerUntil(address, plainHost) is { } until && issued.UtcDateTime > until && !UsesSecureName(http) &&
+               !IsAt(address.PublicUrl, Uri.UriSchemeHttps, plainHost);
     }
 
-    // HomePort's own host, or the one it had over http. Any other host counts everywhere, since a proxy that passes on
-    // neither the host nor the scheme makes https look like plain http at a name inside the network.
+    private static DateTime? FormerUntil(Address.AddressSnapshot address, string host) => address.FormerHttp.FirstOrDefault(former => former.Host == host)?.Until;
+
+    // HomePort's own host, or the one it had over http (still has, while a move to https waits). Any other host counts
+    // everywhere, since a proxy that passes on neither the host nor the scheme makes https look like plain http at a
+    // name inside the network.
     private static bool WasPublic(Address.AddressSnapshot address, string plainHost) =>
-        IsAt(address.PublicUrl, Uri.UriSchemeHttps, plainHost) || address.FormerHttpHosts.Contains(plainHost);
+        IsAt(address.PublicUrl, Uri.UriSchemeHttps, plainHost) ||
+        (address.Waiting && IsAt(address.PendingUrl, Uri.UriSchemeHttp, plainHost)) || FormerUntil(address, plainHost) is not null;
 
     /// <summary>Whether this request's session came from the old cookie (<see cref="SessionCookieManager"/> fell back to it).</summary>
     internal static bool CameFromLegacy(HttpContext http) => http.Items.ContainsKey(FromLegacyItem);
@@ -183,6 +195,15 @@ internal static class SessionCookie
         if (context.Properties.Items.ContainsKey(CompatOwed) && AddressOf(http).HttpsForGood == UsesSecureName(http) && !AddressOf(http).Waiting)
         {
             context.Properties.Items.Remove(CompatOwed);
+            context.ShouldRenew = true;
+            await CompatSession.IssueOwedAsync(http, context.Principal, http.RequestAborted);
+        }
+
+        // Still signed in at the old http name from before the move to https: its Organizr-compatible cookie doesn't count
+        // any more (PlainCounts), and signing in again wouldn't be asked for. Renewing the ticket makes this happen once.
+        if (PlainHost(http) is { } plainHost && AddressOf(http).HttpsForGood && FormerUntil(AddressOf(http), plainHost) is { } until &&
+            context.Properties.IssuedUtc?.UtcDateTime <= until && !IsUnattended(http.Request))
+        {
             context.ShouldRenew = true;
             await CompatSession.IssueOwedAsync(http, context.Principal, http.RequestAborted);
         }
