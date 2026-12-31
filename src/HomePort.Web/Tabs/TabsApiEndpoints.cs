@@ -419,7 +419,7 @@ internal static class TabsApiEndpoints
 
         TabRules.NormalizeFrameSecurity(edited);
         var refused = (sent.Contains("name") ? await TabRules.CheckNameAsync(db, edited.Name, edited.Id, cancellationToken) : null)
-            ?? (sent.Contains("url") || sent.Contains("localUrl") ? TabRules.CheckUrls(edited) : null)
+            ?? (sent.Contains("url") || sent.Contains("localUrl") || edited.Type != before.Type ? TabRules.CheckUrls(edited) : null)
             ?? (sent.Contains("image") ? TabRules.CheckImage(edited.Image) : null)
             ?? TabRules.CheckRange(edited)
             ?? (sent.Contains("categoryId") ? await CheckCategoryAsync(db, edited.CategoryId, cancellationToken) : null)

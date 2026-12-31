@@ -204,6 +204,25 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_homeport_page_needs_a_web_address_to_become_an_app_tab()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigApply);
+        var tab = new Tab { Name = Unique("page"), Url = "api/v2/page/homepage", Image = "x.png", Type = TabType.Internal, Enabled = true, GroupId = GroupLevels.User };
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var refused = await SendAsync(HttpMethod.Patch, $"/tabs/{tab.Id}", token, """{ "opens": "portal" }""");
+        using var moved = await SendAsync(HttpMethod.Patch, $"/tabs/{tab.Id}", token, """{ "opens": "portal", "url": "https://page.example.com/" }""");
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        Assert.Equal(TabRules.AddressMessage, (await ProblemAsync(refused)).GetProperty("title").GetString());
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+    }
+
+    [Fact]
     public async Task A_retried_create_with_the_same_idempotency_key_makes_one_tab()
     {
         var (token, _) = await AgentAsync(AgentScopes.ConfigApply);

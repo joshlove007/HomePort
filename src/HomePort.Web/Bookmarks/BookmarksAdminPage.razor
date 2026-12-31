@@ -173,34 +173,53 @@
 
     /// <summary>
     /// <see cref="AdminPage.ChangeAsync"/>, but a failure (a database error, a change racing another) is shown as a
-    /// message instead of ending the page's connection. The change's transaction isn't committed when it throws.
+    /// message instead of ending the page's connection. The change's transaction isn't committed when it throws, so the
+    /// lists go back to what is saved, as after a refusal.
     /// </summary>
     private async Task<AdminError?> TryChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success)
     {
         try
         {
-            var error = await ChangeAsync(change, success);
-            if (error is not null)
-            {
-                await ReloadListsAsync();
-            }
-
-            return error;
+            return await ChangeAsync(change, success);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Snackbar.Add("That didn't work. Reload the page and try again.", Severity.Error);
+            await ShowSavedOrLastReadAsync();
             return new AdminError(StatusCodes.Status500InternalServerError, "Not saved");
         }
     }
 
-    /// <summary>After a refused change: the lists as they are saved, keeping settings typed but not saved.</summary>
-    private async Task ReloadListsAsync()
+    // The database may still be failing; then what was last read has to do.
+    private async Task ShowSavedOrLastReadAsync()
+    {
+        try
+        {
+            await ShowSavedAsync();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ShowLastRead();
+            StateHasChanged();
+        }
+    }
+
+    private protected override bool ReloadsWhenRefused => true;
+
+    /// <summary>The lists as they are saved, keeping settings typed but not saved.</summary>
+    private protected override async Task ReloadRefusedAsync()
     {
         var typed = (_pluginEnabled, _header, _showTitle);
-        await LoadAsync();
+        await ReadPageAsync();
+        _saved.Take(Snapshot);
         (_pluginEnabled, _header, _showTitle) = typed;
-        StateHasChanged();
+    }
+
+    // Moving a row doesn't change the lists themselves, only where the containers show it.
+    private protected override void ShowLastRead()
+    {
+        _categoryContainer?.Refresh();
+        _bookmarkContainer?.Refresh();
     }
 
     /// <summary>Reads something for a dialog; null (after a message) when the database couldn't be read.</summary>
@@ -234,16 +253,23 @@
 
     private async Task ReadPageAsync()
     {
+        List<BookmarkCategory> categories;
+        List<Bookmark> bookmarks;
         BookmarksSettings settings;
-        (_categories, _bookmarks, _groups, _tabs, settings) = await ReadAsync(async db => (
+        (categories, bookmarks, _groups, _tabs, settings) = await ReadAsync(async db => (
             await db.BookmarkCategories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Bookmarks.AsNoTracking().OrderBy(b => b.Order).ThenBy(b => b.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
             await BookmarkRules.FindTabsAsync(db, CancellationToken.None),
             await BookmarksSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None)));
         (_pluginEnabled, _header, _showTitle) = (settings.PluginEnabled, settings.Header, settings.ShowTitle);
-        _categoryContainer?.Refresh();
-        _bookmarkContainer?.Refresh();
+        // Refilled, not replaced: the drop containers' Refresh sorts the lists they were last given.
+        _categories.Clear();
+        _categories.AddRange(categories);
+        _bookmarks ??= [];
+        _bookmarks.Clear();
+        _bookmarks.AddRange(bookmarks);
+        ShowLastRead();
     }
 
     /// <summary>How the admin pages describe a "visible up to" group.</summary>
@@ -368,9 +394,8 @@
             return;
         }
 
-        _categories.Remove(drop.Item);
-        _categories.Insert(Math.Clamp(drop.IndexInZone, 0, _categories.Count), drop.Item);
-        var order = _categories.Select(c => c.Id).ToList();
+        var order = _categories.Where(c => c.Id != drop.Item.Id).Select(c => c.Id).ToList();
+        order.Insert(Math.Clamp(drop.IndexInZone, 0, order.Count), drop.Item.Id);
         await TryChangeAsync(async (db, caller) =>
         {
             await BookmarkRules.ReorderCategoriesAsync(db, order, CancellationToken.None);
@@ -462,7 +487,7 @@
         return null;
     }, isNew ? $"Added {bookmark.Name}" : $"Saved {bookmark.Name}");
 
-    private Task SetEnabledAsync(Bookmark bookmark, bool enabled) => TryChangeAsync(async (db, caller) =>
+    private protected Task SetEnabledAsync(Bookmark bookmark, bool enabled) => TryChangeAsync(async (db, caller) =>
     {
         var existing = await db.Bookmarks.FindAsync(bookmark.Id);
         if (existing is null)

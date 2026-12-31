@@ -222,9 +222,15 @@
             _groupChoices = await HomepageWidgetRows.GroupChoicesAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>());
         }
 
-        // Switched on (and items whose widget this version doesn't have, so their place shows) in homepage order; the rest by name.
-        _shown = [.. _rows.Where(row => row.Enabled || row.Widget is null)];
         _hasCustomCa = File.Exists(HomepageSetup.CustomCaPath(Options));
+        ShowLastRead();
+    }
+
+    // Switched on (and items whose widget this version doesn't have, so their place shows) in homepage order; the rest by name.
+    private protected override void ShowLastRead()
+    {
+        _shown.Clear();
+        _shown.AddRange((_rows ?? []).Where(row => row.Enabled || row.Widget is null));
         _container?.Refresh();
     }
 

@@ -199,6 +199,8 @@ else
     private static readonly string CategoriesDescription =
         $"The headings that group tabs in the menu. Click one to edit it; drag it by its handle to move it. New tabs go into the default category, and tabs without one show as {CategoryRules.UnsortedName}.";
 
+    // The tabs in the order last read, with what moving one changes on screen before it's saved.
+    private List<(Tab Tab, int Order, int CategoryId)> _lastRead = [];
     private CategoriesSection? _categoriesSection;
     private bool _categoriesView;
 
@@ -245,6 +247,19 @@ else
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
         var docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
         _docked = [.. _tabs.Where(t => docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
+        _lastRead = [.. _tabs.Select(t => (t, t.Order, t.CategoryId))];
+        _container?.Refresh();
+    }
+
+    private protected override void ShowLastRead()
+    {
+        foreach (var (tab, order, categoryId) in _lastRead)
+        {
+            (tab.Order, tab.CategoryId) = (order, categoryId);
+        }
+
+        _tabs?.Clear();
+        _tabs?.AddRange(_lastRead.Select(row => row.Tab));
         _container?.Refresh();
     }
 

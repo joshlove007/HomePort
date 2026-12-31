@@ -120,9 +120,10 @@ internal static class TabsCompatEndpoints
                 return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
             }
 
+            var type = tab.Type;
             var invalid = Apply(body, tab, out var changed)
                 ?? (body.Has("name") ? await TabRules.CheckNameAsync(db, tab.Name, tab.Id, cancellationToken) : null)
-                ?? (body.Has("url") || body.Has("url_local") ? TabRules.CheckUrls(tab) : null)
+                ?? (body.Has("url") || body.Has("url_local") || tab.Type != type ? TabRules.CheckUrls(tab) : null)
                 ?? (body.Has("image") ? TabRules.CheckImage(tab.Image) : null)
                 ?? TabRules.CheckRange(tab);
             if (invalid is not null)

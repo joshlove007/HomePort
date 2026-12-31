@@ -525,7 +525,7 @@
 
     private async Task ReportAsync(AdminError? error, string? success)
     {
-        if (error == AdminError.NotAuthorized)
+        if (error?.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden)
         {
             await ShowRefusalAsync(error);
         }

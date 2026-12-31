@@ -100,6 +100,7 @@ else
 @code {
     private MudDropContainer<Category>? _container;
     private List<Category>? _categories;
+    private List<Category> _lastRead = [];
     private Dictionary<int, int> _tabCounts = [];
     private string? _query;
 
@@ -116,6 +117,14 @@ else
         (_categories, _tabCounts) = await ReadAsync(async db => (
             await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Tabs.GroupBy(t => t.CategoryId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count)));
+        _lastRead = [.. _categories];
+        _container?.Refresh();
+    }
+
+    private protected override void ShowLastRead()
+    {
+        _categories?.Clear();
+        _categories?.AddRange(_lastRead);
         _container?.Refresh();
     }
 
