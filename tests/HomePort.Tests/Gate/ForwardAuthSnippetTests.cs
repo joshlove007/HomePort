@@ -60,16 +60,19 @@ public sealed class ForwardAuthSnippetTests
         foreach (var header in new[] { "Remote-User", "Remote-Email", "Remote-Groups", "Remote-Name" })
         {
             var underscore = header.Replace('-', '_');
+            var dot = header.Replace('-', '.');
             switch (proxy)
             {
                 case ForwardAuthProxy.Traefik:
                     Assert.Contains($"  {header}: \"\"\n", text, StringComparison.Ordinal);
                     Assert.Contains($"  {underscore}: \"\"\n", text, StringComparison.Ordinal);
+                    Assert.Contains($"  {dot}: \"\"\n", text, StringComparison.Ordinal);
                     Assert.Contains("middlewares: [\"sonarr-example-com-clear\", \"sonarr-example-com-check\"]", text, StringComparison.Ordinal);
                     break;
                 case ForwardAuthProxy.Caddy:
                     Assert.InRange(text.IndexOf($"request_header -{header}\n", StringComparison.Ordinal), 0, text.IndexOf("forward_auth", text.IndexOf("route {", StringComparison.Ordinal), StringComparison.Ordinal));
                     Assert.Contains($"request_header -{underscore}\n", text, StringComparison.Ordinal);
+                    Assert.Contains($"request_header -{dot}\n", text, StringComparison.Ordinal);
                     break;
                 default:
                     Assert.Matches($@"location / \{{[^}}]*proxy_set_header {header} \$homeport_\w+;", text);

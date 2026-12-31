@@ -641,7 +641,21 @@ public sealed partial class EdgeTests : IAsyncLifetime
             try
             {
                 await tcp.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"GET /healthz HTTP/1.1\r\nHost: {Portal}\r\n\r\n"), Ct);
-                return await tcp.GetStream().ReadAsync(new byte[4096], Ct).AsTask().WaitAsync(Guard, Ct) > 0;
+                // To the end of the chunked answer: its last bytes may come by themselves, and would pass for the next answer.
+                var answer = new StringBuilder();
+                var buffer = new byte[4096];
+                while (!answer.ToString().EndsWith("\r\n0\r\n\r\n", StringComparison.Ordinal))
+                {
+                    var read = await tcp.GetStream().ReadAsync(buffer, Ct).AsTask().WaitAsync(Guard, Ct);
+                    if (read == 0)
+                    {
+                        return false;
+                    }
+
+                    answer.Append(Encoding.ASCII.GetString(buffer, 0, read));
+                }
+
+                return true;
             }
             catch (IOException)
             {

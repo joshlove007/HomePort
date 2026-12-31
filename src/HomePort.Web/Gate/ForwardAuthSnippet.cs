@@ -201,8 +201,8 @@ public static partial class ForwardAuthSnippet
     // Caddy's own way to write an http address.
     private static string Plain(string address) => address.StartsWith("http://", StringComparison.Ordinal) ? address["http://".Length..] : address;
 
-    // Some apps read Remote_User as Remote-User. nginx drops names with an underscore by itself.
-    private static IEnumerable<string> Spellings => [.. IdentityHeaders, .. IdentityHeaders.Select(header => header.Replace('-', '_'))];
+    // Some apps (CGI, PHP, WSGI) read Remote_User and Remote.User as Remote-User. nginx drops such names by itself.
+    private static IEnumerable<string> Spellings => [.. IdentityHeaders, .. IdentityHeaders.Select(header => header.Replace('-', '_')), .. IdentityHeaders.Select(header => header.Replace('-', '.'))];
 
     private static string Lines(IEnumerable<string> lines) => string.Join('\n', lines);
 

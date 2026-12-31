@@ -5,10 +5,12 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Gate;
@@ -21,10 +23,11 @@ namespace HomePort.Tests.Gate;
 public sealed class ForwardAuthProxyTests
 {
     private const string Host = "sonarr.example.com";
+    private const string Password = "correct horse battery";
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    public static bool Enabled => Environment.GetEnvironmentVariable("HOMEPORT_PROXY_SNIPPETS") == "1";
+    public static bool Enabled => OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("HOMEPORT_PROXY_SNIPPETS") == "1";
 
     [Theory(Skip = "Needs Docker on Linux; set HOMEPORT_PROXY_SNIPPETS=1 to run it.", SkipUnless = nameof(Enabled))]
     [InlineData(ForwardAuthProxy.Nginx, false)]
@@ -41,36 +44,42 @@ public sealed class ForwardAuthProxyTests
         factory.UseKestrel(0);
         factory.StartServer();
         var homePort = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
-        var user = await factory.AddUserAsync("proxy-user", GroupLevels.User);
-        var tooLow = await factory.AddUserAsync("proxy-guest", GroupLevels.Guest);
+        var user = await factory.AddUserAsync("proxy-user", GroupLevels.PowerUser);
+        var tooLow = await factory.AddUserAsync("proxy-low", GroupLevels.User);
         await factory.UpdateAsync(async db =>
         {
+            foreach (var account in await db.Users.ToListAsync(Cancel))
+            {
+                account.PasswordHash = LocalPasswords.Hash(account, Password);
+            }
+
             await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { Hosts = [Host] }, Cancel);
             db.GatedApps.Add(new GatedApp
             {
-                Host = Host, BackendUrl = backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.User,
+                Host = Host, BackendUrl = backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.PowerUser,
                 PathRules = byRules ? [new() { Prefix = "/public", Access = GatePathAccess.Public }] : [],
             });
             await db.SaveChangesAsync(Cancel);
         });
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
 
-        var (text, problem) = ForwardAuthSnippet.Build(proxy, new ForwardAuthApp(Host, byRules ? null : GroupLevels.User, backend.Url), $"http://127.0.0.1:{homePort.Port}");
+        var cookies = await CookiesAsync(homePort, user);
+        var tooLowCookies = await CookiesAsync(homePort, tooLow);
+        var (text, problem) = ForwardAuthSnippet.Build(proxy, new ForwardAuthApp(Host, byRules ? null : GroupLevels.PowerUser, backend.Url), $"http://127.0.0.1:{homePort.Port}");
         Assert.Null(problem);
         await using var running = await RunningProxy.StartAsync(proxy, text!, new Uri(backend.Url).Port);
 
-        var cookies = await CookiesAsync(homePort, user);
         var (status, location, seen) = await running.GetAsync("/calendar?week=2", cookies);
         Assert.True(status == HttpStatusCode.OK, $"{status} {await running.LogsAsync()}");
         Assert.Equal(user.Username, seen["remote-user"]);
-        Assert.Equal("User", seen["remote-groups"]);
-        Assert.False(Has(seen, "remote_user"), "The underscore spelling came through.");
+        Assert.Equal("Power User", seen["remote-groups"]);
+        Assert.False(Has(seen, "remote_user") || Has(seen, "remote.user"), "Another spelling came through.");
 
         (status, location, _) = await running.GetAsync("/calendar?week=2", null);
         Assert.Equal(HttpStatusCode.Redirect, status);
         Assert.Equal("https://portal.example.com/signin?rd=" + Uri.EscapeDataString($"https://{Host}/calendar?week=2"), location);
 
-        (status, _, _) = await running.GetAsync("/", await CookiesAsync(homePort, tooLow));
+        (status, _, _) = await running.GetAsync("/", tooLowCookies);
         Assert.Equal(HttpStatusCode.Forbidden, status);
 
         if (byRules)
@@ -78,7 +87,7 @@ public sealed class ForwardAuthProxyTests
             // Nobody is signed in here, so nothing HomePort says replaces the browser's own claims: they have to go.
             (status, _, seen) = await running.GetAsync("/public/page", null);
             Assert.Equal(HttpStatusCode.OK, status);
-            Assert.DoesNotContain(seen, header => header.Key.Replace('_', '-').StartsWith("remote-", StringComparison.Ordinal) && header.Value.Length > 0);
+            Assert.DoesNotContain(seen, header => header.Key.Replace('_', '-').Replace('.', '-').StartsWith("remote-", StringComparison.Ordinal) && header.Value.Length > 0);
         }
 
         static bool Has(Dictionary<string, string> headers, string name) => headers.TryGetValue(name, out var value) && value.Length > 0;
@@ -87,9 +96,12 @@ public sealed class ForwardAuthProxyTests
     private static async Task<string> CookiesAsync(Uri homePort, User user)
     {
         using var client = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = homePort };
-        using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        client.DefaultRequestHeaders.Host = "portal.example.com";
+        client.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+        using var response = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", user.Username), ("password", Password));
         // Only the shared cookie reaches an app's host in a browser.
-        return SigninFixture.SetCookies(response).Select(cookie => cookie.Split(';')[0]).Single(cookie => cookie.StartsWith("organizr_token_", StringComparison.Ordinal) && !cookie.EndsWith('='));
+        var (name, value) = SigninFixture.FindCookie(response, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException($"No shared cookie: {response.StatusCode}");
+        return $"{name}={value}";
     }
 
     /// <summary>One proxy container with the snippet in the smallest configuration around it.</summary>
@@ -116,7 +128,8 @@ public sealed class ForwardAuthProxyTests
                     command = ["nginx:1.30.9", "nginx", "-c", "/conf/nginx.conf", "-g", "daemon off;"];
                     break;
                 case ForwardAuthProxy.Traefik:
-                    await WriteAsync("dynamic.yml", snippet.Replace("      # Add entryPoints and tls as your other routers have them.", "      entryPoints: [\"https\"]\n      tls: {}", StringComparison.Ordinal));
+                    await WriteAsync("dynamic.yml", snippet.Replace("      # Add entryPoints and tls as your other routers have them.", "      entryPoints: [\"https\"]\n      tls: {}", StringComparison.Ordinal) +
+                        "tls:\n  certificates:\n    - certFile: /conf/cert.pem\n      keyFile: /conf/key.pem\n");
                     command = ["traefik:v3.8.3", $"--entryPoints.https.address=127.0.0.1:{port}", "--providers.file.filename=/conf/dynamic.yml", "--log.level=INFO"];
                     break;
                 default:
@@ -154,7 +167,7 @@ public sealed class ForwardAuthProxyTests
             using var client = Client();
             using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{Host}:{port}{path}");
             request.Headers.Host = Host;
-            foreach (var claim in new[] { "Remote-User", "Remote-Email", "Remote-Groups", "Remote-Name", "Remote_User", "Remote_Groups" })
+            foreach (var claim in new[] { "Remote-User", "Remote-Email", "Remote-Groups", "Remote-Name", "Remote_User", "Remote_Groups", "Remote.User" })
             {
                 request.Headers.TryAddWithoutValidation(claim, "admin");
             }
@@ -194,6 +207,7 @@ public sealed class ForwardAuthProxyTests
         private async Task WaitAsync()
         {
             using var client = Client();
+            var last = "nothing";
             for (var tries = 0; ; tries++)
             {
                 try
@@ -203,15 +217,18 @@ public sealed class ForwardAuthProxyTests
                     {
                         return;
                     }
+
+                    last = response.StatusCode.ToString();
                 }
-                catch (HttpRequestException)
+                catch (HttpRequestException exception)
                 {
                     // Not listening yet.
+                    last = exception.ToString();
                 }
 
                 if (tries == 60 || (await DockerAsync(["inspect", "-f", "{{.State.Running}}", name])).Trim() != "true")
                 {
-                    throw new InvalidOperationException("The proxy didn't start: " + await LogsAsync());
+                    throw new InvalidOperationException($"The proxy didn't start. Last answer: {last}\n{await LogsAsync()}");
                 }
 
                 await Task.Delay(500, Cancel);

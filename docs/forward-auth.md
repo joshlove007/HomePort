@@ -136,7 +136,7 @@ server {
 ```
 
 Apps behind the proxy trust `Remote-User`, `Remote-Email`, `Remote-Groups` and `Remote-Name`, so every example sets or removes all four
-on every request (nginx drops the spelling with underscores, `Remote_User`, by itself): otherwise a browser could send them itself, for example on a page that allows guests (`group=999`),
+on every request (nginx drops the spellings some apps read as the same, `Remote_User` and `Remote.User`, by itself): otherwise a browser could send them itself, for example on a page that allows guests (`group=999`),
 where HomePort answers without them.
 
 Set `X-Forwarded-For` to `$remote_addr` (not `$proxy_add_x_forwarded_for`) so the browser can't add addresses of its
@@ -166,6 +166,10 @@ http:
           Remote_Email: ""
           Remote_Groups: ""
           Remote_Name: ""
+          Remote.User: ""
+          Remote.Email: ""
+          Remote.Groups: ""
+          Remote.Name: ""
   routers:
     sonarr:
       rule: "Host(`sonarr.example.com`)"
@@ -191,6 +195,10 @@ sonarr.example.com {
         request_header -Remote_Email
         request_header -Remote_Groups
         request_header -Remote_Name
+        request_header -Remote.User
+        request_header -Remote.Email
+        request_header -Remote.Groups
+        request_header -Remote.Name
         forward_auth homeport:8080 {
             uri /auth/check?group=4&redirect=1
             # Call HomePort by its own name: Caddy otherwise passes the app's Host on, which the built-in gate would
