@@ -88,6 +88,9 @@ internal sealed record GateRoute(
     /// <summary>The app's path rules, longest prefix first (<see cref="GatePathRules"/>).</summary>
     public IReadOnlyList<GateRouteRule> PathRules { get; init; } = [];
 
+    /// <summary>The app's header rules, in order, both directions (<see cref="GateHeaderRules"/>).</summary>
+    public IReadOnlyList<GateRouteHeader> Headers { get; init; } = [];
+
     /// <summary>How long the app may stay silent (or not take what is sent) before the gate gives up (YARP's activity timeout).</summary>
     public TimeSpan ActivityTimeout { get; init; } = TimeSpan.FromSeconds(GateRules.DefaultActivityTimeoutSeconds);
 
@@ -287,6 +290,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var enabledApps = await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken);
             var apps = enabled ? enabledApps : [];
 
+            var secrets = await GateHeaderRules.ReadSecretsAsync(scope.ServiceProvider.GetRequiredService<SecretStore>(), apps, cancellationToken);
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
             var (jellyfinHost, jellyfinEnabled, jellyfinBasePath) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false, string.Empty);
             var revision = ++_revision;
@@ -302,7 +306,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 {
                     // Path mode: only with the Admin's confirmation, and never over one of HomePort's own paths.
                     if (PortalHost is not null && app.SameOriginConfirmed && IsUsablePrefix(app.PathPrefix, reserved ??= AppSlugs.Reserved(scope.ServiceProvider)) &&
-                        ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } pathRoute &&
+                        ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision, secrets) is { } pathRoute &&
                         !byPrefix.Any(other => string.Equals(other.PathPrefix, pathRoute.PathPrefix, StringComparison.OrdinalIgnoreCase)))
                     {
                         byPrefix.Add(pathRoute with { Host = PortalHost });
@@ -315,7 +319,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                     continue;
                 }
 
-                if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
+                if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision, secrets) is { } route && route.Host != PortalHost)
                 {
                     route = route with { HostOnlyCookie = UsesHandshake(route.Host, null, route.HostOnlyCookie, sharedCookieDomain) };
                     byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled, JellyfinBasePath = jellyfinBasePath } : route);
@@ -422,7 +426,10 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         return index.ByRoute.GetValueOrDefault(route.RouteId);
     }
 
-    internal static GateRoute? ToRoute(GatedApp app, IReadOnlyList<IPNetwork> globalLan, string? portalOrigin, IReadOnlyList<string> homePortAncestors, long revision)
+    /// <param name="headerSecrets">The secret header values by key; without them (the callers that never forward) those rules have none.</param>
+    internal static GateRoute? ToRoute(
+        GatedApp app, IReadOnlyList<IPNetwork> globalLan, string? portalOrigin, IReadOnlyList<string> homePortAncestors, long revision,
+        IReadOnlyDictionary<string, string>? headerSecrets = null)
     {
         if (!Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend))
         {
@@ -465,6 +472,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             CookieAllowList = [.. app.CookieAllowList],
             ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),
             PathRules = GatePathRules.Compile(app.PathRules),
+            Headers = GateHeaderRules.Compile(app.HeaderRules, headerSecrets),
             // Out of range (a row from before the setting existed reads 0): the defaults.
             ActivityTimeout = TimeSpan.FromSeconds(GateRules.IsActivityTimeout(app.ActivityTimeoutSeconds) ? app.ActivityTimeoutSeconds : GateRules.DefaultActivityTimeoutSeconds),
             ConnectTimeout = TimeSpan.FromSeconds(app.ConnectTimeoutSeconds is { } connect && GateRules.IsConnectTimeout(connect) ? connect : GateRules.DefaultConnectTimeoutSeconds),
