@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLogger
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>SHIP · Homepage · Admin · HomePort</PageTitle>
 
@@ -37,10 +38,7 @@
             <MudCard Outlined="true" Class="mb-4">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-                    @if (_test is { } test)
-                    {
-                        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-2" role="status">@test.Message</MudAlert>
-                    }
+                    <ConnectionResult Result="_test" Test="Connection" Class="mt-2" Dense="true" FailureSeverity="Severity.Warning" />
                     else if (_busy && !string.IsNullOrWhiteSpace(_form.Url))
                     {
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2" role="status">Checking SHIP…</MudText>
@@ -107,6 +105,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         (_form, var hasToken) = await ReadAsync(async db =>
             (await new SettingsStore(db, Time).GetAsync<ShipSettings>(ShipSettings.Section),
              await Secrets(db).ExistsAsync(ShipSettings.TokenSecret)));
@@ -171,6 +170,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             _form!.RefreshMs = _refreshSeconds * 1000;

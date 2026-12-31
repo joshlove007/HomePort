@@ -1,0 +1,70 @@
+@inherits AdminPage
+@implements IDisposable
+@using HomePort.Web.Homepage
+
+@* Widgets are switched on, but no tab shows the homepage they are on: says so where widgets are set up, with one click
+   that fixes it. Nothing while a tab shows the homepage. *@
+@if (_tab is { Shown: false } tab)
+{
+    <MudAlert Severity="Severity.Warning" Class="@Class" role="status">
+        <div class="d-flex flex-wrap align-center gap-3">
+            @if (tab.FrontDoor)
+            {
+                <span>HomePort is set to Front door only, which has no homepage, so nobody can see its widgets.</span>
+                <MudButton Href="@PortalSettingsPage.ModeHref" Variant="Variant.Outlined" Size="Size.Small">Portal settings</MudButton>
+            }
+            else if (tab.TurnedOff is { } off)
+            {
+                <span>The @off.Name tab is off, so nobody can see the homepage or its widgets.</span>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="@(() => ShowAsync($"{off.Name} is in the menu"))" Disabled="_busy">Turn on the @off.Name tab</MudButton>
+            }
+            else
+            {
+                <span>No tab shows the homepage, so nobody can see it or its widgets.</span>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="@(() => ShowAsync("Added the homepage tab, first in the menu"))" Disabled="_busy">Add the homepage tab</MudButton>
+            }
+        </div>
+    </MudAlert>
+}
+
+@code {
+    private HomepageTab? _tab;
+    private bool _busy;
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Changes.Saved += OnSaved;
+        await base.OnInitializedAsync();
+    }
+
+    private protected override bool ReloadsWhenRefused => true;
+
+    private protected override async Task LoadAsync() =>
+        _tab = await ReadAsync(db => HomepageTab.FindAsync(db, new SettingsStore(db, Time), CancellationToken.None));
+
+    private async Task ShowAsync(string done)
+    {
+        _busy = true;
+        try
+        {
+            await ChangeAsync((db, caller) => HomepageTab.ShowAsync(db, caller, Time, CancellationToken.None), done);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OnSaved(object sender)
+    {
+        if (!ReferenceEquals(sender, this))
+        {
+            _ = InvokeAsync(ReloadIfAdminAsync);
+        }
+    }
+
+    public void Dispose() => Changes.Saved -= OnSaved;
+}

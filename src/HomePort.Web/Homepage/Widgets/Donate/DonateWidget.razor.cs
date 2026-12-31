@@ -57,6 +57,9 @@ public sealed partial class DonateWidget
         };
     }
 
+    /// <summary>The card itself; Stripe is only asked for someone's own donations, and when they donate.</summary>
+    public override Task<bool> ReadsAppAsync(HomepageWidgetContext context) => Task.FromResult(false);
+
     /// <summary>Organizr's not_empty: the secret key and the product.</summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {

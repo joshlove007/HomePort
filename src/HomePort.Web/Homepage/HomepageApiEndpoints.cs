@@ -226,7 +226,7 @@ internal static class HomepageApiEndpoints
         // Saved places come first, as on the homepage. Widgets without an item are off and keep their default order after them.
         var ordered = rows.OrderBy(row => row.Item is null).ThenBy(row => row.Order).ThenBy(row => row.Item?.Id ?? int.MaxValue);
         return [.. ordered.Select((row, index) => new WidgetView(row.Type, row.Title, row.Widget is not null, row.Enabled, row.GroupId,
-            index + 1, row.RefreshSeconds, StatusName(row.Status))).Where(row => only is null || row.Type == only.Type)];
+            index + 1, row.RefreshSeconds, StatusName(row))).Where(row => only is null || row.Type == only.Type)];
     }
 
     /// <summary>What <paramref name="widget"/> is set to now, read as <see cref="HomepageWidgetRows.LoadAsync"/> reads it.</summary>
@@ -264,11 +264,12 @@ internal static class HomepageApiEndpoints
                 : null);
     }
 
-    private static string StatusName(AdminStatus status) => status switch
+    private static string StatusName(WidgetRow row) => row.Status switch
     {
         AdminStatus.Off => "off",
         AdminStatus.NeedsSetup => "needs-setup",
         AdminStatus.Problem => "problem",
+        _ when row.Unchecked => "not-checked",
         _ => "ok",
     };
 

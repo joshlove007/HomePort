@@ -28,6 +28,12 @@ public abstract class HomepageWidgetComponent : ComponentBase
     public virtual Task<string?> MissingSettingAsync(HomepageWidgetContext context) => Task.FromResult<string?>(null);
 
     /// <summary>
+    /// False when the card is made of HomePort's own data, so there's no app that could be down. The admin pages say
+    /// "Not checked yet" about any other widget until its app has answered.
+    /// </summary>
+    public virtual Task<bool> ReadsAppAsync(HomepageWidgetContext context) => Task.FromResult(true);
+
+    /// <summary>
     /// Artwork for <c>/api/v2/homepage/image?source=&lt;type&gt;</c>: the image's bytes, or null for the placeholder.
     /// The image proxy checks the gate, caches the result and only passes on real images. When the app is down (null or
     /// an exception) an expired cached copy is served instead; throw <see cref="HomepageImageRefusedException"/> to say

@@ -6,6 +6,7 @@
 @inherits AdminPage
 @using HomePort.Integrations.OctoPrint
 @using HomePort.Web.Admin
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>OctoPrint · Homepage · Admin · HomePort</PageTitle>
 
@@ -38,10 +39,7 @@
                 <div class="mt-4">
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || !_isAdmin)">Test connection</MudButton>
                 </div>
-                @if (_test is { } test)
-                {
-                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
-                }
+                <ConnectionResult Result="_test" Test="Connection" Class="mt-4" />
             </MudPaper>
 
             <MudPaper Outlined="true" Class="pa-4">
@@ -82,6 +80,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var settings = await services.GetRequiredService<SettingsStore>().GetAsync<OctoPrintSettings>(OctoPrintSettings.Section);
@@ -118,6 +117,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(_form));
         try
         {
             // A fresh scope per test; the caller is checked again first, as for every change.

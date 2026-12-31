@@ -1,5 +1,5 @@
 @attribute [HomepageWidget(TypeId, "Calendar", Order = 14, RefreshSeconds = 60, EnabledKey = "homepageCalendarEnabled",
-    SettingsPage = "/admin/homepage/calendar", Script = "js/widgets/calendar.js", Icon = "materialize::calendar-month",
+    AlsoReads = ["homepage.sonarr", "homepage.radarr", "homepage.lidarr", "homepage.trakt", "homepage.sickrage", "homepage.couchpotato"], SettingsPage = "/admin/homepage/calendar", Script = "js/widgets/calendar.js", Icon = "materialize::calendar-month",
     Description = "Upcoming episodes, movies and albums from Sonarr, Radarr and Lidarr, and events from iCal feeds, as a month, a week or an agenda.")]
 @inherits HomepageWidgetComponent
 
