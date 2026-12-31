@@ -1362,7 +1362,7 @@ public sealed class OrganizrImportTests
         organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
 
         var check = await RunAsync(factory, organizr, apply: false);
-        await RunAsync(factory, organizr, apply: true);
+        await AgreeAndApplyAsync(factory, organizr);
         var again = await RunAsync(factory, organizr, apply: false);
 
         Assert.StartsWith("1 person from Organizr gets HomePort's group 'family' and can open everything that group can", check.Warnings[0].Message, StringComparison.Ordinal);
@@ -1410,7 +1410,7 @@ public sealed class OrganizrImportTests
         organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
 
         var check = await RunAsync(factory, organizr, apply: false);
-        await RunAsync(factory, organizr, apply: true);
+        await AgreeAndApplyAsync(factory, organizr);
         await RunAsync(factory, organizr, apply: true);
 
         Assert.StartsWith($"1 person from Organizr gets HomePort's group '{name}' and can open everything that group can", check.Warnings[0].Message, StringComparison.Ordinal);
@@ -1419,6 +1419,145 @@ public sealed class OrganizrImportTests
             var group = await db.Groups.SingleAsync(g => g.Id == 5, Cancel);
             Assert.Equal((name, "images/groups/own.png"), (group.Name, group.Image));
         });
+    }
+
+    [Fact]
+    public async Task Nobody_gets_into_a_group_of_homeports_own_without_a_yes_for_exactly_that()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 5, Name = "Trusted" });
+            db.GatedApps.Add(new GatedApp { Host = "vault.example.test", BackendUrl = "http://192.0.2.1", MinGroupId = GroupLevels.Admin, AllowedGroupIds = [5] });
+            db.GatedApps.Add(new GatedApp { Host = "wiki.example.test", BackendUrl = "http://192.0.2.1", MinGroupId = 42 });
+            db.GatedApps.Add(new GatedApp
+            {
+                Host = "tool.example.test",
+                BackendUrl = "http://192.0.2.1",
+                MinGroupId = GroupLevels.Admin,
+                PathRules = [new GatePathRule { Prefix = "/public", Access = GatePathAccess.SignIn, MinGroupId = 5 }],
+            });
+            db.GatedApps.Add(new GatedApp { Host = "admin.example.test", BackendUrl = "http://192.0.2.1", MinGroupId = GroupLevels.Admin });
+            db.Tabs.Add(new Tab { Id = 90, Name = "Safe", Url = "https://vault.example.test", GroupId = 5, Enabled = true });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
+
+        async Task<ImportReport> RefusedAsync(ImportOptions? options)
+        {
+            var refused = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true, options));
+            await factory.UpdateAsync(async db =>
+            {
+                Assert.False(await db.Users.AnyAsync(u => u.Username == "alice", Cancel));
+                Assert.False(await db.AuditLog.AnyAsync(a => a.Action == "import.organizr", Cancel));
+            });
+            Assert.False(refused.Report!.Applied);
+            return refused.Report;
+        }
+
+        var check = await RunAsync(factory, organizr, apply: false);
+        var joining = Assert.Single(check.Joining);
+        Assert.Equal((5, "Trusted", "Family"), (joining.Level, joining.Group, joining.InOrganizr));
+        Assert.Equal(["alice"], joining.People);
+        Assert.Equal(["tool.example.test", "vault.example.test", "wiki.example.test"], joining.Apps);
+        Assert.Contains("Safe", joining.Tabs);
+
+        Assert.Equal(check.JoiningKey, (await RefusedAsync(null)).JoiningKey);
+        await RefusedAsync(new ImportOptions { LetPeopleJoin = ["Board", "Family"] });
+
+        // Someone else in it since the check, and then an app it opens.
+        var agreed = new ImportOptions { JoiningAgreed = check.JoiningKey };
+        organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'carol'");
+        Assert.Equal(["alice", "carol"], Assert.Single((await RefusedAsync(agreed)).Joining).People.Order());
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE username = 'carol'");
+        await factory.UpdateAsync(async db =>
+        {
+            (await db.GatedApps.SingleAsync(a => a.Host == "admin.example.test", Cancel)).AllowedGroupIds = [5];
+            await db.SaveChangesAsync(Cancel);
+        });
+        var now = await RefusedAsync(agreed);
+
+        var applied = await RunAsync(factory, organizr, apply: true, new ImportOptions { JoiningAgreed = now.JoiningKey });
+        Assert.True(applied.Applied);
+        Assert.Single(applied.Joining);
+        // They're in now, so there's nothing to agree to any more.
+        Assert.Empty((await RunAsync(factory, organizr, apply: true)).Joining);
+        await factory.UpdateAsync(async db => Assert.Equal(5, (await db.Users.SingleAsync(u => u.Username == "alice", Cancel)).GroupId));
+    }
+
+    [Fact]
+    public async Task The_command_stops_before_people_get_into_homeports_own_group_and_goes_on_when_it_is_named()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 5, Name = "Trusted" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
+        for (var i = 0; i < 12; i++)
+        {
+            organizr.Execute($"INSERT INTO users (id, username, group_id) VALUES ({100 + i}, 'person{i}', 5)");
+        }
+
+        async Task<(int ExitCode, string Output)> CommandAsync(params string[] more)
+        {
+            using var output = new StringWriter();
+            var command = ImportCli.Parse(["--db", organizr.DatabasePath, "--config", organizr.ConfigPath, .. more])!;
+            return (await ImportCli.RunAsync(command, factory.Services, factory.DataPath, output), output.ToString());
+        }
+
+        var check = await CommandAsync();
+        var stopped = await CommandAsync("--apply");
+        await factory.UpdateAsync(async db => Assert.False(await db.Users.AnyAsync(u => u.Username == "alice", Cancel)));
+        var agreed = await CommandAsync("--apply", "--let-people-join", "trusted");
+
+        Assert.Equal((0, 1, 0), (check.ExitCode, stopped.ExitCode, agreed.ExitCode));
+        Assert.StartsWith("Import failed: People from Organizr would get into groups set up in HomePort", stopped.Output, StringComparison.Ordinal);
+        foreach (var text in new[] { check.Output, stopped.Output })
+        {
+            Assert.Contains("'Trusted' (level 5, 'Family' in Organizr)", text, StringComparison.Ordinal);
+            Assert.Contains("13 people: alice, person0", text, StringComparison.Ordinal);
+            Assert.Contains("person11", text, StringComparison.Ordinal);
+            Assert.Contains("--let-people-join <group name>", text, StringComparison.Ordinal);
+        }
+
+        await factory.UpdateAsync(async db => Assert.Equal(13, await db.Users.CountAsync(u => u.GroupId == 5, Cancel)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_directory_only_import_says_how_to_make_an_admin_and_goes_on_with_one(bool directoryOnlyAlready)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE username = 'admin'");
+        if (directoryOnlyAlready)
+        {
+            await factory.UpdateAsync(async db =>
+            {
+                db.Settings.Add(new SettingsSection { Name = "ldap", Json = """{"mode":"external"}""", Updated = DateTime.UtcNow });
+                await db.SaveChangesAsync(Cancel);
+            });
+        }
+
+        var refused = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
+        var admin = await factory.AddUserAsync("olive", GroupLevels.Admin);
+        await factory.UpdateAsync(async db =>
+        {
+            // What 'admin create-admin' and 'admin make-local' set.
+            var olive = await db.Users.SingleAsync(u => u.Id == admin.Id, Cancel);
+            olive.PasswordHash = UserRules.HashPassword(olive, "Correct-horse-1");
+            (olive.AuthSource, olive.DirectorySignInDisabled) = (UserRules.LocalSource, true);
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        Assert.Contains("'admin create-admin <user>' and then 'admin make-local <user>'", refused.Message, StringComparison.Ordinal);
+        Assert.True((await RunAsync(factory, organizr, apply: true)).Applied);
     }
 
     [Fact]
@@ -2649,6 +2788,10 @@ public sealed class OrganizrImportTests
             ? await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel)
             : await importer.DryRunAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel);
     }
+
+    /// <summary>Applies as an Admin does who saw who gets into HomePort's own groups and ticked it.</summary>
+    private static async Task<ImportReport> AgreeAndApplyAsync(HomePortFactory factory, OrganizrFixture organizr) =>
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { JoiningAgreed = (await RunAsync(factory, organizr, apply: false)).JoiningKey });
 
     private static async Task<string?> SecretAsync(HomePortFactory factory, string name)
     {

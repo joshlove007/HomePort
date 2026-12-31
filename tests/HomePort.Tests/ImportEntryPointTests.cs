@@ -128,6 +128,9 @@ public sealed class ImportEntryPointTests : IClassFixture<HomePortFactory>
         Assert.True(apply.Options.IncludeSessions);
         Assert.True(apply.Options.SkipSecrets);
         Assert.Equal("/www", apply.Options.WebRoot);
+        Assert.Empty(apply.Options.LetPeopleJoin);
+        Assert.Equal(["Trusted", "Close family"], ImportCli.Parse(["--db", "a.db", "--config", "c.php", "--let-people-join", "Trusted", "--let-people-join", "Close family"])!.Options.LetPeopleJoin);
+        Assert.Null(ImportCli.Parse(["--db", "a.db", "--config", "c.php", "--let-people-join"]));
         Assert.Null(ImportCli.Parse(["--db", "a.db", "--config", "c.php", "--unknown"]));
     }
 }

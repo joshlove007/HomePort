@@ -30,6 +30,7 @@ dotnet HomePort.Web.dll import --db /path/to/organizr.db --config /path/to/confi
 | `--include-sessions` | Carry over Organizr's unexpired sessions (see [Sessions](#sessions)). |
 | `--skip-secrets` | Don't import passwords, tokens and API keys; enter them again in HomePort. A URL a stored credential is sent to keeps its saved value ([Secrets](#secrets)). |
 | `--webroot <dir>` | Organizr's web root, for copying images. By default it's worked out from `config.php`'s location (`<web root>/data/config/` or `api/config/`). |
+| `--let-people-join <group>` | Let people from Organizr into this group set up in HomePort, by its name; once for each group. An import that would do that without it stops, see [HomePort's own rows](#homeports-own-rows). |
 
 The command uses the same data folder (`HomePort__DataPath`) and Data Protection keys as the web app, so stop
 HomePort or point both at the same folder. In the container:
@@ -142,11 +143,16 @@ HomePort kept that record are recognised by the same id and the same name (or, f
 - **An imported tab the gate, Dock or another service uses now** isn't updated any more: its address is theirs.
 - **Deleted and made again:** a deleted row is no longer the import's, so what replaces it in HomePort is HomePort's own,
   also with the same name or, for a group, the same level. Without a record, or if an older HomePort was running in
-  between, the audit log says what was made or deleted in HomePort. In doubt, a row counts as HomePort's own.
+  between, the audit log says what was made or deleted in HomePort. One case can't be told apart: a group deleted and made
+  again with exactly the same name while an older HomePort was running, when the audit log no longer goes back that far
+  (it keeps a year unless you change that). It still counts as the import's.
 - **Groups** can't move, because a group's id is its level. One made or renamed in HomePort keeps its name and image, and
   the people and tabs Organizr has at that level belong to it. The report lists them. When that gives people a group
-  they're not in yet, also one with the same name as theirs in Organizr, the check says so first, before anything is written: which group, how many people, who
-  (the first 10), and that they can open everything the group can.
+  they're not in yet, also one with the same name as theirs in Organizr, the import needs a yes for each such group. The check lists
+  the group, everyone who'd get in, and the gated apps and tabs it opens. The wizard has a tick for each, and Import stays
+  off without it. The command stops, writes nothing and exits with 1 unless `--let-people-join` names the group. The import
+  compares the wizard's ticks with what it's about to do, so if the people, the group or what it opens changed since the
+  check, it stops and asks again.
 
 [Settings](#settings) and [homepage widgets](#homepage-widgets) are different: there's one of each, so Organizr's
 replace what's there. The wizard says so before it runs, and the report names each one that changes.

@@ -49,6 +49,12 @@ public sealed class ImportReport
 
     public List<ImportWarning> Warnings { get; } = [];
 
+    /// <summary>Who gets into which group set up in HomePort; an import needs the Admin's yes for it.</summary>
+    public List<ImportJoining> Joining { get; } = [];
+
+    /// <summary>Stands for exactly <see cref="Joining"/>; null when it's empty.</summary>
+    public string? JoiningKey => ImportJoining.KeyOf(Joining);
+
     /// <summary>Config keys kept verbatim in the <c>unmapped</c> settings section.</summary>
     public List<string> UnmappedKeys { get; } = [];
 
@@ -82,6 +88,7 @@ public sealed class ImportReport
     {
         var text = new StringBuilder();
         text.AppendLine(Applied ? "Import applied." : "Dry run: nothing was written. Run again with --apply to import.");
+        text.Append(JoiningText());
         text.AppendLine();
         text.AppendLine(CultureInfo.InvariantCulture, $"{"What",-22} {"Read",6} {"Create",7} {"Update",7} {"Skip",6} {"Kept",6}");
         foreach (var count in Counts)
@@ -95,6 +102,30 @@ public sealed class ImportReport
         Section(text, "Secrets kept but unused by HomePort (values not shown)", UnusedSecrets);
         Section(text, "Mapped", Mappings.Select(m => $"{m.From} -> {m.To}"));
         Section(text, "Kept in the unmapped settings bag", UnmappedKeys.Count == 0 ? [] : [string.Join(", ", UnmappedKeys)]);
+        return text.ToString();
+    }
+
+    /// <summary>Everyone who gets into a group set up in HomePort, and before an import how to agree to it. Empty when nobody does.</summary>
+    public string JoiningText()
+    {
+        if (Joining.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var text = new StringBuilder();
+        text.AppendLine();
+        text.AppendLine(Applied ? "People from Organizr who are in groups set up in HomePort now:" : "People from Organizr who would get into groups set up in HomePort:");
+        foreach (var line in Joining.SelectMany(j => j.Lines()))
+        {
+            text.AppendLine(CultureInfo.InvariantCulture, $"  {line}");
+        }
+
+        if (!Applied)
+        {
+            text.AppendLine("If they should, add --let-people-join <group name> to --apply, once for each group. If not, move them to another group in Organizr first.");
+        }
+
         return text.ToString();
     }
 

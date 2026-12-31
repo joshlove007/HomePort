@@ -166,10 +166,10 @@ public sealed partial class OrganizrImport
     }
 
     // First in the report, so it's read before anyone confirms: this is about access, not names.
-    private static void WarnJoining(Run run, SortedDictionary<int, List<string>> joining)
+    private static void WarnJoining(Run run)
     {
         const int Shown = 10;
-        foreach (var (level, names) in joining.Reverse())
+        foreach (var (level, names) in run.Joining.Reverse())
         {
             var (name, inOrganizr) = run.OwnGroups[level];
             var people = names.Count == 1 ? "1 person from Organizr gets" : $"{names.Count.ToString(CultureInfo.InvariantCulture)} people from Organizr get";
@@ -177,7 +177,39 @@ public sealed partial class OrganizrImport
             var more = names.Count > Shown ? $" and {(names.Count - Shown).ToString(CultureInfo.InvariantCulture)} more" : string.Empty;
             run.Report.Warnings.Insert(0, new(ImportSeverity.Warning,
                 $"{people} HomePort's group '{name}' and can open everything that group can, because it has level {level.ToString(CultureInfo.InvariantCulture)}, {why}: " +
-                $"{string.Join(", ", names.Take(Shown))}{more}. If they shouldn't, move them to another group in Organizr before you import."));
+                $"{string.Join(", ", names.Take(Shown).Select(n => $"'{n}'"))}{more}.{(run.Report.Applied ? string.Empty : " If they shouldn't, move them to another group in Organizr before you import.")}"));
+        }
+    }
+
+    /// <summary>
+    /// Fills <see cref="ImportReport.Joining"/>, and stops an import the Admin didn't agree to: checked here, in the import
+    /// itself, so people added in Organizr since the check count too.
+    /// </summary>
+    private async Task ReportJoiningAsync(Run run, bool apply, CancellationToken cancellationToken)
+    {
+        if (run.Joining.Count == 0)
+        {
+            return;
+        }
+
+        var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ThenBy(a => a.PathPrefix).ToListAsync(cancellationToken);
+        var tabs = await db.Tabs.AsNoTracking().Where(t => t.Enabled).OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(cancellationToken);
+        foreach (var (level, people) in run.Joining)
+        {
+            var (name, inOrganizr) = run.OwnGroups[level];
+            run.Report.Joining.Add(new(level, name, inOrganizr, people,
+                // As the gate decides (GateRules.IsAllowed), path rules included.
+                [.. apps.Where(a => GroupLevels.Allows(level, a.MinGroupId) || a.AllowedGroupIds.Contains(level) ||
+                    a.PathRules.Any(r => r.MinGroupId is { } min && GroupLevels.Allows(level, min))).Select(a => a.Host + a.PathPrefix)],
+                // As the menu does (TabVisibility.IsVisible).
+                [.. tabs.Where(t => (t.GroupIdMax <= level && level <= t.GroupId) || (t.AddToAdmin && level <= GroupLevels.CoAdmin)).Select(t => t.Name)]));
+        }
+
+        var named = run.Options.LetPeopleJoin;
+        if (apply && run.Options.JoiningAgreed != run.Report.JoiningKey && !run.Report.Joining.TrueForAll(j => named.Any(n => SameName(n, j.Group))))
+        {
+            run.Report.Applied = false;
+            throw new ImportException("People from Organizr would get into groups set up in HomePort, and nobody agreed to that yet, or it's different now than in the check. Nothing was written.") { Report = run.Report };
         }
     }
 
@@ -243,7 +275,7 @@ public sealed partial class OrganizrImport
         }
 
         // People who land in a group HomePort's Admin set up for others, because it has the level of their Organizr group.
-        var joining = new SortedDictionary<int, List<string>>();
+        var joining = run.Joining;
         var bcryptCount = 0;
         var lockScreenCount = 0;
         var rows = run.Snapshot.Read("users");
@@ -353,7 +385,7 @@ public sealed partial class OrganizrImport
                     joining[groupId.Value] = names = [];
                 }
 
-                names.Add($"'{username}'");
+                names.Add(username);
             }
 
             run.People[id.Value] = userId;
@@ -430,7 +462,7 @@ public sealed partial class OrganizrImport
 
         await db.SaveChangesAsync(cancellationToken);
 
-        WarnJoining(run, joining);
+        WarnJoining(run);
         if (lockScreenCount > 0)
         {
             run.Report.Info($"{lockScreenCount} user(s) had Organizr's lock screen on (an idle tab). That isn't carried over: HomePort's lock is an admin's block, so they can sign in as usual.");
@@ -616,9 +648,9 @@ public sealed partial class OrganizrImport
         else if (after.Count == 0)
         {
             var how = directory.Mode == "external"
-                ? "Passwords are checked by the directory only, so an admin needs to be linked to the imported LDAP directory (or to a single sign-on provider that works in HomePort now)."
-                : "An admin needs a password HomePort can check, a link to the imported LDAP directory, or a link to a single sign-on provider that works in HomePort now.";
-            message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} A directory whose settings the import changes doesn't count, since nobody has signed in through it yet. Fix an admin in Organizr (or HomePort) first.";
+                ? "Passwords are checked by the directory only, but an Admin with a local account and a password in HomePort is enough: run 'admin create-admin <user>' and then 'admin make-local <user>' (for an existing Admin, Make local on the Users page does the same), and import again. A link to a single sign-on provider that works in HomePort now is enough too."
+                : "An admin needs a password HomePort can check (the command 'admin create-admin <user>' makes one with it), or a link to a single sign-on provider that works in HomePort now.";
+            message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} A directory whose settings the import changes doesn't count, since nobody has signed in through it yet.";
         }
         else
         {

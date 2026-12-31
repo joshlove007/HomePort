@@ -285,7 +285,8 @@ Admin with the admin command instead ([A fresh install](#a-fresh-install-without
    ```
 
    Options: `--skip-secrets` (enter passwords and API keys again yourself) and `--include-sessions` (carry over
-   Organizr's sign-ins; off by default, so everyone signs in once after the switch, which is the safer choice).
+   Organizr's sign-ins; off by default, so everyone signs in once after the switch, which is the safer choice). If the
+   dry run says people would get into groups you set up in HomePort, name each with `--let-people-join <group>` to agree.
 
 5. Comment the `/import` line out again, `sudo docker compose up -d`, and delete `/path/to/homeport/import`.
 

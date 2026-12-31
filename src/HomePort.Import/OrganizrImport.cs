@@ -75,6 +75,7 @@ public sealed partial class OrganizrImport(
             await SaveMadeAsync(run, cancellationToken);
             images.ReportBundledImages();
             await CheckAnAdminRemainsAsync(run, apply, adminsBefore, cancellationToken);
+            await ReportJoiningAsync(run, apply, cancellationToken);
 
             if (apply)
             {
@@ -243,6 +244,9 @@ public sealed partial class OrganizrImport(
 
         /// <summary>Groups made or renamed in HomePort, by level, with Organizr's name for that level (null: it has none).</summary>
         public Dictionary<int, (string Name, string? InOrganizr)> OwnGroups { get; } = [];
+
+        /// <summary>Who this run puts in which of <see cref="OwnGroups"/>, by level.</summary>
+        public SortedDictionary<int, List<string>> Joining { get; } = [];
 
         /// <summary>Organizr category id to HomePort's <see cref="Category.CategoryId"/>.</summary>
         public Dictionary<int, int> Categories { get; } = [];
