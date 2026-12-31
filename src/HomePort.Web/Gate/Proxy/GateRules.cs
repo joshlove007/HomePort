@@ -119,6 +119,28 @@ internal static class GateRules
     /// <summary>Whether two hosts are the same site for cookies (SameSite), see <see cref="RegistrableDomain"/>.</summary>
     public static bool IsSameSite(string host, string other) => RegistrableDomain(host) == RegistrableDomain(other);
 
+    /// <summary>
+    /// Whether another site's page made this request to <paramref name="host"/>. Browsers say so in <c>Sec-Fetch-Site</c>,
+    /// except Chromium on a WebSocket handshake; that always names its page in <c>Origin</c>, which must then be the app's
+    /// own host or one the shared cookie (<paramref name="sharedCookieDomain"/>) reaches. Neither header: not a browser's page.
+    /// </summary>
+    public static bool IsCrossSite(HttpRequest request, string host, string? sharedCookieDomain)
+    {
+        if (request.Headers["Sec-Fetch-Site"].ToString() is { Length: > 0 } site)
+        {
+            return site == "cross-site";
+        }
+
+        if (request.Headers.Origin.ToString() is not { Length: > 0 } origin)
+        {
+            return false;
+        }
+
+        return !Uri.TryCreate(origin, UriKind.Absolute, out var page) ||
+            GateSettings.NormalizeHostName(page.IdnHost).Trim('[', ']') is var name &&
+            name != GateSettings.NormalizeHostName(host).Trim('[', ']') && !AppAddresses.CookieReaches(sharedCookieDomain, name);
+    }
+
     /// <summary>A browser asking for a page, which gets a redirect or an HTML page; anything else gets a bare status.</summary>
     public static bool IsBrowserNavigation(HttpRequest request) =>
         (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) &&
