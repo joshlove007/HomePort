@@ -118,14 +118,6 @@
 }
 
 /* --- Sign-in pages, inside the shared library's frame (_content/OwnWaters.UI/ownwaters-signin.css) ------------------ */
-.ow-signin-page h1 {
-  margin: 0;
-  font-family: var(--hp-heading-font);
-  font-size: 1.5rem;
-  font-weight: 650;
-  line-height: 1.25;
-  letter-spacing: -.01em;
-}
 
 .hp-signin-intro {
   margin: .35rem 0 0;
@@ -450,36 +442,6 @@
 
 .ow-signin-page .hp-signin-secondary .hp-signin-provider {
   width: 20px;
-}
-@media (max-width: 480px) {
-  .ow-signin-page {
-    align-items: flex-start;
-    padding: 2rem .75rem;
-  }
-
-  .ow-signin-page .ow-signin-card {
-    padding: 1.5rem 1.25rem;
-  }
-
-  .ow-signin-brand {
-    margin-bottom: 1.25rem;
-  }
-
-  .ow-signin-brand img {
-    width: 36px;
-    height: 36px;
-  }
-
-  .ow-signin-brand-name {
-    font-size: 1.35rem;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ow-signin-page *,
-  .ow-signin-page *::after {
-    transition: none !important;
-  }
 }
 
 /* Password reset and registration pages (Components/Portal/RecoverPassword.razor and friends): a success note and an aside link. */
