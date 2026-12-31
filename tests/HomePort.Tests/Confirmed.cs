@@ -20,6 +20,22 @@ internal static class Confirmed
         return new CurrentUser(user.Id, user.Username, level ?? user.GroupId, session);
     }
 
+    /// <summary>The caller has just confirmed it's them again, in the session they have. Returns the code to send: none.</summary>
+    public static string? Again(IServiceProvider services, CurrentUser caller)
+    {
+        using var scope = services.CreateScope();
+        var stamp = scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.Where(u => u.Id == caller.Id).Select(u => u.SecurityStamp).Single();
+        SignInProof.RememberPassword(services, caller.SessionId!, stamp);
+        return null;
+    }
+
+    /// <summary>As <see cref="Again"/>, for the settings that take a <see cref="Confirmation"/>.</summary>
+    public static Confirmation Settings(IServiceScopeFactory scopes, CurrentUser caller)
+    {
+        using var scope = scopes.CreateScope();
+        return new Confirmation(Again(scope.ServiceProvider, caller));
+    }
+
     public static AdminCall Page(IServiceProvider services, User user) => AdminCall.ForPage(services, Caller(services, user));
 
     /// <summary>A script token made on the API tokens page.</summary>

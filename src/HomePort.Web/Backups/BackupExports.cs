@@ -5,9 +5,9 @@ using HomePort.Web.Hosting;
 namespace HomePort.Web.Backups;
 
 /// <summary>
-/// Export archives waiting to be downloaded. The page makes the archive, then the browser fetches it once from
-/// <c>/api/backups/exports/{ticket}</c>: the ticket is random, only works for the admin who made the export, once, and
-/// for <see cref="Lifetime"/>. The file is encrypted, and deleted when it was downloaded or has expired.
+/// Export archives and database backups waiting to be downloaded. The page makes the ticket, then the browser fetches the
+/// file once from <c>/api/backups/exports/{ticket}</c>: the ticket is random, only works for the admin who asked for it, once,
+/// and for <see cref="Lifetime"/>. An export is encrypted, and deleted when it was downloaded or has expired; a backup stays.
 /// </summary>
 internal sealed class BackupExports(HomePortOptions options, TimeProvider time)
 {
@@ -15,16 +15,17 @@ internal sealed class BackupExports(HomePortOptions options, TimeProvider time)
 
     private readonly ConcurrentDictionary<string, Ticket> _tickets = new(StringComparer.Ordinal);
 
-    public string Add(string path, int userId, string fileName)
+    /// <param name="keep">For a backup in the backups folder: the file is never deleted here.</param>
+    public string Add(string path, int userId, string fileName, bool keep = false)
     {
         DeleteExpired();
         var ticket = System.Buffers.Text.Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        _tickets[ticket] = new Ticket(path, userId, fileName, time.GetUtcNow().UtcDateTime + Lifetime);
+        _tickets[ticket] = new Ticket(path, userId, fileName, time.GetUtcNow().UtcDateTime + Lifetime, keep);
         return ticket;
     }
 
-    /// <summary>The archive for <paramref name="ticket"/>, removed from the list, or null when it isn't this user's or has expired.</summary>
-    public (string Path, string FileName)? Take(string ticket, int userId)
+    /// <summary>The file for <paramref name="ticket"/>, removed from the list, or null when it isn't this user's or has expired.</summary>
+    public (string Path, string FileName, bool Keep)? Take(string ticket, int userId)
     {
         if (!_tickets.TryGetValue(ticket, out var found) || found.UserId != userId || !_tickets.TryRemove(new(ticket, found)))
         {
@@ -33,11 +34,11 @@ internal sealed class BackupExports(HomePortOptions options, TimeProvider time)
 
         if (found.Expires <= time.GetUtcNow().UtcDateTime || !File.Exists(found.Path))
         {
-            BackupFolders.TryDelete(found.Path);
+            Discard(found);
             return null;
         }
 
-        return (found.Path, found.FileName);
+        return (found.Path, found.FileName, found.Keep);
     }
 
     /// <summary>Deletes expired archives, and archives no ticket names (left by a restart) once they're older than <see cref="Lifetime"/>.</summary>
@@ -48,7 +49,7 @@ internal sealed class BackupExports(HomePortOptions options, TimeProvider time)
         {
             if (ticket.Expires <= now && _tickets.TryRemove(new(key, ticket)))
             {
-                BackupFolders.TryDelete(ticket.Path);
+                Discard(ticket);
             }
         }
 
@@ -68,5 +69,13 @@ internal sealed class BackupExports(HomePortOptions options, TimeProvider time)
         }
     }
 
-    private sealed record Ticket(string Path, int UserId, string FileName, DateTime Expires);
+    private static void Discard(Ticket ticket)
+    {
+        if (!ticket.Keep)
+        {
+            BackupFolders.TryDelete(ticket.Path);
+        }
+    }
+
+    private sealed record Ticket(string Path, int UserId, string FileName, DateTime Expires, bool Keep);
 }
