@@ -57,6 +57,15 @@ internal static class SelfServiceEmails
         If you didn't expect this, contact your HomePort administrator right away.
         """);
 
+    public static OutgoingMail SignInLinked(string to, string username, string provider) => new(to, "A sign-in was linked to your HomePort account",
+        $"""
+        A {provider} sign-in was just linked to the HomePort account "{username}". It can sign in to the account from now
+        on, also after a password change.
+
+        If that wasn't you, sign in to HomePort, unlink it under Account > Security and change your password. If you can't,
+        contact your HomePort administrator right away.
+        """);
+
     public static OutgoingMail ConfirmRegistration(string to, string username, string link) => new(to, "Confirm your HomePort account",
         $"""
         Someone asked to create the HomePort account "{username}" with this email address.

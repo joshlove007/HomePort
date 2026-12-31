@@ -1,0 +1,256 @@
+@* The "Linked sign-ins" section of the account page: link the single sign-on providers an Admin turned on, see what's
+   linked and unlink it. Linking and unlinking first ask to confirm it's you, and a link is saved only after the page has
+   shown which account it found. The forms post to Auth/Oidc/AccountLinkEndpoints.cs; this only shows the state. Hidden
+   while there's nothing to link or unlink. *@
+@using System.Globalization
+@using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Auth.ShipDirectory
+@using HomePort.Web.Components.Layout
+@using HomePort.Web.Components.Admin.Oidc
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.Extensions.Caching.Memory
+@inject SettingsStore Settings
+@inject HomePortDb Db
+@inject IMemoryCache Cache
+@inject TimeProvider Time
+
+@if (_linked.Count > 0 || _available.Count > 0)
+{
+    <section class="hp-account-card" id="@AccountLinkEndpoints.Anchor" aria-labelledby="sign-ins-heading">
+        <div class="hp-account-card-head">
+            <h2 id="sign-ins-heading">Linked sign-ins</h2>
+            <span class="@(_linked.Count == 0 ? "hp-pill" : "hp-pill hp-pill-on")">@(_linked.Count == 0 ? "None linked" : $"{_linked.Count} linked")</span>
+        </div>
+        @if (_message is not null)
+        {
+            <p class="hp-account-note hp-account-note-ok" role="status">@HomePortHeader.Svg(Icons.Material.Outlined.CheckCircle) <span>@_message</span></p>
+        }
+        @if (_warning is not null)
+        {
+            <p class="hp-account-note hp-account-note-warn" role="alert" id="sign-ins-warning">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_warning</span></p>
+        }
+
+        <p>Link an account you already have, and you can sign in to HomePort with it. A linked sign-in keeps working when your password changes.</p>
+
+        @if (_found is { } found && _asking is { } reviewed)
+        {
+            <form method="post" action="@(HttpContext.Request.PathBase + AccountLinkEndpoints.SavePath)" class="hp-account-form hp-sign-in-confirm" data-enhance="false">
+                <AntiforgeryToken />
+                <input type="hidden" name="@OidcLinkTickets.Parameter" value="@_ticket" />
+                <p>You signed in to @reviewed.Name as <strong>@found.Username</strong>@(found.Email is { } email && email != found.Username ? $" ({email})" : "").</p>
+                <p class="hp-account-hint">Whoever can sign in to that account can then sign in to HomePort as you. Not the right one? Cancel, sign out at @reviewed.Name and start again.</p>
+                <div class="hp-account-actions">
+                    <button type="submit" class="hp-account-button hp-account-primary">Link this account</button>
+                    <a class="hp-account-link" href="@Here()">Cancel</a>
+                </div>
+            </form>
+        }
+        else if (_asking is { } asking)
+        {
+            <form method="post" action="@(HttpContext.Request.PathBase + (_unlinking ? AccountLinkEndpoints.UnlinkPath : AccountLinkEndpoints.LinkPath))" class="hp-account-form hp-sign-in-confirm" data-enhance="false">
+                <AntiforgeryToken />
+                <input type="hidden" name="provider" value="@asking.Id" />
+                @if (_admin is not null)
+                {
+                    <input type="hidden" name="@AccountLinkEndpoints.AdminParameter" value="@_admin" />
+                }
+                @if (_unlinking)
+                {
+                    <p><strong>Unlink @asking.Name?</strong> @(_comesBack ? $"Your next sign-in with {asking.Name} links it again if HomePort still knows it's you." : "You can't sign in to HomePort with it any more.") @EndingText(asking.Name)</p>
+                }
+                @if (_offer.Confirmed)
+                {
+                    <p>You're confirmed. Go on to @(_unlinking ? $"unlink {asking.Name}" : $"link {asking.Name}").</p>
+                }
+                else if (_offer.SignInAgain)
+                {
+                    <p>Confirm it's you first. @(_offer.Following ? _offer.Missing : $"Your account has no password or code to ask for, so sign out, sign in again, and come back here within {SignInProof.JustNow.TotalMinutes} minutes.")</p>
+                }
+                else
+                {
+                    <p>Confirm it's you first@(_unlinking ? "" : $", then sign in to {asking.Name}").</p>
+                }
+                @if (_offer.Code)
+                {
+                    <label for="sign-ins-code">Two-factor code</label>
+                    <input id="sign-ins-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required aria-describedby="sign-ins-code-hint" />
+                    <p class="hp-account-hint" id="sign-ins-code-hint">The current code from your authenticator app.</p>
+                }
+                @if (_offer.Password)
+                {
+                    <label for="sign-ins-password">Your password</label>
+                    <input id="sign-ins-password" name="password" type="password" autocomplete="current-password" maxlength="@PasswordSignIn.MaxPasswordLength" required />
+                }
+                <div class="hp-account-actions">
+                    @if (_offer.Code || _offer.Password || _offer.Confirmed)
+                    {
+                        <button type="submit" class="hp-account-button hp-account-primary">@(_unlinking ? $"Unlink {asking.Name}" : "Continue")</button>
+                    }
+                    @foreach (var provider in _offer.Providers)
+                    {
+                        <a class="hp-account-link" href="@OidcConfirm.SignInsUrl(provider.Id, Here(_unlinking ? AccountLinkEndpoints.AskUnlink : AccountLinkEndpoints.AskLink, asking.Id))">Confirm with @provider.Name</a>
+                    }
+                    <a class="hp-account-link" href="@(AccountLinkEndpoints.AdminPageOf(_admin)?.TrimStart('/') ?? Here())">Cancel</a>
+                </div>
+            </form>
+        }
+
+        <ul class="hp-sign-ins">
+            @foreach (var link in _linked.Where(l => l.Id != _asking?.Id))
+            {
+                <li>
+                    <span class="hp-sign-ins-logo" aria-hidden="true"><ProviderLogo ProviderId="@link.Id" /></span>
+                    <span class="hp-sign-ins-name">
+                        <strong>@link.Name</strong>
+                        <span class="hp-muted hp-account-small">Linked since @link.Since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)@(link.Usable ? "" : _following ? ". Not used while HomePort takes its people from SHIP" : ". Turned off by an admin, so it can't be used now")</span>
+                    </span>
+                    <a class="hp-account-button" href="@Here(AccountLinkEndpoints.AskUnlink, link.Id)" aria-label="@($"Unlink {link.Name}")">Unlink</a>
+                </li>
+            }
+            @foreach (var provider in _available.Where(p => p.Id != _asking?.Id))
+            {
+                <li>
+                    <span class="hp-sign-ins-logo" aria-hidden="true"><ProviderLogo ProviderId="@provider.Id" /></span>
+                    <span class="hp-sign-ins-name"><strong>@provider.Name</strong><span class="hp-muted hp-account-small">Not linked</span></span>
+                    <a class="hp-account-button" href="@Here(AccountLinkEndpoints.AskLink, provider.Id)" aria-label="@($"Link my account to {provider.Name}")">Link my account</a>
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (_loaded)
+{
+    @ChildContent
+}
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private List<LinkedSignIn> _linked = [];
+    private List<StepUpProvider> _available = [];
+    private StepUpProvider? _asking;
+    private bool _unlinking;
+    private string? _admin;
+    private bool _following;
+    private bool _comesBack;
+    private SignInProofOffer _offer = SignInProofOffer.None;
+    private OidcIdentity? _found;
+    private string? _ticket;
+    private int _otherSessions;
+    private bool _thisSession;
+    private string? _message;
+    private string? _warning;
+
+    private string Here(string? result = null, string? provider = null) =>
+        AccountLinkEndpoints.PageWith(HttpContext.Request.PathBase, result, provider, result is null ? null : _admin);
+
+    private string EndingText(string name) =>
+        (_otherSessions, _thisSession) switch
+        {
+            (0, false) => "Nobody is signed in with it right now.",
+            (0, true) => $"You signed in with {name} here, so you'll be signed out.",
+            (1, false) => "The other session that signed in with it is signed out. This one stays.",
+            (1, true) => $"You signed in with {name} here, so you'll be signed out, and in 1 other session too.",
+            (var count, false) => $"The {count.ToString(CultureInfo.InvariantCulture)} other sessions that signed in with it are signed out. This one stays.",
+            (var count, true) => $"You signed in with {name} here, so you'll be signed out, and in {count.ToString(CultureInfo.InvariantCulture)} other sessions too.",
+        };
+
+    /// <summary>What comes after this section and reads the same database.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private bool _loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _loaded = true;
+    }
+
+    private async Task LoadAsync()
+    {
+        var caller = CurrentUser.From(HttpContext);
+        if (caller.Id is not { } userId)
+        {
+            return;
+        }
+
+        var aborted = HttpContext.RequestAborted;
+        _linked = await LinkedSignIns.OfAsync(Db, Settings, userId, aborted);
+        // The Local account never gets another way to sign in (LocalAccount.NoOtherSignIn).
+        var isLocal = await Db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, aborted);
+        _available = isLocal ? [] : [.. (await OidcConfig.LoadAsync(Settings, aborted)).UsableProviders()
+            .Where(p => _linked.TrueForAll(l => l.Id != p.Preset.Id))
+            .Select(p => new StepUpProvider(p.Preset.Id, p.Preset.NameFor(p.Settings)))];
+
+        // While HomePort follows SHIP, that's the only one that signs people in, so the only one to link.
+        _following = !isLocal && await ShipMode.IsOnAsync(Db, aborted);
+        if (_following)
+        {
+            var ship = await ShipMode.ProviderIdAsync(Db, aborted);
+            _available.RemoveAll(p => p.Id != ship);
+        }
+
+        var query = HttpContext.Request.Query;
+        var result = query[AccountLinkEndpoints.ResultParameter].ToString();
+        var providerId = query[AccountLinkEndpoints.ProviderParameter].ToString();
+        _admin = AccountLinkEndpoints.AdminPageOf(query[AccountLinkEndpoints.AdminParameter]) is null ? null : query[AccountLinkEndpoints.AdminParameter].ToString();
+        var linked = _linked.Find(l => l.Id == providerId);
+        var name = linked?.Name;
+        _comesBack = _following && (await ShipMode.ProviderIdsAsync(Db, aborted)).Contains(providerId);
+        switch (result)
+        {
+            case AccountLinkEndpoints.AskLink:
+                _asking = _available.Find(p => p.Id == providerId);
+                break;
+            case AccountLinkEndpoints.AskUnlink when linked is not null:
+                (_asking, _unlinking) = (new(linked.Id, linked.Name), true);
+                var (method, now) = (OidcSessionInfo.MethodFor(linked.Id), Time.GetUtcNow().UtcDateTime);
+                var sessions = await Db.Sessions.Where(s => s.UserId == userId && s.Method == method && !s.Revoked && s.Expires > now).Select(s => s.Id).ToListAsync(aborted);
+                _thisSession = sessions.Remove(caller.SessionId ?? string.Empty);
+                _otherSessions = sessions.Count;
+                break;
+            case AccountLinkEndpoints.Review:
+                _ticket = query[OidcLinkTickets.Parameter].ToString();
+                _found = OidcLinkTickets.Answered(Cache, _ticket, caller.SessionId) is { } ticket && ticket.Provider == providerId ? ticket.Identity : null;
+                _asking = _found is null ? null : _available.Find(p => p.Id == providerId);
+                break;
+        }
+
+        if (_asking is not null && _found is null)
+        {
+            _offer = await SignInProof.OfferAsync(HttpContext.RequestServices, caller, aborted);
+        }
+
+        _message = result switch
+        {
+            AccountLinkEndpoints.LinkedResult when name is not null => $"{name} is linked. You can sign in with it from now on.",
+            AccountLinkEndpoints.UnlinkedResult when name is null => _comesBack
+                ? "That sign-in is unlinked. Your next sign-in with it links it again."
+                : "That sign-in is unlinked. HomePort won't link it again by itself; you can do that here.",
+            _ => null,
+        };
+        _warning = _asking is not null && _found is null
+            ? query[AccountLinkEndpoints.ProblemParameter].ToString() switch
+            {
+                "code" => "That code didn't work. Use the current code from your authenticator app. After several wrong ones, wait a few minutes.",
+                "password" => "That password isn't right. Nothing was changed.",
+                "used" => FreshCode.UsedMessage,
+                "directory" => SignInProof.DirectoryDownWords,
+                "wait" => "Too many wrong tries, or it couldn't be checked right now. Wait a few minutes and try again.",
+                _ => query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure ? OidcConfirm.Words(failure) : null,
+            }
+            : result switch
+            {
+                AccountLinkEndpoints.LastSignIn when name is not null => $"{name} is your only way to sign in, so it stays linked. {(_following ? "HomePort takes its people from SHIP, and without this link you couldn't get in right now." : OidcAdminActions.AnotherWayFirst)}",
+                AccountLinkEndpoints.LastConfirm when name is not null => $"{name} is your last way to confirm sensitive actions. Sign out and back in with it first, then unlink it.",
+                AccountLinkEndpoints.Unavailable or AccountLinkEndpoints.AskLink when _following && linked is null => "HomePort takes its people from SHIP, so only that SHIP can be linked.",
+                AccountLinkEndpoints.Unavailable => "That sign-in isn't available any more.",
+                AccountLinkEndpoints.Review when _found is null => "That link wasn't finished in time, or it's saved already. Start again if it isn't listed below.",
+                // Confirming lost its way back, so it's no longer known what for. The two-factor card on this page shows its own.
+                "" when query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure && !query.ContainsKey("homeport-2fa") => OidcConfirm.Words(failure),
+                _ => null,
+            };
+    }
+}
