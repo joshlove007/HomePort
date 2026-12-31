@@ -475,7 +475,7 @@ else
         var kept = query
             .Where(pair => !string.Equals(pair.Key, AuthSetup.ReturnUrlParameter, StringComparison.OrdinalIgnoreCase))
             .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
-            .Append(new KeyValuePair<string, string?>(AuthSetup.ReturnUrlParameter, SignInContinue.AfterPost(returnTo)));
+            .Append(new KeyValuePair<string, string?>(AuthSetup.ReturnUrlParameter, ReturnUrls.IsLocalPath(returnTo) ? returnTo : SignInContinue.AfterPost(returnTo)));
         return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, kept);
     }
 }

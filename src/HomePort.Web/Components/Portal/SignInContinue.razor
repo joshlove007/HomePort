@@ -2,9 +2,11 @@
 @layout SignInLayout
 @inject PasswordSignIn PasswordSignIn
 @inject NavigationManager Navigation
+@inject HomePort.Web.Gate.Proxy.GateConfig Gate
 
 @* After a sign-in form post the browser lands here first. A form post may only redirect to HomePort itself
-   (Content-Security-Policy form-action 'self'), so returning to another protected host takes a fresh navigation. *@
+   (Content-Security-Policy form-action 'self', which covers every redirect that follows), so returning to another
+   protected host, or to a HomePort address that redirects to one, takes a fresh navigation. *@
 <PageTitle>Signed in · HomePort</PageTitle>
 
 @if (_target is not null)
@@ -15,8 +17,8 @@
 
     <section class="hp-card hp-signin">
         <h1>Signed in</h1>
-        <p class="hp-signin-intro">Taking you to @_host…</p>
-        <a class="hp-button hp-signin-continue" href="@_target">Continue to @_host</a>
+        <p class="hp-signin-intro">Taking you to @_where…</p>
+        <a class="hp-button hp-signin-continue" href="@_target">Continue to @_where</a>
     </section>
 }
 
@@ -30,24 +32,49 @@
     private string? ReturnUrl { get; set; }
 
     private string? _target;
-    private string? _host;
+    private string _where = "your app";
 
-    /// <summary>Where a sign-in form post redirects: straight to a local path, through this page for another host.</summary>
+    // HomePort's own addresses that can redirect to another host: the gate's handshakes, a tab that opens elsewhere, and
+    // the starts of single sign-on, account linking and Trakt.
+    private static readonly PathString[] Leaving = ["/gate", "/tab", "/oidc", "/api"];
+
+    /// <summary>
+    /// Where a sign-in form post redirects: straight to a page of HomePort's, through this page for another host or an
+    /// address of HomePort's that may redirect to one.
+    /// </summary>
     public static string AfterPost(string returnTo) =>
-        ReturnUrls.IsLocalPath(returnTo) ? returnTo : $"{Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}";
+        ReturnUrls.IsLocalPath(returnTo) && !MayLeave(returnTo) ? returnTo : $"{Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}";
+
+    private static bool MayLeave(string localPath)
+    {
+        var end = localPath.IndexOfAny(['?', '#']);
+        var path = new PathString(end < 0 ? localPath : localPath[..end]);
+        return Leaving.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+    }
 
     protected override async Task OnInitializedAsync()
     {
         // Checked again here: this page is reachable by anyone with any rd.
         var settings = await PasswordSignIn.GetSettingsAsync(HttpContext.RequestAborted);
         var target = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, settings, HttpContext.RequestAborted);
-        if (ReturnUrls.IsLocalPath(target))
+        var local = ReturnUrls.IsLocalPath(target);
+        if (local && !MayLeave(target))
         {
             Navigation.NavigateTo(target);
             return;
         }
 
         _target = target;
-        _host = new Uri(target).Host;
+        if (!local)
+        {
+            _where = new Uri(target).Host;
+        }
+        else if (target.StartsWith(HomePort.Web.Gate.Proxy.GateHandshake.PortalPath + "?", StringComparison.OrdinalIgnoreCase) &&
+                 int.TryParse(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(target[target.IndexOf('?', StringComparison.Ordinal)..])["app"],
+                     System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var app) &&
+                 Gate.Find(app) is { } route)
+        {
+            _where = route.Host;
+        }
     }
 }
