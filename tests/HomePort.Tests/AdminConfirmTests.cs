@@ -62,6 +62,9 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: changed header rule")]
     [InlineData("gate: protection no longer sent")]
     [InlineData("gate: app's protection removed")]
+    [InlineData("gate: more LAN")]
+    [InlineData("gate: wider LAN")]
+    [InlineData("import: more LAN")]
     [InlineData("import: header rule")]
     [InlineData("sign-in page: links")]
     [InlineData("import: new app")]
@@ -116,6 +119,10 @@ public sealed partial class AdminConfirmTests : IDisposable
     [Theory]
     [InlineData("gate: who gets in")]
     [InlineData("gate: off")]
+    [InlineData("gate: less LAN")]
+    [InlineData("gate: narrower LAN")]
+    [InlineData("gate: not running")]
+    [InlineData("import: less LAN")]
     [InlineData("gate: less for the app")]
     [InlineData("sign-in page: words")]
     [InlineData("import: who gets in")]
@@ -208,6 +215,30 @@ public sealed partial class AdminConfirmTests : IDisposable
     }
 
     [Fact]
+    public async Task A_session_sends_its_password_along_to_add_a_LAN_network()
+    {
+        await SetUpAsync();
+        using var client = await _factory.SignedInClientAsync(await UserAsync("alice"));
+        const string Path = GateUrl + "/settings";
+        var before = await StateAsync();
+
+        string[] added = ["192.168.0.0/24", "10.1.0.0/24", "192.168.7.0/24"];
+        var (status, body) = await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = added });
+        Assert.True(status == HttpStatusCode.Forbidden, body);
+        Assert.Contains("send your password as currentPassword", body, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = added, currentPassword = "wrong" })).Status);
+        // A wider one counts as new.
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = (string[])["192.168.0.0/16"] })).Status);
+        Assert.Equal(before, await StateAsync());
+
+        (status, body) = await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = added, currentPassword = Password });
+        Assert.True(status == HttpStatusCode.OK, body);
+        // Taking networks away only tightens access.
+        (status, body) = await SendAsync(client, HttpMethod.Put, Path, new { lanNetworks = (string[])["10.1.0.0/24"] });
+        Assert.True(status == HttpStatusCode.OK, body);
+    }
+
+    [Fact]
     public async Task A_session_sends_its_password_along_for_the_default_group()
     {
         await SetUpAsync();
@@ -275,7 +306,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             await db.Users.Where(u => u.Id == alice.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, LocalPasswords.Hash(alice, Password)), Ct);
             var store = new SettingsStore(db, TimeProvider.System);
             var gate = await store.GetAsync<GateSettings>(GateSettings.Section, Ct);
-            (gate.ProxyEnabled, gate.Hosts) = (true, ["one.example.com", "two.example.com"]);
+            (gate.ProxyEnabled, gate.Hosts, gate.LanNetworks) = (true, ["one.example.com", "two.example.com"], ["192.168.0.0/24", "10.1.0.0/24"]);
             await store.SaveAsync(GateSettings.Section, gate, Ct);
             await store.SaveAsync(MailSettings.Section, new MailSettings { Host = "smtp.example.com", FromAddress = "homeport@example.com" }, Ct);
             await store.SaveAsync(SelfServiceSettings.Section, new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationPassword }, Ct);
@@ -330,6 +361,12 @@ public sealed partial class AdminConfirmTests : IDisposable
                 edit(form);
                 return await GateAdmin.SaveAppAsync(call.Db, current, TimeProvider.System, options, form, call.ConfirmAsync, services.GetRequiredService<SecretStore>());
             }
+
+            Task<AdminError?> Lan(string networks, bool on = true) => GateAdmin.SaveSettingsAsync(call.Db, current, TimeProvider.System, options, on, networks, call.ConfirmAsync);
+
+            async Task<AdminError?> ImportLan(params string[] networks) =>
+                (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options,
+                    $$"""{ "format": "homeport-gate/1.1", "lanNetworks": {{JsonSerializer.Serialize(networks)}}, "apps": [] }""", call.ConfirmAsync)).Error;
 
             async Task<AdminError?> Import(string app) =>
                 (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options, $$"""{ "format": "homeport-gate/1.1", "apps": [{{app}}] }""", call.ConfirmAsync)).Error;
@@ -412,6 +449,13 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: off": return await Gate(f => f.Enabled = false);
                 case "gate: less for the app": return await Gate(f => f.CookieAllowList = "");
                 case "gate: nothing": return await Gate(_ => { });
+                case "gate: more LAN": return await Lan("192.168.0.0/24, 10.1.0.0/24, fd00:1::/64");
+                case "gate: wider LAN": return await Lan("192.168.0.0/23, 10.1.0.0/24");
+                case "gate: less LAN": return await Lan("192.168.0.0/24");
+                case "gate: narrower LAN": return await Lan("192.168.0.0/25, 10.1.0.7");
+                case "gate: not running": return await Lan("192.168.0.0/24, 10.1.0.0/24", on: false);
+                case "import: more LAN": return await ImportLan("192.168.0.0/24", "10.1.0.0/24", "10.2.0.0/24");
+                case "import: less LAN": return await ImportLan("192.168.0.0/24");
                 case "import: new app": return await Import("""{ "host": "new.example.com", "upstream": "http://192.168.0.30/", "group": "User" }""");
                 case "import: server": return await Import("""{ "host": "app.example.com", "upstream": "http://192.168.0.99/" }""");
                 case "import: who gets in": return await Import("""{ "host": "app.example.com", "group": "Power User" }""");
