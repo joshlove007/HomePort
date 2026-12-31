@@ -407,9 +407,10 @@
     private FrameCheckResult? _frame;
     private string? _checkedUrl;
     private string? _savedUrl;
-    private readonly FormSnapshot _opened = new();
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
 
-    // Without what HomePort fills in by itself: the bar's default style and the host name a save looked up.
+    // Without what HomePort fills in by itself: the bar's default style, the host name a save looked up and what Custom
+    // security starts from, which only counts while it's chosen. There, no sandbox and an empty one are opposites.
     private object Edits
     {
         get
@@ -417,7 +418,14 @@
             var request = Address.Request.Copy();
             request.CheckedHost = null;
             request.Bar = request.Bar == Address.DefaultBar ? null : request.Bar;
-            return new { Tab, request };
+            var tab = FormSnapshot.Copy(Tab);
+            var custom = tab.IframeSecurity == IframeSecurity.Custom;
+            if (!custom)
+            {
+                (tab.IframeSandbox, tab.IframeAllow, tab.IframeReferrerPolicy) = (null, null, null);
+            }
+
+            return new { tab, sandboxed = custom && tab.IframeSandbox is not null, request };
         }
     }
 

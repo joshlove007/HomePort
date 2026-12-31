@@ -139,7 +139,7 @@
     // The account as it was opened, for NeedsProof.
     private User _before = new() { Username = string.Empty };
 
-    private readonly FormSnapshot _opened = new();
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
 
     public bool HasUnsavedEdits => _opened.IsDirty(_form);
 

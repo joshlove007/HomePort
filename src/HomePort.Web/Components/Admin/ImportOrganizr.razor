@@ -283,16 +283,24 @@
             return;
         }
 
+        _error = null;
         var problems = new List<string>();
         foreach (var file in e.GetMultipleFiles(MaxImages))
         {
-            await SaveAsync(file, MaxImageBytes, async stream =>
+            string? refused = null;
+            if (await TrySaveAsync(file, MaxImageBytes, async stream => refused = await _uploads.SaveImageAsync(kind, file.Name, stream)) is { } problem)
             {
-                if (await _uploads.SaveImageAsync(kind, file.Name, stream) is { } problem)
-                {
-                    problems.Add(problem);
-                }
-            }, () => { });
+                problems.Add(problem);
+            }
+            else if (refused is not null)
+            {
+                problems.Add(refused);
+            }
+            else if (_error is not null)
+            {
+                // The session ended: that message stays, and the rest would be refused too.
+                return;
+            }
         }
 
         if (problems.Count > 0)
@@ -304,11 +312,23 @@
     private async Task SaveAsync(IBrowserFile file, long maxBytes, Func<Stream, Task> save, Action saved)
     {
         _error = null;
+        if (await TrySaveAsync(file, maxBytes, save) is { } problem)
+        {
+            _error = problem;
+        }
+        else if (_error is null)
+        {
+            saved();
+        }
+    }
+
+    // What's wrong with this file, or null. When the caller may not upload any more, CallerAsync has set _error.
+    private async Task<string?> TrySaveAsync(IBrowserFile file, long maxBytes, Func<Stream, Task> save)
+    {
         _report = null;
         if (file.Size > maxBytes)
         {
-            _error = $"{file.Name} is larger than {maxBytes / 1024 / 1024} MB.";
-            return;
+            return $"{file.Name} is larger than {maxBytes / 1024 / 1024} MB, so it was left out.";
         }
 
         _busy = true;
@@ -316,16 +336,16 @@
         {
             if (await CallerAsync() is null)
             {
-                return;
+                return null;
             }
 
             await using var stream = file.OpenReadStream(maxBytes);
             await save(stream);
-            saved();
+            return null;
         }
         catch (IOException exception)
         {
-            _error = $"Upload of {file.Name} failed: {exception.Message}";
+            return $"Upload of {file.Name} failed: {exception.Message}";
         }
         finally
         {

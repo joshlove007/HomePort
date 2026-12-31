@@ -83,7 +83,7 @@
     [Parameter, EditorRequired]
     public Func<Task<bool>> Save { get; set; } = default!;
 
-    private readonly FormSnapshot _opened = new();
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
     private bool _saving;
 
     public bool HasUnsavedEdits => _opened.IsDirty(Bookmark);

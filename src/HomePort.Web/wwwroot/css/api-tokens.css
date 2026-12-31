@@ -165,6 +165,12 @@
   .hp-token-end { display: block; }
 }
 
+/* Just above the cards there's room for one permission and a number. */
+@media (max-width: 1079.98px) {
+  .hp-token-table .hp-token-second, .hp-token-table .hp-token-extra { display: none; }
+  .hp-token-table .hp-token-extra-phone { display: inline; }
+}
+
 /* From here down the rows are cards. */
 @media (max-width: 959.98px) {
   .hp-token-table, .hp-token-table tbody { display: block; }
@@ -182,7 +188,5 @@
   .hp-token-end { display: inline; font-size: .6875rem; }
   .hp-token-end-year { display: none; }
   .hp-token-status .hp-status { margin-right: 4px; }
-  .hp-token-table .hp-token-second, .hp-token-table .hp-token-extra { display: none; }
-  .hp-token-table .hp-token-extra-phone { display: inline; }
   .hp-token-table .hp-token-scope { padding: 0 6px; line-height: 16px; font-size: .6875rem; }
 }

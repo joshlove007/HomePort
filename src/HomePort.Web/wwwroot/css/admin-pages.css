@@ -641,6 +641,27 @@ body:has(.mud-dialog, .hp-gate-drawer) .mud-snackbar-location-bottom-center:has(
   bottom: auto;
 }
 
+/* That message's place stays free: a dialog starts below it, so its title and X are never covered. */
+.mud-dialog-container.mud-dialog-center {
+  padding: 64px 0 16px;
+}
+
+.mud-dialog-container.mud-dialog-center > .mud-dialog {
+  max-height: 100%;
+}
+
+@media (max-width: 599.98px) {
+  body:has(.mud-dialog, .hp-gate-drawer) .mud-snackbar-location-bottom-center:has(.mud-snackbar:not(.mud-alert-filled-success)) {
+    width: calc(100vw - 16px);
+  }
+
+  body:has(.mud-dialog, .hp-gate-drawer) .mud-snackbar:not(.mud-alert-filled-success) {
+    max-width: none;
+    padding-block: 2px;
+    line-height: 1.3;
+  }
+}
+
 /* Keyboard focus: the ring the menu, links and lists have, on MudBlazor's own controls, which only get a 6% tint. In
    the page, dialogs and menus alike. Rows and tabs that fill a clipped box have it inside. */
 .mud-button-root:focus-visible,

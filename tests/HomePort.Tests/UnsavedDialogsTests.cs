@@ -67,6 +67,28 @@ public sealed class UnsavedDialogsTests
     }
 
     [Fact]
+    public void An_optional_field_typed_in_and_emptied_again_is_no_edit()
+    {
+        var form = new Fields();
+        var dialog = new FormSnapshot(emptyIsNull: true);
+        var page = new FormSnapshot();
+        dialog.Take(form);
+        page.Take(form);
+
+        form.Text = string.Empty;
+        Assert.False(dialog.IsDirty(form));
+        Assert.True(page.IsDirty(form));
+
+        form.Text = " ";
+        Assert.True(dialog.IsDirty(form));
+    }
+
+    private sealed class Fields
+    {
+        public string? Text { get; set; }
+    }
+
+    [Fact]
     public void Calendars_and_lists_lie_over_the_header_and_under_dialogs()
     {
         var levels = HomePortTheme.Theme.ZIndex;
