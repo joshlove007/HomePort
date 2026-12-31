@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Integrations.Ship;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Homepage.Widgets.Ship;
 using HomePort.Web.SelfService;
 using HomePort.Web.Settings;
@@ -137,6 +138,19 @@ internal static class ShipSignIn
             : null;
     }
 
+    /// <summary>The settings as <see cref="SaveAsync"/> leaves them, as far as they decide who gets which group (<see cref="OidcAdminRights"/>).</summary>
+    public static OidcConfig After(OidcConfig config, ShipSetupRequest request)
+    {
+        var (global, provider) = (FormSnapshot.Copy(config.Global), FormSnapshot.Copy(config.GetProvider(OidcPresets.Ship)));
+        (global.Enabled, provider.Enabled) = (true, true);
+        provider.DiscoveryUrl = Origin(request.Address) is { } origin ? DiscoveryUrl(origin) : provider.DiscoveryUrl;
+        provider.Scopes = ScopesFor(request);
+        return (config with { Global = global }).With(OidcPresets.Ship, provider);
+    }
+
+    private static List<string> ScopesFor(ShipSetupRequest request) =>
+        request.Groups ? ["openid", "profile", "email", "groups"] : ["openid", "profile", "email"];
+
     /// <summary>
     /// Sets up (or updates) the <c>ship</c> provider and turns single sign-on on, or returns why not. Admins only; SHIP
     /// must answer first. Settings this page doesn't ask about are kept.
@@ -196,7 +210,7 @@ internal static class ShipSignIn
         provider.ClientId = clientId;
         provider.DiscoveryUrl = DiscoveryUrl(origin);
         provider.ClientAuth = OidcProviderSettings.AuthSecret;
-        provider.Scopes = request.Groups ? ["openid", "profile", "email", "groups"] : ["openid", "profile", "email"];
+        provider.Scopes = ScopesFor(request);
         provider.TrustUsernames = request.LinkByUsername;
         if (typed.Length > 0)
         {

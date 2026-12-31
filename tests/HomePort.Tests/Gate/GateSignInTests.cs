@@ -243,7 +243,7 @@ public sealed class GateSignInTests
         {
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             Assert.Null(await GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done));
-            Assert.Null(await GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null));
+            Assert.Null(await GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null, Confirmed.Done));
         }
 
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);

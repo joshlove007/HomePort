@@ -301,6 +301,8 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         Assert.Null(await InScopeAsync(factory, services =>
             BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings { Schedule = BackupSettings.Daily, KeepLast = 2 }, Ct)));
 
+        // The tests share a database: no run of another one counts here.
+        await InScopeAsync(factory, services => SaveLastRunAsync(services, null));
         var first = await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct));
         var second = await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct));
         await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
@@ -320,6 +322,53 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         Assert.Contains(await factory.AuditAsync("database.backup.settings"), a => a.Detail == "Backups: schedule daily, keep 2");
 
         await InScopeAsync(factory, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings(), Ct));
+    }
+
+    [Fact]
+    public async Task A_last_run_or_a_backup_from_a_clock_that_ran_ahead_doesnt_stop_scheduled_backups()
+    {
+        var admin = await AdminCallerAsync("backup-clock");
+        Assert.Null(await InScopeAsync(factory, services =>
+            BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings { Schedule = BackupSettings.Daily, KeepLast = 1 }, Ct)));
+        var folder = await factory.QueryAsync(db => Task.FromResult(Directory.CreateDirectory(DatabaseBackups.Folder(db)).FullName));
+        var ahead = Path.Combine(folder, $"homeport-{DateTime.UtcNow.AddDays(40).ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)}.db");
+        await File.WriteAllTextAsync(ahead, "", Ct);
+        new BackupNote(BackupNote.Scheduled, null, null).Save(ahead);
+        try
+        {
+            foreach (var lastRun in new DateTime?[] { DateTime.UtcNow.AddDays(40), null })
+            {
+                await InScopeAsync(factory, services => SaveLastRunAsync(services, lastRun));
+
+                var made = await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct));
+
+                Assert.NotNull(made);
+                // The retention of one keeps it: the backup from the future isn't the newest.
+                Assert.True(File.Exists(Path.Combine(folder, made)));
+                Assert.True(File.Exists(ahead));
+                var state = await InScopeAsync(factory, services => BackupScheduleState.ReadAsync(services.GetRequiredService<SettingsStore>(), Ct));
+                Assert.InRange(state.LastRun!.Value, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(1));
+                Assert.Null(await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct)));
+                File.Delete(Path.Combine(folder, made));
+            }
+
+            // A few minutes are only the clock being set: that run counts.
+            await InScopeAsync(factory, services => SaveLastRunAsync(services, DateTime.UtcNow.AddMinutes(3)));
+            Assert.Null(await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct)));
+        }
+        finally
+        {
+            File.Delete(ahead);
+            File.Delete(BackupNote.PathFor(ahead));
+            await InScopeAsync(factory, services => SaveLastRunAsync(services, null));
+            await InScopeAsync(factory, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings(), Ct));
+        }
+    }
+
+    private static async Task<bool> SaveLastRunAsync(IServiceProvider services, DateTime? lastRun)
+    {
+        await services.GetRequiredService<SettingsStore>().SaveAsync(BackupScheduleState.Section, new BackupScheduleState { LastRun = lastRun }, Ct);
+        return true;
     }
 
     [Fact]

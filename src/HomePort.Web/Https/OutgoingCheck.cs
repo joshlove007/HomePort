@@ -188,9 +188,14 @@ internal sealed class OutgoingCheck(HostNetworks networks)
             AddUrl(app.BackendUrl, $"App {app.Host}{app.PathPrefix}");
         }
 
-        // A widget is on by its place on the homepage. Its settings stay when it's switched off.
+        // A widget is on by its place on the homepage, if that's used. Its settings stay when it's switched off.
         var widgets = services.GetRequiredService<HomepageWidgets>().All;
         var shown = (await db.HomepageItems.AsNoTracking().Where(item => item.Enabled).Select(item => item.Type).ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
+        if (await HomepageTab.IsOffAsync(db, services.GetRequiredService<SettingsStore>(), cancellationToken))
+        {
+            shown.Clear();
+        }
+
         var sections = widgets.Where(widget => shown.Contains(widget.Type)).Select(widget => widget.SettingsSection).ToHashSet(StringComparer.Ordinal);
         var signOn = (await services.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken)).Enabled;
         foreach (var row in await db.Settings.AsNoTracking().ToListAsync(cancellationToken))

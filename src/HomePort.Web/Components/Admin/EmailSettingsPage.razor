@@ -12,7 +12,7 @@
 <AdminPageShell Title="Email">
     <DescriptionContent>
         The mail server HomePort sends password reset links and account confirmations through. Only Admins see this page.
-        Turn those on under <MudLink Href="/admin/recovery">Sign-in &amp; SSO › Recovery &amp; sign-up</MudLink>.
+        Turn those on under <MudLink Href="/admin/recovery">Sign-in › Recovery &amp; sign-up</MudLink>.
     </DescriptionContent>
     <ChildContent>
         @if (_settings is not null)
@@ -33,6 +33,19 @@
                 <MudCard Outlined="true">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Mail server (SMTP)</MudText></MudCardHeader>
                     <MudCardContent>
+                        <MudSelect T="string" Value="@(Preset?.Name ?? OtherServer)" ValueChanged="Choose" Label="Email provider" Class="mb-4" HelperText="Fills in the server below. Nothing is saved until you save.">
+                            @foreach (var preset in MailPresets.All)
+                            {
+                                <MudSelectItem Value="@preset.Name">@preset.Name</MudSelectItem>
+                            }
+                            <MudSelectItem Value="@OtherServer">Another server</MudSelectItem>
+                        </MudSelect>
+                        @if (Preset is { } chosen)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4" id="hp-mail-provider">
+                                @chosen.Note <MudLink Href="@chosen.Help" Target="_blank" rel="noopener noreferrer">@chosen.Name's help</MudLink>
+                            </MudAlert>
+                        }
                         <MudTextField T="string" Immediate="true" @bind-Value="_settings.Host" Label="Server" Placeholder="smtp.example.com"
                                       HelperText="Leave empty to switch email off." />
                         <MudSelect T="string" Value="_settings.Security" ValueChanged="SecurityChanged" Label="Security" Class="mt-4">
@@ -56,7 +69,7 @@
                         <MudTextField T="string" Immediate="true" @bind-Value="_settings.Username" Label="User name" autocomplete="off"
                                       HelperText="Leave empty for a relay that doesn't ask. Never sent unencrypted." />
                         <MudTextField T="string" Immediate="true" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
-                                      HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. For Gmail or Microsoft 365, use an app password." />
+                                      HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. Gmail, Fastmail and iCloud Mail need an app password." />
                         <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordFile" Label="Or read the password from a file" Placeholder="file:/run/secrets/smtp_password" Class="mt-4" />
                         <SecretFileNote Reference="@_settings.PasswordFile" />
                     </MudCardContent>
@@ -104,6 +117,23 @@
     private object Snapshot => new { _settings, _password };
 
     private Task DiscardAsync() => LoadAsync();
+
+    private const string OtherServer = "Another server";
+
+    // By the server in the form, so it's also there for settings saved before and goes when another server is typed.
+    private MailPreset? Preset => MailPresets.For(_settings?.Host);
+
+    private void Choose(string name)
+    {
+        if (MailPresets.All.FirstOrDefault(preset => preset.Name == name) is { } chosen)
+        {
+            chosen.Fill(_settings!);
+        }
+        else if (Preset is not null)
+        {
+            _settings!.Host = string.Empty;
+        }
+    }
 
     private MailSettings? _settings;
     private string? _password;

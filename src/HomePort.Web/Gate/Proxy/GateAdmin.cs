@@ -131,8 +131,13 @@ internal static class GateAdmin
 {
     public const int MaxFrameAncestors = 20;
 
+    /// <summary>
+    /// Whether the gate runs, and the LAN networks. <paramref name="confirm"/> runs when a network is added: everyone on it
+    /// gets in without signing in.
+    /// </summary>
     public static async Task<AdminError?> SaveSettingsAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText, AdminCall? call = null)
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText,
+        Func<CancellationToken, Task<AdminError?>> confirm, AdminCall? call = null)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -155,6 +160,11 @@ internal static class GateAdmin
         if (GateRules.TooWideError(lan, gate.LanNetworks) is { } tooWide)
         {
             return Invalid(tooWide);
+        }
+
+        if (GateRules.AddsNetworks(lan, gate.LanNetworks) && await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
         }
 
         gate.ProxyEnabled = proxyEnabled;

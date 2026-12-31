@@ -166,6 +166,9 @@ jobs:
       # A hung test fails the job after 20 minutes instead of holding the runner until the job limit.
       - name: Test
         timeout-minutes: 20
+        # The forward-auth configuration for nginx, Traefik and Caddy is tried in those proxies, in Docker.
+        env:
+          HOMEPORT_PROXY_SNIPPETS: "1"
         run: .github/scripts/test-shard.sh ${{ matrix.shard }} 4
       # Seconds per test class, to refresh .github/scripts/test-timings.txt (see docs/development.md).
       - name: Upload class times
@@ -214,6 +217,9 @@ jobs:
           persist-credentials: false
           submodules: true
       - uses: docker/setup-buildx-action@v4
+        with:
+          # So it reaches the registry on this machine below
+          driver-opts: network=host
       # The library's commit, as this commit points to it, recorded in the image.
       - name: Read the shared library's commit
         id: library
@@ -264,6 +270,24 @@ jobs:
       - name: Show smoke test logs
         if: failure()
         run: docker logs homeport-smoke
+      # A right on a file is easily lost on the way to a server, so this goes through a registry, for both architectures.
+      - name: Start a registry
+        run: docker run -d -p 127.0.0.1:5000:5000 registry:3
+      - name: Build image for both architectures
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: localhost:5000/homeport:smoke
+          # The same as above, so only the arm64 part is new
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            OWNWATERS_REF=${{ steps.library.outputs.ref }}
+          cache-from: type=gha
+      - name: Ports 443 and 80 without root
+        run: bash .github/scripts/test-low-ports.sh localhost:5000/homeport:smoke
 
   # Main and the weekly rebuild only, and only once the tests and the smoke test have passed: both architectures,
   # pushed when the Docker Hub credentials are set. Pull requests skip it; the smoke test already built their image.

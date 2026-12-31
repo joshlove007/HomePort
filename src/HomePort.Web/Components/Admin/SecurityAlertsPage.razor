@@ -127,7 +127,7 @@
                         }
                         <MudCollapse Expanded="_settings.Ntfy.Enabled">
                             <MudTextField T="string" Immediate="true" @bind-Value="_settings.Ntfy.Server" Label="Server" Placeholder="https://ntfy.sh" Class="mt-2"
-                                          HelperText="ntfy.sh or your own server, https only." />
+                                          HelperText="ntfy.sh or your own server. Its address must start with https://." />
                             <MudTextField T="string" Immediate="true" @bind-Value="_ntfyTopic" Label="Topic" InputType="InputType.Password" autocomplete="off" Class="mt-4"
                                           HelperText="Write-only: on ntfy.sh anyone who knows the topic can read it. Letters, digits, - and _; pick a long, random one, or use a token." />
                             <MudTextField T="string" Immediate="true" @bind-Value="_ntfyToken" Label="Access token (optional)" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
@@ -264,7 +264,7 @@
     private bool IsDirty => _saved.IsDirty(Snapshot);
 
     private string WebhookHelp => _hasWebhookUrl && _stored is { Webhook.Host.Length: > 0 }
-        ? $"Write-only (it can hold a token). Sends to {_stored.Webhook.Host}. Leave as is to keep it, clear it to remove it."
+        ? $"Write-only (it can hold a token). Sends to {_stored.Webhook.Host}, https only. Leave as is to keep it, clear it to remove it."
         : "Write-only: it can hold a token. https only; gets a signed JSON POST for every alert.";
 
     private protected override async Task LoadAsync()
