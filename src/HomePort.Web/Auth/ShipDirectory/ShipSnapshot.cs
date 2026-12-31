@@ -9,7 +9,14 @@ internal sealed record ShipPerson(Guid Id, string Username, string? DisplayName,
 internal sealed record ShipGroup(Guid Id, string? Name, bool Hidden, IReadOnlyList<Guid> Members, IReadOnlyList<Guid> MemberGroups);
 
 /// <summary>Everyone and every group SHIP shares with HomePort, from one complete answer.</summary>
-internal sealed record ShipSnapshot(IReadOnlyDictionary<Guid, ShipPerson> People, IReadOnlyDictionary<Guid, ShipGroup> Groups);
+internal sealed record ShipSnapshot(IReadOnlyDictionary<Guid, ShipPerson> People, IReadOnlyDictionary<Guid, ShipGroup> Groups)
+{
+    /// <summary>
+    /// Whether SHIP sent totals. One that doesn't is from before it refused to answer when a group in its settings can't be
+    /// found: it leaves that group's people out without a word, so HomePort can't follow it.
+    /// </summary>
+    public bool HasTotals { get; init; }
+}
 
 /// <summary>
 /// Puts the pages of a snapshot together. Anything that doesn't fit the contract throws the whole answer away
@@ -85,7 +92,7 @@ internal sealed class ShipSnapshotBuilder
             throw Bad("a group has a member it doesn't list");
         }
 
-        return new ShipSnapshot(_people, _groups);
+        return new ShipSnapshot(_people, _groups) { HasTotals = _totals is not null };
     }
 
     internal const string KeepsChanging = "SHIP's people or groups kept changing while HomePort read them. Try again in a minute.";

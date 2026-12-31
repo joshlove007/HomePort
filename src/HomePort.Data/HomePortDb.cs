@@ -377,6 +377,14 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
         modelBuilder.Entity<LogbookHeartbeat>().HasIndex(h => new { h.Source, h.EventId }).IsUnique();
 
+        MapShipDirectory(modelBuilder);
+    }
+
+    /// <summary>What following SHIP keeps (<see cref="ShipPersonRow"/> and the rest). On its own, apart from how the accounts are mapped.</summary>
+    private static void MapShipDirectory(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ShipPersonRow>();
+        modelBuilder.Entity<ShipGroupRow>();
         modelBuilder.Entity<ShipGroupMember>().HasKey(m => new { m.GroupId, m.MemberId });
         modelBuilder.Entity<ShipAccount>(account =>
         {

@@ -223,7 +223,8 @@ people and groups in SHIP. It's a preview for now: it never changes an account, 
 2. Choose **Read from SHIP**. HomePort uses the same client ID and secret as for sign-in, and keeps the answer only
    while the page is open.
 3. Choose the SHIP group for each HomePort level. When someone is in several, the best level counts, and groups inside
-   groups count too. Saving keeps only these choices.
+   groups count too. Saving keeps only these choices. The page warns when a group holds
+   everybody or nearly everybody, as Domain Users does. Never use such a group for Admin or Co-Admin.
 
 **Who is who.** An account that has signed in with SHIP, or that came from the same directory, is matched by its id
 there, also when SHIP's address has changed since. Any other account is matched by its user name, if HomePort trusts
@@ -236,10 +237,12 @@ to a different directory, and the page says so.
 Someone in none of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
 changes in HomePort too, so apps that know people by user name may see a new person. If somebody else in HomePort
 already has the new name, or it's longer than 100 characters, the old one stays and the preview shows it as something
-to sort out. That only stops the rename: someone who is disabled in SHIP or loses a level still does.
+to sort out. That only stops the rename: someone who is disabled in SHIP or loses a level still does. The same goes
+for an account that's tied to two people: it never keeps more than the better of the two would have.
 
 **The list** starts with what matters most: people who would lose access or get a lower level, then new Admins and
-Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search by name to find someone.
+Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search finds people by
+their name in HomePort and in SHIP.
 
 **When a group is missing.** If SHIP no longer lists a level's group, or a group that was inside it when you saved the
 levels, the page says so. People who could lose a level because of that are shown under **Can't tell yet** and keep
@@ -250,6 +253,9 @@ when you last saved.
 **Service accounts.** If SHIP lets everyone use HomePort, that includes service accounts (older SHIPs also send Windows'
 own Administrator and Guest). Anyone new without an email address is listed first and marked, so you can spot them. To
 keep them out, take them out of the linked groups in SHIP.
+
+**Older versions of SHIP** can leave people out without saying so, when a group in SHIP's settings for HomePort was
+renamed. The page says when SHIP needs an update for that.
 
 **When SHIP can't be read,** can't find one of the groups in its settings for HomePort, or its answer is incomplete,
 HomePort throws the whole answer away and says what to fix. If something changes while HomePort is reading, it reads

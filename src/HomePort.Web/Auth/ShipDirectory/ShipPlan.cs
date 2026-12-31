@@ -1,10 +1,16 @@
 namespace HomePort.Web.Auth.ShipDirectory;
 
-/// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: every SHIP person it's tied to at SHIP's address of today, or by the directory's id.</summary>
+/// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: who its sign-in links at SHIP's address of today are for.</summary>
 internal sealed record ShipPlanAccount(
     int Id, string Username, string? PrincipalName, string? Email, int GroupId, bool Disabled, bool NameTrusted, bool HasOwnPassword, IReadOnlyList<Guid> ShipIds,
     IReadOnlyList<string> Tokens, bool IsLocal = false)
 {
+    /// <summary>
+    /// The objectGUID a directory (LDAP) sign-in or an import stored. It counts when SHIP lists that person. Otherwise
+    /// that directory may not be the one SHIP reads, and it only keeps the account from being matched by name.
+    /// </summary>
+    public Guid? DirectoryId { get; init; }
+
     /// <summary>
     /// People it was tied to at another address of SHIP. The objectGUID stays the same when only the address changes, so
     /// one that's in the feed counts. One that isn't still means the account belongs to somebody: its name matches nobody.
@@ -41,13 +47,19 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// <summary>They keep the old user name, because somebody else has the new one or it's too long. It never decides their level.</summary>
     public bool NameTaken { get; init; }
 
+    /// <summary>Tied by id to more than one person or account, so nobody can say who it is. It never keeps access that none of them would have.</summary>
+    public bool Ambiguous { get; init; }
+
     /// <summary>Whether an Admin has something to sort out before following could start.</summary>
-    public bool NeedsSorting => Outcome == ShipOutcome.Conflict || (NameTaken && After is not null);
+    public bool NeedsSorting => Outcome == ShipOutcome.Conflict || ((NameTaken || Ambiguous) && After is not null);
 
     public string? Detail { get; init; }
 
     /// <summary>The name SHIP shows for them.</summary>
     public string? DisplayName { get; init; }
+
+    /// <summary>Their user name in SHIP, which isn't always <see cref="Name"/>.</summary>
+    public string? ShipName { get; init; }
 
     /// <summary>No email address, as with most service accounts and the built-in ones. Only a person can tell for sure.</summary>
     public bool MaybeNotAPerson { get; init; }
@@ -58,6 +70,15 @@ internal sealed record ShipLevelState(int GroupId, Guid ShipGroupId, string? Nam
 {
     /// <summary>Whether people could seem to lose this level only because SHIP didn't list a group.</summary>
     public bool Frozen => GroupMissing || MissingInside.Count > 0;
+
+    /// <summary>How many active people SHIP lists in all.</summary>
+    public int Everyone { get; init; }
+
+    /// <summary>
+    /// Whether the group holds everybody, or at least nine in ten: a primary group such as Domain Users does. Fine for
+    /// Users, seldom meant for Admins. With one or two people it says nothing.
+    /// </summary>
+    public bool CoversEveryone => Everyone > 2 && People * 10 >= Everyone * 9;
 }
 
 /// <summary>The whole preview. Working it out reads nothing and changes nothing.</summary>

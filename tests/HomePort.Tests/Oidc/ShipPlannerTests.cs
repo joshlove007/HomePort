@@ -101,7 +101,9 @@ public sealed class ShipPlannerTests : IDisposable
             Account(3, "a", GroupLevels.User, three), Account(4, "b", GroupLevels.User, three));
 
         Assert.All(plan.Rows.Where(r => r.ShipId is not null), row => Assert.Equal(ShipOutcome.Conflict, row.Outcome));
-        Assert.Equal(5, plan.Of(ShipOutcome.Conflict).Count());
+        // Both accounts of "three" are listed.
+        Assert.Equal(6, plan.Of(ShipOutcome.Conflict).Count());
+        Assert.All(plan.Rows.Where(r => r is { ShipId: not null, AccountId: not null }), row => Assert.Equal(row.ShipId != three, row.ByName));
         Assert.Equal("other", Assert.Single(plan.Of(ShipOutcome.LosesAccess)).Name);
     }
 
@@ -116,7 +118,7 @@ public sealed class ShipPlannerTests : IDisposable
         foreach (var (id, expected) in rule.Expected)
         {
             var row = Assert.Single(plan.Rows, r => r.AccountId == id);
-            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId));
+            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId, row.NeedsSorting));
             var account = rule.Accounts.Single(a => a.Id == id);
             Assert.Equal(account.GroupId == GroupLevels.Admin && expected.Level != GroupLevels.Admin, plan.StoppedTokens.Any(t => t.Owner == account.Username));
         }
@@ -136,6 +138,21 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal(2, other.UnknownIds);
         Assert.Equal(ShipOutcome.Conflict, Assert.Single(other.Rows, r => r.ShipId == alex).Outcome);
         Assert.Equal(2, other.Of(ShipOutcome.LosesAccess).Count());
+    }
+
+    [Theory]
+    [InlineData(10, 10, true)]
+    [InlineData(9, 10, true)]
+    [InlineData(8, 10, false)]
+    [InlineData(2, 2, false)]
+    public void A_group_with_everybody_or_nearly_everybody_is_noticed(int inside, int all, bool expected)
+    {
+        var people = Enumerable.Range(0, all).Select(i => _ship.Person($"person{i}")).ToArray();
+        // Disabled people don't count, on either side.
+        var off = _ship.Person("off", enabled: false);
+        var group = _ship.Group("Domain Users", [.. people.Take(inside), off]);
+
+        Assert.Equal(expected, Assert.Single(Plan([Link(GroupLevels.Admin, group)]).Levels).CoversEveryone);
     }
 
     [Fact]
@@ -184,6 +201,19 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal((ShipOutcome.Conflict, (int?)null), (row.Outcome, row.AccountId));
         Assert.Empty(plan.PasswordUsers);
         Assert.Empty(plan.StoppedTokens);
+    }
+
+    [Fact]
+    public void Search_finds_an_account_by_its_names_in_ship_too()
+    {
+        var alex = _ship.Person("alexandra");
+        _ship.Items[^1]["displayName"] = "Alexandra Example";
+        var family = _ship.Group("Family", [alex]);
+
+        var plan = Plan([Link(GroupLevels.User, family)], Account(1, "alex", GroupLevels.User, alex));
+
+        Assert.All("alex,alexandra,a example".Split(','), text => Assert.Single(ShipPreview.Search(plan.Rows, text)));
+        Assert.Empty(ShipPreview.Search(plan.Rows, "robin"));
     }
 
     [Fact]
