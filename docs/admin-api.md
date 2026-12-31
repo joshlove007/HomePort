@@ -443,6 +443,8 @@ A tab as read (and, without `id`, `order`, `owner`, `gatedAppId` and `docked`, a
 }
 ```
 
+- `ping`: show an up/down dot in the menu, from the gate's own check of the app; a tab the gate doesn't check shows none.
+  `pingUrl` is kept for Organizr-compatible clients, and nothing contacts it.
 - `opens`: `portal` (inside HomePort), `new-window`, `this-window` (with a HomePort bar) or `homeport-page`.
 - `categoryId` is the category's `categoryId` (what tabs point at), not its row `id`; `0` is none (Unsorted).
 - `group` is the least privileged group that sees the tab and `groupMax` the most privileged one, each a level or a

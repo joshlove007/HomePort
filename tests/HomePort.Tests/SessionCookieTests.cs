@@ -6,6 +6,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -95,6 +96,26 @@ public sealed class SessionCookieTests(SharedDomainFixture fixture) : IClassFixt
 
         Assert.False(await SignedInAsync(locked));
         Assert.DoesNotContain(SigninFixture.SetCookies(locked), c => c.StartsWith(SessionCookie.SecureName + "=", StringComparison.Ordinal) && !c.StartsWith(SessionCookie.SecureName + "=;", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/", true)]
+    [InlineData(Web.Tabs.TabsEndpoints.HealthPath, false)]
+    [InlineData("/API/Tabs/Health", false)]
+    public async Task The_question_about_the_up_down_dots_never_renews_a_session(string path, bool renews)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Path = path;
+        var properties = new AuthenticationProperties { Items = { [SessionCookie.HostOnlyMarker] = "1" } };
+        var context = new CookieSlidingExpirationContext(http, new AuthenticationScheme("test", null, typeof(CookieAuthenticationHandler)),
+            new CookieAuthenticationOptions(), new AuthenticationTicket(new ClaimsPrincipal(), properties, "test"), TimeSpan.FromDays(5), TimeSpan.FromDays(2))
+        {
+            ShouldRenew = true,
+        };
+
+        await SessionCookie.CheckSlidingAsync(context);
+
+        Assert.Equal(renews, context.ShouldRenew);
     }
 
     [Fact]
