@@ -160,6 +160,63 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         Assert.Equal((false, "Refused (400): not a path of this app"), (trial!.Allowed, trial.Verdict));
     }
 
+    [Theory]
+    [InlineData("/api/queues/%2F/orders?columns=a%2Fb", "/api/queues/%2F/orders?columns=a%2Fb")]
+    [InlineData("/@scope%2fname", "/@scope%2fname")]
+    [InlineData("/a%2Fb/", "/a%2Fb/")]
+    [InlineData("/%2F", "/%2F")]
+    [InlineData("/a%252Fb", "/a%252Fb")]
+    [InlineData("/a%252Fb%2Fc", "/a%252Fb%2Fc")]
+    [InlineData("/a%20b;v=1/caf%C3%A9%2F%23%3F%25+x", "/a%20b;v=1/caf%C3%A9%2F%23%3F%25+x")]
+    [InlineData("/x//y%2Fz", "/x//y%2Fz")]
+    [InlineData("/x/../y/./z%2Fw", "/y/z%2Fw")]
+    [InlineData("/x/%2e%2e/y%2Fz/..", "/")]
+    [InlineData("/y%2Fz/x/..", "/y%2Fz/")]
+    [InlineData("/plain/%7Euser", "/plain/~user")]
+    public async Task An_encoded_slash_reaches_the_app_as_it_was_sent(string sent, string got)
+    {
+        foreach (var http2 in new[] { false, true })
+        {
+            foreach (var (host, prefix, start) in new[] { ("root", "", ""), ("books", "", "/books"), ("portal", "/strip", ""), ("portal", "/keep", "/keep"), ("portal", "/folder", "/books") })
+            {
+                if (prefix.Length == 0 || !sent.Contains("/x/", StringComparison.Ordinal))
+                {
+                    Assert.Equal((HttpStatusCode.OK, start + got), await SendAsync(host + ".example.com", prefix + sent, http2));
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_prefix_written_in_another_way_is_still_taken_off()
+    {
+        Assert.Equal((HttpStatusCode.OK, "/a%2Fb"), await SendAsync("portal.example.com", "/%73TRIP/a%2Fb", http2: false));
+        Assert.Equal((HttpStatusCode.OK, "/a%2Fb"), await SendAsync("portal.example.com", "/x/../strip/a%2Fb", http2: true));
+    }
+
+    [Fact]
+    public async Task A_websocket_keeps_its_encoded_slash()
+    {
+        using var http2 = Client(http2: true);
+
+        Assert.Equal("/a%2Fws", await ConnectAsync("root.example.com", "/a%2Fws"));
+        Assert.Equal("/a%2Fws", await ConnectAsync("root.example.com", "/a%2Fws", http2));
+        Assert.Equal("/books/a%2Fws", await ConnectAsync("portal.example.com", "/folder/a%2Fws"));
+    }
+
+    [Fact]
+    public async Task An_encoded_slash_opens_nothing_a_path_rule_closes()
+    {
+        var cookie = await SignInAsync();
+        foreach (var http2 in new[] { false, true })
+        {
+            Assert.Equal((HttpStatusCode.OK, "/public/a"), await SendAsync("ruled.example.com", "/public/a", http2));
+            Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("ruled.example.com", "/public/a%2Fb", http2));
+            Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("ruled.example.com", "/public%2F..%2Fadmin", http2));
+            Assert.Equal((HttpStatusCode.OK, "/public/a%2Fb"), await SendAsync("ruled.example.com", "/public/a%2Fb", http2, cookie));
+        }
+    }
+
     private HttpClient Client(bool http2) =>
         new(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = http2 ? fixture.Http2 : fixture.Http1 };
 

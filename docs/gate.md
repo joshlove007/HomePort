@@ -264,7 +264,10 @@ reverse proxy serves directly can still set cookies for the whole domain, so kee
 
 ### The address the app gets
 
-The app gets the path the browser asked for, with `.` and `..` parts resolved first, as browsers and servers do.
+The app gets the path the browser asked for, with `.` and `..` parts resolved first, as browsers and servers do. An encoded
+slash stays encoded (`/api/queues/%2F/orders` in RabbitMQ, `/@scope%2Fname` in an npm registry, project paths in GitLab's
+API). For [path rules](#path-rules) and **Sign-in only on some paths** such a path can be read in more than one way, so it
+needs everything any of them asks for.
 
 When the app is a folder on its server (the backend address has a path, like `http://server/books`) or keeps its path on
 HomePort's address, its paths have to stay in there. A path that still has a `..` part however a server reads it, such as
