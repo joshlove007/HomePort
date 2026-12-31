@@ -379,7 +379,7 @@ The settings on [Address and network](deploy.md#address-and-network).
   none. `useCompose` lists settings to give back to Compose, `keepOldHost` (default true) keeps the old public name as an
   additional one, `acceptWarnings` accepts what a 422 `address.warnings` said.
 
-A change is undone after two minutes unless an Admin confirms it on the page; a token can't confirm. While one waits,
+A change is undone after two minutes (five once the new address is reached) unless an Admin confirms it on the page; a token can't confirm. While one waits,
 another change is refused (409 `address.pending`).
 
 ## Tokens

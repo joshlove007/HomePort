@@ -4,6 +4,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
@@ -44,6 +45,17 @@ internal static class AddressEndpoints
     {
         builder.Services.AddSingleton<AddressChanges>();
         builder.Services.AddHostedService(services => services.GetRequiredService<AddressChanges>());
+    }
+
+    /// <summary>After the gate and the check of HomePort's names, before sign-in: see <see cref="AddressChanges.ArrivedAsync"/>.</summary>
+    public static void UseAddressChanges(this IApplicationBuilder app)
+    {
+        var changes = app.ApplicationServices.GetRequiredService<AddressChanges>();
+        app.Use(async (http, next) =>
+        {
+            await changes.ArrivedAsync(http);
+            await next(http);
+        });
     }
 
     public static void MapAddressEndpoints(this IEndpointRouteBuilder app) =>
@@ -95,7 +107,9 @@ internal static class AddressEndpoints
 
     /// <summary>
     /// Why this request doesn't prove that the new settings work, as the page's code for it, or null when it does: it has to
-    /// come to the public address, over https when that is https, with the proxy's headers believed.
+    /// come to the public address, over https when that is https, with the proxy's headers believed. A change of the address
+    /// or the proxies is confirmed by a page that is itself at the public address, scheme and port included: the browser says
+    /// so in <c>Origin</c>, which no proxy shortens, unlike <c>Host</c>.
     /// </summary>
     internal static string? Problem(HttpContext http, HomePortOptions options, PendingAddress pending)
     {
@@ -110,6 +124,12 @@ internal static class AddressEndpoints
             return null;
         }
 
+        if (HttpMethods.IsPost(http.Request.Method) && address.PortalOrigin is { } origin &&
+            GateFramingRewrite.NormalizeOrigin(http.Request.Headers.Origin.ToString()) != origin)
+        {
+            return "host";
+        }
+
         // A trusted proxy's X-Forwarded-Proto is used up by the middleware; what is left was ignored.
         if (!TrustedProxy.IsDirectPeer(http) && UntrustedProxyWarning.HasForwardedHeaders(http.Request.Headers))
         {
@@ -118,6 +138,16 @@ internal static class AddressEndpoints
 
         return address.PublicUrl?.StartsWith("https:", StringComparison.OrdinalIgnoreCase) == true && !http.Request.IsHttps ? "https" : null;
     }
+
+    /// <summary>
+    /// Whether this page was asked for at the new public address. Without an <c>Origin</c> (pages have none) the port has to be
+    /// in <c>Host</c> or in what a trusted proxy names; when neither says it, the change keeps its two minutes.
+    /// </summary>
+    internal static bool Reached(HttpContext http, HomePortOptions options, PendingAddress pending) =>
+        Problem(http, options, pending) is null &&
+        (options.Address.PortalOrigin is not { } origin || OriginOf(http, http.Request.Host.Value) == origin || OriginOf(http, TrustedProxy.ForwardedHost(http)) == origin);
+
+    private static string? OriginOf(HttpContext http, string? host) => host is null ? null : GateFramingRewrite.NormalizeOrigin($"{http.Request.Scheme}://{host}");
 
     private static async Task<IResult> GetAsync(AdminCall call, CancellationToken cancellationToken)
     {

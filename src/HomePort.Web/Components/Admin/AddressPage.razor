@@ -7,6 +7,7 @@
 @using HomePort.Web.Address
 @using HomePort.Web.Admin
 @using HomePort.Web.Gate
+@using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Hosting
 @inject HomePortOptions Options
 @inject AddressChanges Address
@@ -50,8 +51,8 @@
                     }
                     else
                     {
-                        <MudText Class="mb-3">Open HomePort at its new address, sign in there and confirm. If that doesn't work, wait or press Undo.</MudText>
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@NewAddressPage" Target="_blank" rel="noopener" id="hp-address-open">Open @Options.Address.PortalHost</MudButton>
+                        <MudText Class="mb-3">Open HomePort at its new address, sign in there and confirm. @(pending.Extended ? "It was reached, so you have five minutes in all." : "Once it's reached you have five minutes in all instead of two.") If that doesn't work, wait or press Undo.</MudText>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@NewAddressPage" Target="_blank" rel="noopener" id="hp-address-open">Open @Options.PublicUrl</MudButton>
                         <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="() => UndoAsync(pending.Id)">Undo now</MudButton>
                     }
                 </MudPaper>
@@ -81,6 +82,16 @@
                           Placeholder=".example.com" Help="Shares the Organizr-compatible, Jellyfin, Plex and Seerr sign-in cookies with apps under this domain. HomePort's own sign-in stays on its own address. Empty shares nothing." />
             <AddressField Label="Additional names" FieldLabel="Host names" Value="_hosts" Many="true" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.HostsField)"
                           Placeholder="homeport-test.example.com" Help="Other names HomePort answers on, besides the public address." />
+
+            <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-unknown">
+                <div class="hp-settings-card-head">
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Unknown names</MudText>
+                    <StatusBadge Status="AdminStatus.Off" Label="@UnknownWords.Label" />
+                </div>
+                <MudText Class="hp-settings-card-help">
+                    @UnknownWords.Help Only changeable in Compose (<code>HomePort__UnknownHosts</code>).
+                </MudText>
+            </MudPaper>
 
             @if (_settings.Pending is null && Dirty)
             {
@@ -143,6 +154,14 @@
     private string? _waitingFor;
     private ITimer? _clock;
 
+    // Without a public address HomePort can't tell which names are its own.
+    private (string Label, string Help) UnknownWords => (Options.Address.PortalHost is null ? UnknownHostAnswer.Allow : Options.UnknownHosts) switch
+    {
+        UnknownHostAnswer.Allow => ("HomePort answers", "HomePort answers on any name that reaches it."),
+        UnknownHostAnswer.Redirect => ("Sent to the public address", "A name that isn't HomePort's or a gated app's is sent to the public address."),
+        _ => ("Not found", "A name that isn't HomePort's or a gated app's gets a plain \"not found\"."),
+    };
+
     private bool Locked => _busy || _settings?.Pending is not null;
 
     private bool Dirty => _publicUrl.Dirty || _networks.Dirty || _sites.Dirty || _cookieDomain.Dirty || _hosts.Dirty;
@@ -150,7 +169,8 @@
     private bool MovesHost => _publicUrl.Dirty && Options.Address.PortalHost is { } host &&
         (!Uri.TryCreate(_publicUrl.Text.Trim(), UriKind.Absolute, out var url) || GateSettings.NormalizeHostName(url.IdnHost) != host);
 
-    private bool OnNewAddress => Options.Address.PortalHost is not { } host || GateSettings.NormalizeHostName(new Uri(Navigation.BaseUri).IdnHost) == host;
+    private bool OnNewAddress => Options.Address.PortalOrigin is not { } origin || _settings?.Pending is not { } pending
+        || (pending.ChecksConnection ? GateFramingRewrite.Origin(new Uri(Navigation.BaseUri)) == origin : GateSettings.NormalizeHostName(CurrentHost) == Options.Address.PortalHost);
 
     private string NewAddressPage => Options.PublicUrl!.TrimEnd('/') + AddressEndpoints.PagePath;
 

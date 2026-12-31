@@ -200,7 +200,7 @@ internal static partial class PendingRestore
                         // Noted as the one to keep only once the swap is done: until then it's an ordinary backup, and it
                         // stays one if the restore isn't applied.
                         var codesCleared = ClearSignIns(staged);
-                        KeepAddress(staged, liveExisted ? live : null);
+                        var addressNote = KeepAddress(staged, liveExisted ? live : null);
                         var safetyCopy = liveExisted && new FileInfo(live).Length > 0
                             ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeFailedRestore, CancellationToken.None)).Name
                             : null;
@@ -209,7 +209,11 @@ internal static partial class PendingRestore
                             Step = RestoreStep.Copied,
                             SafetyBackup = safetyCopy,
                             Previous = Path.GetFileName(previous),
-                            Warnings = codesCleared > 0 ? [RecoveryCodesCleared(codesCleared)] : marker.Warnings,
+                            Warnings =
+                            [
+                                .. marker.Warnings ?? [],
+                                .. new[] { codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, addressNote }.OfType<string>(),
+                            ],
                         };
                         Write(folder, marker);
                     }
@@ -455,9 +459,10 @@ internal static partial class PendingRestore
 
     /// <summary>
     /// This install keeps its own address settings, or the Compose values when it has none saved: the archive's may be
-    /// another server's, and would lock everyone out. A change still waiting to be confirmed isn't kept.
+    /// another server's, and would lock everyone out. A change still waiting to be confirmed isn't kept, on either side.
+    /// Returns which of the archive's address settings aren't restored, in words, or null when it has no others.
     /// </summary>
-    internal static void KeepAddress(string stagedPath, string? livePath)
+    internal static string? KeepAddress(string stagedPath, string? livePath)
     {
         string? json = null;
         if (livePath is not null && new FileInfo(livePath).Length > 0)
@@ -481,23 +486,41 @@ internal static partial class PendingRestore
         connection.Open();
         if (!SchemaObjects(connection).Any(o => o.Type == "table" && string.Equals(o.Name, "Settings", StringComparison.OrdinalIgnoreCase)))
         {
-            return;
+            return null;
         }
 
+        using var archived = connection.CreateCommand();
+        archived.CommandText = "SELECT Json FROM Settings WHERE Name = $name COLLATE NOCASE";
+        archived.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+        var (dropped, _) = Address.AddressSettings.Parse(archived.ExecuteScalar() as string);
+        // What the archive had on trial in other sections goes back too: nothing would undo it any more.
+        foreach (var before in dropped.Pending?.Sections ?? [])
+        {
+            using var back = connection.CreateCommand();
+            back.CommandText = before.Json is null ? "DELETE FROM Settings WHERE Name = $name" : "UPDATE Settings SET Json = $json WHERE Name = $name";
+            back.Parameters.AddWithValue("$name", before.Section);
+            back.Parameters.AddWithValue("$json", (object?)before.Json ?? DBNull.Value);
+            back.ExecuteNonQuery();
+        }
+
+        dropped.Undo();
+        var (settings, readable) = Address.AddressSettings.Parse(json);
+        settings.Undo();
+        var note = Address.AddressChanges.NotRestored(dropped.Saved, settings.Saved);
         using var write = connection.CreateCommand();
         write.CommandText = "DELETE FROM Settings WHERE Name = $name COLLATE NOCASE";
         write.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
         write.ExecuteNonQuery();
-        if (json is null || Address.AddressSettings.Parse(json) is not (var settings, true))
+        if (json is null || !readable)
         {
-            return;
+            return note;
         }
 
-        settings.Undo();
         write.CommandText = "INSERT INTO Settings (Name, Json, Updated) VALUES ($name, $json, $updated)";
         write.Parameters.AddWithValue("$json", JsonSerializer.Serialize(settings, Json));
         write.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture));
         write.ExecuteNonQuery();
+        return note;
     }
 
     /// <summary>

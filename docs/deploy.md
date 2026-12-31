@@ -181,13 +181,14 @@ single address it's `<address>/32`, for example in `HomePort__TrustedProxyNetwor
 | Additional names | `HomePort__AdditionalHosts__0..n` |
 
 Each setting shows whether its value comes from Compose or was set on the page. The Compose value counts until an Admin
-sets one on the page, and *Use the Compose value* goes back to it. `HomePort__UnknownHosts` stays in Compose.
+sets one on the page, and *Use the Compose value* goes back to it. `HomePort__UnknownHosts` stays in Compose; the page shows it.
 
 **A change is tried for two minutes.** It works at once, and HomePort goes back to the old values by itself unless an
 Admin presses *Keep the new settings*. When the public address changes, that has to happen at the new address: open it,
 sign in there and confirm. HomePort also checks that the confirming request came over https (if the address is https) and
 through a proxy it trusts. The old address keeps answering while the change waits, so *Undo now* works there too. A
-restart doesn't stop the clock.
+restart doesn't stop the clock. Once a page is asked for at the new address and arrives as it should, there are five
+minutes in all, once, so there's time for a two-factor sign-in.
 
 - Set up the new address in DNS and your reverse proxy first.
 - Moving the address and changing the proxy at the same time is one change: fill in both, then try them.
@@ -210,7 +211,8 @@ If the container doesn't stay up, run it in a new one, from the folder with the 
 docker compose run --rm homeport admin reset-address
 ```
 
-Restoring a backup never brings along its address settings: this install keeps its own.
+Restoring a backup never brings along its address settings: this install keeps its own. The rehearsal, and the Backups page
+after the restore, say which ones the archive had.
 
 ## 5. DSM reverse proxy
 

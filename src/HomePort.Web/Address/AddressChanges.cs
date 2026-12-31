@@ -4,6 +4,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Address;
 
@@ -13,12 +14,14 @@ internal sealed record AddressEdit(AddressValues Set, IReadOnlySet<string> UseCo
 
 /// <summary>
 /// Changes the address settings of the running HomePort. A change is live at once and undoes itself after
-/// <see cref="AddressSettings.ConfirmWithin"/> unless an Admin confirms it from the address that will be used. Every step
+/// <see cref="AddressSettings.ConfirmWithin"/> unless an Admin confirms it from the address that will be used; the first
+/// page asked for there makes that <see cref="AddressSettings.ConfirmWithinOnceReached"/>, once. Every step
 /// is one write to the settings row, whose transaction decides between a confirmation and an undo; this service brings
 /// the running values in line with the row, and sees a change the <c>admin</c> command made within
 /// <see cref="ReadEvery"/>.
 /// </summary>
-internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePortOptions options, GateConfig gate, TimeProvider time, ILogger<AddressChanges> logger)
+internal sealed partial class AddressChanges(
+    IServiceScopeFactory scopes, HomePortOptions options, GateConfig gate, IEnumerable<ITriedSetting> tried, TimeProvider time, ILogger<AddressChanges> logger)
     : BackgroundService
 {
     public const string UpdateAction = "address.update";
@@ -33,11 +36,17 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
     private string? _appliedJson;
     private bool _loaded;
     // The change waiting now, and when this process first saw it: the time also runs out if the clock is set back.
-    private volatile Waiting? _pending;
+    private volatile WaitingChange? _pending;
     // Undone in memory, whether or not the database could be told yet.
     private volatile string? _undone;
+    // The change whose extension is given or being given.
+    private string? _extending;
+    // The gate still runs on other values: its last reload failed.
+    private bool _gateOwed;
+    // What each ITriedSetting has taken over.
+    private readonly Dictionary<string, string?> _sections = new(StringComparer.Ordinal);
 
-    private sealed record Waiting(PendingAddress Change, long Seen);
+    private sealed record WaitingChange(PendingAddress Change, long Seen);
 
     /// <summary>The values in use changed, or a change was confirmed or undone.</summary>
     public event Action? Changed;
@@ -49,20 +58,10 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
     public async Task<(AdminError? Error, AddressCheck? Check)> SaveAsync(
         AdminCall call, AddressEdit edit, string? requestHost, string? code, CancellationToken cancellationToken)
     {
-        if (Refused(call) is { } refused)
+        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        if (CannotStart(call, settings) is { } refused)
         {
             return (refused, null);
-        }
-
-        if (!call.IsToken && call.Via.Kind != AdminVia.Ui)
-        {
-            return (new AdminError(StatusCodes.Status403Forbidden, "Change this on Admin > Address and network, where you confirm it's you.", Code: "address.page-only"), null);
-        }
-
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
-        if (settings.Pending is not null)
-        {
-            return (new AdminError(StatusCodes.Status409Conflict, "Another change is waiting to be confirmed. Confirm or undo it first.", Code: "address.pending"), null);
         }
 
         var now = options.Address;
@@ -104,15 +103,8 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
         // Values that stay the same (only taken over from Compose, or given back) need nobody to try them.
         if (changes.Count > 0)
         {
-            settings.Pending = new PendingAddress
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                Until = call.Now + AddressSettings.ConfirmWithin,
-                By = call.Caller.Username,
-                Previous = settings.Saved,
-                OldHosts = [.. new[] { old, old is null ? requestHost : null }.Concat(now.AdditionalHosts.Select(UnknownHosts.OwnName)).OfType<string>().Distinct()],
-                ChecksConnection = movedTo.PublicUrl != now.PublicUrl || !movedTo.TrustedProxyNetworks.SequenceEqual(now.TrustedProxyNetworks),
-            };
+            settings.Pending = Waiting(call, settings, requestHost,
+                checksConnection: movedTo.PublicUrl != now.PublicUrl || !movedTo.TrustedProxyNetworks.SequenceEqual(now.TrustedProxyNetworks));
             // Sign-ins while it waits use the new domain, so both may need cleaning up, whichever stays.
             if (!AddressSnapshot.SameDomain(now.CookieDomain, movedTo.CookieDomain))
             {
@@ -127,6 +119,91 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
             : $"{string.Join("; ", changes)}; undone in 2 minutes unless confirmed");
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         return (null, check);
+    }
+
+    /// <summary>
+    /// For another feature's setting (<see cref="ITriedSetting"/>): saves <paramref name="value"/> as its section, in the
+    /// caller's transaction, to be undone like an address change unless an Admin confirms it on Address and network. The
+    /// feature validates first; call <see cref="RefreshAsync"/> once it's committed. One change waits at a time.
+    /// </summary>
+    /// <param name="action">The audit action, with <paramref name="detail"/> saying what changes.</param>
+    /// <param name="checksConnection">The confirming request must arrive as it should (https, a trusted proxy).</param>
+    public async Task<AdminError?> TryAsync<T>(
+        AdminCall call, string section, T value, string action, string detail, string? requestHost, string? code, bool checksConnection, CancellationToken cancellationToken)
+        where T : class
+    {
+        if (!tried.Any(setting => setting.Section == section))
+        {
+            throw new ArgumentException($"No {nameof(ITriedSetting)} is registered for {section}.", nameof(section));
+        }
+
+        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        if (CannotStart(call, settings) is { } refused)
+        {
+            return refused;
+        }
+
+        if (!call.IsToken && await FreshCode.RequireAsync(call, code, "address-code", cancellationToken) is { } notThem)
+        {
+            return notThem;
+        }
+
+        settings.Pending = Waiting(call, settings, requestHost is null ? null : GateSettings.NormalizeHostName(requestHost), checksConnection);
+        settings.Pending.Sections = [new SectionBefore { Section = section, Json = await JsonAsync(call.Db, section, cancellationToken) }];
+        AdminAudit.Add(call, action, $"{detail}; undone in 2 minutes unless confirmed");
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(section, value, cancellationToken);
+        await store.SaveAsync(AddressSettings.Section, settings, cancellationToken);
+        return null;
+    }
+
+    /// <summary>
+    /// A request, before anyone is signed in. The first page asked for at the new address, arriving as it should, shows that
+    /// the change works and gives the Admin time to sign in there. Anyone can cause that, so it happens once per change
+    /// and never goes past <see cref="AddressSettings.ConfirmWithinOnceReached"/> from the save.
+    /// </summary>
+    public async Task ArrivedAsync(HttpContext http)
+    {
+        if (_pending is not { Change: { Extended: false, ChecksConnection: true } change } || change.Id == _undone ||
+            !HttpMethods.IsGet(http.Request.Method) || !http.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase) ||
+            !AddressEndpoints.Reached(http, options, change))
+        {
+            return;
+        }
+
+        var before = Volatile.Read(ref _extending);
+        if (before == change.Id || Interlocked.CompareExchange(ref _extending, change.Id, before) != before)
+        {
+            return;
+        }
+
+        try
+        {
+            await using (var scope = scopes.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+                await AdminWrite.RunAsync(db, async () =>
+                {
+                    var (settings, _, _) = await AddressSettings.ReadAsync(db, CancellationToken.None);
+                    if (settings.Pending is { Extended: false } pending && pending.Id == change.Id && pending.Id != _undone && !Expired(pending))
+                    {
+                        pending.Extended = true;
+                        pending.Until += AddressSettings.ConfirmWithinOnceReached - AddressSettings.ConfirmWithin;
+                        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, CancellationToken.None);
+                    }
+
+                    return null;
+                }, CancellationToken.None);
+            }
+
+            await RefreshAsync(CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // The page still opens; the next one tries again.
+            Volatile.Write(ref _extending, null);
+            LogFailed(logger, exception);
+        }
     }
 
     /// <summary>What <see cref="SaveAsync"/> would say about the values, without saving anything.</summary>
@@ -170,7 +247,7 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
             return new AdminError(StatusCodes.Status409Conflict, "That change isn't waiting any more.", Code: "address.expired");
         }
 
-        settings.Undo();
+        await settings.UndoAsync(call.Db, call.Now, cancellationToken);
         AdminAudit.Add(call, UndoAction, "The address settings are back to what they were");
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         return null;
@@ -185,9 +262,10 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
             return false;
         }
 
-        // Former cookie domains stay: browsers still hold cookies there.
-        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(
-            AddressSettings.Section, new AddressSettings { FormerCookieDomains = settings.FormerCookieDomains }, cancellationToken);
+        // Only the five Compose settings: former cookie domains stay, since browsers still hold cookies there.
+        await settings.UndoAsync(call.Db, call.Now, cancellationToken);
+        settings.Saved = new AddressValues();
+        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         AdminAudit.Add(call, ResetAction, "Address and network settings back to the Compose values");
         await call.Db.SaveChangesAsync(cancellationToken);
         return true;
@@ -202,13 +280,23 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
             AddressSettings settings;
             string? json;
             bool readable;
+            var sections = new List<SectionBefore>();
             await using (var scope = scopes.CreateAsyncScope())
             {
-                (settings, json, readable) = await AddressSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), cancellationToken);
+                var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+                (settings, json, readable) = await AddressSettings.ReadAsync(db, cancellationToken);
+                foreach (var setting in tried)
+                {
+                    sections.Add(new SectionBefore { Section = setting.Section, Json = await JsonAsync(db, setting.Section, cancellationToken) });
+                }
             }
 
+            await ApplySectionsAsync(settings.Pending is { } change && (change.Id == _undone || Expired(change))
+                ? [.. change.Sections, .. sections.Where(section => !change.Sections.Exists(before => before.Section == section.Section))]
+                : sections);
             if (_loaded && json == _appliedJson)
             {
+                await ReloadGateAsync();
                 return;
             }
 
@@ -223,12 +311,12 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
                 {
                     // Not brought back while the database still has it; TickAsync writes the undo.
                     _undone = pending.Id;
-                    _pending = new Waiting(pending, time.GetTimestamp());
+                    _pending = new WaitingChange(pending, time.GetTimestamp());
                     settings.Undo();
                 }
-                else if (_pending?.Change.Id != pending.Id)
+                else
                 {
-                    _pending = new Waiting(pending, time.GetTimestamp());
+                    _pending = new WaitingChange(pending, _pending is { } seen && seen.Change.Id == pending.Id ? seen.Seen : time.GetTimestamp());
                 }
             }
             else
@@ -300,6 +388,7 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
             await _refreshing.WaitAsync(cancellationToken);
             try
             {
+                await ApplySectionsAsync(pending.Sections);
                 await ApplyAsync(new AddressSettings { Saved = pending.Previous, FormerCookieDomains = [.. options.Address.FormerCookieDomains] });
                 _appliedJson = null;
                 _loaded = false;
@@ -315,19 +404,7 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
 
         await using (var scope = scopes.CreateAsyncScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            await AdminWrite.RunAsync(db, async () =>
-            {
-                var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
-                if (settings.Pending?.Id == pending.Id)
-                {
-                    settings.Undo();
-                    db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, Action = UndoAction, Detail = "Nobody confirmed the new address settings in time, so they were undone" });
-                    await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
-                }
-
-                return null;
-            }, cancellationToken);
+            await UndoExpiredAsync(scope.ServiceProvider, pending.Id, time.GetUtcNow().UtcDateTime, cancellationToken);
         }
 
         // Also puts a confirmation back that won the race for the row.
@@ -335,9 +412,76 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
         await RefreshAsync(cancellationToken);
     }
 
+    /// <summary>Writes down that the change <paramref name="id"/> ran out of time, unless it's gone already.</summary>
+    internal static async Task UndoExpiredAsync(IServiceProvider services, string id, DateTime now, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
+            if (settings.Pending?.Id == id)
+            {
+                await settings.UndoAsync(db, now, cancellationToken);
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = UndoAction, Detail = "Nobody confirmed the new address settings in time, so they were undone" });
+                await services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
+            }
+
+            return null;
+        }, cancellationToken);
+    }
+
+    private async Task ApplySectionsAsync(IEnumerable<SectionBefore> sections)
+    {
+        foreach (var section in sections)
+        {
+            if (tried.FirstOrDefault(setting => setting.Section == section.Section) is not { } setting ||
+                (_sections.TryGetValue(section.Section, out var applied) && applied == section.Json))
+            {
+                continue;
+            }
+
+            try
+            {
+                await setting.ApplyAsync(section.Json, CancellationToken.None);
+                _sections[section.Section] = section.Json;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // It must not stop the rest of an undo; tried again at the next look.
+                _sections.Remove(section.Section);
+                LogSection(logger, section.Section, exception);
+            }
+        }
+    }
+
+    private static Task<string?> JsonAsync(HomePortDb db, string section, CancellationToken cancellationToken) =>
+        db.Settings.AsNoTracking().Where(s => s.Name == section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+
+    private static AdminError? CannotStart(AdminCall call, AddressSettings settings) =>
+        Refused(call) is { } refused ? refused
+        : !call.IsToken && call.Via.Kind != AdminVia.Ui
+            ? new AdminError(StatusCodes.Status403Forbidden, "Change this on its admin page, where you confirm it's you.", Code: "address.page-only")
+        : settings.Pending is not null
+            ? new AdminError(StatusCodes.Status409Conflict, "Another change is waiting to be confirmed. Confirm or undo it first.", Code: "address.pending")
+        : null;
+
+    private PendingAddress Waiting(AdminCall call, AddressSettings settings, string? requestHost, bool checksConnection)
+    {
+        var now = options.Address;
+        return new PendingAddress
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Until = call.Now + AddressSettings.ConfirmWithin,
+            By = call.Caller.Username,
+            Previous = settings.Saved,
+            OldHosts = [.. new[] { now.PortalHost ?? requestHost }.Concat(now.AdditionalHosts.Select(UnknownHosts.OwnName)).OfType<string>().Distinct()],
+            ChecksConnection = checksConnection,
+        };
+    }
+
     private bool Expired(PendingAddress pending) =>
         time.GetUtcNow().UtcDateTime >= pending.Until ||
-        (_pending is { } seen && seen.Change.Id == pending.Id && time.GetElapsedTime(seen.Seen) >= AddressSettings.ConfirmWithin);
+        (_pending is { } seen && seen.Change.Id == pending.Id && time.GetElapsedTime(seen.Seen) >= (seen.Change.Extended ? AddressSettings.ConfirmWithinOnceReached : AddressSettings.ConfirmWithin));
 
     private async Task ApplyAsync(AddressSettings settings)
     {
@@ -350,16 +494,26 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
         var before = options.Address;
         options.Apply(snapshot);
         // The gate's routes carry the public address, the frame sites and the cookie domain.
-        if (Differences(before, snapshot).Count > 0)
+        _gateOwed |= Differences(before, snapshot).Count > 0;
+        await ReloadGateAsync();
+    }
+
+    // Until it works: an undo has to reach the gate too, also when the database couldn't be read at that moment.
+    private async Task ReloadGateAsync()
+    {
+        if (!_gateOwed)
         {
-            try
-            {
-                await gate.ReloadAsync(CancellationToken.None);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                LogGate(logger, exception);
-            }
+            return;
+        }
+
+        try
+        {
+            await gate.ReloadAsync(CancellationToken.None);
+            _gateOwed = false;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogGate(logger, exception);
         }
     }
 
@@ -385,6 +539,30 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
         Same(a.FrameAncestors, b.FrameAncestors) && Same(a.AdditionalHosts, b.AdditionalHosts);
 
     private static bool Same(List<string>? a, List<string>? b) => a is null || b is null ? a is null && b is null : a.SequenceEqual(b);
+
+    /// <summary>The settings saved in an archive that this install doesn't have, in words, or null.</summary>
+    internal static string? NotRestored(AddressValues archive, AddressValues live)
+    {
+        var values = new List<string>();
+        Add("public address", archive.PublicUrl, live.PublicUrl);
+        Add("trusted proxies", Text(archive.TrustedProxyNetworks), Text(live.TrustedProxyNetworks));
+        Add("sites that may show HomePort", Text(archive.FrameAncestors), Text(live.FrameAncestors));
+        Add("cookie domain", archive.CookieDomain, live.CookieDomain);
+        Add("additional names", Text(archive.AdditionalHosts), Text(live.AdditionalHosts));
+        return values.Count == 0 ? null
+            : "Address settings aren't restored, so this install keeps its own. " +
+              $"The archive had: {string.Join("; ", values)}. Set what you want here on Portal settings > Address and network.";
+
+        void Add(string what, string? archived, string? here)
+        {
+            if (archived is not null && archived != here)
+            {
+                values.Add($"{what} {(archived.Length == 0 ? "none" : archived)}");
+            }
+        }
+
+        static string? Text(List<string>? list) => list is null ? null : string.Join(", ", list);
+    }
 
     /// <summary>The settings whose value differs, in words ("public address https://a to https://b").</summary>
     internal static List<string> Differences(AddressSnapshot before, AddressSnapshot after)
@@ -419,6 +597,9 @@ internal sealed partial class AddressChanges(IServiceScopeFactory scopes, HomePo
 
     [LoggerMessage(EventId = 213, Level = LogLevel.Error, Message = "The address settings couldn't be read or saved; trying again.")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 215, Level = LogLevel.Error, Message = "The settings section {Section} couldn't be taken over; trying again.")]
+    private static partial void LogSection(ILogger logger, string section, Exception exception);
 
     [LoggerMessage(EventId = 214, Level = LogLevel.Error, Message = "The gate couldn't take over the new address settings.")]
     private static partial void LogGate(ILogger logger, Exception exception);

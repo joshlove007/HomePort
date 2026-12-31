@@ -92,6 +92,7 @@ app.UseHomePortHosting(options);
 app.UseGate();
 app.UseForwardAuth();
 app.UseHomePortAdminApi();
+app.UseAddressChanges();
 app.UseAuthentication();
 app.UseOidcRecheck();
 app.UseHomePortSso();

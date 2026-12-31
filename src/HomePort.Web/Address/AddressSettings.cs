@@ -49,10 +49,16 @@ internal sealed class PendingAddress
 
     public DateTime Until { get; set; }
 
+    /// <summary>The one extension to <see cref="AddressSettings.ConfirmWithinOnceReached"/> was given.</summary>
+    public bool Extended { get; set; }
+
     public string? By { get; set; }
 
     /// <summary>What was saved before, to go back to.</summary>
     public AddressValues Previous { get; set; } = new();
+
+    /// <summary>Other settings sections the change covers, as they were before it (<see cref="ITriedSetting"/>).</summary>
+    public List<SectionBefore> Sections { get; set; } = [];
 
     /// <summary>HomePort's names before the change: they still answer while it waits, so the old page can undo it.</summary>
     public List<string> OldHosts { get; set; } = [];
@@ -63,7 +69,7 @@ internal sealed class PendingAddress
 
 /// <summary>
 /// Settings section <c>address</c> (Admin &gt; Address and network, docs/deploy.md "Address and network"): one row, so the
-/// values and the change waiting to be confirmed are always saved together.
+/// values and the change waiting to be confirmed are always saved together. Fields this version doesn't know are kept.
 /// </summary>
 internal sealed class AddressSettings
 {
@@ -71,6 +77,12 @@ internal sealed class AddressSettings
 
     /// <summary>How long an unconfirmed change stays.</summary>
     public static readonly TimeSpan ConfirmWithin = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How long it stays, counted from the save, once a page was asked for at the new address the way it should arrive:
+    /// signing in there with a second factor takes a while.
+    /// </summary>
+    public static readonly TimeSpan ConfirmWithinOnceReached = TimeSpan.FromMinutes(5);
 
     public const int MaxFormerCookieDomains = 5;
 
@@ -83,6 +95,40 @@ internal sealed class AddressSettings
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
+
+    /// <summary>
+    /// <see cref="Undo"/>, with the other sections the change covers put back too. The caller saves this section in the
+    /// same transaction.
+    /// </summary>
+    public async Task UndoAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
+    {
+        foreach (var before in Pending?.Sections ?? [])
+        {
+            var row = await db.Settings.FindAsync([before.Section], cancellationToken);
+            if (row is not null)
+            {
+                await db.Entry(row).ReloadAsync(cancellationToken);
+            }
+
+            if (before.Json is null)
+            {
+                if (row is not null)
+                {
+                    db.Settings.Remove(row);
+                }
+            }
+            else if (row is null)
+            {
+                db.Settings.Add(new SettingsSection { Name = before.Section, Json = before.Json, Updated = now });
+            }
+            else
+            {
+                (row.Json, row.Updated) = (before.Json, now);
+            }
+        }
+
+        Undo();
+    }
 
     /// <summary>Goes back to what was saved before the waiting change.</summary>
     public void Undo()
@@ -120,6 +166,7 @@ internal sealed class AddressSettings
             if (settings.Pending is { } pending)
             {
                 pending.OldHosts ??= [];
+                pending.Sections ??= [];
             }
 
             return (settings, true);
@@ -132,16 +179,26 @@ internal sealed class AddressSettings
 
     /// <summary>
     /// Before HomePort answers its first request (and for the <c>admin</c> command): the saved values over the Compose
-    /// ones. A change whose time ran out while HomePort was down is already undone here; <see cref="AddressChanges"/>
-    /// writes that down once it runs.
+    /// ones. A change whose time ran out while HomePort was down is undone first, so whatever starts next finds the old
+    /// values. When the database can't be written, <see cref="AddressChanges"/> tries that again.
     /// </summary>
     public static async Task LoadAsync(IServiceProvider services, HomePortOptions options, CancellationToken cancellationToken)
     {
         await using var scope = services.CreateAsyncScope();
-        var (settings, _, _) = await ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), cancellationToken);
-        if (settings.Pending is { } pending && services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime >= pending.Until)
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var (settings, _, _) = await ReadAsync(db, cancellationToken);
+        if (settings.Pending is { } pending && now >= pending.Until)
         {
             settings.Undo();
+            try
+            {
+                await AddressChanges.UndoExpiredAsync(scope.ServiceProvider, pending.Id, now, cancellationToken);
+            }
+            catch (Exception exception) when (exception is DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                // Used from here on all the same.
+            }
         }
 
         options.Apply(AddressSnapshot.From(options.Compose, settings).Snapshot);

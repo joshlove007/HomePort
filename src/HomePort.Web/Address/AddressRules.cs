@@ -35,7 +35,7 @@ internal static class AddressRules
         return value.Length == 0
             ? (value, null)
             : value.Length <= 500 && Uri.TryCreate(value, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" &&
-              url.IdnHost.Length > 0 && url.UserInfo.Length == 0 && url.Query.Length == 0 && url.Fragment.Length == 0 && !value.Any(char.IsWhiteSpace)
+              url.IdnHost.Length > 0 && url.UserInfo.Length == 0 && url.AbsolutePath == "/" && url.Query.Length == 0 && url.Fragment.Length == 0 && !value.Any(char.IsWhiteSpace)
                 ? (value.TrimEnd('/'), null)
                 : (value, "Enter an address like https://homepage.example.com, with nothing after it.");
     }

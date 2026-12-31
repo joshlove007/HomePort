@@ -186,6 +186,52 @@ public sealed class AddressSettingsTests : IDisposable
         Assert.Equal(["old.example.com"], Options(factory).AdditionalHosts);
     }
 
+    [Fact]
+    public async Task An_undo_reaches_the_gate_even_when_the_database_could_not_be_read_then()
+    {
+        using var factory = Factory();
+        var gate = factory.Services.GetRequiredService<GateConfig>();
+        await gate.ReloadAsync(Ct);
+        await SaveAsync(factory, await AdminAsync(factory), Set(new AddressValues { CookieDomain = "" }));
+        Assert.Null(gate.SharedCookieDomain);
+
+        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("ALTER TABLE Settings RENAME TO Away", Ct));
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+        Assert.Equal(".example.com", Options(factory).CookieDomain);
+        Assert.Null(gate.SharedCookieDomain);
+
+        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("ALTER TABLE Away RENAME TO Settings", Ct));
+        await TickAsync(factory);
+        Assert.Null((await RowAsync(factory)).Pending);
+        Assert.Equal(".example.com", gate.SharedCookieDomain);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:4443")]
+    [InlineData("https://localhost")]
+    public async Task A_wrong_port_or_scheme_cannot_be_confirmed_from_the_old_page(string wrong)
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "http://localhost")] };
+        var user = await factory.AddUserAsync("address-old-page", GroupLevels.Admin);
+        await AdminAsync(factory);
+        using var client = await factory.SignedInClientAsync(user);
+        client.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        client.DefaultRequestHeaders.Add("Accept", "text/html");
+        Assert.Null((await SaveAsync(factory, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, null), Set(new AddressValues { PublicUrl = wrong }), "localhost")).Error);
+        var pending = (await RowAsync(factory)).Pending!;
+
+        var page = await client.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct);
+        Assert.DoesNotContain("Keep the new settings", page, StringComparison.Ordinal);
+        var token = System.Text.RegularExpressions.Regex.Match(page, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
+        using var form = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new(AddressEndpoints.IdField, pending.Id)]);
+        using var confirmed = await client.PostAsync(new Uri(AddressEndpoints.ConfirmPath, UriKind.Relative), form, Ct);
+
+        Assert.Contains("confirmed=h", confirmed.Headers.Location!.ToString(), StringComparison.Ordinal);
+        // Nor does opening the old page count as reaching the new address.
+        Assert.Equal((pending.Id, pending.Until), ((await RowAsync(factory)).Pending!.Id, (await RowAsync(factory)).Pending!.Until));
+    }
+
     [Theory]
     [InlineData(60, New)]
     [InlineData(120, Old)]
@@ -231,12 +277,233 @@ public sealed class AddressSettingsTests : IDisposable
         Assert.Equal(Old, Options(factory).PublicUrl);
     }
 
+    [Fact]
+    public async Task Reaching_the_new_address_gives_five_minutes_once_and_only_a_real_page_there_counts()
+    {
+        using var factory = Factory();
+        await SaveAsync(factory, await AdminAsync(factory), Set(new AddressValues { PublicUrl = New }));
+        using var client = factory.AnonymousClient();
+        client.DefaultRequestHeaders.Add("Accept", "text/html");
+
+        // The old address, plain http, a proxy that isn't trusted, and something that isn't a page.
+        (await GetAsync(client, "old.example.com", from: "10.9.0.1")).Dispose();
+        (await GetAsync(client, "new.example.com")).Dispose();
+        (await GetAsync(client, "new.example.com", from: "10.9.0.1", proto: "http")).Dispose();
+        (await GetAsync(client, "new.example.com", from: "10.77.0.1")).Dispose();
+        using (var other = factory.AnonymousClient())
+        {
+            (await GetAsync(other, "new.example.com", from: "10.9.0.1")).Dispose();
+        }
+
+        Assert.Equal(Start.UtcDateTime.AddMinutes(2), (await RowAsync(factory)).Pending!.Until);
+
+        Clock(factory).Advance(TimeSpan.FromSeconds(100));
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(async _ => (await GetAsync(client, "new.example.com", from: "10.9.0.1")).Dispose()));
+        Assert.Equal(Start.UtcDateTime.AddMinutes(5), (await RowAsync(factory)).Pending!.Until);
+
+        // However often it's asked for afterwards.
+        Clock(factory).Advance(TimeSpan.FromSeconds(190));
+        (await GetAsync(client, "new.example.com", from: "10.9.0.1")).Dispose();
+        await TickAsync(factory);
+        Assert.Equal(Start.UtcDateTime.AddMinutes(5), (await RowAsync(factory)).Pending!.Until);
+        Assert.Equal(New, Options(factory).PublicUrl);
+        Clock(factory).Advance(TimeSpan.FromSeconds(10));
+        await TickAsync(factory);
+        Assert.Equal(Old, Options(factory).PublicUrl);
+    }
+
     [Theory]
-    [InlineData("new.example.com", "10.9.0.1", "https", "yes")]
-    [InlineData("old.example.com", "10.9.0.1", "https", "host")]
-    [InlineData("new.example.com", "10.9.0.1", "http", "https")]
-    [InlineData("new.example.com", "10.77.0.1", "https", "proxy")]
-    public async Task Confirming_takes_a_real_request_that_arrives_as_it_should(string host, string proxy, string proto, string result)
+    [InlineData(299, New)]
+    [InlineData(300, Old)]
+    public async Task A_restart_respects_the_longer_time_and_gives_no_more(int secondsLater, string expected)
+    {
+        using (var first = Factory())
+        {
+            await SaveAsync(first, await AdminAsync(first), Set(new AddressValues { PublicUrl = New }));
+            await ReachAsync(first);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var second = Factory(Start.AddSeconds(secondsLater));
+        await ReachAsync(second);
+        Assert.Equal(expected, Options(second).PublicUrl);
+        Clock(second).Advance(TimeSpan.FromSeconds(1));
+        await TickAsync(second);
+        Assert.Equal(Old, Options(second).PublicUrl);
+
+        static async Task ReachAsync(HomePortFactory factory)
+        {
+            using var client = factory.AnonymousClient();
+            client.DefaultRequestHeaders.Add("Accept", "text/html");
+            (await GetAsync(client, "new.example.com", from: "10.9.0.1")).Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Someone_not_signed_in_can_neither_confirm_nor_undo()
+    {
+        using var factory = new HomePortFactory();
+        await SaveAsync(factory, await AdminAsync(factory), Set(new AddressValues { PublicUrl = "http://localhost" }), "localhost");
+        var id = (await RowAsync(factory)).Pending!.Id;
+        using var client = factory.AnonymousClient();
+        var html = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), Ct);
+        var token = System.Text.RegularExpressions.Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""");
+        Assert.True(token.Success);
+        using var form = new FormUrlEncodedContent([new("__RequestVerificationToken", token.Groups[1].Value), new(AddressEndpoints.IdField, id)]);
+        using var confirm = await client.PostAsync(new Uri(AddressEndpoints.ConfirmPath, UriKind.Relative), form, Ct);
+        Assert.NotEqual("/admin/address?confirmed=yes", confirm.Headers.Location?.ToString());
+        Assert.Equal(id, (await RowAsync(factory)).Pending!.Id);
+
+        // The page that undoes is closed to them, and so is the change behind it.
+        using var page = await client.GetAsync(new Uri("/admin/address", UriKind.Relative), Ct);
+        Assert.StartsWith("/signin", (page.Headers.Location!.IsAbsoluteUri ? page.Headers.Location.PathAndQuery : page.Headers.Location.ToString()), StringComparison.Ordinal);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var guest = AdminCall.ForPage(scope.ServiceProvider, CurrentUser.Guest);
+        Assert.Equal(403, (await AddressChanges.UndoAsync(guest, id, Ct))!.Status);
+        Assert.Equal(403, (await ConfirmAsync(factory, CurrentUser.Guest, id))!.Status);
+        Assert.Equal(id, (await RowAsync(factory)).Pending!.Id);
+    }
+
+    private sealed class Sample
+    {
+        public string? Text { get; set; }
+    }
+
+    private sealed class SampleSetting : ITriedSetting
+    {
+        public string Section => "sample";
+
+        public string? Json { get; private set; } = "not asked yet";
+
+        public bool Fails { get; set; }
+
+        public Task ApplyAsync(string? json, CancellationToken cancellationToken)
+        {
+            Json = Fails ? throw new InvalidOperationException("no") : json;
+            return Task.CompletedTask;
+        }
+    }
+
+    private HomePortFactory SampleFactory(SampleSetting sample, DateTimeOffset? at = null) => new()
+    {
+        DataFolder = _data.Path,
+        Settings = Compose,
+        TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = at ?? Start }).AddSingleton<ITriedSetting>(sample),
+    };
+
+    private static async Task<AdminError?> TrySampleAsync(HomePortFactory factory, CurrentUser admin, string text)
+    {
+        var changes = factory.Services.GetRequiredService<AddressChanges>();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var error = await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => changes.TryAsync(
+            AdminCall.ForPage(scope.ServiceProvider, admin), "sample", new Sample { Text = text }, "sample.update", text, "old.example.com", null, checksConnection: true, Ct), Ct);
+        await changes.RefreshAsync(Ct);
+        return error;
+    }
+
+    private static async Task<string?> SampleRowAsync(HomePortFactory factory)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<HomePortDb>().Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Name == "sample", Ct))?.Json;
+    }
+
+    [Fact]
+    public async Task Another_features_setting_is_tried_confirmed_and_undone_the_same_way()
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        var admin = await AdminAsync(factory);
+        await TickAsync(factory);
+        Assert.Null(sample.Json);
+
+        Assert.Null(await TrySampleAsync(factory, admin, "one"));
+        Assert.Contains("one", sample.Json, StringComparison.Ordinal);
+        Assert.Equal("address.pending", (await TrySampleAsync(factory, admin, "two"))!.Code);
+        Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
+
+        Assert.Null(await TrySampleAsync(factory, admin, "two"));
+        Assert.Contains("two", sample.Json, StringComparison.Ordinal);
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        sample.Fails = true;
+        await TickAsync(factory);
+        // The rest is undone even when the feature can't take its part back yet; it's asked again.
+        Assert.Null((await RowAsync(factory)).Pending);
+        Assert.Contains("one", await SampleRowAsync(factory), StringComparison.Ordinal);
+        sample.Fails = false;
+        await TickAsync(factory);
+        Assert.Contains("one", sample.Json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Another_features_setting_is_undone_before_a_late_start_reads_it()
+    {
+        using (var first = SampleFactory(new SampleSetting()))
+        {
+            Assert.Null(await TrySampleAsync(first, await AdminAsync(first), "bad"));
+            Assert.NotNull(await SampleRowAsync(first));
+        }
+
+        SqliteConnection.ClearAllPools();
+        var sample = new SampleSetting();
+        using var second = SampleFactory(sample, Start.AddMinutes(2));
+        Assert.Null(await SampleRowAsync(second));
+        await TickAsync(second);
+        Assert.Null(sample.Json);
+        Assert.Single(await second.AuditAsync(AddressChanges.UndoAction));
+    }
+
+    [Fact]
+    public async Task Fields_a_later_version_added_survive_changes_and_the_reset()
+    {
+        using var factory = Factory();
+        var admin = await AdminAsync(factory);
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = AddressSettings.Section, Json = """{"localAddress":"https://192.0.2.1:8443"}""", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+        await SaveAsync(factory, admin, Set(new AddressValues { PublicUrl = New }));
+        Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-address"])!, factory.Services, TextReader.Null, TextWriter.Null));
+
+        var row = await RowAsync(factory);
+        Assert.True(row.Saved.IsEmpty);
+        Assert.Equal("https://192.0.2.1:8443", row.Other!["localAddress"].GetString());
+    }
+
+    [Fact]
+    public async Task A_request_is_judged_by_one_set_of_trusted_networks_throughout()
+    {
+        using var factory = Factory();
+        // The service's own first look would otherwise replace the values set below.
+        await TickAsync(factory);
+        var options = Options(factory);
+        var app = new Microsoft.AspNetCore.Builder.ApplicationBuilder(factory.Services);
+        app.UseTrustedProxyMarker(options);
+        app.UseTrustedProxies();
+        app.Use(_ => http =>
+        {
+            options.Apply(AddressSnapshot.From(options.Compose, new AddressSettings { Saved = new AddressValues { TrustedProxyNetworks = ["10.8.0.1"] } }).Snapshot);
+            Assert.Equal("10.9.0.1/32", TrustedProxy.Networks(http, options).Single().ToString());
+            Assert.Equal("10.8.0.1/32", options.GetTrustedProxyNetworks().Single().ToString());
+            return Task.CompletedTask;
+        });
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = factory.Services };
+        context.Connection.RemoteIpAddress = IPAddress.Parse("10.9.0.1");
+        await app.Build()(context);
+    }
+
+    [Theory]
+    [InlineData("new.example.com", "10.9.0.1", "https", New, "yes")]
+    [InlineData("old.example.com", "10.9.0.1", "https", Old, "host")]
+    [InlineData("new.example.com", "10.9.0.1", "http", New, "https")]
+    [InlineData("new.example.com", "10.77.0.1", "https", New, "proxy")]
+    // A page elsewhere, though the proxy names the right host: another port, another scheme, or not saying.
+    [InlineData("new.example.com", "10.9.0.1", "https", "https://new.example.com:4443", "host")]
+    [InlineData("new.example.com", "10.9.0.1", "https", "http://new.example.com", "host")]
+    [InlineData("new.example.com", "10.9.0.1", "https", "null", "host")]
+    [InlineData("new.example.com", "10.9.0.1", "https", null, "host")]
+    public async Task Confirming_takes_a_real_request_that_arrives_as_it_should(string host, string proxy, string proto, string? origin, string result)
     {
         using var factory = Factory();
         var admin = await AdminAsync(factory);
@@ -255,6 +522,8 @@ public sealed class AddressSettingsTests : IDisposable
             return Task.CompletedTask;
         });
         var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        context.Request.Method = "POST";
+        context.Request.Headers.Origin = origin;
         context.Request.Scheme = "http";
         context.Request.Host = new Microsoft.AspNetCore.Http.HostString(host);
         context.Connection.RemoteIpAddress = IPAddress.Parse(proxy);
@@ -273,6 +542,7 @@ public sealed class AddressSettingsTests : IDisposable
         var coAdmin = await factory.AddUserAsync("address-co", GroupLevels.CoAdmin);
         await AdminAsync(factory);
         using var client = await factory.SignedInClientAsync(user);
+        client.DefaultRequestHeaders.Add("Origin", "http://localhost");
         await SaveAsync(factory, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, null), Set(new AddressValues { PublicUrl = "http://localhost" }), "localhost");
         var id = (await RowAsync(factory)).Pending!.Id;
 
@@ -286,6 +556,7 @@ public sealed class AddressSettingsTests : IDisposable
 
         using (var other = await factory.SignedInClientAsync(coAdmin))
         {
+            other.DefaultRequestHeaders.Add("Origin", "http://localhost");
             // With a form token of their own, so only their group can stop them.
             var theirs = TokenIn(await other.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct));
             using var refused = await other.PostAsync(new Uri(AddressEndpoints.ConfirmPath, UriKind.Relative), Form(id, theirs), Ct);
@@ -311,6 +582,7 @@ public sealed class AddressSettingsTests : IDisposable
     [Theory]
     [InlineData("publicUrl", "new.example.com")]
     [InlineData("publicUrl", "https://new.example.com/?a=1")]
+    [InlineData("publicUrl", "https://old.example.com/typo")]
     [InlineData("publicUrl", "https://sonarr.example.com")]
     [InlineData("trustedProxyNetworks", "0.0.0.0/0")]
     [InlineData("trustedProxyNetworks", "::/0")]
@@ -318,6 +590,10 @@ public sealed class AddressSettingsTests : IDisposable
     [InlineData("trustedProxyNetworks", "0.0.0.0/1")]
     [InlineData("trustedProxyNetworks", "::ffff:0:0/96")]
     [InlineData("trustedProxyNetworks", "::ffff:0:0/97")]
+    [InlineData("trustedProxyNetworks", "::/95")]
+    [InlineData("trustedProxyNetworks", "::/80")]
+    [InlineData("trustedProxyNetworks", "::/64")]
+    [InlineData("trustedProxyNetworks", "::/33")]
     [InlineData("trustedProxyNetworks", "proxy")]
     [InlineData("frameAncestors", "https://dash.example.com/path")]
     [InlineData("frameAncestors", "*")]
@@ -493,9 +769,10 @@ public sealed class AddressSettingsTests : IDisposable
             Saved = new AddressValues { PublicUrl = "https://untried.example.com" },
             Pending = new PendingAddress { Id = "p", Previous = new AddressValues { PublicUrl = New } },
         });
-        PendingRestore.KeepAddress(staged, live);
+        Assert.Contains("public address https://archive.example.net", PendingRestore.KeepAddress(staged, live), StringComparison.Ordinal);
         Assert.Equal((New, true), await ReadAsync(staged));
 
+        Assert.Null(PendingRestore.KeepAddress(staged, live));
         PendingRestore.KeepAddress(staged, null);
         Assert.Equal((null, true), await ReadAsync(staged));
 

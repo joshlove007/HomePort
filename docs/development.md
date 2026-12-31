@@ -80,6 +80,10 @@ edited in the UI and stored in the database. `PublicUrl`, `TrustedProxyNetworks`
 `HomePortOptions` returns the values in use now, so read them each time and don't keep a copy. Decisions about one
 request's proxy use `TrustedProxy.Networks(http, options)`, which stay the same for the whole request.
 
+Another feature's setting that could lock people out can use the same "undone unless confirmed": register an
+`ITriedSetting` for its settings section and save through `AddressChanges.TryAsync`. The change waits, is confirmed and is
+undone on Address and network.
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `DataPath` | `/config` in the image, else `App_Data` under the content root | Database, `keys/` (mode 700) and `backups/`. |
