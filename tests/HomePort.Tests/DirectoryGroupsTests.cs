@@ -309,12 +309,12 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK, await SignInAsync("abe"));
         var abe = await UserAsync("abe");
         var session = await OpenSessionAsync(abe);
-        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("api-promoting-admin", null, GroupLevels.Admin));
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("api-promoting-admin", Password, GroupLevels.Admin));
 
         // A session promotes through the API only while sensitive actions don't ask for a second factor (issue #257).
         (await PutAsync(admin, $"/api/v2/users/{abe.Id}", new { group_id = GroupLevels.Admin })).AssertError(HttpStatusCode.Forbidden, HomePort.Web.Users.UserFormSave.PromoteOnUsersPage);
         await WithoutSecondFactorAsync(async () =>
-            (await PutAsync(admin, $"/api/v2/users/{abe.Id}", new { group_id = GroupLevels.Admin })).AssertSuccess("User info updated"));
+            (await PutAsync(admin, $"/api/v2/users/{abe.Id}", new { group_id = GroupLevels.Admin, current_password = Password })).AssertSuccess("User info updated"));
 
         var promoted = await UserAsync("abe");
         Assert.Equal(GroupLevels.Admin, promoted.GroupId);
@@ -365,7 +365,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
             await db.SaveChangesAsync(Cancel);
         });
         var uma = await UserAsync(name);
-        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync(name + "-promoting-admin", null, GroupLevels.Admin));
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync(name + "-promoting-admin", Password, GroupLevels.Admin));
 
         await WithoutSecondFactorAsync(async () =>
         {
@@ -373,7 +373,7 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
                 $"{name}'s saved password is a copy of their directory password. Set a new password for them first, or Link to directory.");
 
             (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { password = "Chosen-pass-9" })).AssertSuccess("User info updated");
-            (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin })).AssertSuccess("User info updated");
+            (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin, current_password = Password })).AssertSuccess("User info updated");
         });
         var promoted = await UserAsync(name);
         Assert.Equal(GroupLevels.CoAdmin, promoted.GroupId);
@@ -540,14 +540,16 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
     {
         await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
         var admin = await fixture.AddUserAsync("confirming-admin", null, GroupLevels.Admin);
-        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, "not-confirmed-yet");
         var submitted = Mapping(new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Admins"] = GroupLevels.Admin });
 
         Task<HomePort.Web.Admin.AdminError?> SaveAsync(bool confirmed) => fixture.WithScopeAsync(s =>
             DirectoryGroupsAdmin.SaveAsync(s, caller, TimeProvider.System, submitted, confirmed, null, Cancel));
 
         Assert.Same(DirectoryGroupsAdmin.ConfirmAdmin, await SaveAsync(confirmed: false));
-        // The Admin also confirms it's them (issue #257); this one has nothing to confirm with yet, so it goes through.
+        // The Admin also confirms it's them (issue #257).
+        Assert.Equal("stepup.needs-2fa", (await SaveAsync(confirmed: true))?.Code);
+        await fixture.WithScopeAsync(s => Task.FromResult(caller = Confirmed.Caller(s, admin)));
         Assert.Null(await SaveAsync(confirmed: true));
         // Saving it again unchanged asks nothing new.
         Assert.Null(await SaveAsync(confirmed: false));

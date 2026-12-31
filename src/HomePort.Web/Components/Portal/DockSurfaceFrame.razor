@@ -6,7 +6,7 @@
    never does. *@
 <div class="hp-dock-surface" data-dock-origin="@View.Origin" data-dock-grants="@View.Grants" data-dock-surface="@View.Name"
      data-dock-min-height="@View.MinHeight" data-dock-subject="@CheckedSubject" data-dock-subject-kind="@(CheckedSubject is null ? null : SubjectKind)" data-dock-subjects="@string.Join(' ', View.Subjects)"
-     data-tab="@View.TabName" data-state="pending">
+     data-tab="@View.TabName" data-dock-back="@Back" data-state="pending">
     <iframe class="hp-dock-surface-frame" title="@Title" src="@View.Src" name="dock-v1" sandbox="@View.Sandbox" allow="@View.Allow"
             referrerpolicy="@View.ReferrerPolicy" style="height: @(View.MinHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))px"></iframe>
     <p class="hp-dock-surface-fallback">
@@ -28,6 +28,10 @@
 
     [Parameter]
     public string? SubjectKind { get; set; } = "user";
+
+    /// <summary>The list a page the card opens in the app's tab leads back to (<see cref="ShipDock.Lists"/>).</summary>
+    [Parameter]
+    public string? Back { get; set; }
 
     private string? CheckedSubject => DockSurfaces.Subject(View, SubjectKind, Subject);
 }

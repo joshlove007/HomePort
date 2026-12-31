@@ -4,10 +4,14 @@
 @attribute [AdminNav("Groups", Icon = Icons.Material.Filled.Groups, Group = "People", Order = 11)]
 @inherits AdminPage
 @using HomePort.Web.Admin
+@using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Components.Portal
+@using HomePort.Web.Dock
 @using HomePort.Web.Tabs
 @using HomePort.Web.Users
 @using Microsoft.EntityFrameworkCore
+@inject NavigationManager Navigation
+@inject ShipRoles Roles
 
 <PageTitle>Groups · Admin · HomePort</PageTitle>
 
@@ -24,6 +28,19 @@
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add group</MudButton>
 </Actions>
 <ChildContent>
+
+<InShip Address="@_shipAddress" Ship="_ship">
+    Who is in a group here comes from the SHIP group linked to it.
+    @if (Caller.GroupId == GroupLevels.Admin)
+    {
+        <MudLink Href="@ShipMode.PagePath">Settings</MudLink><text> · </text>
+    }
+    <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="Caller.GroupId == GroupLevels.Admin" />
+</InShip>
+@if (_access.SeesDirectory)
+{
+    <ShipChecking List="groups" Ship="_ship" Asks="_access.SeesButtons" Reload="ReloadIfAdminAsync" />
+}
 
 @if (_groups is null)
 {
@@ -101,6 +118,45 @@ else
         }
     </div>
 }
+@if (_access.SeesDirectory)
+{
+    <section class="hp-ship-section" aria-labelledby="ship-groups">
+        <h2 id="ship-groups">Groups in SHIP</h2>
+        <p>The groups SHIP shares with HomePort. One that's linked gives its people that level.</p>
+        @if (_shipGroups.Count == 0)
+        {
+            <p>SHIP shares no groups yet.</p>
+        }
+        else
+        {
+            <ul class="hp-ship-list">
+                @foreach (var group in _shipGroups)
+                {
+                    <li data-hp-ship-row="@group.Id">
+                        <span class="hp-ship-name">@group.Name</span>
+                        @foreach (var level in group.Levels)
+                        {
+                            <span class="hp-chip hp-chip-primary">Gives @level</span>
+                        }
+                        @if (_access.SeesButtons && _ship?.Group(group.Id, "groups") is { } edit)
+                        {
+                            <MudButton Variant="Variant.Text" Size="Size.Small" Href="@edit.Href" Target="@edit.Target" Rel="@edit.Rel" data-hp-ship="@group.Id" data-enhance-nav="false"
+                                       aria-label="@($"Edit {group.Name} and its members in SHIP")">Edit and members</MudButton>
+                        }
+                        <details class="hp-ship-members">
+                            <summary>@Count(group)</summary>
+                            @string.Join(", ", group.Members.Take(MostShown))@(group.Members.Count > MostShown ? $" and {group.Members.Count - MostShown} more" : null)
+                        </details>
+                    </li>
+                }
+            </ul>
+        }
+        @if (_access.SeesButtons && _ship?.NewGroup("groups") is { } add)
+        {
+            <MudButton Class="mt-3" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Href="@add.Href" Target="@add.Target" Rel="@add.Rel" data-hp-ship="" data-enhance-nav="false">Add group in SHIP</MudButton>
+        }
+    </section>
+}
 </ChildContent>
 </AdminPageShell>
 
@@ -109,7 +165,63 @@ else
     private Dictionary<int, int> _userCounts = [];
     private List<Tab> _tabs = [];
 
-    private protected override async Task LoadAsync() =>
+    private const int MostShown = 100;
+
+    /// <summary>A group in SHIP: who is directly in it (groups first), and the HomePort levels linked to it.</summary>
+    private sealed record ShipGroupView(Guid Id, string Name, IReadOnlyList<string> Members, int People, IReadOnlyList<string> Levels);
+
+    // Only while HomePort follows SHIP.
+    private string? _shipAddress;
+    private ShipDock? _ship;
+    private ShipAccess _access = ShipAccess.None;
+    private List<ShipGroupView> _shipGroups = [];
+
+    private protected override async Task LoadAsync()
+    {
+        await LoadGroupsAsync();
+        await LoadShipAsync();
+    }
+
+    private async Task LoadShipAsync()
+    {
+        _shipAddress = await ReadAsync(db => ShipMode.AddressAsync(db, CancellationToken.None));
+        if (_shipAddress is null)
+        {
+            (_ship, _access, _shipGroups) = (null, ShipAccess.None, []);
+            return;
+        }
+
+        _access = await ReadAsync(db => Roles.AccessAsync(db, Caller.Id, CancellationToken.None));
+        await using var scope = Scopes.CreateAsyncScope();
+        _ship = await ShipDock.FindAsync(scope.ServiceProvider, Caller.GroupId, _access.SeesButtons ? new Uri(Navigation.BaseUri) : null, CancellationToken.None);
+        // SHIP's groups are only read for whoever may see them (ShipAccess).
+        if (!_access.SeesDirectory)
+        {
+            _shipGroups = [];
+            return;
+        }
+
+        var (copy, links) = await ReadAsync(async db => (
+            await ShipCopy.ReadAsync(db, CancellationToken.None),
+            (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section)).Links));
+        // SHIP's helper groups have no name, and people don't know them.
+        _shipGroups = [.. copy.Groups.Values.Where(g => !g.Hidden && !string.IsNullOrWhiteSpace(g.Name)).OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Select(g =>
+        {
+            var people = g.Members.Select(copy.People.GetValueOrDefault).OfType<ShipPerson>().Where(p => !p.Removed).ToList();
+            var inside = g.MemberGroups.Select(copy.Groups.GetValueOrDefault).OfType<ShipGroup>().Where(m => !m.Hidden && !string.IsNullOrWhiteSpace(m.Name)).Select(m => $"{m.Name} (group)");
+            return new ShipGroupView(g.Id, g.Name!, [.. inside.Order(StringComparer.CurrentCultureIgnoreCase), .. people.Select(p => p.DisplayName ?? p.Username).Order(StringComparer.CurrentCultureIgnoreCase)],
+                people.Count, [.. links.Where(l => l.ShipGroupId == g.Id).Select(l => GroupLabels.Name(l.GroupId, _groups ?? []))]);
+        })];
+    }
+
+    private static string Count(ShipGroupView group)
+    {
+        var groups = group.Members.Count - group.People;
+        var people = group.People switch { 0 => "No one", 1 => "1 person", var n => $"{n} people" };
+        return groups == 0 ? people : $"{people} and {(groups == 1 ? "1 group" : $"{groups} groups")}";
+    }
+
+    private async Task LoadGroupsAsync() =>
         (_groups, _userCounts, _tabs) = await ReadAsync(async db => (
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
             await db.Users.GroupBy(u => u.GroupId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count),

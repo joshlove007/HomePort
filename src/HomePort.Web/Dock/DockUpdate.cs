@@ -63,6 +63,10 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
             }
             Compare(changes, "Account status", old.StatusPath, fresh.StatusPath);
             Compare(changes, "Badges", old.BadgesPath, fresh.BadgesPath);
+            Compare(changes, "Page for a person", old.Manage.User, fresh.Manage.User);
+            Compare(changes, "Page for a group", old.Manage.Group, fresh.Manage.Group);
+            Compare(changes, "Page for a new person", old.Manage.NewUser, fresh.Manage.NewUser);
+            Compare(changes, "Page for a new group", old.Manage.NewGroup, fresh.Manage.NewGroup);
             if (old.HostGateAllowed != fresh.HostGateAllowed)
             {
                 changes.Add(fresh.HostGateAllowed ? "The app now allows gated docking." : "The app no longer allows gated docking.");

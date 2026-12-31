@@ -47,7 +47,8 @@ internal static class StepUp
     public static Task<StepUpSettings> SettingsAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         services.GetRequiredService<SettingsStore>().GetAsync<StepUpSettings>(StepUpSettings.Section, cancellationToken);
 
-    public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    /// <param name="atMost">How old a single sign-on may be at most, whatever the setting says; null for the setting alone.</param>
+    public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken, TimeSpan? atMost = null)
     {
         var settings = await SettingsAsync(services, cancellationToken);
         if (caller.Id is not { } userId)
@@ -55,7 +56,7 @@ internal static class StepUp
             return new StepUpStatus(settings.Required, null, false, []);
         }
 
-        var (counting, canConfirm) = await SsoAsync(services, userId, caller.SessionId, settings, cancellationToken);
+        var (counting, canConfirm) = await SsoAsync(services, userId, caller.SessionId, settings, cancellationToken, atMost);
         var secret = await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken);
         return new StepUpStatus(settings.Required, counting?.Name, Totp.IsUsableSecret(secret), canConfirm);
     }
@@ -67,7 +68,7 @@ internal static class StepUp
     /// second step was done there (at sign-in, or confirmed again since) within the window.
     /// </summary>
     public static async Task<(StepUpProvider? Counting, IReadOnlyList<StepUpProvider> CanConfirm)> SsoAsync(
-        IServiceProvider services, int userId, string? sessionId, StepUpSettings settings, CancellationToken cancellationToken)
+        IServiceProvider services, int userId, string? sessionId, StepUpSettings settings, CancellationToken cancellationToken, TimeSpan? atMost = null)
     {
         if (!settings.AcceptSso || sessionId is null)
         {
@@ -88,6 +89,11 @@ internal static class StepUp
         var providers = await LinkedSinceAsync(services, userId, session.Created, secondStep: true, cancellationToken);
 
         var window = settings.Window();
+        if (atMost is { } cap && (window is null || window > cap))
+        {
+            window = cap;
+        }
+
         bool Fresh(DateTime at) => window is null || now - at <= window;
         var signedInWith = session.SecondFactor == OidcAssurance.ByProvider && Fresh(session.AuthTime ?? session.Created)
             ? OidcSessionInfo.ProviderOf(session.Method)

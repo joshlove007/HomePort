@@ -11,16 +11,13 @@ namespace HomePort.Web.Auth.Oidc;
 /// Linking an identity starts from HomePort's own page: the page gets a ticket for this session and provider, which the
 /// link URL carries; it works once, for five minutes. For an Admin's or Co-Admin's account it's confirmed first: that
 /// identity's second step can later stand in for their HomePort code, so whoever holds the session could otherwise link
-/// one of their own. Someone with nothing to confirm with yet (no code, no single sign-on that could count) may link
-/// without one; either way it's recorded and raises a security alert.
+/// one of their own (<see cref="Confirmation"/>). It's recorded and raises a security alert.
 /// </summary>
 internal static class OidcLinkTickets
 {
     public const string AuditAction = "oidc.link-start";
 
     public const string Parameter = "ticket";
-
-    private const string ConfirmPurpose = "link-code";
 
     private static readonly TimeSpan Life = TimeSpan.FromMinutes(5);
 
@@ -47,15 +44,13 @@ internal static class OidcLinkTickets
         }
 
         var cache = services.GetRequiredService<IMemoryCache>();
-        if (!await ConfirmsAsync(services, caller, cancellationToken))
+        if (!GroupLevels.Allows(caller.GroupId, GroupLevels.CoAdmin))
         {
             return (QueryHelpers.AddQueryString(url, Parameter, Issue(cache, caller.SessionId, providerId)), null);
         }
 
         var call = AdminCall.ForPage(services, caller);
-        var status = await StepUp.StatusAsync(services, caller, cancellationToken);
-        if ((status.HasCode || status.CanConfirm.Count > 0) &&
-            await FreshCode.RequireAsync(call, code, ConfirmPurpose, cancellationToken) is { } refused)
+        if (await new Confirmation(code).RequireAsync(call, SignInProof.CodePurpose, cancellationToken) is { } refused)
         {
             return (null, refused.Message);
         }
@@ -65,10 +60,6 @@ internal static class OidcLinkTickets
         await call.Db.SaveChangesAsync(cancellationToken);
         return (QueryHelpers.AddQueryString(url, Parameter, ticket), null);
     }
-
-    // Whether this caller confirms the link first: an Admin or Co-Admin while sensitive actions ask for a second factor.
-    private static async Task<bool> ConfirmsAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
-        GroupLevels.Allows(caller.GroupId, GroupLevels.CoAdmin) && (await StepUp.SettingsAsync(services, cancellationToken)).Required;
 
     /// <summary>A new ticket for this session and provider.</summary>
     internal static string Issue(IMemoryCache cache, string sessionId, string providerId)

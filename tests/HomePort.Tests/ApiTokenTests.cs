@@ -32,9 +32,7 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     private async Task<(string Token, int Id)> CreateForAsync(User owner, params string[] scopes)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        var caller = new CurrentUser(owner.Id, owner.Username, owner.GroupId, null);
-        var (created, error) = await ApiTokenRules.CreateAsync(db, caller, TimeProvider.System, Unique("script"), ApiTokenRules.DefaultDays, scopes, Cancel);
+        var (created, error) = await Confirmed.TokenAsync(scope.ServiceProvider, owner, Unique("script"), ApiTokenRules.DefaultDays, scopes, Cancel);
         Assert.Null(error);
         return (created!.Token, created.Id);
     }
@@ -511,21 +509,19 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
 
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        var asCoAdmin = new CurrentUser(coAdmin.Id, coAdmin.Username, GroupLevels.CoAdmin, null);
-        var (none, refused) = await ApiTokenRules.CreateAsync(db, asCoAdmin, TimeProvider.System, "x", 30, [ApiTokenScopes.Admin], Cancel);
+        var (none, refused) = await Confirmed.TokenAsync(scope.ServiceProvider, coAdmin, "x", 30, [ApiTokenScopes.Admin], Cancel);
         Assert.Null(none);
         Assert.Equal(StatusCodes.Status403Forbidden, refused?.Status);
 
         var admin = await _factory.AddUserAsync(Unique("tok-adm"), GroupLevels.Admin);
-        var asAdmin = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
-        Assert.NotNull((await ApiTokenRules.CreateAsync(db, asAdmin, TimeProvider.System, " ", 30, [ApiTokenScopes.Admin], Cancel)).Error);
-        Assert.NotNull((await ApiTokenRules.CreateAsync(db, asAdmin, TimeProvider.System, "x", 0, [ApiTokenScopes.Admin], Cancel)).Error);
-        Assert.NotNull((await ApiTokenRules.CreateAsync(db, asAdmin, TimeProvider.System, "x", ApiTokenRules.MaxDays + 1, [ApiTokenScopes.Admin], Cancel)).Error);
-        Assert.NotNull((await ApiTokenRules.CreateAsync(db, asAdmin, TimeProvider.System, "x", 30, [], Cancel)).Error);
-        Assert.NotNull((await ApiTokenRules.CreateAsync(db, asAdmin, TimeProvider.System, "x", 30, ["users:write"], Cancel)).Error);
+        Assert.NotNull((await Confirmed.TokenAsync(scope.ServiceProvider, admin, " ", 30, [ApiTokenScopes.Admin], Cancel)).Error);
+        Assert.NotNull((await Confirmed.TokenAsync(scope.ServiceProvider, admin, "x", 0, [ApiTokenScopes.Admin], Cancel)).Error);
+        Assert.NotNull((await Confirmed.TokenAsync(scope.ServiceProvider, admin, "x", ApiTokenRules.MaxDays + 1, [ApiTokenScopes.Admin], Cancel)).Error);
+        Assert.NotNull((await Confirmed.TokenAsync(scope.ServiceProvider, admin, "x", 30, [], Cancel)).Error);
+        Assert.NotNull((await Confirmed.TokenAsync(scope.ServiceProvider, admin, "x", 30, ["users:write"], Cancel)).Error);
 
         var name = Unique("rotation");
-        var (created, error) = await ApiTokenRules.CreateAsync(db, asAdmin, TimeProvider.System, name, ApiTokenRules.MaxDays, [ApiTokenScopes.ConfigWrite], Cancel);
+        var (created, error) = await Confirmed.TokenAsync(scope.ServiceProvider, admin, name, ApiTokenRules.MaxDays, [ApiTokenScopes.ConfigWrite], Cancel);
         Assert.Null(error);
         Assert.InRange(created!.Expires - DateTime.UtcNow, TimeSpan.FromDays(ApiTokenRules.MaxDays - 1), TimeSpan.FromDays(ApiTokenRules.MaxDays));
         var entry = Assert.Single(await _factory.AuditAsync("apitoken.create"), a => a.Detail!.Contains(name, StringComparison.Ordinal));

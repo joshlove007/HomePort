@@ -122,7 +122,9 @@
     // Each homepage tab draws its own card into the same page, so the box's id is this card's own.
     private readonly string _searchId = "hp-plex-search-" + Guid.NewGuid().ToString("N")[..8];
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => PageReads.InTurnAsync(HttpContext, ReadAsync);
+
+    private async Task ReadAsync()
     {
         var settings = await Settings.GetAsync<HomePort.Integrations.Plex.PlexSettings>(HomePort.Integrations.Plex.PlexSettings.Section, HttpContext.RequestAborted);
         var groupId = CurrentUser.From(HttpContext).GroupId;

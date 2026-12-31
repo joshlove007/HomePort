@@ -603,7 +603,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     {
         var owner = await Factory.AddUserAsync(Unique("tabs-admin"), GroupLevels.Admin);
         await using var scope = Factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         var (created, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, ApiTokensAdmin.ServiceDefaultDays, scopes)
         {
             Kind = ApiToken.KindService,

@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.ApiTokens;
@@ -87,13 +88,7 @@ internal static class ApiTokenTrust
                 return new AdminError(StatusCodes.Status403Forbidden, $"Only {row.User!.Username}, who it acts for, can turn this on.", Code: "token.trust-owner");
             }
 
-            var refused = await FreshCode.CheckAsync(call, row.User!, code, "api-trust-code", cancellationToken) switch
-            {
-                FreshCodeResult.Ok => null,
-                FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.trust-code-limit"),
-                FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.trust-code"),
-                _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.trust-needs-2fa"),
-            };
+            var refused = (await SignInProof.RequireSecondStepAsync(call, row.User!, code, "api-trust-code", cancellationToken)).Named("token.trust-");
             if (refused is not null)
             {
                 return refused;

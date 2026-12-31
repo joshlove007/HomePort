@@ -66,7 +66,7 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
         var id = await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.TokenId == tokenId).Select(s => s.Id).SingleAsync(Cancel));
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
-            var page = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+            var page = Confirmed.Page(scope.ServiceProvider, owner);
             var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
             await settings.SaveAsync(SecurityAlertSettings.Section, new SecurityAlertSettings(), Cancel);
             Assert.Equal(409, (await LogbookSources.ApproveAsync(page, id, Cancel))?.Status);
@@ -210,7 +210,7 @@ public sealed class LogbookPairingTests : IClassFixture<HomePortFactory>
     private async Task<(ApiTokenRules.NewApiToken? Created, AdminError? Error)> CreateKindAsync(User owner, string owns, string kind, params string[] scopes)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         return await ApiTokensAdmin.CreateAsync(call,
             new ApiTokensAdmin.TokenRequest(null, 30, scopes) { Kind = kind, AgentName = "Sender on nas", OwnerScope = owns }, Cancel);
     }

@@ -57,7 +57,12 @@
     private string _title = "Speedtest";
     private bool _showTitle = true;
 
-    protected override async Task OnInitializedAsync()
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override Task OnInitializedAsync() => PageReads.InTurnAsync(HttpContext, ReadAsync);
+
+    private async Task ReadAsync()
     {
         // The title is right from the first paint; the data fills in the rest.
         var settings = await Settings.GetAsync<SpeedtestSettings>(SettingsSection);

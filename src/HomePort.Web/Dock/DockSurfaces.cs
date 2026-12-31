@@ -21,12 +21,12 @@ internal static class DockSurfaces
     /// <summary>
     /// The <paramref name="surface"/> of the app docked in a tab <paramref name="group"/> can open, when the pairing
     /// granted it (and the <c>surfaces</c> capability) and the manifest snapshot still has it; otherwise null. HomePort
-    /// docks one app per origin, so the first such tab is the only one.
+    /// docks one app per origin, so the first such tab is the only one. With <paramref name="origin"/>, only that app's.
     /// </summary>
-    public static async Task<DockSurfaceView?> FindAsync(HomePortDb db, SettingsStore settings, int group, string surface, CancellationToken cancellationToken, IServiceProvider? services = null)
+    public static async Task<DockSurfaceView?> FindAsync(HomePortDb db, SettingsStore settings, int group, string surface, CancellationToken cancellationToken, IServiceProvider? services = null, string? origin = null)
     {
         var apps = await DockApps.LoadAsync(settings, cancellationToken);
-        var granted = apps.Apps.Where(entry => DockRules.Tokens(entry.Value.Surfaces).Contains(surface) && DockRules.Tokens(entry.Value.Grants).Contains("surfaces"))
+        var granted = apps.Apps.Where(entry => DockRules.Tokens(entry.Value.Surfaces).Contains(surface) && DockRules.Tokens(entry.Value.Grants).Contains("surfaces") && (origin is null || entry.Value.Origin == origin))
             .Select(entry => entry.Key).ToList();
         if (granted.Count == 0)
         {

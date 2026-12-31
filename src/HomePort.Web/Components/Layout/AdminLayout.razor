@@ -12,7 +12,12 @@
 
 @* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. The header is the
    portal's own (HomePortHeader, docs/development.md "Header"), so admin and portal are one app; light or dark is its
-   shared choice (the homeport_theme cookie), read while prerendering so the first paint is right. *@
+   shared choice (the homeport_theme cookie), read while prerendering so the first paint is right.
+   Blazor also renders while OnInitializedAsync still waits for a read: nothing to show until the header is there. *@
+@if (Header is null)
+{
+    return;
+}
 <MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)
 <MudPopoverProvider />
@@ -22,22 +27,18 @@
 <div class="hp-admin" data-theme="@(FollowsSystem ? null : Theme)">
     @* Portal links in the header are full page loads, not interactive navigation. *@
     <div class="hp-admin-header" data-enhance-nav="false">
-        @* Not there yet while the layout still loads, or when the request was cancelled: Blazor renders it anyway. *@
-        @if (Header is not null)
-        {
-            <HomePortHeader Model="Header">
-                <Leading>
-                    <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="@Text["AdminMenu"]" title="@Text["AdminMenu"]" lang="@Text.LanguageAttribute"
-                            aria-expanded="@(_drawerOpen ? "true" : "false")">
-                        @HomePortHeader.Svg(Icons.Material.Filled.Menu)
-                    </button>
-                    <a href="/" class="hp-admin-portal-link" title="@Text["BackToPortal"]" lang="@Text.LanguageAttribute">
-                        @HomePortHeader.Svg(Icons.Material.Filled.ArrowBack)
-                        <span>@Text["Portal"]</span>
-                    </a>
-                </Leading>
-            </HomePortHeader>
-        }
+        <HomePortHeader Model="Header">
+            <Leading>
+                <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="@Text["AdminMenu"]" title="@Text["AdminMenu"]" lang="@Text.LanguageAttribute"
+                        aria-expanded="@(_drawerOpen ? "true" : "false")">
+                    @HomePortHeader.Svg(Icons.Material.Filled.Menu)
+                </button>
+                <a href="/" class="hp-admin-portal-link" title="@Text["BackToPortal"]" lang="@Text.LanguageAttribute">
+                    @HomePortHeader.Svg(Icons.Material.Filled.ArrowBack)
+                    <span>@Text["Portal"]</span>
+                </a>
+            </Leading>
+        </HomePortHeader>
     </div>
     <MudLayout>
         @* Always there from tablet width up; on a phone it slides over the content from the menu button. *@
@@ -213,7 +214,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || _themeProvider is null)
+        // Not firstRender: the first may be before the header, and so the theme provider, is there.
+        if (_self is not null || _themeProvider is null)
         {
             return;
         }

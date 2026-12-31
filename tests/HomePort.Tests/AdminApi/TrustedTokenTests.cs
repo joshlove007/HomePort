@@ -333,7 +333,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
     private static async Task<(string Token, int Id)> ServiceTokenAsync(User owner, string owns, HomePortFactory factory, params string[] scopes)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         var (created, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, ApiTokensAdmin.ServiceDefaultDays, scopes)
         {
             Kind = ApiToken.KindService,
