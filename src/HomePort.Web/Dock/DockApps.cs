@@ -33,6 +33,9 @@ public sealed class DockApp
 
     public DateTime ManifestFetched { get; set; }
 
+    /// <summary>HomePort's own copies of the section icons, by section id: file names in <c>images/tabs</c> (<see cref="DockIcons"/>).</summary>
+    public Dictionary<string, string> SectionIcons { get; set; } = [];
+
     public DateTime Paired { get; set; }
 
     public string? PairedBy { get; set; }

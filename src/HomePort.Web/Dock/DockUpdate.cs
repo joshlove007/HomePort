@@ -109,7 +109,7 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
     }
 
     private static string Describe(DockSection section) =>
-        $"{section.Label} ({section.Id}) at {section.Path}{(section.Requires is { } requires ? $", for {requires}" : null)}";
+        $"{section.Label} ({section.Id}) at {section.Path}{(section.Requires is { } requires ? $", for {requires}" : null)}{(section.Icon is { } icon ? $", icon {icon}" : null)}";
 
     private static string Describe(DockSurface surface) => $"{surface.Name} at {surface.Path}, at least {DockRules.Number(surface.MinHeight)} px high" +
         (surface.Subjects.Count > 0 ? $", subjects {string.Join(", ", surface.Subjects)}" : null);

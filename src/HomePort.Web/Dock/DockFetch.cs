@@ -154,6 +154,49 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     }
 
     /// <summary>
+    /// The section icons at <paramref name="paths"/> on the app's origin (protocol 1.3 §11.2), by path: SVG or PNG by media
+    /// type, at most 256 KiB, no redirects, 5 seconds for all of them. The ones that can't be had are left out.
+    /// </summary>
+    public async Task<Dictionary<string, (byte[] Bytes, string Extension)>> SectionIconsAsync(string origin, IReadOnlyCollection<string> paths, Uri host,
+        CancellationToken cancellationToken)
+    {
+        var icons = new Dictionary<string, (byte[] Bytes, string Extension)>(StringComparer.Ordinal);
+        if (paths.Count == 0 || SchemeProblem(new Uri(origin), host) is not null)
+        {
+            return icons;
+        }
+
+        var route = await RouteAsync(new Uri(origin), cancellationToken);
+        using var budget = Budget(cancellationToken);
+        var fetches = paths.Distinct(StringComparer.Ordinal).Select(async path =>
+        {
+            var extension = string.Empty;
+            var result = await SendAsync(new Uri(origin + path), null, route, async (response, token) =>
+            {
+                extension = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() switch
+                {
+                    "image/svg+xml" => ".svg",
+                    "image/png" => ".png",
+                    _ => string.Empty,
+                };
+                return response.StatusCode == HttpStatusCode.OK && extension.Length > 0 && await ReadAsync(response, MaxIconBytes, token) is { } bytes
+                    ? new DockFetchResult<byte[]>(bytes, null)
+                    : new DockFetchResult<byte[]>(null, "No usable icon.");
+            }, budget, cancellationToken, "image/svg+xml, image/png");
+            return (path, result.Value, extension);
+        }).ToList();
+        foreach (var (path, bytes, extension) in await Task.WhenAll(fetches))
+        {
+            if (bytes is not null)
+            {
+                icons[path] = (bytes, extension);
+            }
+        }
+
+        return icons;
+    }
+
+    /// <summary>
     /// The framing check that proves a pairing (protocol §10.4): one GET of the embed URL, as a browser asks for a frame
     /// (<c>Sec-Fetch-Dest: iframe</c>), headers only. Redirects are followed only on the app's exact origin, at most 3.
     /// It passes only when the final answer's CSP <c>frame-ancestors</c> allows HomePort's origin.
@@ -297,7 +340,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     }
 
     private async Task<DockFetchResult<T>> SendAsync<T>(Uri url, string? frameSite, GatedApp? route, Func<HttpResponseMessage, CancellationToken, Task<DockFetchResult<T>>> read,
-        CancellationTokenSource budget, CancellationToken cancellationToken) where T : class
+        CancellationTokenSource budget, CancellationToken cancellationToken, string accept = "application/json") where T : class
     {
         var certificateRefused = false;
         using var http = new HttpClient(route is null ? settings.CreateHandler(url.Scheme == Uri.UriSchemeHttp, () => certificateRefused = true) :
@@ -321,7 +364,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         }
         else if (frameSite is null)
         {
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.Accept.ParseAdd(accept);
         }
 
         try
