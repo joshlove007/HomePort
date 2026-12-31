@@ -143,6 +143,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: nothing")]
     [InlineData("gate: a slash after the server")]
     [InlineData("mail: nothing")]
+    [InlineData("mail: no password where none is stored")]
     [InlineData("recovery: nothing")]
     [InlineData("alerts: nothing")]
     [InlineData("alerts: nothing where nothing is stored")]
@@ -424,6 +425,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "mail: links": return await Mail(m => m.PortalUrl = "https://elsewhere.example.net");
                 case "mail: sender address": return await Mail(m => m.FromAddress = "nobody@example.net");
                 case "mail: sender": return await Mail(m => m.FromName = "Our home");
+                case "mail: no password where none is stored": return await Mail(m => m.FromName = "Our home", "");
                 case "mail: nothing": return await Mail(_ => { });
                 case "recovery: registration": return await Recovery(s => s.Registration = SelfServiceSettings.RegistrationOpen);
                 case "recovery: admins": return await Recovery(s => s.RecoveryForAdmins = true);

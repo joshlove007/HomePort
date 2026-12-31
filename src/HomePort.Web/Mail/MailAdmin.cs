@@ -93,6 +93,12 @@ internal static class MailAdmin
         var store = call.Services.GetRequiredService<SettingsStore>();
         var secrets = call.Services.GetRequiredService<SecretStore>();
         var saved = await store.GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
+        // The page's empty field while no password is stored: nothing to remove.
+        if (password?.Length == 0 && !await secrets.ExistsAsync(MailSettings.PasswordSecret, cancellationToken))
+        {
+            password = null;
+        }
+
         if (submitted.Host.Length > 0 && MovesCredential(saved, submitted))
         {
             // The stored password, or the file it's read from, would go to another server or with a weaker check.
