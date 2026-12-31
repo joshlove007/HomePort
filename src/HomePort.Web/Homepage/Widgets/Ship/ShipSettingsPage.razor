@@ -56,7 +56,7 @@
                                   HelperText="Write-only. The token in SHIP's ship_metrics_token secret. Type it again when you change the URL." />
                     <MudTextField Immediate="true" @bind-Value="_form.TokenFile" Label="Or read the token from a file" Placeholder="file:/run/secrets/ship_metrics_token" Class="mt-4"
                                   Disabled="!_isAdmin" MaxLength="ShipAdmin.MaxTokenFileLength"
-                                  HelperText="A Docker secret mounted into HomePort. When set, it's used instead of the token above." />
+                                  HelperText="A Docker secret mounted into HomePort. When set, it's used instead of the token above. To change the URL too, clear it and save, then set it again." />
                     <SecretFileNote Reference="@_form.TokenFile" />
                     @if (string.IsNullOrWhiteSpace(_token) && string.IsNullOrWhiteSpace(_form.TokenFile))
                     {
@@ -154,9 +154,7 @@
         {
             _form!.RefreshMs = _refreshSeconds * 1000;
             var (form, token) = (_form, _token);
-            await ChangeAsync((db, caller) =>
-                ShipAdmin.SaveAsync(db, new SettingsStore(db, Time), Secrets(db), Time, caller, form, token, CancellationToken.None),
-                "SHIP settings saved");
+            await ChangeConfirmedAsync(ConfirmWords, call => ShipAdmin.SaveAsync(call, form, token, CancellationToken.None), "SHIP settings saved");
         }
         catch (Exception)
         {
@@ -168,6 +166,8 @@
         }
     }
 
+    private const string ConfirmWords = "HomePort sends SHIP's metrics token to the address you enter here.";
+
     private async Task TestAsync()
     {
         _busy = true;
@@ -176,16 +176,24 @@
         try
         {
             _form!.RefreshMs = _refreshSeconds * 1000;
-            // A fresh scope per test; the caller is checked again first, as for every change.
-            await using var scope = ScopeFactory.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            var (form, token) = (_form, _token);
+            // Asks only for a connection that isn't the saved one.
+            await ConfirmYouDialog.TryAsync(Dialogs, ConfirmWords, "Test", async confirmation =>
             {
-                _test = (false, AdminError.NotAuthorized.Message);
-                return;
-            }
+                // A fresh scope per test; the caller is checked again first, as for every change.
+                await using var scope = ScopeFactory.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+                if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+                {
+                    _test = (false, AdminError.NotAuthorized.Message);
+                    return null;
+                }
 
-            _test = await ShipAdmin.TestAsync(scope.ServiceProvider, caller, _form, _token, CancellationToken.None);
+                var call = AdminCall.ForPage(scope.ServiceProvider, caller) with { Confirmation = confirmation };
+                var (ok, message, refused) = await ShipAdmin.TestAsync(call, form, token, CancellationToken.None);
+                _test = refused is null ? (ok, message) : (false, "Nothing was sent to SHIP: confirm it's you to test another address or token file.");
+                return refused;
+            }, ShowRefusalAsync);
         }
         catch (Exception)
         {

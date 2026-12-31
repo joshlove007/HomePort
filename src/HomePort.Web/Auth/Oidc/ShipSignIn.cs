@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Integrations.Ship;
 using HomePort.Web.Homepage.Widgets.Ship;
 using HomePort.Web.SelfService;
+using HomePort.Web.Settings;
 
 namespace HomePort.Web.Auth.Oidc;
 
@@ -24,6 +25,11 @@ internal static class ShipSignIn
     public const string SuggestedClientId = "homeport";
 
     public const string Logo = "icons/ship.svg";
+
+    /// <summary>For the setup page, which has no file field (<see cref="CredentialBindings.ReenterFile"/>).</summary>
+    public const string SecretFileMoved =
+        "SHIP's client secret is read from a file, set for SHIP's old address. Enter the client secret here, or clear the file on SHIP's page under " +
+        "Admin > Single sign-on, then run this setup.";
 
     private const string DiscoveryPath = "/.well-known/openid-configuration";
 
@@ -202,7 +208,8 @@ internal static class ShipSignIn
         if (await OidcAdminActions.SaveProviderAsync(
                 scopes, caller, OidcPresets.Ship, provider, typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken) is { } refused)
         {
-            return refused;
+            // There's no file field here to clear.
+            return refused == CredentialBindings.ReenterFile("client secret") ? SecretFileMoved : refused;
         }
 
         if (config.Global.Enabled)

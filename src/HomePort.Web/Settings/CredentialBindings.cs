@@ -115,11 +115,73 @@ internal static class CredentialBindings
     /// </summary>
     public static bool NeedsSecretsAgain(string section, object before, object after)
     {
-        var binding = All.Single(b => b.Section == section);
-        var old = JsonSerializer.SerializeToNode(before, before.GetType(), StoredJson) as JsonObject ?? [];
-        var next = JsonSerializer.SerializeToNode(after, after.GetType(), StoredJson) as JsonObject ?? [];
-        return NeedsSecretsAgain(binding, property => old[property], property => next[property]);
+        var (old, next) = (Stored(before), Stored(after));
+        return NeedsSecretsAgain(All.Single(b => b.Section == section), property => old[property], property => next[property]);
     }
+
+    /// <summary>
+    /// The same rule for a credential read from a file, as the admin pages save (or test) it: why <paramref name="after"/>
+    /// can't keep the file reference <paramref name="before"/> has, or null when it may. The file wins over anything typed,
+    /// so it has to be cleared and saved, then set again. A different file is a new choice and may go with the new address.
+    /// </summary>
+    public static string? FileProblem(string section, object before, object after)
+    {
+        var binding = All.Single(b => b.Section == section);
+        var (old, next) = (Stored(before), Stored(after));
+        return Array.Find(binding.Files, file => FileOf(old, file).Length > 0 && FileOf(old, file) == FileOf(next, file)) is { } kept &&
+               NeedsSecretsAgain(binding, property => old[property], property => next[property])
+            ? ReenterFile(FileWords(kept))
+            : null;
+    }
+
+    public static string ReenterFile(string what) =>
+        $"The {what} is read from a file. To send it to another address (or with a weaker certificate check), clear the file reference and save, then set it again.";
+
+    /// <summary>
+    /// What an audit entry adds about where <paramref name="section"/>'s credentials go and which file they're read from,
+    /// when a save changes that: "; address https://a.example.com/ to https://b.example.com/; API key now read from
+    /// file:/run/secrets/key". Empty when it doesn't. Never a secret: a user name or password in an address is left out, and
+    /// a file is only named once it's one HomePort may read (<see cref="SecretFileRule"/> let it be saved).
+    /// </summary>
+    public static string AuditWords(string section, object before, object after)
+    {
+        var binding = All.Single(b => b.Section == section);
+        var (old, next) = (Stored(before), Stored(after));
+        var (from, to) = (Target(binding, property => old[property]), Target(binding, property => next[property]));
+        var words = SameAddress(from, to) ? string.Empty : $"; address {Shown(from)} to {Shown(to)}";
+        foreach (var file in binding.Files.Where(file => FileOf(old, file) != FileOf(next, file)))
+        {
+            words += FileAuditWords(FileWords(file), FileOf(next, file));
+        }
+
+        return words;
+    }
+
+    /// <summary>As <see cref="AuditWords"/>, for one file reference that changed to <paramref name="reference"/>.</summary>
+    public static string FileAuditWords(string what, string reference) =>
+        reference.Length == 0 ? $"; {what} no longer read from a file" : $"; {what} now read from {reference}";
+
+    /// <summary>An address as the audit log names it: without a user name, password, query or fragment.</summary>
+    public static string AddressForAudit(string? address) => string.IsNullOrWhiteSpace(address) ? "none"
+        : Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? Cut(uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped))
+        : "one that can't be used";
+
+    private static string Shown((string Raw, string? Address) target) => AddressForAudit(target.Address ?? target.Raw);
+
+    private static string Cut(string text) => text.Length > 300 ? text[..300] + "…" : text;
+
+    private static string FileOf(JsonObject settings, string property) => Text(settings[property]).Trim();
+
+    private static string FileWords(string property) => property switch
+    {
+        "tokenFile" => "metrics token",
+        "apiKeyFile" => "API key",
+        "fallbackPasswordFile" => "fallback password",
+        "clientSecretFile" => "client secret",
+        _ => property,
+    };
+
+    private static JsonObject Stored(object settings) => JsonSerializer.SerializeToNode(settings, settings.GetType(), StoredJson) as JsonObject ?? [];
 
     private static bool CertificateOptionsWeaken(Func<string, JsonNode?> before, Func<string, JsonNode?> after) =>
         Homepage.CertificateCheck.Weakens(

@@ -384,7 +384,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     private static readonly HashSet<string> SignInActions = new(StringComparer.OrdinalIgnoreCase) { "signin.ok", "signin.oidc", Auth.LocalAccount.UsedAction };
 
     // Checks and previews: they're in the audit log, but they change nothing.
-    private static readonly HashSet<string> QuietActions = new(StringComparer.OrdinalIgnoreCase) { "tab.framecheck", "signin.attributes-preview", "mail.test" };
+    private static readonly HashSet<string> QuietActions = new(StringComparer.OrdinalIgnoreCase) { "tab.framecheck", "signin.attributes-preview", "mail.test", Homepage.Widgets.Ship.ShipAdmin.TestAction };
 
     private static string SignInHint(List<string> sso, LdapSettings ldap) =>
         sso.Count > 0 ? $"Single sign-on with {string.Join(", ", sso)}."

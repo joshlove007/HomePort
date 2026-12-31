@@ -350,9 +350,7 @@ public sealed class SecretFileRuleTests : IDisposable
         await CheckAsync<ShipSettings>(ShipSettings.Section, (s, file) => s.TokenFile = file, s => s.TokenFile, async s =>
         {
             await using var scope = factory.Services.CreateAsyncScope();
-            var services = scope.ServiceProvider;
-            return (await ShipAdmin.SaveAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(),
-                services.GetRequiredService<SecretStore>(), TimeProvider.System, caller, s, null, Ct))?.Message;
+            return (await ShipAdmin.SaveAsync(Confirmed.Call(scope.ServiceProvider, caller), s, null, Ct))?.Message;
         });
     }
 
@@ -364,7 +362,7 @@ public sealed class SecretFileRuleTests : IDisposable
         await using var scope = factory.Services.CreateAsyncScope();
         var form = new ShipSettings { Url = "https://ship.example.test", TokenFile = "file:" + Write(_temp.Path, "elsewhere", "name") };
 
-        var (ok, message) = await ShipAdmin.TestAsync(scope.ServiceProvider, caller, form, null, Ct);
+        var (ok, message, _) = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, caller), form, null, Ct);
 
         Assert.False(ok);
         Assert.Contains(factory.SecretFilesPath, message, StringComparison.Ordinal);
