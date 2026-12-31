@@ -67,6 +67,9 @@ internal sealed partial class ShipSync : IDisposable
 
     public ShipSyncStatus Status { get; private set; } = new();
 
+    /// <summary>After every read that worked, whoever asked for it.</summary>
+    public event Action? Worked;
+
     public static void Add(IServiceCollection services)
     {
         services.AddSingleton<ShipSync>();
@@ -338,6 +341,8 @@ internal sealed partial class ShipSync : IDisposable
         {
             _alerted = false;
         }
+
+        Worked?.Invoke();
     }
 
     private async Task FailedAsync(ShipFeedException exception, bool due, CancellationToken cancellationToken)

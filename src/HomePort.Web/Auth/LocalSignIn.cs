@@ -150,10 +150,14 @@ internal sealed class LocalSignIn(HomePortDb db, PasswordSignIn signIn, LocalSig
             return await FailAsync(user, ip, cancellationToken);
         }
 
-        if (!limits.TryCode(stamp) || !await signIn.HasTwoFactorAsync(user, cancellationToken) || !await signIn.UseCodeAsync(user, code, stamp, cancellationToken))
+        var used = limits.TryCode(stamp) && await signIn.HasTwoFactorAsync(user, cancellationToken)
+            ? await signIn.UseCodeAsync(user, code, stamp, cancellationToken) : SignInStatus.Failed;
+        if (used != SignInStatus.Success)
         {
+            // Also for a code used already: whoever has the password and an old code may have watched it being typed.
             Audit(user, LocalAccount.WrongCodeAction, ip);
-            return await FailAsync(user, ip, cancellationToken);
+            var failed = await FailAsync(user, ip, cancellationToken);
+            return used == SignInStatus.CodeUsed ? used : failed;
         }
 
         var settings = await signIn.GetSettingsAsync(cancellationToken);

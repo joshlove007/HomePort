@@ -318,10 +318,10 @@
         <MudPaper Outlined="true" Class="pa-4 mt-4" id="hp-signin-confirm">
             <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">How passwords are checked, the directory and how long sessions last decide who gets in, and the links on the page decide where people go.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" />
+            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" OnEnter="SaveAsync" CanEnter="!_busy" />
         </MudPaper>
     }
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" CanSave="@(!Asks || _confirmReady)" Waiting="Confirm it's you first" OnSave="SaveAsync" OnDiscard="Discard" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" CanSave="@(!Asks || _confirmReady)" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 

@@ -78,6 +78,7 @@ internal static partial class AuditText
         ["user.password-reset"] = "Reset password",
         ["user.2fa.on"] = "Turned on two-factor sign-in",
         ["user.2fa.off"] = "Turned off two-factor sign-in",
+        [Auth.RecoveryCodes.RenewedAction] = "Made new recovery codes",
         ["user.2fa.reset"] = "Reset two-factor sign-in",
         ["user.screen-lock"] = "Locked the screen",
         ["user.screen-unlock"] = "Unlocked the screen",

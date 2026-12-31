@@ -34,12 +34,19 @@ public static class HomePortPages
     /// becomes the page's; anything the person chose stays. A new tab for the Admin page starts at Admins, not at everyone
     /// who signs in; another page after it starts at Users again.
     /// </summary>
-    public static void Choose(Tab tab, HomePortPage page)
+    /// <param name="ownAdmins">What this said last time: whether the tab is at Admins because of the Admin page.</param>
+    /// <returns>Whether it's the Admin page that put the tab at Admins, and not the person.</returns>
+    public static bool Choose(Tab tab, HomePortPage page, bool ownAdmins = false)
     {
-        Leave(tab);
-        if (page.Kind == TabKind.AdminSettings && tab is { Id: 0, GroupId: GroupLevels.User })
+        if (page.Kind != TabKind.AdminSettings)
+        {
+            Leave(tab, ownAdmins);
+            ownAdmins = false;
+        }
+        else if (tab is { Id: 0, GroupId: GroupLevels.User })
         {
             (tab.GroupId, tab.GroupIdMax) = (GroupLevels.Admin, GroupLevels.Admin);
+            ownAdmins = true;
         }
 
         tab.Url = page.Path;
@@ -52,12 +59,14 @@ public static class HomePortPages
         {
             tab.Image = page.Icon;
         }
+
+        return ownAdmins;
     }
 
     /// <summary>A new tab that no longer shows the Admin page starts at Users again, not at the Admins that page set.</summary>
-    public static void Leave(Tab tab)
+    public static void Leave(Tab tab, bool ownAdmins)
     {
-        if (tab is { Id: 0, GroupId: GroupLevels.Admin } && All.Any(page => page.Kind == TabKind.AdminSettings && page.Path == tab.Url))
+        if (ownAdmins && tab.GroupId == GroupLevels.Admin)
         {
             tab.GroupId = GroupLevels.User;
         }

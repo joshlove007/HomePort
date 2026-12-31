@@ -671,19 +671,38 @@
             UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} now signs in through the directory");
 
-    private Task MakeLocalAsync(User user) =>
-        ChangeInScopeAsync((services, caller) => UserSignIns.MakeLocalAsync(services, caller, user.Id, CancellationToken.None),
+    private async Task MakeLocalAsync(User user)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
+        {
+            await MakeLocalAsync(user, null);
+            return;
+        }
+
+        await ConfirmYouDialog.AskAsync(Dialogs, "Make this account local", UserMenu.MakeLocalQuestion(user.Username), "Make local",
+            async code => await MakeLocalAsync(user, code) is null);
+    }
+
+    private Task<AdminError?> MakeLocalAsync(User user, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+            UserSignIns.MakeLocalAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} is local now; directory sign-in is off");
 
-    private async Task<bool> RemoveSsoLinksAsync(User user)
+    private Task<bool> RemoveSsoLinksAsync(User user) =>
+        user.GroupId > GroupLevels.CoAdmin
+            ? RemoveSsoLinksAsync(user, null)
+            : ConfirmYouDialog.AskAsync(Dialogs, "Remove single sign-on links", UserMenu.RemoveSsoLinksQuestion(user.Username, _following && !user.IsLocalAccount), "Remove",
+                code => RemoveSsoLinksAsync(user, code));
+
+    private async Task<bool> RemoveSsoLinksAsync(User user, string? code)
     {
         // No discovery or secret file read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
-        var error = await ChangeInScopeAsync(async (services, caller) =>
+        var error = await ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, async () =>
         {
             (removal, var refused) = await UserSignIns.RemoveLinksAsync(services, caller, user.Id, null, SecretFiles.None, CancellationToken.None);
             return refused;
-        }, $"Removed {user.Username}'s single sign-on links");
+        }, CancellationToken.None), $"Removed {user.Username}'s single sign-on links");
         if (error is null && removal is { CanStillSignIn: false })
         {
             Snackbar.Add($"{user.Username} has no other way to sign in now. Set a password{(_directoryReady ? " or link the directory" : string.Empty)} for them, reset their two-factor sign-in if they can't complete it any more, or check that their other sign-in method still works.", Severity.Warning);

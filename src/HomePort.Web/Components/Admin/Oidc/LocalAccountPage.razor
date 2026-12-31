@@ -33,18 +33,16 @@
         }
         else if (_recoveryCodes is not null)
         {
-            <MudAlert Severity="Severity.Success" Class="mb-4">The Local account is ready.</MudAlert>
+            <MudAlert Severity="Severity.Success" Class="mb-4">@(_renewed ? "The old recovery codes don't work any more." : "The Local account is ready.")</MudAlert>
             <MudCard Outlined="true">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Keep these recovery codes</MudText>
                     <MudText Typo="Typo.body2" Class="mb-3">Each works once if you lose your phone. They won't be shown again.</MudText>
-                    <ul class="ml-4">
-                        @foreach (var recovery in _recoveryCodes)
-                        {
-                            <li><code>@recovery</code></li>
-                        }
-                    </ul>
-                    <MudText Typo="Typo.body2" Class="mt-3">Sign in at <strong>@SignInUrl</strong>. Save that address too, and try it once in a private window.</MudText>
+                    <RecoveryCodeList Codes="_recoveryCodes" Username="@(_account?.Username ?? _username)" />
+                    @if (!_renewed)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-3">Sign in at <strong>@SignInUrl</strong>. Save that address too, and try it once in a private window.</MudText>
+                    }
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="DoneAsync">I've saved them</MudButton>
                 </MudCardContent>
             </MudCard>
@@ -70,6 +68,28 @@
                     <MudText Typo="Typo.caption" Class="d-block mt-2 mud-text-secondary">For a lost phone or password: a new password, authenticator and recovery codes.</MudText>
                 </MudCardContent>
             </MudCard>
+            @if (_usable)
+            {
+                <MudCard Outlined="true" Class="mt-4" id="hp-local-codes">
+                    <MudCardContent>
+                        <MudText Typo="Typo.h6" HtmlTag="h2">Recovery codes</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-3">@RecoveryCodes.LeftWords(CodesLeft) Each works once instead of a code from the app.</MudText>
+                        @if (!_renewing)
+                        {
+                            <MudButton Variant="Variant.Outlined" OnClick="() => _renewing = true">Make new codes</MudButton>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.body2" Class="mb-2">The old codes stop working at once.</MudText>
+                            <StepUpField SignIn="true" @ref="_renewField" @bind-Ready="_renewReady" ConfirmLabel="Yes, replace the old codes" OnEnter="RenewAsync" CanEnter="!_busy" />
+                            <div class="d-flex gap-2 mt-3">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="RenewAsync" Disabled="@(_busy || !_renewReady)">Make new codes</MudButton>
+                                <MudButton OnClick="() => _renewing = false" Disabled="_busy">Cancel</MudButton>
+                            </div>
+                        }
+                    </MudCardContent>
+                </MudCard>
+            }
             <MudCard Outlined="true" Class="mt-4">
                 <MudCardContent>
                     @if (!_deleting)
@@ -80,7 +100,7 @@
                     else
                     {
                         <MudText Typo="Typo.body2" Class="mb-2">This deletes @account.Username for good. Confirm it's you.</MudText>
-                        <StepUpField SignIn="true" @ref="_deleteField" @bind-Ready="_deleteReady" ConfirmLabel="Yes, delete the Local account" />
+                        <StepUpField SignIn="true" @ref="_deleteField" @bind-Ready="_deleteReady" ConfirmLabel="Yes, delete the Local account" OnEnter="DeleteAsync" CanEnter="!_busy" />
                         <div class="d-flex gap-2 mt-3">
                             <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="DeleteAsync" Disabled="@(_busy || !_deleteReady)">Delete the Local account</MudButton>
                             <MudButton OnClick="() => _deleting = false" Disabled="_busy">Cancel</MudButton>
@@ -114,7 +134,7 @@
                         <MudTextField @bind-Value="_code" Immediate="true" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric" UserAttributes="@Autocomplete("off")" />
                         <div>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">This account is an Admin, so confirm it's you.</MudText>
-                            <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                            <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" OnEnter="SaveAsync" CanEnter="CanSave" />
                         </div>
                     </MudStack>
                 </MudCardContent>
@@ -148,6 +168,12 @@
     private bool _deleting;
     private StepUpField? _deleteField;
     private bool _deleteReady;
+    private bool _renewing;
+    private bool _renewed;
+    private StepUpField? _renewField;
+    private bool _renewReady;
+
+    private int CodesLeft => Totp.RecoveryCodesLeft(_account?.TotpRecoveryCodes);
 
     private bool CanSave => !_busy && _confirmReady && !string.IsNullOrWhiteSpace(_username) && _password.Length >= PasswordDialog.MinimumLength && _password == _again && !string.IsNullOrWhiteSpace(_code);
 
@@ -197,11 +223,34 @@
             if (error is null)
             {
                 Forget();
-                _recoveryCodes = codes;
+                (_recoveryCodes, _renewed) = (codes, false);
             }
             else
             {
                 _code = null;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RenewAsync()
+    {
+        _busy = true;
+        try
+        {
+            var confirm = _renewField is null ? null : await _renewField.TakeCodeAsync();
+            IReadOnlyList<string>? codes = null;
+            var error = await ChangeInScopeAsync(async (services, caller) =>
+            {
+                (codes, var refused) = await LocalAccount.RenewCodesAsync(AdminCall.ForPage(services, caller), confirm, CancellationToken.None);
+                return refused;
+            }, "New recovery codes made");
+            if (error is null)
+            {
+                (_recoveryCodes, _renewed, _renewing, _renewReady) = (codes, true, false, false);
             }
         }
         finally

@@ -702,3 +702,25 @@ a.hp-list-title {
   background: rgba(var(--mud-palette-warning-rgb), .16);
   color: var(--mud-palette-warning-darken);
 }
+
+/* What asks to confirm it's you (Admin > Sign-in). */
+.hp-confirm-list {
+  margin-bottom: 16px;
+  font-size: .875rem;
+}
+
+.hp-confirm-list > summary {
+  width: fit-content;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hp-confirm-list h3 {
+  margin: 12px 0 4px;
+  font-size: .875rem;
+}
+
+.hp-confirm-list ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}

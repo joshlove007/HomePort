@@ -613,15 +613,9 @@
   background: #fff;
 }
 
-.hp-account-key,
-.hp-account-codes {
+.hp-account-key {
   font-family: var(--hp-font-mono);
   word-break: break-all;
-}
-
-.hp-account-codes {
-  columns: 2;
-  padding-left: 1.2rem;
 }
 
 /* --- Sessions --------------------------------------------------------------------------------------------------- */
@@ -690,11 +684,20 @@
   font-size: .875rem;
 }
 
-.hp-session-more summary {
+.hp-session-more summary,
+.hp-account-more > summary {
   width: fit-content;
   color: var(--hp-selected-text);
   font-weight: 600;
   cursor: pointer;
+}
+
+.hp-account-more {
+  margin: 4px 0 20px;
+}
+
+.hp-account-more > .hp-account-form {
+  margin-top: 12px;
 }
 
 .hp-session-more .hp-account-details {
