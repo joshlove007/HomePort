@@ -1,12 +1,16 @@
+using System.Reflection;
 using HomePort.Data;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Backups;
 using HomePort.Web.Compat;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Hosting;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using MudBlazor;
 
 namespace HomePort.Tests.Backups;
 
@@ -115,6 +119,114 @@ public sealed class RestoreFromListTests
 
         Assert.Equal(2, (await app.AuditAsync("database.restore.rejected")).Count);
     }
+
+    [Fact]
+    public async Task Closing_the_page_while_the_question_is_open_deletes_the_copy()
+    {
+        using var app = new HomePortFactory();
+        var admin = await AdminAsync(app);
+        var (backup, _) = await InScopeAsync(app, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+        var row = Assert.Single(await app.QueryAsync(db => Task.FromResult(BackupCatalog.List(db))), b => b.Name == backup!.Name);
+        var user = await app.QueryAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id, Ct));
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using (var open = await AdminPageRefreshTests.OpenPage<BackupsPage>.RenderAsync(app.Services, user, admin.SessionId!))
+        {
+            open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += _ =>
+            {
+                asked.TrySetResult();
+                return Task.CompletedTask;
+            };
+            var restore = typeof(BackupsPage).GetMethod("RestoreRowAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            _ = open.RunAsync(page =>
+            {
+                _ = (Task)restore.Invoke(page, [row])!;
+                return Task.FromResult<HomePort.Web.Admin.AdminError?>(null);
+            });
+            await asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            Assert.Single(Copies(app.DataPath));
+        }
+
+        Assert.Empty(Copies(app.DataPath));
+    }
+
+    [Fact]
+    public async Task A_copy_goes_when_its_step_ends_after_the_page_when_its_left_alone_and_at_every_start()
+    {
+        using var data = new TempDirectory();
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        DateTime Now() => clock.GetUtcNow().UtcDateTime;
+
+        // The page goes while a step still writes: what it writes afterwards goes too.
+        var closed = new RestoreUpload(data.Path, clock);
+        var step = closed.Use()!;
+        closed.Dispose();
+        await File.WriteAllTextAsync(closed.ArchivePath, "synthetic", Ct);
+        Assert.Null(closed.Use());
+        step.Dispose();
+        Assert.Empty(Copies(data.Path));
+
+        using var alone = new RestoreUpload(data.Path, clock);
+        clock.Advance(TimeSpan.FromMinutes(50));
+        alone.Use()!.Dispose();
+        clock.Advance(TimeSpan.FromMinutes(50));
+        RestoreUpload.DeleteAbandoned(data.Path, Now());
+        Assert.False(alone.Ended);
+        var running = alone.Use()!;
+        clock.Advance(TimeSpan.FromHours(2));
+        RestoreUpload.DeleteAbandoned(data.Path, Now());
+        Assert.False(alone.Ended);
+        running.Dispose();
+        clock.Advance(RestoreUpload.MaxIdle);
+        RestoreUpload.DeleteAbandoned(data.Path, Now());
+        Assert.True(alone.Ended);
+        Assert.Empty(Copies(data.Path));
+
+        // Left by a crash a moment ago.
+        var left = Directory.CreateDirectory(Path.Combine(data.Path, BackupFolders.WorkFolderName, "upload-left", "extracted")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(left, "homeport.db"), "synthetic", Ct);
+        using var app = new HomePortFactory { Settings = [("HomePort:DataPath", data.Path)] };
+        _ = app.Services;
+        Assert.Empty(Copies(data.Path));
+    }
+
+    [Fact]
+    public async Task A_yes_counts_only_for_the_staged_restore_that_was_named()
+    {
+        using var app = new HomePortFactory();
+        var admin = await AdminAsync(app);
+        var (backup, _) = await InScopeAsync(app, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+        var restart = app.Services.GetRequiredService<AppRestart>();
+        Task<HomePort.Web.Admin.AdminError?> RestartAsync(string? named) => InScopeAsync(app, services => restart.AskAsync(services, admin, named, Ct));
+        async Task<(PendingRestoreMarker? Marker, HomePort.Web.Admin.AdminError? Error)> StageAsync(string? replaces)
+        {
+            using var upload = new RestoreUpload(app.DataPath);
+            Assert.Null((await InScopeAsync(app, services => BackupsAdmin.PrepareBackupAsync(services, admin, upload, backup!.Name, Ct))).Error);
+            return await InScopeAsync(app, services => BackupsAdmin.StageAsync(services, admin, upload, Confirmed.Again(services, admin), Ct, replaces));
+        }
+
+        var first = PendingRestore.KeyOf((await StageAsync(null)).Marker);
+        Assert.NotNull(first);
+        // Asked by a page that didn't know of it.
+        Assert.Equal(BackupsAdmin.StagedChangedCode, (await StageAsync(null)).Error?.Code);
+        Assert.Equal(BackupsAdmin.StagedChangedCode, (await RestartAsync(null))?.Code);
+        var second = PendingRestore.KeyOf((await StageAsync(first)).Marker);
+        Assert.NotEqual(first, second);
+        Assert.Equal(BackupsAdmin.StagedChangedCode, (await RestartAsync(first))?.Code);
+        Assert.False(restart.Asked);
+        Assert.Empty(await app.AuditAsync(AppRestart.AuditAction));
+
+        var waiting = PendingRestore.Waiting(app.DataPath);
+        Assert.Null(RestartHomePort.RestoreWords(null, changed: false));
+        Assert.Contains($"backup {backup!.Name}, staged by {admin.Username} (", RestartHomePort.RestoreWords(waiting, changed: false), StringComparison.Ordinal);
+        Assert.StartsWith("This changed while you were asked", RestartHomePort.RestoreWords(waiting, changed: true), StringComparison.Ordinal);
+
+        Assert.Null(await RestartAsync(second));
+        Assert.Contains("is restarting", (await StageAsync(second)).Error?.Message, StringComparison.Ordinal);
+        Assert.Equal(second, PendingRestore.KeyOf(PendingRestore.Waiting(app.DataPath)));
+    }
+
+    private static string[] Copies(string dataPath) => Directory.GetDirectories(Path.Combine(dataPath, BackupFolders.WorkFolderName), "upload-*");
 
     private static async Task<CurrentUser> AdminAsync(HomePortFactory app)
     {

@@ -31,7 +31,20 @@ internal static class BackupsAdmin
 
     private const string Purpose = "backup-code";
 
-    private static readonly SemaphoreSlim Staging = new(1, 1);
+    /// <summary>
+    /// Held while a restore is staged or cancelled, and while a restart is allowed (<see cref="AppRestart.AskAsync"/>): the
+    /// restore somebody said yes to can't become another one before HomePort stops.
+    /// </summary>
+    internal static readonly SemaphoreSlim Staging = new(1, 1);
+
+    /// <summary>The answer's code when another restore was staged, or the named one cancelled, after the question was asked.</summary>
+    public const string StagedChangedCode = "restore.staged-changed";
+
+    internal static readonly AdminError StagedChanged =
+        new(StatusCodes.Status409Conflict, "The staged restore changed while you were asked. Look at it and decide again.", Code: StagedChangedCode);
+
+    private static readonly AdminError Ended =
+        new(StatusCodes.Status409Conflict, "HomePort deleted its copy, because the page closed or nothing happened for an hour. Start again.");
 
     /// <summary>The caller as they are now, when they're a signed-in Admin; else null.</summary>
     public static async Task<CurrentUser?> AdminAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
@@ -234,6 +247,12 @@ internal static class BackupsAdmin
             return (null, AdminsOnly);
         }
 
+        using var step = upload.Use();
+        if (step is null)
+        {
+            return (null, Ended);
+        }
+
         if (!upload.HasArchive)
         {
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "Upload an archive first."));
@@ -285,6 +304,12 @@ internal static class BackupsAdmin
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
             return (null, AdminsOnly);
+        }
+
+        using var step = upload.Use();
+        if (step is null)
+        {
+            return (null, Ended);
         }
 
         var db = services.GetRequiredService<HomePortDb>();
@@ -348,6 +373,12 @@ internal static class BackupsAdmin
             return (null, AdminsOnly);
         }
 
+        using var step = upload.Use();
+        if (step is null)
+        {
+            return (null, Ended);
+        }
+
         if (upload.Preview is not { CanRestore: true })
         {
             return (null, new AdminError(StatusCodes.Status409Conflict, "Open an archive that can be restored first."));
@@ -375,13 +406,22 @@ internal static class BackupsAdmin
         return (report, null);
     }
 
-    /// <summary>Step 3: stages the checked files for the next start.</summary>
+    /// <summary>
+    /// Step 3: stages the checked files for the next start. <paramref name="replaces"/> is the staged restore the caller was
+    /// told this one replaces (<see cref="PendingRestore.KeyOf"/>), null for none; <see cref="StagedChanged"/> when it's another by now.
+    /// </summary>
     public static async Task<(PendingRestoreMarker? Marker, AdminError? Error)> StageAsync(
-        IServiceProvider services, CurrentUser caller, RestoreUpload upload, string? code, CancellationToken cancellationToken)
+        IServiceProvider services, CurrentUser caller, RestoreUpload upload, string? code, CancellationToken cancellationToken, string? replaces = null)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
             return (null, AdminsOnly);
+        }
+
+        using var step = upload.Use();
+        if (step is null)
+        {
+            return (null, Ended);
         }
 
         if (upload.Preview is not { CanRestore: true } || upload.Rehearsal is not { Passed: true })
@@ -407,16 +447,32 @@ internal static class BackupsAdmin
 
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
+        var dataPath = services.GetRequiredService<HomePortOptions>().ResolvedDataPath;
+        // Before their code is used up, and again below, where nobody else can stage.
+        if (PendingRestore.KeyOf(PendingRestore.Waiting(dataPath)) != replaces)
+        {
+            return (null, StagedChanged);
+        }
+
         if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused)
         {
             return (null, refused);
         }
 
-        var dataPath = services.GetRequiredService<HomePortOptions>().ResolvedDataPath;
         PendingRestoreMarker marker;
         await Staging.WaitAsync(cancellationToken);
         try
         {
+            if (services.GetRequiredService<AppRestart>().Asked)
+            {
+                return (null, new AdminError(StatusCodes.Status409Conflict, "HomePort is restarting. Restore this once it's back."));
+            }
+
+            if (PendingRestore.KeyOf(PendingRestore.Waiting(dataPath)) != replaces)
+            {
+                return (null, StagedChanged);
+            }
+
             marker = PendingRestore.Stage(upload, dataPath, admin.Id, admin.Username, time);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

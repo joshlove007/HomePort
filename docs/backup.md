@@ -103,6 +103,10 @@ and HomePort never talks to Docker. With `restart: unless-stopped` or `always`, 
 back by itself; with `on-failure` or no policy it doesn't, and neither does a systemd service without `Restart=always`. From the inside
 HomePort can't see which it is, so it says so before you click, with how to start it yourself.
 
+When a restore is staged, the question names it: which backup or archive, and who staged it. HomePort looks right before it
+asks and again when you say yes. If somebody staged or cancelled one in between, it asks again, and after a yes nothing can
+be staged until it's back. A restore that replaces one that's already staged says so before you confirm.
+
 The page then waits. It takes HomePort for back only when another process than the one it stopped answers
 `/healthz/ready` (its `X-HomePort-Instance` header, a new random value at every start), and loads itself again. After two
 minutes it says what to check, and keeps looking.
@@ -263,8 +267,10 @@ restored log) and `database.restore.failed`. Exports and restores always get the
 - Scratch copies in `<data>/backup-work/` (owner-only) live only as long as the step that made them: the throwaway
   key ring (`keyring-*`, plaintext archive keys), the rehearsal copy (`rehearsal-*`) and the export snapshot
   (`snapshot-*`, a plaintext database copy). Ones a crash or a stop part way leaves behind are deleted at the next
-  start and by the backup scheduler's round every 15 minutes, unless an operation is using them right then; uploads
-  nobody holds go after an hour and exports waiting to be downloaded after 15 minutes.
+  start and by the backup scheduler's round every 15 minutes, unless an operation is using them right then. The same goes
+  for an uploaded archive and the copy of a backup from the list (`upload-*`): they're deleted when the page closes, also
+  while a question is open, and after an hour without a step on a page that stays open. Exports
+  waiting to be downloaded go after 15 minutes.
 
 ## File format
 

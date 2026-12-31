@@ -49,7 +49,7 @@
                         current database in the list below, swaps in the staged one and everyone signs in again. Until then nothing has changed.
                     </div>
                     <div class="hp-backup-pending-actions">
-                        <RestartHomePort Size="Size.Small" Disabled="_busy" Unsaved="_form.IsDirty" Also="@RestoreAtRestart" />
+                        <RestartHomePort Size="Size.Small" Disabled="_busy" Unsaved="_form.IsDirty" Looked="RefreshAsync" />
                         <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="CancelStagedAsync" Disabled="_busy">Cancel restore</MudButton>
                     </div>
                 </div>
@@ -337,7 +337,7 @@
                         </CardHeaderContent>
                     </MudCardHeader>
                     <MudCardContent>
-                        <RestartHomePort Disabled="_busy" Unsaved="_form.IsDirty" Also="@(_pending is null ? null : RestoreAtRestart)" />
+                        <RestartHomePort Disabled="_busy" Unsaved="_form.IsDirty" Looked="RefreshAsync" />
                     </MudCardContent>
                 </MudCard>
             </MudStack>
@@ -355,8 +355,6 @@
     [Inject]
     private RestoreOutcomes Outcomes { get; set; } = default!;
 
-    private const string RestoreAtRestart = "The staged restore happens then, and everyone signs in again.";
-
     private readonly BackupSettingsForm _form = new();
     private List<BackupRow>? _rows;
     private PendingRestoreMarker? _pending;
@@ -372,6 +370,10 @@
     private string? _rowProblem;
     private string? _checking;
     private RestoreUpload? _upload;
+
+    // The copy of a backup from the list while its restore is asked about: the question may never be answered.
+    private RestoreUpload? _fromList;
+    private bool _gone;
     private string? _uploadName;
     private string? _restorePassphrase;
     private string? _restoreProblem;
@@ -400,8 +402,7 @@
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _installMigration ??= db.Database.GetMigrations().LastOrDefault();
         _rows = BackupCatalog.List(db);
-        // A restore applied at this start keeps its marker until it's in the audit log; that one isn't waiting.
-        _pending = PendingRestore.Read(Options.ResolvedDataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
+        _pending = PendingRestore.Waiting(Options.ResolvedDataPath);
     }
 
     private void Discard() => _form.Discard();
@@ -452,7 +453,7 @@
         _rowProblem = null;
         _checking = row.Name;
         StateHasChanged();
-        using var upload = new RestoreUpload(Options.ResolvedDataPath);
+        using var upload = _fromList = new RestoreUpload(Options.ResolvedDataPath, Time);
         RehearsalReport? report;
         AdminError? error;
         try
@@ -480,12 +481,43 @@
     private async Task<bool> AskToStageAsync(RestoreUpload upload, string title, string message)
     {
         var effects = await InScopeAsync(services => BackupsAdmin.EffectsAsync(services, upload, CancellationToken.None));
-        return await ConfirmYouDialog.AskAsync(Dialogs, title, message, "Restore at next start", async code =>
+        while (true)
         {
-            var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, upload, code, CancellationToken.None));
-            await ReportAsync(error, "Restore staged: restart HomePort to finish");
-            return error is null;
-        }, details: Losses(effects, upload.Rehearsal!.Notes));
+            // Read now, not when the page was opened, and again when somebody staged another one before the yes.
+            var staged = PendingRestore.Waiting(Options.ResolvedDataPath);
+            var changed = false;
+            IReadOnlyList<RestoreEffect> all = staged is null
+                ? effects
+                : [new($"Another restore is staged already: {PendingRestore.Describe(staged)}. This one replaces it.", Warn: true), .. effects];
+            var done = await ConfirmYouDialog.AskAsync(Dialogs, title, message, "Restore at next start", async code =>
+            {
+                var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, upload, code, CancellationToken.None, PendingRestore.KeyOf(staged)));
+                changed = error?.Code == BackupsAdmin.StagedChangedCode;
+                await ReportAsync(error, "Restore staged: restart HomePort to finish");
+                return error is null || changed || upload.Ended;
+            }, details: Losses(all, upload.Rehearsal!.Notes));
+            if (!changed)
+            {
+                return done && !upload.Ended;
+            }
+        }
+    }
+
+    // Left alone too long: the file has to be chosen again.
+    private void ForgetEnded()
+    {
+        if (_upload is { Ended: true })
+        {
+            ForgetUpload();
+        }
+    }
+
+    private void ForgetUpload()
+    {
+        _upload?.Dispose();
+        _upload = null;
+        _uploadName = null;
+        _dropZoneKey++;
     }
 
     private static RenderFragment Losses(IReadOnlyList<RestoreEffect> effects, IReadOnlyList<string> notes) =>
@@ -580,7 +612,16 @@
         }
 
         RestoreUpload.DeleteAbandoned(Options.ResolvedDataPath, Time.GetUtcNow().UtcDateTime);
-        _upload ??= new RestoreUpload(Options.ResolvedDataPath);
+        if (_gone)
+        {
+            return;
+        }
+
+        if (_upload is null or { Ended: true })
+        {
+            _upload = new RestoreUpload(Options.ResolvedDataPath, Time);
+        }
+
         try
         {
             await using var stream = e.File.OpenReadStream(RestoreUpload.MaxArchiveBytes);
@@ -598,6 +639,7 @@
         _restoreProblem = null;
         var (_, error) = await InScopeAsync(services => BackupsAdmin.OpenAsync(services, Caller, _upload!, _restorePassphrase, CancellationToken.None));
         _restoreProblem = error?.Message;
+        ForgetEnded();
         if (error is null)
         {
             _restorePassphrase = null;
@@ -612,6 +654,7 @@
         {
             var (_, error) = await InScopeAsync(services => BackupsAdmin.RehearseAsync(services, Caller, _upload!, CancellationToken.None));
             _restoreProblem = error?.Message;
+            ForgetEnded();
         }
         finally
         {
@@ -624,12 +667,10 @@
         if (await AskToStageAsync(_upload!, "Restore this archive?",
             "At the next start HomePort replaces its database, uploaded images and certificates with the archive's: its accounts and passwords count from then on. A copy of the current database is kept first."))
         {
-            _upload?.Dispose();
-            _upload = null;
-            _uploadName = null;
-            _dropZoneKey++;
+            ForgetUpload();
         }
 
+        ForgetEnded();
         await RefreshAsync();
     });
 
@@ -732,5 +773,10 @@
     private static string Count(long count, (string One, string Many) words) =>
         $"{count.ToString("N0", CultureInfo.CurrentCulture)} {(count == 1 ? words.One : words.Many)}";
 
-    public void Dispose() => _upload?.Dispose();
+    public void Dispose()
+    {
+        _gone = true;
+        _upload?.Dispose();
+        _fromList?.Dispose();
+    }
 }

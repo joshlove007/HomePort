@@ -25,8 +25,9 @@ internal static class BackupSetup
         var options = app.Services.GetRequiredService<HomePortOptions>();
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(PendingRestore));
 
-        // Nothing runs yet, so every throwaway key ring and rehearsal or export copy in the work folder was left by a crash.
+        // Nothing runs yet, so every throwaway key ring, restore, and rehearsal or export copy in the work folder was left by a crash.
         BackupFolders.DeleteAbandoned(options.ResolvedDataPath);
+        RestoreUpload.DeleteAbandoned(options.ResolvedDataPath, app.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
         var outcome = await PendingRestore.ApplyAsync(options.ResolvedDataPath, app.Services.GetRequiredService<TimeProvider>(), logger,
             app.Services.GetRequiredService<IDataProtectionProvider>());
         app.Services.GetRequiredService<RestoreOutcomes>().Last = outcome;

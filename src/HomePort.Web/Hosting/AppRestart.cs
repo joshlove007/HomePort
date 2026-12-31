@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Backups;
 using HomePort.Web.Components.Admin;
 
 namespace HomePort.Web.Hosting;
@@ -39,6 +40,9 @@ internal sealed class AppRestart(IHostApplicationLifetime lifetime)
 
     private int _asked;
 
+    /// <summary>Somebody was allowed to restart HomePort, so it stops any moment now.</summary>
+    public bool Asked => Volatile.Read(ref _asked) == 1;
+
     public string Instance { get; } = RandomNumberGenerator.GetHexString(16, lowercase: true);
 
     public static StartedAgainBy Keeper { get; } = Detect(Environment.GetEnvironmentVariable, Environment.ProcessId);
@@ -53,8 +57,10 @@ internal sealed class AppRestart(IHostApplicationLifetime lifetime)
     /// <summary>
     /// Whether <paramref name="caller"/> may restart HomePort now, audited. Null means <see cref="Stop"/> may follow. A
     /// second click, or a second Admin, gets null too, without a second entry: they wait for the same restart.
+    /// <paramref name="restore"/> is the staged restore they were told about (<see cref="PendingRestore.KeyOf"/>), null for
+    /// none; <see cref="BackupsAdmin.StagedChanged"/> when it's another by now. After a yes, nothing can be staged any more.
     /// </summary>
-    public async Task<AdminError?> AskAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    public async Task<AdminError?> AskAsync(IServiceProvider services, CurrentUser caller, string? restore, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
@@ -64,9 +70,22 @@ internal sealed class AppRestart(IHostApplicationLifetime lifetime)
             return new AdminError(StatusCodes.Status403Forbidden, "Only Admins can restart HomePort. If your session ended, sign in again.");
         }
 
-        if (Interlocked.CompareExchange(ref _asked, 1, 0) != 0)
+        await BackupsAdmin.Staging.WaitAsync(cancellationToken);
+        try
         {
-            return null;
+            if (PendingRestore.KeyOf(PendingRestore.Waiting(services.GetRequiredService<HomePortOptions>().ResolvedDataPath)) != restore)
+            {
+                return BackupsAdmin.StagedChanged;
+            }
+
+            if (Interlocked.CompareExchange(ref _asked, 1, 0) != 0)
+            {
+                return null;
+            }
+        }
+        finally
+        {
+            BackupsAdmin.Staging.Release();
         }
 
         try
@@ -85,7 +104,7 @@ internal sealed class AppRestart(IHostApplicationLifetime lifetime)
     /// <summary>Stops HomePort, once somebody was allowed to. In the background: stopping also ends the page that asked.</summary>
     public void Stop()
     {
-        if (Volatile.Read(ref _asked) == 1)
+        if (Asked)
         {
             _ = Task.Run(lifetime.StopApplication);
         }

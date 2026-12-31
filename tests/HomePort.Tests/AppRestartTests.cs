@@ -62,7 +62,7 @@ public sealed class AppRestartTests(HomePortFactory factory) : IClassFixture<Hom
     private async Task<HomePort.Web.Admin.AdminError?> AskAsync(AppRestart restart, CurrentUser caller)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        return await restart.AskAsync(scope.ServiceProvider, caller, Ct);
+        return await restart.AskAsync(scope.ServiceProvider, caller, null, Ct);
     }
 
     private async Task<CurrentUser> CallerAsync(string name, int group)

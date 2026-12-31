@@ -1,11 +1,19 @@
 @* "Restart HomePort now": asks, then stops HomePort (AppRestart) while js/restart.js waits for it in the dialog below. The
    dialog is part of the page already, so it works while HomePort doesn't run. *@
 @inherits AdminPage
+@using HomePort.Web.Backups
 @using HomePort.Web.Hosting
+@inject HomePortOptions Options
 @inject AppRestart Restart
 @inject IJSRuntime JS
 
 <MudButton Variant="Variant.Outlined" Color="Color.Inherit" Size="Size" StartIcon="@Icons.Material.Filled.RestartAlt" OnClick="RestartAsync" Disabled="@(Disabled || _busy)">Restart HomePort now</MudButton>
+@if (_noScript)
+{
+    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" role="alert">
+        HomePort wasn't restarted: your browser couldn't load the script that waits for it (js/restart.js). Reload the page and try again. To restart it by hand: @ByHand(AppRestart.Keeper)
+    </MudAlert>
+}
 
 <dialog @ref="_waiting" class="hp-restart" aria-label="Restarting HomePort">
     <h2>Restarting HomePort</h2>
@@ -32,45 +40,37 @@
     [Parameter]
     public Size Size { get; set; } = Size.Medium;
 
-    /// <summary>What else the restart does, said before the click (a staged restore, say).</summary>
-    [Parameter]
-    public string? Also { get; set; }
-
     /// <summary>Whether the page has changes nobody saved: they're lost.</summary>
     [Parameter]
     public bool Unsaved { get; set; }
 
+    /// <summary>After the question named, or missed, a restore the page may not show: it was read again.</summary>
+    [Parameter]
+    public EventCallback Looked { get; set; }
+
     private ElementReference _waiting;
     private bool _busy;
+    private bool _noScript;
 
     private protected override Task LoadAsync() => Task.CompletedTask;
 
     private async Task RestartAsync()
     {
         _busy = true;
+        _noScript = false;
         try
         {
-            string?[] parts =
-            [
-                "HomePort stops now. Until it's back, nobody can use it or the apps behind its gate.",
-                Also,
-                Unsaved ? "Changes on this page you haven't saved are lost." : null,
-                BeforeTheClick(AppRestart.Keeper),
-            ];
-            if (!await ConfirmAsync("Restart HomePort?", string.Join(" ", parts.OfType<string>()), "Restart now"))
+            // Loaded first, while HomePort can still send it: without it nobody would see how the restart goes.
+            await using var script = await LoadScriptAsync();
+            if (script is null)
             {
+                _noScript = true;
                 return;
             }
 
-            // Loaded while HomePort can still send it.
-            await using var script = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/restart.js"]}");
-            await using (var scope = Scopes.CreateAsyncScope())
+            if (!await AskAsync())
             {
-                if (await Restart.AskAsync(scope.ServiceProvider, Caller, CancellationToken.None) is { } error)
-                {
-                    await ShowRefusalAsync(error);
-                    return;
-                }
+                return;
             }
 
             try
@@ -85,13 +85,82 @@
         }
         catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
         {
-            // Without its script the page shows the usual "connection lost" strip instead.
+            // HomePort stops all the same; the page shows the usual "connection lost" strip instead.
         }
         finally
         {
             _busy = false;
         }
     }
+
+    private async Task<IJSObjectReference?> LoadScriptAsync()
+    {
+        try
+        {
+            return await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/restart.js"]}");
+        }
+        catch (Exception exception) when (exception is JSException or OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Asks, naming the restore that's staged right now, not when the page was opened, and asks again when it's another one
+    /// by the time the yes arrives. True when HomePort may stop.
+    /// </summary>
+    private async Task<bool> AskAsync()
+    {
+        var staged = PendingRestore.Waiting(Options.ResolvedDataPath);
+        var changed = false;
+        while (true)
+        {
+            string?[] parts =
+            [
+                RestoreWords(staged, changed),
+                "HomePort stops now. Until it's back, nobody can use it or the apps behind its gate.",
+                Unsaved ? "Changes on this page you haven't saved are lost." : null,
+                BeforeTheClick(AppRestart.Keeper),
+            ];
+            if (!await ConfirmAsync("Restart HomePort?", string.Join(" ", parts.OfType<string>()), staged is null ? "Restart now" : "Restart and restore"))
+            {
+                await Looked.InvokeAsync();
+                return false;
+            }
+
+            await using var scope = Scopes.CreateAsyncScope();
+            if (await Restart.AskAsync(scope.ServiceProvider, Caller, PendingRestore.KeyOf(staged), CancellationToken.None) is not { } error)
+            {
+                return true;
+            }
+
+            if (error.Code != BackupsAdmin.StagedChangedCode)
+            {
+                await ShowRefusalAsync(error);
+                return false;
+            }
+
+            (staged, changed) = (PendingRestore.Waiting(Options.ResolvedDataPath), true);
+        }
+    }
+
+    /// <summary>What the restart does with a staged restore; <paramref name="changed"/>: since it was asked before.</summary>
+    internal static string? RestoreWords(PendingRestoreMarker? staged, bool changed) => (staged, changed) switch
+    {
+        (null, false) => null,
+        (null, true) => "The staged restore was cancelled while you were asked, so nothing is restored.",
+        (_, false) => $"This restores {PendingRestore.Describe(staged)}. It replaces HomePort's database, and everyone signs in again.",
+        (_, true) => $"This changed while you were asked: a restart now restores {PendingRestore.Describe(staged)}. It replaces HomePort's database, and everyone signs in again.",
+    };
+
+    /// <summary>How to restart it without this page.</summary>
+    internal static string ByHand(StartedAgainBy keeper) => keeper switch
+    {
+        StartedAgainBy.Kubernetes => "kubectl rollout restart deployment homeport (or your deployment's name).",
+        StartedAgainBy.Container => "docker restart homeport (or your container's name).",
+        StartedAgainBy.Service => "systemctl restart, with your service's name.",
+        _ => "stop HomePort and start it again, the way you did before.",
+    };
 
     /// <summary>Whether HomePort starts again by itself, as far as it knows, and how to start it when it doesn't.</summary>
     internal static string? BeforeTheClick(StartedAgainBy keeper) => keeper switch

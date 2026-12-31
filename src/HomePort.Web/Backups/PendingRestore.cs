@@ -85,6 +85,18 @@ internal static partial class PendingRestore
         }
     }
 
+    /// <summary>The restore the next start does, or null. One this start applied keeps its marker until it's in the audit log; that one isn't waiting.</summary>
+    public static PendingRestoreMarker? Waiting(string dataPath) => Read(dataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
+
+    /// <summary>Tells one staged restore from another, so a yes only counts for the one that was named; null for none.</summary>
+    public static string? KeyOf(PendingRestoreMarker? staged) => staged is null ? null : staged.RestoreId ?? staged.Staged.ToString("O", CultureInfo.InvariantCulture);
+
+    /// <summary>"backup homeport-….db, staged by ann (2026-12-31 08:00 UTC)", for the questions before a restart and before another restore.</summary>
+    public static string Describe(PendingRestoreMarker staged) =>
+        $"{(staged.Backup is { } backup ? $"backup {backup}" : $"an archive made {Utc(staged.ArchiveCreated)}")}, staged by {staged.StagedBy ?? "an admin"} ({Utc(staged.Staged)})";
+
+    private static string Utc(DateTime time) => time.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
     /// <summary>
     /// Moves the checked files of <paramref name="upload"/> to <c>restore-pending/files</c> and writes the marker last,
     /// so a half-staged restore is never applied. Replaces a restore staged before.
