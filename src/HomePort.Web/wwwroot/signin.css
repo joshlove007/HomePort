@@ -261,7 +261,7 @@
   font-size: .8rem;
 }
 
-/* Light · Dark · Auto: a quiet row of text buttons under the card. */
+/* System · Light · Dark: a quiet row of text buttons under the card. */
 .hp-signin-theme {
   display: flex;
   align-items: center;
