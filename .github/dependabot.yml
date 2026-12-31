@@ -18,6 +18,12 @@ updates:
       other:
         patterns: ['*']
 
+  # The shared OwnWaters library (external/OwnWaters): follows its lib-release branch, named in .gitmodules.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: daily
+
   - package-ecosystem: docker
     directory: /docker
     schedule:

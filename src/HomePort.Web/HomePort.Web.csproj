@@ -30,6 +30,8 @@
     <ProjectReference Include="..\HomePort.Data\HomePort.Data.csproj" />
     <ProjectReference Include="..\HomePort.Import\HomePort.Import.csproj" />
     <ProjectReference Include="..\HomePort.Integrations\HomePort.Integrations.csproj" />
+    <!-- The look every OwnWaters app shares, from the git submodule (docs/development.md, "Shared library"). -->
+    <ProjectReference Include="..\..\external\OwnWaters\src\OwnWaters.UI\OwnWaters.UI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

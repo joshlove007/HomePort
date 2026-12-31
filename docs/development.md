@@ -5,7 +5,9 @@ How to build, run and test HomePort, and the conventions every feature follows. 
 
 ## Build, run, test
 
-Requires the .NET 11 SDK (see `global.json`). Docker is only needed for the image, the parity tests and the LDAP TLS tests.
+Requires the .NET 11 SDK (see `global.json`) and the shared library, a git submodule: clone with
+`git clone --recurse-submodules`, or run `git submodule update --init` in an existing clone or a new worktree
+([Shared library](#shared-library)). Docker is only needed for the image, the parity tests and the LDAP TLS tests.
 
 ```bash
 dotnet build HomePort.slnx -c Release          # TreatWarningsAsErrors is on: a warning fails the build
@@ -54,6 +56,46 @@ The suite runs on busy machines and in random order, so a test never depends on 
 - Wait for events (a `TaskCompletionSource`, a signal from the fake), not for a fixed delay. A time limit on such a
   wait is only a guard that turns a hang into a failure, minutes rather than seconds.
 - Tests sharing a factory (`IClassFixture`) seed the users, tabs and settings they rely on themselves.
+
+### Shared library
+
+The look HomePort shares with the other OwnWaters apps lives in
+[OwnWaters](https://github.com/joshlove007/OwnWaters) (`src/OwnWaters.UI`,
+[design](https://github.com/joshlove007/OwnWaters/blob/main/docs/design-common-library.md)) and comes in as a git
+submodule at `external/OwnWaters`, pinned to the commit of a `lib-v*` tag. HomePort.Web builds it as a project reference.
+
+- **A missing submodule** stops restore, build, run and test with the command to run (`Directory.Build.targets`), and the
+  Docker build in its first step.
+- **After a pull or a branch switch** that moves the pointer, run `git submodule update --init` again: git doesn't move it
+  by itself. Until you do, `git status` shows `external/OwnWaters` as changed, and `git commit -am` or `git add -A` takes the
+  library back to your old version. Don't set `submodule.recurse` to avoid this: in a new worktree, git commands then fail.
+- **Branches from before the library** leave `external/` behind as an untracked folder, and `git add -A` there adds it as an
+  embedded repository. Run this once per clone (it also counts for the clone's worktrees). It doesn't hide the submodule
+  on branches that have it:
+
+  ```bash
+  echo /external/OwnWaters >> "$(git rev-parse --git-common-dir)/info/exclude"
+  ```
+- **Removing a worktree** that has the library needs `git worktree remove --force`, which also throws away unsaved work. Look
+  at `git status` and at unpushed commits there first.
+- **CI checks the pointer** ("Shared library", `.github/scripts/check_library_pointer.py`): it has to be the commit of a
+  `lib-v*` tag on OwnWaters' `main`, `.gitmodules` has to stay as it is, and nothing else may be a submodule. A pull request that changes the
+  version gets a notice with both. One that goes back to an older version fails; if that's meant, add a line such as
+  `Library step back: lib-v0.1.0` to its text and run the job again.
+- **Never change files in `external/OwnWaters`.** A change goes to the OwnWaters repository, which releases it, and HomePort
+  then takes the new tag. Dependabot proposes the newest release (the `lib-release` branch) once a day. By hand:
+
+  ```bash
+  git -C external/OwnWaters fetch --tags && git -C external/OwnWaters checkout lib-v0.1.0
+  dotnet restore HomePort.slnx && git add external/OwnWaters '*packages.lock.json'
+  ```
+- **The library's projects aren't in `HomePort.slnx`,** only behind the project reference: a solution that lists a
+  missing project fails while loading, before the message above.
+- **It builds by its own rules** (its `Directory.Build.props`, `Directory.Packages.props` and `.editorconfig`). HomePort may
+  use a newer package than the library does, never an older one. App settings such as `InvariantGlobalization` are
+  HomePort's own: CI's `--check-text` checks the image.
+- **Which commit an image has:** its label `io.github.joshlove007.ownwaters.revision`
+  (`docker inspect`); HomePort's own commit is in its version.
 
 ### Packages and CI test shards
 

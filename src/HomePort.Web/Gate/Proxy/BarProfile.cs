@@ -70,7 +70,7 @@ internal static class BarProfile
                 var hasCookie = route.HostOnlyCookie && GateHandshake.ReadCookie(http, GateHandshake.CookieName(http, GateHandshake.HostCookie)) is not null;
                 bool? signedIn = route.HostOnlyCookie && !hasCookie ? null : false;
                 var signInUrl = route.HostOnlyCookie ? basePath + SignInPath : SignInLinks.SignInUrl(http, basePath + "/");
-                await http.Response.WriteAsJsonAsync(new { signedIn, signInUrl, theme = HeaderTheme.From(http) }, http.RequestAborted);
+                await http.Response.WriteAsJsonAsync(new { signedIn, signInUrl, theme = ThemeCookie.From(http) }, http.RequestAborted);
             }
             return;
         }
@@ -112,7 +112,7 @@ internal static class BarProfile
             signedIn = true,
             avatar,
             admin = GroupLevels.Allows(caller.GroupId, GroupLevels.CoAdmin) ? portal + "/admin" : null,
-            theme = HeaderTheme.From(http),
+            theme = ThemeCookie.From(http),
         }, http.RequestAborted);
     }
 
