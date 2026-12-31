@@ -465,6 +465,10 @@ else
                 _error = Failure(SignInStatus.LockedOut);
                 _showLocal = true;
                 break;
+            case SignInStatus.CodeUsed:
+                _pendingKey = PendingKey;
+                _error = FreshCode.UsedMessage;
+                break;
             default:
                 _pendingKey = PendingKey;
                 // A stored secret that can't be used (keys replaced, an odd import) only takes recovery codes; say so

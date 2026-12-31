@@ -99,6 +99,55 @@ public sealed class LocalAccountTests : IDisposable
     }
 
     [Fact]
+    public async Task A_code_used_already_is_called_that_but_still_noted()
+    {
+        await CreateAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+        var (ip, code) = (SigninFixture.NewIp(), CurrentCode());
+
+        using var first = await SignInAsync(client, ip, Name, Password, code);
+        using var second = await SignInAsync(_fixture.Factory.AnonymousClient(), ip, Name, Password, code);
+
+        Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        Assert.Contains("used already", Alert(await second.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
+        Assert.Equal(1, await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().AuditLog.CountAsync(a => a.Action == LocalAccount.WrongCodeAction, Ct)));
+    }
+
+    [Fact]
+    public async Task An_admin_who_confirms_gives_it_new_recovery_codes()
+    {
+        var (user, old) = await CreateAsync();
+        var root = await _fixture.AddUserAsync("root", null, GroupLevels.Admin);
+        var helper = await _fixture.AddUserAsync("helper", null, GroupLevels.CoAdmin);
+        var secret = Totp.NewSecret();
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(root.Id), secret, Ct);
+            return true;
+        });
+
+        Assert.NotNull((await RenewAsync(root, null)).Error);
+        // Neither the Local account's own code nor one of its recovery codes is the Admin's.
+        Assert.NotNull((await RenewAsync(root, CurrentCode())).Error);
+        Assert.NotNull((await RenewAsync(root, old[0])).Error);
+        Assert.NotNull((await RenewAsync(helper, null)).Error);
+        Assert.Equal(user.TotpRecoveryCodes, (await LocalAsync()).TotpRecoveryCodes);
+
+        var (codes, error) = await RenewAsync(root, Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow)));
+        Assert.Null(error);
+        Assert.Equal(10, codes!.Count);
+        Assert.True(await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(a => a.Action == RecoveryCodes.RenewedAction && a.UserId == root.Id, Ct)));
+
+        using var before = await SignInAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), Name, Password, old[0]);
+        using var after = await SignInAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), Name, Password, codes[0]);
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.Redirect), (before.StatusCode, after.StatusCode));
+
+        // Its page, for Admins, says how many are left.
+        using var admin = await _fixture.Factory.SignedInClientAsync(root);
+        Assert.Contains("9 recovery codes left.", await admin.GetStringAsync(new Uri(LocalAccountPage.Path, UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_lockout_of_the_normal_sign_in_doesnt_close_its_door()
     {
         var (user, _) = await CreateAsync();
@@ -363,6 +412,9 @@ public sealed class LocalAccountTests : IDisposable
             await AdminWrite.RunAsync(services.GetRequiredService<HomePortDb>(), async () => (result = await save(services)).Error, Ct);
             return result;
         });
+
+    private Task<(IReadOnlyList<string>? Codes, AdminError? Error)> RenewAsync(User caller, string? code) =>
+        RunAsync(services => LocalAccount.RenewCodesAsync(AdminCall.ForPage(services, new CurrentUser(caller.Id, caller.Username, caller.GroupId, "page")), code, Ct));
 
     private Task<AdminError?> DeleteAsync(User caller, string? code = null) =>
         _fixture.WithScopeAsync(services => AdminWrite.RunAsync(services.GetRequiredService<HomePortDb>(),

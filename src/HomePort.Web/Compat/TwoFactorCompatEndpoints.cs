@@ -241,7 +241,7 @@ internal static class TwoFactorCompatEndpoints
             await transaction.CommitAsync(cancellationToken);
             return status == SignInStatus.LockedOut
                 ? OrganizrResponse.Error("User is locked out", StatusCodes.Status403Forbidden)
-                : OrganizrResponse.Error("Wrong 2FA", StatusCodes.Status422UnprocessableEntity);
+                : OrganizrResponse.Error(status == SignInStatus.CodeUsed ? FreshCode.UsedMessage : "Wrong 2FA", StatusCodes.Status422UnprocessableEntity);
         }
 
         await secrets.RemoveAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken);

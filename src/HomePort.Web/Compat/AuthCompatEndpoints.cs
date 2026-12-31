@@ -73,9 +73,13 @@ internal static class AuthCompatEndpoints
 
             switch (await signIn.CheckTwoFactorAsync(http, settings, user, code, stamp, cancellationToken))
             {
+                case SignInStatus.Success:
+                    break;
                 case SignInStatus.LockedOut:
                     return LockedOut(http, settings);
-                case SignInStatus.Failed:
+                case SignInStatus.CodeUsed:
+                    return OrganizrResponse.Error(FreshCode.UsedMessage, StatusCodes.Status422UnprocessableEntity);
+                default:
                     return OrganizrResponse.Error("Wrong 2FA", StatusCodes.Status422UnprocessableEntity);
             }
         }

@@ -10,13 +10,29 @@
         <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Confirming sensitive actions</MudText></MudCardHeader>
         <MudCardContent>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
-                Turning on Apply without approval, making an admin:high token, approving a High-risk plan and loosening these
-                settings ask an Admin to confirm it's them.
+                Whoever finds an open session shouldn't get to change who can sign in. So some changes ask you to confirm it's you.
             </MudText>
+            <details class="hp-confirm-list" id="hp-stepup-list">
+                <summary>What asks</summary>
+                <h3>With a second step, while Ask for a second factor is on</h3>
+                <ul>
+                    @foreach (var change in ConfirmedChanges.SecondStep)
+                    {
+                        <li>@change.What</li>
+                    }
+                </ul>
+                <h3>Always, with a code, single sign-on or your password</h3>
+                <ul>
+                    @foreach (var change in ConfirmedChanges.Always)
+                    {
+                        <li>@change.What</li>
+                    }
+                    <li>@ConfirmedChanges.OwnAccount.What</li>
+                </ul>
+            </details>
             <MudSwitch T="bool" @bind-Value="form.Required" Color="Color.Primary" Label="Ask for a second factor" />
             <p class="hp-choice-hint" id="hp-stepup-off">
-                Off: approving plans, certificates and HomePort's address ask for your password or a fresh sign-in (a code, if you have
-                one) instead, as changes to Admins' accounts, sign-in settings, two-factor sign-in, API tokens and where apps lead always do.
+                Off: the first ones on that list ask for your password or a fresh sign-in (a code, if you have one) too, as the others always do.
             </p>
             <MudSwitch T="bool" @bind-Value="form.AcceptSso" Disabled="!form.Required" Color="Color.Primary"
                        Label="Accept single sign-on MFA instead of a HomePort code" />
@@ -34,7 +50,7 @@
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="my-3">
                     This asks for less than before: confirm it's you. It's recorded and raises a security alert.
                 </MudAlert>
-                <StepUpField ForSettings="true" @ref="_field" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, loosen it" />
+                <StepUpField ForSettings="true" @ref="_field" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, loosen it" OnEnter="SaveAsync" CanEnter="!_busy" />
             }
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-stepup-save"
                        Disabled="@(_busy || !Dirty || (Weakening && !_ready))">Change confirmation settings</MudButton>

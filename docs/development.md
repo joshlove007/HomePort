@@ -253,7 +253,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
 - **Confirming it's you** for who can sign in (`Auth/Oidc/SignInProof.cs`): `RequireAsync` or `GuardAsync` for a change to
   an account or token on a page, `Confirmation` for the sign-in settings, `ForApiAsync` then `StillAsync` in an API. The
-  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match.
+  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match. `OnEnter` does what
+  its button does, `CanEnter` is what else the button waits for, and `Why` says why it asks when the page doesn't. A new page
+  or route that asks also goes in `ConfirmedChanges`, the list Admin › Sign-in shows (`AdminConfirmListTests`).
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
@@ -1502,7 +1504,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import

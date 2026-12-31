@@ -88,7 +88,7 @@ internal static class FreshCode
         var now = call.Time.GetUtcNow();
         if (Totp.Match(secret!, code, now, user.TotpLastStep) is not { } step)
         {
-            if (user.TotpLastStep is { } last && Totp.Match(secret!, code, now, last - 1) == last)
+            if (Totp.WasUsed(secret!, code, now, user.TotpLastStep))
             {
                 return FreshCodeResult.Used;
             }

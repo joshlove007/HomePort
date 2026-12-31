@@ -38,13 +38,13 @@
     [Parameter]
     public bool Busy { get; set; }
 
-    /// <summary>Whether Save may be used: false while the page waits for something first, such as a confirmation.</summary>
+    /// <summary>Whether Save may be used: false until the person confirmed it's them, on a page that asks.</summary>
     [Parameter]
     public bool CanSave { get; set; } = true;
 
     /// <summary>What it says while <see cref="CanSave"/> is false: what to do first.</summary>
     [Parameter]
-    public string Waiting { get; set; } = "Unsaved changes";
+    public string Waiting { get; set; } = "Confirm it's you first";
 
     [Parameter]
     public EventCallback OnSave { get; set; }

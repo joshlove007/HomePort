@@ -17,24 +17,8 @@ namespace HomePort.Tests;
 /// </summary>
 public sealed partial class AdminConfirmListTests
 {
-    private static readonly HashSet<string> Asks = new(StringComparer.Ordinal)
-    {
-        // Who gets in, and with what.
-        "PAGE /admin/signin", "PAGE /admin/signin/directory-groups", "PAGE /admin/oidc", "PAGE /admin/oidc/{Provider}",
-        "PAGE /admin/oidc/ship/setup", "PAGE /admin/oidc/ship/people", "PAGE /admin/oidc/ship/local-account",
-        "PAGE /admin/users", "PAGE /admin/user-attributes", "PAGE /admin/profiles", "PAGE /admin/recovery", "PAGE /admin/groups",
-        "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}", "POST /admin/users/{id:int}/reset-2fa",
-        "POST /api/admin/v1/users", "PATCH /api/admin/v1/users/{id:int}", "PUT /api/admin/v1/users/{id:int}/password", "POST /api/admin/v1/users/{id:int}/reset-2fa",
-        "POST /api/v2/users", "PUT /api/v2/users/{id:int}", "PATCH /api/admin/v1/groups/{id:int}", "PUT /api/v2/groups/{id:int}", "PUT /api/v2/config",
-        // Where what people type and send goes.
-        "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PAGE /admin/forward-auth",
-        "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
-        "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PAGE /admin/tabs", "PAGE /admin/portal", "PATCH /api/admin/v1/settings/portal",
-        "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates", "PAGE /admin/homepage", "POST /api/v2/certificate/custom",
-        // Everything at once, or what's written down about it.
-        "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts",
-        "PAGE /admin/logbook/sources",
-    };
+    // The list Admin > Sign-in shows, so what it says asks is what does.
+    private static readonly HashSet<string> Asks = ConfirmedChanges.SecondStep.Concat(ConfirmedChanges.Always).SelectMany(c => c.Routes).ToHashSet(StringComparer.Ordinal);
 
     private static readonly HashSet<string> DoesNotNeedIt = new(StringComparer.Ordinal)
     {
@@ -149,6 +133,7 @@ public sealed partial class AdminConfirmListTests
 
         Assert.Empty(routes.Except(NotForAdminsOnly).Order());
         Assert.Empty(NotForAdminsOnly.Except(routes).Order());
+        Assert.Empty(ConfirmedChanges.OwnAccount.Routes.Except(routes));
     }
 
     [Fact]
