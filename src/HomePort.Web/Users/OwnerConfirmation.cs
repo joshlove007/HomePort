@@ -22,6 +22,11 @@ internal static class OwnerConfirmation
     {
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
+        if (await Auth.ShipDirectory.ShipMode.FollowsAsync(services.GetRequiredService<HomePortDb>(), user, cancellationToken))
+        {
+            return Refused("You sign in with SHIP, so there's no HomePort password to confirm this with. Ask an admin to make the change.");
+        }
+
         var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (await PasswordChange.OfferAsync(services.GetRequiredService<HomePortDb>(), user, ldap, cancellationToken) == PasswordChangeOffer.NoPassword)
         {

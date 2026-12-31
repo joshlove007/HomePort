@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Auth.DirectoryGroups;
 using Microsoft.EntityFrameworkCore;
 
@@ -44,6 +45,12 @@ internal sealed partial class DirectoryAttributeRefresh(IServiceScopeFactory sco
         var store = services.GetRequiredService<SettingsStore>();
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn))
+        {
+            return new DirectoryAttributeRefreshResult(0);
+        }
+
+        // SHIP reads the same directory, and what it says counts.
+        if (await ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken))
         {
             return new DirectoryAttributeRefreshResult(0);
         }

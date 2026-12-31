@@ -261,6 +261,27 @@ renamed. The page says when SHIP needs an update for that.
 HomePort throws the whole answer away and says what to fix. If something changes while HomePort is reading, it reads
 again, up to three times.
 
+**What will be different while HomePort follows SHIP** (built, but nothing can turn it on yet):
+
+- People sign in with SHIP only. HomePort passwords, the directory and other providers are refused, on the sign-in page
+  and in `POST /api/v2/login`. Apps that send HomePort a password, or that HomePort signs people in to with the password
+  they typed, stop working for them. The Local account keeps its own page.
+- SHIP's id decides whose account it is, never a name, an email address or a group in the sign-in. HomePort asks SHIP
+  for news first, so a new person gets in at once. If SHIP doesn't answer, or HomePort can't use or save the answer, the
+  last good copy decides. Before there is one, only the Local account gets in. An account that's tied to two people
+  signs neither in until an Admin sorts it out.
+- Only the SHIP at the saved address counts, compared exactly. A provider that's called SHIP but has another address
+  signs nobody in, and neither does its second step count. Somebody signed in through another provider is signed out
+  when HomePort would next ask that provider about them.
+- A second step done at SHIP is enough, so HomePort's own code isn't asked as well.
+- The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
+  account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.
+- User name, display name, email address and level are read-only in HomePort, on its pages and in its APIs. Other email
+  addresses, the profile picture and blocking somebody by hand still work here.
+- Adding users, invites, self-registration, password reset by email and importing are off, and links already sent don't
+  work. What was set up for them is kept. An account SHIP blocks can't be turned on here, and somebody SHIP still gives
+  access can't be deleted here. API tokens keep working while their owner is an active Admin.
+
 The page also lists what would stop working, such as signing in with a HomePort password and API tokens whose owner
 would no longer be an Admin. Saving the levels writes each level and its group, before and after, to the audit log.
 
@@ -400,10 +421,19 @@ Single sign-on counts only when all of these hold:
 - you signed in there within the window: the ID token's `auth_time`, or when it has none, the moment you signed in to
   HomePort (or confirmed). A re-check that comes back without a second step doesn't move it.
 
-When it doesn't count, the page offers **Confirm with {provider}**: you're sent there with `prompt=login` and
-`max_age=0` (and the acr value, if one is set), and come back to the same page. Only this session is updated, only when
-the answer is for an identity already yours, proves a second step, and (when the provider reports `auth_time`) is from
-this sign-in. It never signs anyone in, links an account or changes groups. It's recorded as `stepup.confirm`.
+When it doesn't count, the page offers **Confirm with {provider}**. On admin pages it opens in a new tab, so what you
+filled in stays; close that tab when it says it's you, and tick the box. Setting up a HomePort code at Account >
+Security does it in the same tab. You're sent there with `prompt=login` and `max_age=0` (and the acr value, if one is
+set). Only this session is updated, only when the answer is for an identity already yours, proves a second step, and
+(when the provider reports `auth_time`) is from this sign-in. It never signs anyone in, links an account or changes
+groups. It's recorded as `stepup.confirm`. You have 10 minutes; after that, start again.
+Up to four can be waiting in one browser, sign-ins and links included; a fifth takes the oldest one's place.
+
+`auth_time` is asked for but not required, because not every provider sends it (Entra only as an optional claim, and
+Microsoft doesn't promise it for `max_age`). HomePort also asks for it in the `claims` parameter when the provider's
+discovery document says it reads that. Without it HomePort can't tell a new sign-in from one the provider still
+remembered, so someone at your unlocked browser could confirm without your password. The audit log then says the
+provider didn't say when they signed in. To close that gap, make the provider send `auth_time`.
 
 Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,
 is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
