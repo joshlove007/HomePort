@@ -846,6 +846,38 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task The_message_names_the_step_that_is_missing()
+    {
+        var (admin, tab) = await SetUpAsync("Missing Step " + Suffix(), gateOn: true, lan: false, wildcard: false);
+
+        var notChosen = await SyncAsync(admin, tab.Id, new AppAddressRequest());
+        var notTicked = await SyncAsync(admin, tab.Id, new AppAddressRequest { UsePath = true });
+
+        Assert.Contains("Choose \"Use HomePort's address instead\"", notChosen.Error?.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"Tick the box that says you trust {tab.Name}", notTicked.Error?.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Choose", notTicked.Error?.Message, StringComparison.Ordinal);
+        Assert.Null(await AppForAsync(tab.Id));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("jelly")]
+    [InlineData("https://")]
+    public async Task An_address_still_being_typed_is_no_problem_with_the_backend(string typed)
+    {
+        await SetUpAsync("Still Typing " + Suffix(), gateOn: true, lan: false, wildcard: false);
+        var draft = new Tab { Name = "Still typing", Url = typed, Type = TabType.NewWindow, SameWindow = true };
+
+        var plan = await PlanAsync(draft, new AppAddressRequest());
+        var wrong = await PlanAsync(draft, new AppAddressRequest { Backend = "ftp://192.168.1.50" });
+
+        Assert.True(plan is { NeedsAddress: true, NeedsBackend: false });
+        Assert.StartsWith("Fill in the app's address first", plan.Problem, StringComparison.Ordinal);
+        Assert.True(wrong is { NeedsAddress: false, NeedsBackend: true });
+        Assert.Contains("http(s)", wrong.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_path_app_moves_to_a_subdomain_once_they_work()
     {
         var (admin, tab) = await SetUpAsync("Path Later " + Suffix(), gateOn: true, lan: false, wildcard: false);

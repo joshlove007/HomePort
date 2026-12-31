@@ -1,3 +1,4 @@
+@using HomePort.Web.Admin
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
 @using HomePort.Web.Tabs
@@ -5,6 +6,8 @@
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
 @inject IDialogService Dialogs
+@inject TimeProvider Time
+@inject HomePort.Web.Gate.Proxy.GateConfig Gate
 
 @* The tab editor's Dock part (the Dock spec §10): for an app with a Dock manifest, what it asks for in plain
    words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock.
@@ -117,7 +120,7 @@
                 }
                 else
                 {
-                    <MudCheckBox T="bool" @bind-Value="_gatedAcknowledged" Dense="true" Color="Color.Error" Label="@DockGate.Notice(manifest.Name)" />
+                    <MudCheckBox T="bool" @bind-Value="_gatedAcknowledged" Dense="true" Color="Color.Error" Label="@($"I understand that HomePort can see everything {manifest.Name} shows")" />
                 }
             }
             @if (manifest.Sections.Count > 0)
@@ -205,11 +208,15 @@
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1">@hostProblem</MudAlert>
             }
             <div class="hp-dock-actions mt-2">
-                @if (manifest.PairingPath is not null)
+                @* In the editor its main button docks the app (Action): only the other way is here. *@
+                @if (manifest.PairingPath is not null && !MainButton)
                 {
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="!Ready" OnClick="PairAsync">Pair with @manifest.Name</MudButton>
                 }
-                <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="!Ready" OnClick="ConnectManuallyAsync">@manifest.Name already allows HomePort</MudButton>
+                @if (manifest.PairingPath is not null || !MainButton)
+                {
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="!Ready" OnClick="ConnectManuallyAsync">@manifest.Name already allows HomePort</MudButton>
+                }
                 @if (!Detect || _reapproving)
                 {
                     <MudButton Variant="Variant.Text" OnClick="Forget">Cancel</MudButton>
@@ -217,7 +224,7 @@
             </div>
             <p class="hp-choice-hint mb-0">
                 @(manifest.PairingPath is null
-                    ? $"{manifest.Name} has no pairing page: its admin adds {HostOrigin} by hand, then you finish here."
+                    ? $"{manifest.Name} has no pairing page: its admin adds {HostOrigin} by hand first, then you {(MainButton ? $"press Dock {manifest.Name}" : "finish")} here."
                     : $"Pairing opens {manifest.Name}'s own page, where its admin approves; you come back here after.")
             </p>
         </section>
@@ -243,7 +250,21 @@
     {
         <div class="hp-choice-hint mt-1" role="status">@taken</div>
     }
-    @if (_message is { } message && (_dock is not null || !Detect || Show || _undocked || _gateProblem))    {
+    @if (_fixes is { } fixes && IsAdmin)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1" role="status">
+            <div><strong>@(fixes.Changes.Count == 1 ? "One setting needs" : $"{fixes.Changes.Count} settings need") changing first</strong>, before HomePort can @(_dock is null ? $"dock {fixes.Name}" : $"show {fixes.Name} docked again"). Fix it changes this:</div>
+            <ul class="hp-dock-list" data-hp-dock-fixes>
+                @foreach (var fix in fixes.Changes)
+                {
+                    <li>@fix.Change</li>
+                }
+            </ul>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Class="mt-1" Disabled="_busy" OnClick="FixAsync">Fix it</MudButton>
+        </MudAlert>
+    }
+    @if (_message is { } message && !(MainButton && _failed) && (_dock is not null || !Detect || Show || _undocked || _gateProblem))
+    {
         <MudAlert Severity="@(_failed ? Severity.Warning : Severity.Success)" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">@message</MudAlert>
     }
 </div>
@@ -285,6 +306,41 @@
     [Parameter]
     public EventCallback<bool> Saved { get; set; }
 
+    /// <summary>With Detect: what the editor's main button does while the answer is "Docked"; null when it's just Save.</summary>
+    [Parameter]
+    public EventCallback<DockAction?> ActionChanged { get; set; }
+
+    /// <summary>"Fix it" changed the settings that were in the way, so the app can dock: the person asked for that.</summary>
+    [Parameter]
+    public EventCallback Fixed { get; set; }
+
+    /// <summary>The editor's main button while an app isn't docked yet.</summary>
+    /// <param name="Label">Such as "Pair with SHIP".</param>
+    /// <param name="Missing">What has to happen before it can be pressed, or null.</param>
+    /// <param name="Failed">Why the last try didn't work.</param>
+    public sealed record DockAction(string Label, bool Ready, string? Missing, string? Failed);
+
+    private DockAction? _action;
+
+    private bool MainButton => Detect && Show && _dock is null && _manifest is not null;
+
+    /// <summary>Docks the app: pairs with it, or for one without a pairing page checks that it allows HomePort already.</summary>
+    public Task DockAsync() => !MainButton || !Ready ? Task.CompletedTask : _manifest!.PairingPath is null ? ConnectManuallyAsync() : PairAsync();
+
+    // After every draw, whatever changed (a box ticked here only draws this part): the editor hears of it once.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var action = MainButton
+            ? new DockAction(_manifest!.PairingPath is null ? $"Dock {_manifest.Name}" : $"Pair with {_manifest.Name}", Ready, _busy ? null : Missing, _failed ? _message : null)
+            : null;
+        if (action != _action)
+        {
+            _action = action;
+            await ActionChanged.InvokeAsync(action);
+        }
+    }
+
+    private DockGateFixes? _fixes;
     private DockApp? _dock;
     private DockManifest? _snapshot;
     private DockManifest? _manifest;
@@ -326,9 +382,17 @@
     // Detecting looks at any address: picking "Docked" makes the tab an iframe tab.
     private bool Lookable => Detect ? DockableAddress : Dockable;
 
-    private bool Ready => !_busy && _hostProblem is null && (!_manifest!.SameSiteRequired || !_sameSite || _sameSiteConfirmed) &&
-                          (_gate?.Gated == true ? _gatedAcknowledged : !_cookies.Any(c => c.SignIn) || _acceptCookies) &&
-                          (_gate is null || _manifest is null || DockGate.Refusal(_gate, _manifest, true) is null);
+    private bool Ready => !_busy && Missing is null;
+
+    // The first thing that still has to happen before docking, in the words of the box or message above it; null when nothing does.
+    private string? Missing =>
+        _manifest is not { } manifest ? "HomePort is still looking at the address."
+        : _hostProblem is not null ? $"Open HomePort at {HostOrigin} to dock {manifest.Name}."
+        : _gate is not null && DockGate.Refusal(_gate, manifest, true) is not null ? $"{manifest.Name} can't be docked as it is: see the message above."
+        : _gate?.Gated == true && !_gatedAcknowledged ? $"First tick \u201cI understand that HomePort can see everything {manifest.Name} shows\u201d above."
+        : manifest.SameSiteRequired && _sameSite && !_sameSiteConfirmed ? $"First tick the box above that says {manifest.Name} and HomePort share a site."
+        : _gate?.Gated != true && _cookies.Any(c => c.SignIn) && !_acceptCookies ? $"First tick the box above that accepts that {manifest.Name} receives HomePort sign-ins."
+        : null;
 
     protected override async Task OnInitializedAsync()
     {
@@ -383,6 +447,7 @@
         _busy = false;
         _limited = false;
         _conflict = null;
+        _fixes = null;
         if (!Lookable)
         {
             return;
@@ -427,6 +492,9 @@
         _snapshot = _dock is null ? null : DockManifest.FromSnapshot(_dock.Manifest, _dock.Origin);
         _gatePause = _dock is null ? null : await DockGate.CurrentAsync(scope.ServiceProvider, _dock, CancellationToken.None);
         _weaker = _dock is not null && (await DockSites.ReachingCookiesAsync(scope.ServiceProvider, new Uri(_dock.Origin).HostName(), CancellationToken.None)).Any(c => c.SignIn);
+        _fixes = _dock is { GatedChanged: false } gated && _gatePause is not null &&
+            await DockGate.ReadAsync(scope.ServiceProvider, new Uri(gated.Origin), Host, CancellationToken.None) is { Fixes.Count: > 0 } info
+            ? new(new Uri(gated.Origin), _snapshot?.Name ?? gated.Origin, info.Fixes) : null;
         await DockedChanged.InvokeAsync(_dock is not null);
     }
 
@@ -463,6 +531,7 @@
         _limited = false;
         _conflict = null;
         _gateProblem = false;
+        _fixes = null;
         if (!quiet)
         {
             _message = null;
@@ -486,7 +555,7 @@
                 _gateProblem = found.GateProblem;
                 if (!quiet || _gateProblem)
                 {
-                    Say(found.Error!, failed: true);
+                    Refused(found);
                 }
 
                 return;
@@ -513,6 +582,12 @@
             }
 
             await AdoptAsync(scope.ServiceProvider, manifest, address);
+            if (_failed && !_undocked)
+            {
+                // About an earlier look or address.
+                _message = null;
+            }
+
             // Consent is for this app only: never carried over from one looked up before.
             _sameSiteConfirmed = false;
             _acceptCookies = false;
@@ -589,7 +664,7 @@
                 var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), _dock!.ManifestBase ?? _dock.Origin + "/", Host, CancellationToken.None);
                 if (found.Value is null)
                 {
-                    Say(found.Error!, failed: true);
+                    Refused(found);
                     return;
                 }
 
@@ -640,6 +715,81 @@
     private DockRequest Request => new([.. _capabilities.Where(token => token != "surfaces" && (token != "status" || (_manifest is not null && DockStatus.Possible(_manifest, Host)))),
         .. _surfaces.Count > 0 ? new[] { "surfaces" } : []],
         [.. _permissions], [.. _sandbox], _acceptCookies) { Surfaces = [.. _surfaces], GatedAcknowledged = _gatedAcknowledged, Gated = _gate?.Gated == true };
+
+    // A look that found no app to dock: settings in the way come with "Fix it", anything else is said as it is.
+    private void Refused(DockFetchResult<DockManifest> found)
+    {
+        _fixes = found.GateFixes;
+        if (_fixes is null)
+        {
+            Say(found.Error!, failed: true);
+        }
+        else
+        {
+            _message = null;
+        }
+    }
+
+    private async Task FixAsync()
+    {
+        if (_fixes is not { } fixes)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var caller = await CallerAsync();
+            DockGateSetting[] shown = [.. fixes.Changes.Select(fix => fix.Setting)];
+            var error = await ConfirmYouDialog.TryAsync(Dialogs, string.Join(" ", fixes.Changes.Select(fix => fix.Change)), "Fix it", confirmation =>
+                AdminPage.RunAsCallerAsync(Scopes, caller, Time, (services, current) =>
+                    DockGate.FixAsync(AdminCall.ForPage(services, current) with { Confirmation = confirmation }, fixes.App, Host, shown, CancellationToken.None)),
+                refusal =>
+                {
+                    _gateProblem = true;
+                    Say(refusal.Message, failed: true);
+                    return Task.CompletedTask;
+                });
+            if (error is not null)
+            {
+                return;
+            }
+
+            _fixes = null;
+            _message = null;
+            await Gate.ReloadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (_dock is not null)
+        {
+            await LoadAsync();
+            Say(_gatePause switch
+            {
+                null => "Changed. The app is shown inside HomePort again.",
+                DockGate.Changed => "Changed. Now pair it again with Change what it may do, to show the app inside HomePort.",
+                _ => "Changed. Press Check again to show the app inside HomePort again.",
+            }, failed: false);
+            return;
+        }
+
+        if (Detect)
+        {
+            await LookAgainAsync();
+            if (_manifest is not null)
+            {
+                await Fixed.InvokeAsync();
+            }
+        }
+        else
+        {
+            await FindAsync();
+        }
+    }
 
     // The manifest on show still belongs to the address in the editor.
     private bool Current()
@@ -758,7 +908,7 @@
             var found = await DockConnect.FindAsync(scope.ServiceProvider, await CallerAsync(), _dock!.ManifestBase ?? _dock.Origin + "/", Host, CancellationToken.None);
             if (found.Value is not { } fresh || _snapshot is null)
             {
-                Say(found.Error ?? "HomePort couldn't read the manifest it stored.", failed: true);
+                Refused(found.Value is null ? found : new(null, "HomePort couldn't read the manifest it stored."));
                 return;
             }
 
