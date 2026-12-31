@@ -3,8 +3,21 @@
 @using HomePort.Web.Homepage
 
 @* Widgets are switched on, but no tab shows the homepage they are on: says so where widgets are set up, with one click
-   that fixes it. Nothing while a tab shows the homepage. *@
-@if (_tab is { Shown: false } tab)
+   that fixes it. Nothing while a tab shows the homepage. When an Admin said the homepage isn't used, only the homepage's
+   own page says so, with the way back. *@
+@if (_tab is { Off: true })
+{
+    @if (SaysOff)
+    {
+        <MudAlert Severity="Severity.Info" Class="@Class" role="status">
+            <div class="d-flex flex-wrap align-center gap-3">
+                <span>The homepage is off. Its widgets are saved as they are, and don't ask their apps for anything.</span>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="@(() => ShowAsync("The homepage is back, with its tab in the menu"))" Disabled="_busy">Use the homepage again</MudButton>
+            </div>
+        </MudAlert>
+    }
+}
+else if (_tab is { Shown: false } tab)
 {
     <MudAlert Severity="Severity.Warning" Class="@Class" role="status">
         <div class="d-flex flex-wrap align-center gap-3">
@@ -33,6 +46,10 @@
 
     [Parameter]
     public string? Class { get; set; }
+
+    /// <summary>Also say that the homepage was turned off on purpose, with the way back.</summary>
+    [Parameter]
+    public bool SaysOff { get; set; }
 
     protected override async Task OnInitializedAsync()
     {

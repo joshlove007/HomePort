@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
 namespace HomePort.Web.Components.Admin;
@@ -9,7 +10,11 @@ namespace HomePort.Web.Components.Admin;
 /// edits counts, nested settings classes included, and each value as what it is at run time: a field declared as a
 /// base class (<c>DownloaderSettings</c>) holding a subclass (<c>DelugeSettings</c>) compares the subclass's values too.
 /// </summary>
-internal sealed class FormSnapshot
+/// <param name="emptyIsNull">
+/// Counts an empty text as none, for a dialog's optional fields: one that's typed in and emptied again went from null to "".
+/// Not for a form where the two mean different things.
+/// </param>
+internal sealed class FormSnapshot(bool emptyIsNull = false)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -19,18 +24,21 @@ internal sealed class FormSnapshot
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { ByRuntimeType } },
     };
 
+    private static readonly JsonSerializerOptions CompareEmptyIsNull = new(Compare) { Converters = { new EmptyAsNull() } };
+
+    private readonly JsonSerializerOptions _compare = emptyIsNull ? CompareEmptyIsNull : Compare;
     private string? _saved;
     private string? _restorable;
 
     /// <summary>Remembers <paramref name="form"/> as saved: call it after loading and after a successful save.</summary>
     public void Take(object form)
     {
-        _saved = Serialize(form, Compare);
+        _saved = Serialize(form, _compare);
         _restorable = Serialize(form, Json);
     }
 
     /// <summary>Whether <paramref name="form"/> differs from what was saved. False before anything was taken.</summary>
-    public bool IsDirty(object? form) => _saved is not null && form is not null && Serialize(form, Compare) != _saved;
+    public bool IsDirty(object? form) => _saved is not null && form is not null && Serialize(form, _compare) != _saved;
 
     /// <summary>A fresh copy of the saved form, for Discard.</summary>
     public T Restore<T>()
@@ -77,6 +85,14 @@ internal sealed class FormSnapshot
             asObject.Order = property.Order;
             type.Properties[i] = asObject;
         }
+    }
+
+    private sealed class EmptyAsNull : JsonConverter<string>
+    {
+        public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetString();
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.Length == 0 ? null : value);
     }
 
     private static bool CanHoldSubclass(Type type) =>

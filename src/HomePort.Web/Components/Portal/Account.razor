@@ -111,7 +111,7 @@
                 <input id="profile-username" value="@user.Username" readonly aria-describedby="profile-username-hint" />
                 <p class="hp-account-hint" id="profile-username-hint">@Hint(IdentityField.Username, "Only an admin can change it.", adminOnly: true)</p>
 
-                <label for="profile-principal-name">Principal name</label>
+                <label for="profile-principal-name">Long sign-in name</label>
                 <input id="profile-principal-name" name="@PostedName(IdentityField.PrincipalName, nameof(PrincipalName))" value="@_principalName"
                        readonly="@Locked(IdentityField.PrincipalName)" maxlength="@IdentityValues.PrincipalNameLimit" autocomplete="off" spellcheck="false" @attributes="@FormError.Attributes(_error, "profile-principal-name", hint: "profile-principal-name-hint")" />
                 <p class="hp-account-hint" id="profile-principal-name-hint">@Hint(IdentityField.PrincipalName, _following ? "Optional: a longer name, such as name@example.com. You sign in with SHIP, so you can't sign in to HomePort with it." : "Optional: a longer name you can sign in with, such as name@example.com.")</p>
@@ -232,7 +232,7 @@
         _following = await Auth.ShipDirectory.ShipMode.FollowsAsync(Db, _user, aborted);
         _managed = await UserIdentity.ManagedFieldsAsync(Db, _user.Id, aborted);
         (_displayName, _principalName, _otherEmails) = (_user.DisplayName, _user.PrincipalName, string.Join('\n', _user.OtherEmailList()));
-        _picture = PortalMenu.AvatarUrl(_user.Image);
+        _picture = await PortalMenu.AvatarUrlAsync(Settings, _user.Image, aborted);
         _groupName = await Db.Groups.AsNoTracking().Where(g => g.Id == _user.GroupId).Select(g => g.Name).FirstOrDefaultAsync(aborted)
             ?? $"Group {_user.GroupId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
         var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, aborted);

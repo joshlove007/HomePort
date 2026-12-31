@@ -49,7 +49,7 @@ internal static class CompatUserObject
             ["group"] = groupName ?? claims?.Group ?? string.Empty,
             ["groupID"] = user.GroupId,
             ["email"] = user.Email,
-            ["image"] = user.Image ?? string.Empty,
+            ["image"] = await Users.Avatars.Gravatar.VisibleAsync(http.RequestServices.GetRequiredService<SettingsStore>(), user.Image, cancellationToken) ?? string.Empty,
             ["userID"] = user.Id,
             ["loggedin"] = true,
             ["locked"] = user.Locked ? 1 : 0,
