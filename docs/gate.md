@@ -62,6 +62,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
 | Fix http:// redirects to https | Off by default (ticked for you when you pick a framing choice); see [below](#fix-http-redirects). |
 | HomePort bar | Off (default for apps added here), Pill or Top bar, and for the top bar **Make room for it**; see [below](#homeport-bar). Apps made from a tab are set up in the tab editor. |
+| Header rules | None by default. Add, set or remove headers on requests to the app and on its answers, in order. Under **Advanced**; see [Header rules](#header-rules). |
 | Idle timeout | Seconds the app may send (or take) nothing before the gate gives up on the request: 100 by default, 10 to 86,400. Raise it for long polling, quiet WebSockets, long imports or PowerShell sessions (Windows Admin Center); a stream that keeps sending is never cut. Under **Advanced**. |
 | Connect timeout | Seconds connecting to the backend may take, 1 to 300; empty is 5, so an app that is down shows its page quickly. |
 | Upload limit (MB) | The largest request body the gate passes on; bigger ones get a plain `413`. Empty (the default) is no limit; see [Uploads](#uploads). |
@@ -249,8 +250,47 @@ checks access again before reusing them. That includes open `paths` pages asked 
 `Remote-*` headers); only anonymous requests for open pages keep the app's own caching, with `Cookie` and
 `Sec-Fetch-Site` added to their `Vary` (the Organizr cookie doesn't count on cross-site requests) so no cache hands a
 guest's copy to someone signed in (or the other way round). HomePort's own security
-headers are not added to the app's responses. WebSockets and streaming pass through, and request bodies have no size
+headers are not added to the app's responses (add the ones you want with [header rules](#header-rules)). WebSockets and streaming pass through, and request bodies have no size
 limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads reach the app as they arrive.
+
+### Header rules
+
+Under **Advanced** in an app's editor. Each rule works on requests **to the app** or on its answers **to the browser**, and
+rules run from top to bottom, up to 30 an app:
+
+- **Set** replaces the header, or adds it if it isn't there; **Add** keeps what's there and adds another; **Remove** takes
+  it away.
+- **Add a common one** fills in HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, removing `Server`
+  or `X-Powered-By`, or an API key for the app.
+- A value may use `{client-ip}`, `{host}` (the app's host) and `{scheme}` (`https` or `http`). There are no others.
+  Values are one line of plain text.
+- Rules cover every answer of the app: pages, files, errors and redirects. HomePort's own pages on the app's host (sign-in, maintenance, "the app isn't
+  answering") and the answer that opens a WebSocket don't get them.
+
+**Secret values.** Tick **Secret** for a key or password the app needs. It's stored encrypted and never shown again: not
+in the editor, the API, an export, a plan, the audit log or *Try a request*. Only headers to the app can be secret, one
+value a header, and placeholders aren't filled in. If the app's address or its certificate check changes, type the
+secret again, so it only ever goes to the app it was meant for. When some of the app opens without signing in, those
+visitors reach it with the secret too; the editor warns about that.
+
+**HSTS is hard to undo.** A browser that saw `Strict-Transport-Security` refuses plain http and any certificate problem on
+that host for as long as `max-age` says, even after you delete the rule. The common one starts at a day; raise it once https has
+worked for a while. `includeSubDomains` does the same to every name below the host. To take it back, send `max-age=0` over
+https until everyone has opened the app again. HomePort only sends it over https.
+
+**What a rule can't touch**, because sign-in, caching or the connection depends on it. The editor says why, and the gate
+checks again each time it loads the rules:
+
+- who's signed in and where from: `Remote-*`, `X-Remote-*`, `X-HomePort-*` and the other identity headers above,
+  `Forwarded`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`, `X-Rewrite-URL`, `Host`, `Dock-*`, `Sec-*`, `Proxy-*`, and any
+  name with an underscore;
+- cookies: `Cookie`, `Set-Cookie`, `Clear-Site-Data`;
+- framing: `X-Frame-Options` and `Content-Security-Policy` (use [Showing inside HomePort](#showing-inside-homeport)), and
+  `Access-Control-*`, which could let other sites read the app with someone's sign-in;
+- caching: `Cache-Control`, `Vary`, `ETag`, `Last-Modified` and their like;
+- the connection and the body: `Connection`, `Upgrade`, `Transfer-Encoding`, `Content-Length`, `Content-Type`,
+  `Content-Encoding`, `Range`, `Alt-Svc` and their like, `Location`, `Service-Worker-Allowed`, and headers that steer a proxy in front
+  (`X-Accel-*`, `X-Sendfile`).
 
 For a gated Dock pairing, the gate leaves the app's framing headers, redirects and validators alone. Its own
 maintenance, refusal and error pages may be framed only by HomePort's origin, not by the app's own origin or another
@@ -1000,7 +1040,8 @@ logs a warning saying so once.
 
 *Admin > Gate > Try a request* (Admins only) takes a page's address, a person (or nobody signed in) and a client IP,
 and says what would happen: let in (and whether the app is told who), asked to sign in, refused, or the maintenance
-page. It uses the apps' rules as saved, without sending anything; while the gate is off it answers as a forward-auth
+page. For someone let in it also lists what the app's [header rules](#header-rules) do, never a secret's value.
+It uses the apps' rules as saved, without sending anything; while the gate is off it answers as a forward-auth
 check with `app=` would.
 
 ## Gate or any proxy?
@@ -1045,6 +1086,7 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | Removing identity headers the browser sent | No | Your proxy must (see the snippets in [forward-auth.md](forward-auth.md)). |
 | Keeping HomePort's cookies from the app, both ways | No | The app gets the Organizr-compatible cookie and could set cookies for the shared domain. |
 | Cookies the app gets (allow list), Pass the Organizr cookie | No | Request rewriting. |
+| Header rules | No | Your proxy has its own (`proxy_set_header` and `add_header`, Traefik's `headers` middleware, Caddy's `header_up` and `header_down`). |
 | Fix http:// redirects | No | Response rewriting. Your proxy may have its own (`proxy_redirect`, Caddy's `header_down`). |
 | `Cache-Control: private` on gated answers | No | Keep shared caches away from gated apps yourself. |
 | Access log | With `app=` | Each check is a line in the [access log](#access-log); denials per hour aren't counted. |
@@ -1110,7 +1152,12 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
       "activityTimeoutSeconds": 1200,     // idle timeout, 10-86400
       "connectTimeoutSeconds": 10,        // 1-300; 0 puts back the default (5)
       "maxRequestBodyMegabytes": 4096,    // upload limit in MB; 0 means no limit (the default)
-      "identityHeaders": true             // send Remote-User and friends (the default); false sends none
+      "identityHeaders": true,            // send Remote-User and friends (the default); false sends none
+      "headerRules": [                    // the whole list, in order; [] removes them all
+        { "on": "response", "action": "remove", "name": "X-Powered-By" },
+        { "on": "request", "action": "set", "name": "X-Client", "value": "{client-ip}" },
+        { "on": "request", "action": "set", "name": "X-Api-Key", "secret": true }  // the value is never in a file
+      ]
     }
   ]
 }
@@ -1123,6 +1170,8 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
   keeps its current value** (maintenance, the bar style and anything else the file can't say are never touched by an import). A
   new app starts from the defaults, with `group` 0 (Admins only) unless the file says otherwise. Apps the file
   doesn't name are left alone; nothing is deleted.
+- A secret in `headerRules` never comes in a file: leave `value` out, and the one stored for that header stays. An app without one skips the
+  rule until an Admin types the value in its settings.
 - List fields take one value per entry (`"cookieAllowList": ["a", "b"]`, not `["a, b"]`).
 - `ownerRef` (any format) is a service's own id for an app. Only a token limited to one owner (Rigging's) sends it,
   through the admin API or a plan ([admin-api.md](admin-api.md#owners)); a file imported on this page can't.
@@ -1160,8 +1209,10 @@ Things to check while translating:
 - nginx `location` prefixes are plain string prefixes (`location /admin` also matches `/administrator`); HomePort's
   match whole segments. Write the prefix without the trailing slash; `/admin` covers `/admin/...`.
 - Regex locations (`location ~ ...`) don't translate one to one: list the plain prefixes they are meant to cover.
-- Anything else the gate does (headers, rewrites, `client_max_body_size`, `return` redirects) has no place in the file;
-  the built-in gate handles headers itself (see [Headers and cookies](#headers-and-cookies)).
+- The usual `proxy_set_header` lines (`Host`, `X-Real-IP`, `X-Forwarded-*`, `Upgrade`) aren't needed: the gate sends those
+  itself (see [Headers and cookies](#headers-and-cookies)). Other `proxy_set_header`, `add_header` and `proxy_hide_header`
+  lines become `headerRules`.
+- Rewrites and `return` redirects have no place in the file.
 - On `401` an nginx gate sends people to the portal's root; the built-in gate sends them to the sign-in page and back.
 
 Example: this nginx gate (Sonarr for Users with the LAN bypass, FlareSolverr only on the LAN, Vaultwarden with the LAN
@@ -1238,7 +1289,7 @@ session). Answers are JSON; errors are problem details with a stable `code`; eac
 
 | Route | Scope | Does |
 | --- | --- | --- |
-| `GET /api/admin/v1/gate/apps` | `gate:read` | Every app (`items`): its settings in the [import file's](#importing-gate-rules) words (`host`, `upstream`, `mode`, `group`, `enabled`, the timeouts, ...), plus `id`, `pathPrefix`, `tabId`, `owner` and `ownerRef` (who manages it: `homeport`, `rigging`, `ship` or `external`, and their id for it), `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence) and `health`. No secrets: the gate holds none. |
+| `GET /api/admin/v1/gate/apps` | `gate:read` | Every app (`items`): its settings in the [import file's](#importing-gate-rules) words (`host`, `upstream`, `mode`, `group`, `enabled`, the timeouts, ...), plus `id`, `pathPrefix`, `tabId`, `owner` and `ownerRef` (who manages it: `homeport`, `rigging`, `ship` or `external`, and their id for it), `sameOriginConfirmed`, `maintenance`, `whoGetsIn` (the summary sentence) and `health`. A secret in `headerRules` only shows as `***Secure***`. |
 | `GET /api/admin/v1/gate/apps/{id}` | `gate:read` | One app, the same way, with its `ETag`. |
 | `PATCH /api/admin/v1/gate/apps/{id}` | `gate:write` | Changes the fields the body gives, in the import file's words; the others stay. Answers `message` (the change in words, or `No change`) and the `app` as saved. |
 | `DELETE /api/admin/v1/gate/apps/{id}` | `gate:write` | Deletes the app as the editor does (an app made for a tab gives the tab its own address back, opening in a new window). Takes `If-Match`; answers `204`. |
@@ -1256,7 +1307,7 @@ What the API refuses, as the editor does:
 - **Who gets in is High risk.** A new app; a change to an app's mode, group, allow lists, LAN networks, path rules,
   upstream, host or "send the public host name" (an open app pointed at another service, or at another virtual host of
   the same one, would publish that one); turning an app back on; turning `identityHeaders` on (the app then trusts
-  who HomePort says is signed in; turning it off is Normal); and the gate's own
+  who HomePort says is signed in; turning it off is Normal); any change to `headerRules`; and the gate's own
   settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
   the page. Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
   needs `gate:write`. Maintenance is read-only through the API; change it on Admin > Gate. A preview tells you up front: `highRisk: true`.
