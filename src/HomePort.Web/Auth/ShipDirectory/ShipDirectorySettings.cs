@@ -49,7 +49,16 @@ internal sealed class ShipDirectoryState
 
     /// <summary>When everybody was last read, not only what changed.</summary>
     public DateTime? SnapshotAt { get; set; }
+
+    /// <summary>
+    /// Losses that wait for an Admin because too many came at once. Each keeps waiting until it's approved or SHIP takes it
+    /// back, so approving some never lets the rest through by itself.
+    /// </summary>
+    public List<ShipHeldLoss> Held { get; set; } = [];
 }
+
+/// <summary>An account that would lose access (<see cref="After"/> is null) or a better level.</summary>
+internal sealed record ShipHeldLoss(int UserId, int? After);
 
 internal sealed class ShipNestedGroup
 {

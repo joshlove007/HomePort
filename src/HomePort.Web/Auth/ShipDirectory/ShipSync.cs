@@ -25,7 +25,7 @@ internal sealed record ShipSyncStatus
 /// start, once a day and when SHIP asks for it. One read at a time. While SHIP can't be read, the last good copy stays.
 /// Off, it reads nothing.
 /// </summary>
-internal sealed class ShipSync(IServiceScopeFactory scopes, TimeProvider time) : IDisposable
+internal sealed partial class ShipSync(IServiceScopeFactory scopes, TimeProvider time, ILogger<ShipSync> logger) : IDisposable
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan SnapshotEvery = TimeSpan.FromDays(1);
@@ -78,6 +78,7 @@ internal sealed class ShipSync(IServiceScopeFactory scopes, TimeProvider time) :
             try
             {
                 await ReadAndStoreAsync(cancellationToken);
+                await FollowAsync(cancellationToken);
                 await WorkedAsync(cancellationToken);
                 return true;
             }
@@ -179,8 +180,9 @@ internal sealed class ShipSync(IServiceScopeFactory scopes, TimeProvider time) :
                 await settings.SaveAsync(ShipDirectorySettings.Section, links, cancellationToken);
             }
 
-            await settings.SaveAsync(ShipDirectoryState.Section,
-                new ShipDirectoryState { Issuer = target.Issuer, Cursor = cursor, CursorAt = Now, SnapshotAt = snapshotAt ?? state.SnapshotAt }, cancellationToken);
+            var next = await settings.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
+            (next.Issuer, next.Cursor, next.CursorAt, next.SnapshotAt) = (target.Issuer, cursor, Now, snapshotAt ?? next.SnapshotAt);
+            await settings.SaveAsync(ShipDirectoryState.Section, next, cancellationToken);
             taken = true;
             return null;
         }, cancellationToken);
@@ -190,6 +192,32 @@ internal sealed class ShipSync(IServiceScopeFactory scopes, TimeProvider time) :
         }
 
         return taken;
+    }
+
+    // Apart from storing: the copy is complete and checked by now, and what follows from it still has to pass the limits.
+    private async Task FollowAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        try
+        {
+            await AdminWrite.RunAsync(db, async () =>
+            {
+                if (!(await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On)
+                {
+                    return AdminError.NotAuthorized;
+                }
+
+                await ShipFollower.ApplyAsync(db, store, Now, ShipApproval.None, cancellationToken);
+                return null;
+            }, cancellationToken);
+        }
+        catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException)
+        {
+            LogNotApplied(logger, exception);
+            throw new ShipFeedException(ShipFeedFailure.BadAnswer, "HomePort read SHIP but couldn't bring its accounts up to date. The log says more.");
+        }
     }
 
     private async Task WorkedAsync(CancellationToken cancellationToken)
@@ -240,6 +268,9 @@ internal sealed class ShipSync(IServiceScopeFactory scopes, TimeProvider time) :
     }
 
     private DateTime Now => time.GetUtcNow().UtcDateTime;
+
+    [LoggerMessage(EventId = 784, Level = LogLevel.Error, Message = "SHIP directory: couldn't bring the accounts up to date")]
+    private static partial void LogNotApplied(ILogger logger, Exception exception);
 
     public void Dispose() => _one.Dispose();
 }

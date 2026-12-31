@@ -201,10 +201,21 @@ internal static class ShipPlanner
         };
         var rename = match.NameTaken ?? (account.Username == person.Username ? null : $"The user name becomes \"{person.Username}\". Apps that know people by user name may see a new person.");
         var moved = match.ById && !account.ShipIds.Contains(person.Id) && account.DirectoryId != person.Id ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
-        var note = Join(Join(rename, moved), person.Locked ? LockedNote : null);
+        var noEmail = !string.IsNullOrWhiteSpace(account.Email) && string.IsNullOrWhiteSpace(person.Email)
+            ? $"SHIP has no email address for them, so {account.Email} goes away here."
+            : null;
+        var note = Join(Join(Join(rename, moved), noEmail), person.Locked ? LockedNote : null);
         if (account.Disabled)
         {
-            return row with { Outcome = ShipOutcome.StaysDisabled, Before = null, After = null, Detail = "Disabled in HomePort, and it stays that way." };
+            return account.BlockedByShip && target is not null
+                ? row with { Outcome = ShipOutcome.GetsAccessBack, Before = null, BlockedLevel = account.GroupId, Detail = note }
+                : row with
+                {
+                    Outcome = ShipOutcome.StaysDisabled,
+                    Before = null,
+                    After = null,
+                    Detail = account.BlockedByShip ? "SHIP gives them no access." : "Disabled in HomePort, and it stays that way.",
+                };
         }
 
         // Disabled is SHIP's own word about this person, so a missing group doesn't matter.

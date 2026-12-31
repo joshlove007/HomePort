@@ -65,6 +65,19 @@ internal static partial class AuditAlerts
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
                 break;
+            case Auth.ShipDirectory.ShipFollower.HeldAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Many people would lose access because of SHIP",
+                    $"That looks like a mistake in SHIP, so HomePort waits and nobody loses anything yet. {entry.Detail}. " +
+                    "Check SHIP, then approve or leave them on Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:held", entry.Username)
+                { Always = true });
+                break;
+            case Auth.ShipDirectory.ShipSwitch.OnAction or Auth.ShipDirectory.ShipSwitch.OffAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Users and groups from SHIP turned {(entry.Action == Auth.ShipDirectory.ShipSwitch.OnAction ? "on" : "off")}",
+                    $"{By(entry)} changed where HomePort gets its people and levels from. {entry.Detail} If that wasn't planned, check Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:switch", entry.Username)
+                { Always = true });
+                break;
             case Auth.ShipDirectory.ShipSync.FailedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "HomePort can't read SHIP",
                     $"HomePort hasn't been able to read people and groups from SHIP for a while, so someone disabled there can still use HomePort. {entry.Detail} " +

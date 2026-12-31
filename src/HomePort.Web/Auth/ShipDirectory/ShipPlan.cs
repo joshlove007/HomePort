@@ -16,6 +16,9 @@ internal sealed record ShipPlanAccount(
     /// one that's in the feed counts. One that isn't still means the account belongs to somebody: its name matches nobody.
     /// </summary>
     public IReadOnlyList<Guid> OldShipIds { get; init; } = [];
+
+    /// <summary>It's disabled because SHIP gave it no access, not by an Admin's hand. It comes back when SHIP does.</summary>
+    public bool BlockedByShip { get; init; }
 }
 
 internal enum ShipOutcome
@@ -30,6 +33,9 @@ internal enum ShipOutcome
     LevelChange,
     NewAccount,
 
+    /// <summary>SHIP is why the account is disabled, and now SHIP gives it access again.</summary>
+    GetsAccessBack,
+
     /// <summary>An Admin disabled the account in HomePort before; SHIP doesn't turn it back on.</summary>
     StaysDisabled,
     NoChange,
@@ -42,7 +48,16 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     public bool ByName { get; init; }
 
     /// <summary>An Admin or Co-Admin matched by name only: somebody has to look at it and tick it before the mode starts.</summary>
-    public bool NeedsTick => ByName && Before <= HomePort.Data.GroupLevels.CoAdmin && Outcome != ShipOutcome.Conflict;
+    public bool NeedsTick => ByName && (Before ?? BlockedLevel) <= HomePort.Data.GroupLevels.CoAdmin && Outcome != ShipOutcome.Conflict;
+
+    /// <summary>The level an account that gets its access back had before.</summary>
+    public int? BlockedLevel { get; init; }
+
+    /// <summary>Whether an account that works now would lose its access or a better level.</summary>
+    public bool IsLoss => AccountId is not null && Before is not null && (After is null || After > Before);
+
+    /// <summary>Whether HomePort knows that the account is this person's.</summary>
+    public bool IsMatched => AccountId is not null && ShipId is not null && !Ambiguous && (Outcome != ShipOutcome.Conflict || NameTaken);
 
     /// <summary>They keep the old user name, because somebody else has the new one or it's too long. It never decides their level.</summary>
     public bool NameTaken { get; init; }
