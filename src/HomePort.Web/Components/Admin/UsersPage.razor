@@ -606,7 +606,7 @@
         List<LinkedSignIn> linked;
         await using (var scope = Scopes.CreateAsyncScope())
         {
-            linked = await LinkedSignIns.OfAsync(
+            linked = await LinkedSignIns.WorkingAsync(
                 scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(), user.Id, CancellationToken.None);
         }
 

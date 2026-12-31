@@ -34,6 +34,9 @@ internal enum SignInProofProblem
     /// <summary>Nothing given yet: ask.</summary>
     Ask,
     WrongCode,
+
+    /// <summary>The right code, but it was used already.</summary>
+    UsedCode,
     WrongPassword,
 
     /// <summary>Too many wrong ones, or the password can't be checked right now.</summary>
@@ -105,8 +108,11 @@ internal static class SignInProof
         var offer = await OfferAsync(services, caller, user, justNow, cancellationToken);
         if (offer.Confirmed)
         {
-            services.GetRequiredService<IMemoryCache>().Remove(Key(caller.SessionId!));
-            return (user.SecurityStamp, default);
+            // Two requests at the same moment can't both use what's remembered.
+            var cache = services.GetRequiredService<IMemoryCache>();
+            var once = !cache.TryGetValue(Key(caller.SessionId!), out FreshSignIn? fresh) || fresh!.Use();
+            cache.Remove(Key(caller.SessionId!));
+            return once ? (user.SecurityStamp, default) : (null, SignInProofProblem.Ask);
         }
 
         if (offer.Code && !string.IsNullOrWhiteSpace(code))
@@ -115,6 +121,7 @@ internal static class SignInProof
             {
                 FreshCodeResult.Ok => (user.SecurityStamp, default),
                 FreshCodeResult.Limited => (null, SignInProofProblem.Wait),
+                FreshCodeResult.Used => (null, SignInProofProblem.UsedCode),
                 _ => (null, SignInProofProblem.WrongCode),
             };
         }
@@ -281,6 +288,8 @@ internal static class SignInProof
                 return new AdminError(StatusCodes.Status403Forbidden, $"{passwordField} isn't right. Nothing was changed.", Code: "stepup.password");
             case SignInProofProblem.WrongCode:
                 return new AdminError(StatusCodes.Status403Forbidden, $"{codeField} isn't the current code from your authenticator app. Nothing was changed.", Code: "stepup.code");
+            case SignInProofProblem.UsedCode:
+                return new AdminError(StatusCodes.Status403Forbidden, $"{codeField} was used already. Wait for the next one in your authenticator app. Nothing was changed.", Code: "stepup.code");
             case SignInProofProblem.Wait:
                 return new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong tries, or it couldn't be checked right now. Try again in a few minutes.", Code: "stepup.limit");
             case SignInProofProblem.DirectoryDown:
@@ -426,7 +435,12 @@ internal static class SignInProof
             ? await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken)
             : null;
 
-    private sealed record FreshSignIn(string Stamp, string Provider, string Issuer);
+    private sealed record FreshSignIn(string Stamp, string Provider, string Issuer)
+    {
+        private int _used;
+
+        public bool Use() => Interlocked.Exchange(ref _used, 1) == 0;
+    }
 
     private static string Key(string sessionId) => "sign-in-proof:" + sessionId;
 

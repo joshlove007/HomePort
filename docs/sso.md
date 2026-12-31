@@ -207,12 +207,13 @@ with **Link my account** and **Unlink**. The buttons on the admin pages lead the
   HomePort two-factor code, or their password (HomePort's or the directory's), or a fresh sign-in at a provider that was
   linked before this session. An Admin or Co-Admin whose single sign-on confirms sensitive actions needs that, with its
   second step, or a HomePort code; a password alone isn't enough. Someone with none of these (Plex only) signs out and in
-  again and has 10 minutes. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
+  again and has 10 minutes. Each confirmation counts for one link or unlink. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
 - **HomePort asks the provider which account to use** (`prompt=select_account`, else `login`) and then shows the name and
   address it found. Nothing is linked before **Link this account**. A provider may ignore the prompt and use the account
   the browser is signed in with; then cancel, sign out there and start again.
 - **The owner gets an email** about each new link, also one HomePort made by itself on a first sign-in, when email is set
-  up. It's in the audit log as `oidc.link`, and for an Admin or Co-Admin it raises a security alert.
+  up. It's in the audit log as `oidc.link`, and for an Admin or Co-Admin it raises a security alert. The link that
+  everybody's first sign-in makes while HomePort [follows SHIP](#users-and-groups-from-ship) is only in the audit log.
 - **Unlinking ends the sessions signed in with it**, this one too if it was. The page says how many before the click. It's
   refused when it's the person's only way to sign in, and HomePort doesn't link an unlinked sign-in again by itself.
 - **After a password change or reset** linked sign-ins stay. HomePort lists them and says how to remove them: to the

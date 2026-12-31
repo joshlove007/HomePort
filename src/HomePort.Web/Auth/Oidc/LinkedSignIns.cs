@@ -24,6 +24,10 @@ internal static class LinkedSignIns
             .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
+    /// <summary>Those that sign in to the account right now: what's left after a password change or reset.</summary>
+    public static async Task<List<LinkedSignIn>> WorkingAsync(HomePortDb db, SettingsStore settings, int userId, CancellationToken cancellationToken) =>
+        [.. (await OfAsync(db, settings, userId, cancellationToken)).Where(l => l.Usable)];
+
     /// <summary>"Keycloak", "Google and Keycloak", "Entra, Google and Keycloak".</summary>
     public static string Names(IReadOnlyList<LinkedSignIn> links) =>
         links.Count < 2 ? string.Concat(links.Select(l => l.Name)) : $"{string.Join(", ", links.SkipLast(1).Select(l => l.Name))} and {links[^1].Name}";

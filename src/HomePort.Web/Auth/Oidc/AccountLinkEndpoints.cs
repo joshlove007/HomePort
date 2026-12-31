@@ -236,6 +236,7 @@ internal static class AccountLinkEndpoints
     private static string? ProblemWord(SignInProofProblem problem) => problem switch
     {
         SignInProofProblem.WrongCode => "code",
+        SignInProofProblem.UsedCode => "used",
         SignInProofProblem.WrongPassword => "password",
         SignInProofProblem.Wait => "wait",
         SignInProofProblem.DirectoryDown => "directory",

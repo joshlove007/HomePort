@@ -287,6 +287,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         await AuditAsync(HomePort.Web.Auth.Oidc.OidcAccounts.LinkAction, "Linked keycloak", admin);
         await AuditAsync(HomePort.Web.Auth.Oidc.OidcAccounts.LinkAction, "Linked keycloak", member);
+        // Everybody's first sign-in with SHIP makes one while HomePort follows it.
+        await AuditAsync(HomePort.Web.Auth.Oidc.OidcAccounts.LinkAction, "Linked ship " + HomePort.Web.Auth.ShipDirectory.ShipAccountSignIn.ByShipsId, admin);
 
         var alert = Assert.Single(await ScanAsync());
         Assert.Equal("A sign-in was linked to an admin", alert.Title);

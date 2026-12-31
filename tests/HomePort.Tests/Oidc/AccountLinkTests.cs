@@ -153,10 +153,64 @@ public sealed partial class AccountLinkTests : IDisposable
         using var done = await SaveAsync(client, found.Headers.Location!);
         Assert.Equal(2, (await LinksAsync()).Count);
 
-        // Once: the next one asks again.
+        // Once: the next one asks again. What was linked in this session doesn't confirm anything in it.
+        var next = await PageAsync(client, Page + "?signin=unlink&provider=keycloak");
+        Assert.Contains("Confirm with Synology", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("Confirm with Keycloak", next, StringComparison.Ordinal);
         using var unlink = await PostAsync(client, AccountLinkEndpoints.UnlinkPath);
         Assert.Contains("signin=unlink&", unlink.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.Equal(2, (await LinksAsync()).Count);
+    }
+
+    [Fact]
+    public async Task The_sign_in_being_linked_cant_confirm_its_own_link()
+    {
+        await _test.ConfigureAsync();
+        var user = await AddBobAsync();
+        using var client = await _test.SignedInClientAsync(user);
+
+        using var start = await client.GetAsync(new Uri("/oidc/keycloak/confirm?rd=%2Faccount%2Fsecurity&signins=1", UriKind.Relative), Ct);
+
+        Assert.Contains("confirm=unavailable", start.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task One_confirmation_starts_one_link_also_with_clicks_at_the_same_moment()
+    {
+        await _test.ConfigureAsync();
+        var user = await AddBobAsync();
+        using var client = await _test.SignedInClientAsync(user);
+        var token = await TokenAsync(client);
+        var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
+        SignInProof.RememberPassword(_test.App.Services, session, await _test.StampAsync(user.Id));
+
+        var clicks = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            using var response = await client.PostAsync(new Uri(AccountLinkEndpoints.LinkPath, UriKind.Relative),
+                new FormUrlEncodedContent([new("__RequestVerificationToken", token), new("provider", "keycloak")]), Ct);
+            return response.StatusCode;
+        }));
+
+        Assert.Single(clicks, HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("1", "/admin/oidc")]
+    [InlineData("people", "/admin/oidc/ship/people")]
+    [InlineData("https://example.com", "/account/security?signin=linked&provider=keycloak#sign-ins")]
+    public async Task It_goes_back_to_the_admin_page_it_came_from_and_nowhere_else(string from, string to)
+    {
+        await _test.ConfigureAsync();
+        using var client = await _test.SignedInClientAsync(await AddBobAsync());
+        using var posted = await client.PostAsync(new Uri(AccountLinkEndpoints.LinkPath, UriKind.Relative), new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", await TokenAsync(client)), new("provider", "keycloak"), new("password", Password), new("admin", from)]), Ct);
+        var next = WebUtility.HtmlDecode(Refresh().Match(await posted.Content.ReadAsStringAsync(Ct)).Groups[1].Value);
+        using var link = await client.GetAsync(new Uri(next, UriKind.Relative), Ct);
+        using var found = await AnswerAsync(client, link.Headers.Location);
+
+        using var done = await SaveAsync(client, found.Headers.Location!);
+
+        Assert.Equal(to, done.Headers.Location!.OriginalString);
     }
 
     [Fact]

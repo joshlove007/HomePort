@@ -434,7 +434,7 @@
         _passwordChanged = PasswordResult == "changed" && !HttpMethods.IsPost(HttpContext.Request.Method);
         if (_passwordChanged && _user is not null)
         {
-            _stillLinked = await LinkedSignIns.OfAsync(Db, Settings, _user.Id, Aborted);
+            _stillLinked = await LinkedSignIns.WorkingAsync(Db, Settings, _user.Id, Aborted);
         }
         _ready = true;
     }

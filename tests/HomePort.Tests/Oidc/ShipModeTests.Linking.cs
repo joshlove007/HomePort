@@ -155,6 +155,29 @@ public sealed partial class ShipModeTests
         Assert.Equal(!on, (await OfferAsync(user)).Confirmed);
     }
 
+    [Theory]
+    [InlineData("ship", true)]
+    [InlineData("keycloak", false)]
+    public async Task The_link_that_gets_someone_in_cant_be_unlinked_while_its_on(string provider, bool last)
+    {
+        // The other link and the password don't get anybody in then.
+        var user = await AddWithBothLinksAsync(GroupLevels.User);
+        using var client = await _test.SignedInClientAsync(user);
+        await _test.WithDbAsync(db => db.ShipAccounts.Where(a => a.UserId == user.Id).ExecuteDeleteAsync(Ct));
+        Assert.Null(await ConfirmLinkAsync(client, OidcPresets.Ship, proves: false));
+
+        using var posted = await PostLinkAsync(client, AccountLinkEndpoints.UnlinkPath, provider, string.Empty);
+
+        Assert.Contains(last ? "signin=last&" : "signin=unlinked&", posted.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(last ? 2 : 1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(Ct)));
+        if (last)
+        {
+            var page = WebUtility.HtmlDecode(await client.GetStringAsync(posted.Headers.Location, Ct));
+            Assert.Contains("without this link you couldn't get in right now", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("Set a password or link another", page, StringComparison.Ordinal);
+        }
+    }
+
     // SHIP at the test's provider and Keycloak at another address, both linked since yesterday, and a password.
     private async Task<User> AddWithBothLinksAsync(int group)
     {

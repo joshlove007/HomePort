@@ -236,13 +236,14 @@
             {
                 "code" => "That code didn't work. Use the current code from your authenticator app. After several wrong ones, wait a few minutes.",
                 "password" => "That password isn't right. Nothing was changed.",
+                "used" => FreshCode.UsedMessage,
                 "directory" => SignInProof.DirectoryDownWords,
                 "wait" => "Too many wrong tries, or it couldn't be checked right now. Wait a few minutes and try again.",
                 _ => query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure ? OidcConfirm.Words(failure) : null,
             }
             : result switch
             {
-                AccountLinkEndpoints.LastSignIn when name is not null => $"{name} is your only way to sign in, so it stays linked. {OidcAdminActions.AnotherWayFirst}",
+                AccountLinkEndpoints.LastSignIn when name is not null => $"{name} is your only way to sign in, so it stays linked. {(_following ? "HomePort takes its people from SHIP, and without this link you couldn't get in right now." : OidcAdminActions.AnotherWayFirst)}",
                 AccountLinkEndpoints.LastConfirm when name is not null => $"{name} is your last way to confirm sensitive actions. Sign out and back in with it first, then unlink it.",
                 AccountLinkEndpoints.Unavailable or AccountLinkEndpoints.AskLink when _following && linked is null => "HomePort takes its people from SHIP, so only that SHIP can be linked.",
                 AccountLinkEndpoints.Unavailable => "That sign-in isn't available any more.",
