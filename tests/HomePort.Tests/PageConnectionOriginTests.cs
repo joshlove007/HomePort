@@ -62,6 +62,8 @@ public sealed partial class PageConnectionOriginTests(PageConnectionFixture fixt
     [InlineData("https://elsewhere.example.net")]
     [InlineData("https://app.example.com")]
     [InlineData("https://portal.example.com:9999")]
+    [InlineData("http://portal.example.com")]
+    [InlineData("http://portal.example.com:8443")]
     [InlineData("https://portal.example.com.example.net")]
     [InlineData("null")]
     [InlineData("not an origin")]
@@ -154,6 +156,29 @@ public sealed partial class PageConnectionOriginTests(PageConnectionFixture fixt
         using var response = await client.SendAsync(request, Cancel).WaitAsync(Guard, Cancel);
 
         Assert.Equal(refused, response.StatusCode == HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [InlineData("https", "https://alias.example.com", false)]
+    [InlineData("https", "http://alias.example.com", true)]
+    [InlineData("http", "http://alias.example.com", false)]
+    // A proxy that doesn't say the browser used https.
+    [InlineData("http", "https://alias.example.com", false)]
+    [InlineData(null, "https://alias.example.com", false)]
+    public async Task The_scheme_has_to_fit(string? scheme, string origin, bool refused)
+    {
+        using var client = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = fixture.Address };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/_blazor/negotiate?negotiateVersion=1", UriKind.Relative));
+        request.Headers.Host = "alias.example.com";
+        request.Headers.Add("Origin", origin);
+        if (scheme is not null)
+        {
+            request.Headers.Add("X-Forwarded-Proto", scheme);
+        }
+
+        using var response = await client.SendAsync(request, Cancel).WaitAsync(Guard, Cancel);
+
+        Assert.Equal(refused ? HttpStatusCode.Forbidden : HttpStatusCode.OK, response.StatusCode);
     }
 
     private const string Handshake = "{\"protocol\":\"blazorpack\",\"version\":1}\u001e";

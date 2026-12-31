@@ -15,7 +15,7 @@ There are two endpoints:
 **Prefer `app=` over a bare `group=`.** With it the app's own mode, allow lists, LAN networks and path rules decide, you
 change who gets in on Admin > Gate instead of in the proxy, and the check knows which app is asked for, so it can tell the
 app's own pages from another site's. `/auth/check?group=N` only knows the app when a trusted proxy names it in
-`X-Forwarded-Host`.
+`X-Forwarded-Host`; without that and without a shared cookie domain it takes the app to be on HomePort's own host name.
 
 Both accept any HTTP method, need no request body, never set a cookie and contact no other service (DNS only for
 host names an admin allowed in allow and deny lists). To have HomePort proxy the apps itself instead, see the [built-in gate](gate.md);

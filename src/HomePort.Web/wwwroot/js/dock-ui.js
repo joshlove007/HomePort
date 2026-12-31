@@ -50,7 +50,7 @@
     }
   };
 
-  // --- Sections, after the open tab's name: up to 4 inline, the rest under More (on phones, all under the app's name) -----
+  // --- Sections, after the open tab's name: every one that fits, the rest under More (on phones, all under its name) ----
   const link = (pane, item, current, className) => {
     const a = document.createElement('a');
     a.className = className;
@@ -110,10 +110,10 @@
     // Only the inline strip clips (the More menu hangs below the header, so the nav itself can't).
     const strip = document.createElement('span');
     strip.className = 'hp-dock-strip';
-    items.slice(0, 4).forEach(item => strip.append(link(pane, item, current, 'hp-dock-link')));
+    items.forEach(item => strip.append(link(pane, item, current, 'hp-dock-link')));
     nav.append(strip);
     const more = document.createElement('details');
-    more.className = items.length > 4 ? 'hp-dock-more' : 'hp-dock-more hp-dock-more-narrow';
+    more.className = 'hp-dock-more hp-dock-more-narrow';
     more.dataset.hpPopup = '';
     const summary = document.createElement('summary');
     summary.className = 'hp-dock-summary';
@@ -131,13 +131,16 @@
     summary.append(wide, narrow);
     const panel = document.createElement('div');
     panel.className = 'hp-usermenu-panel hp-dock-menu';
-    items.forEach((item, index) => panel.append(link(pane, item, current, index < 4 ? 'hp-dock-menu-link hp-dock-inline-too' : 'hp-dock-menu-link')));
+    items.forEach(item => panel.append(link(pane, item, current, 'hp-dock-menu-link hp-dock-inline-too')));
     more.append(summary, panel);
     nav.append(more);
     fit();
+    sizes?.disconnect();
+    nav.querySelectorAll('.hp-dock-link').forEach(a => sizes?.observe(a));
   };
 
-  // Inline links that don't fit beside the header's buttons move under More, last first.
+  // Inline links that don't fit beside the header's buttons move under More, last first. More is marked when the open
+  // section is there. It always starts from every link shown, so measuring again changes nothing until a width has.
   const fit = () => {
     if (!nav || nav.hidden) {
       return;
@@ -146,18 +149,33 @@
     const inline = [...nav.querySelectorAll('.hp-dock-link')];
     const listed = [...nav.querySelectorAll('.hp-dock-menu-link')];
     const more = nav.querySelector('.hp-dock-more');
+    const summary = nav.querySelector('.hp-dock-summary');
+    const focused = nav.contains(document.activeElement) ? document.activeElement : null;
+    summary?.removeAttribute('aria-current');
     inline.forEach((a, i) => {
       a.classList.remove('hp-dock-overflow');
       listed[i]?.classList.remove('hp-dock-shown');
     });
-    more?.classList.toggle('hp-dock-more-narrow', listed.length <= inline.length);
+    more?.classList.add('hp-dock-more-narrow');
     for (let i = inline.length - 1; i >= 0 && strip && strip.scrollWidth > strip.clientWidth; i--) {
       inline[i].classList.add('hp-dock-overflow');
       listed[i]?.classList.add('hp-dock-shown');
       more?.classList.remove('hp-dock-more-narrow');
+      if (inline[i].hasAttribute('aria-current')) {
+        summary?.setAttribute('aria-current', 'true');
+      }
+    }
+    // The keyboard's place moves with a link that went under More, and back out when More goes away.
+    if (focused && focused.getClientRects().length === 0) {
+      (summary?.getClientRects().length ? summary : inline.at(-1))?.focus();
     }
   };
+  // Another text size, or an icon that didn't load, changes the links without resizing the window. In a frame of its own,
+  // because it may hide or show the links being watched.
+  const sizes = window.ResizeObserver ? new window.ResizeObserver(() => window.requestAnimationFrame(fit)) : null;
   window.addEventListener('resize', fit);
+  // The web font is wider or narrower than the fallback the links were first measured in.
+  document.fonts?.ready.then(fit);
 
   nav?.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target.closest('a[data-hp-dock-path]') : null;

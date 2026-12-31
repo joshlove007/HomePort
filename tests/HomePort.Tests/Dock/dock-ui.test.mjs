@@ -13,6 +13,8 @@ const setup = ({ sections, icons, live } = {}) => {
     setAttribute(name, value) { this.attributes[name] = value; }
     toggleAttribute(name, value) { this.attributes[name] = value; }
     append(...children) { children.forEach(child => child.parent = this); this.children.push(...children); }
+    contains() { return false; }
+    removeAttribute() {}
     querySelectorAll(selector) { return selector.includes('.hp-dock-badge') ? this.children.filter(child => child.className?.includes('hp-dock-badge')) : []; }
     remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
     replaceChildren(...children) { this.children = []; this.append(...children); }

@@ -109,6 +109,32 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.Null((await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", Code(), "/admin/oidc", Ct)).Refused);
     }
 
+    [Theory]
+    [InlineData(GroupLevels.User, true)]
+    [InlineData(GroupLevels.Admin, false)]
+    public async Task Every_link_starts_with_a_ticket_from_the_page(int group, bool required)
+    {
+        await _test.ConfigureAsync();
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = required }, Ct);
+        }
+
+        var person = await _test.AddUserAsync("sam", group);
+        using var client = await _test.SignedInClientAsync(person);
+
+        using (var bare = await client.GetAsync(new Uri("oidc/keycloak/link?rd=%2F", UriKind.Relative), Ct))
+        {
+            Assert.NotEqual(HttpStatusCode.Redirect, bare.StatusCode);
+            Assert.False(bare.Headers.Contains("Set-Cookie"));
+        }
+
+        var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, await CallerAsync(person), "keycloak", null, "/", Ct);
+        using var linked = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct);
+        Assert.StartsWith(FakeIdp.Issuer, linked.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
+        Assert.DoesNotContain(OidcLinkTickets.AuditAction, await ActionsAsync());
+    }
+
     [Fact]
     public void A_ticket_is_only_for_its_own_session_and_provider()
     {

@@ -594,6 +594,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=4"));
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=4", ("Sec-Fetch-Site", "same-origin"), ("Origin", app)));
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=4", ("Origin", app)));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync("/auth/check?group=4", ("Origin", $"http://{ForwardAuthFixture.ProtectedHost}")));
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("/auth/check?group=999", ("Sec-Fetch-Site", "cross-site")));
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("/api/v2/auth/4", ("Sec-Fetch-Site", "cross-site"), ("Origin", evil)));
 
@@ -601,6 +602,26 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         {
             using var response = await SendAsync(path, $"{name}={token}", headers:
                 [("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", $"{ForwardAuthFixture.ProtectedHost}:443"), .. headers]);
+            return response.StatusCode;
+        }
+    }
+
+    [Fact]
+    public async Task Without_the_apps_name_the_group_check_counts_an_app_on_homeports_own_host_as_the_same_site()
+    {
+        var user = await AddUserAsync("otherport", GroupLevels.User, password: "Correct-horse-1");
+        using var login = await SigninFixture.CompatLoginAsync(fixture.Client, SigninFixture.NewIp(), ("username", user.Username), ("password", "Correct-horse-1"));
+        var (name, token) = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException("No compat cookie");
+
+        // An app on another port of HomePort's host, behind a proxy that sends no X-Forwarded-Host; a WebSocket only has Origin.
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync($"{ForwardAuthFixture.PublicUrl}:8989"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync("https://elsewhere.example.net:8989"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync($"https://{ForwardAuthFixture.ProtectedHost}"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync("http://portal.example.com:8989"));
+
+        async Task<HttpStatusCode> CheckAsync(string origin)
+        {
+            using var response = await SendAsync("/auth/check?group=4", $"{name}={token}", headers: [("X-Forwarded-Proto", "https"), ("Origin", origin)]);
             return response.StatusCode;
         }
     }

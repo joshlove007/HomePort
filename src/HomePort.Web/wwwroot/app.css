@@ -302,7 +302,7 @@ h1:focus {
 }
 
 /* A docked app's sections after its name (js/dock-ui.js): text links in a bounded strip, never wider than the space
-   left; up to four inline and the rest under More. Phones get one "Sections" menu instead. */
+   left; what doesn't fit goes under More. Phones get one "Sections" menu instead. */
 .hp-dock-nav {
   display: flex;
   flex: 0 1 auto;
@@ -372,7 +372,8 @@ h1:focus {
   background: var(--hp-hover);
 }
 
-.hp-dock-link[aria-current="page"] {
+.hp-dock-link[aria-current="page"],
+.hp-dock-summary[aria-current] {
   background: var(--hp-selected-bg);
   color: var(--hp-selected-text);
   font-weight: 600;

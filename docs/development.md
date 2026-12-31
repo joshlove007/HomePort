@@ -1039,9 +1039,9 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   uses an icon from a live message. An icon that's missing or refused leaves the section as it was. An SVG that should
   read in both themes can use `prefers-color-scheme`, or an admin can turn on Icon backgrounds.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
-  unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title (4
-  inline at most, the rest and anything that doesn't fit under More; at 700px and below one menu, whose button is the
-  app's name), the badge on
+  unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
+  (every one that fits, the rest under More, which is marked when the open section is there; at 700px and below one
+  menu, whose button is the app's name), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
   under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent
@@ -1840,7 +1840,7 @@ SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`
 `calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
 
 Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
-register in the Trakt app; the settings page shows it). The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+register in the Trakt app; the settings page shows it). The page's Connect button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
 `TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
 replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
 

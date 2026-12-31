@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,11 +7,13 @@ using HomePort.Integrations;
 using HomePort.Integrations.Trakt;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace HomePort.Web.Homepage.Widgets.Trakt;
 
@@ -20,7 +23,8 @@ namespace HomePort.Web.Homepage.Widgets.Trakt;
 /// <c>state</c> kept in a short-lived, protected, HttpOnly cookie bound to that admin; Trakt sends the browser back here
 /// with the code, which HomePort swaps (with the client secret, server to server) for the account's tokens and stores
 /// in <see cref="SecretStore"/>. Then it goes back to the Trakt settings page with <c>?trakt=linked</c> (or what went
-/// wrong). Admins only, signed in with a session: it sets the credential the server uses for everyone's card.
+/// wrong). Admins only, signed in with a session: it sets the credential the server uses for everyone's card. The
+/// settings page's Connect button starts it, with a ticket for that Admin that works once (<see cref="StartPath"/>).
 /// </summary>
 internal static partial class TraktOAuth
 {
@@ -45,6 +49,12 @@ internal static partial class TraktOAuth
         http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl && !string.IsNullOrWhiteSpace(publicUrl)
             ? publicUrl.Trim().TrimEnd('/') + "/"
             : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/";
+
+    /// <summary>Where Connect goes, from the site's root. For the Admin rather than the session: it may continue on the public host, where they have another one.</summary>
+    public static string StartPath(IMemoryCache cache, int adminId) =>
+        QueryHelpers.AddQueryString("api/v2/" + RoutePath, OidcLinkTickets.Parameter, OidcLinkTickets.Issue(cache, TicketOwner(adminId), TraktWidget.TypeId));
+
+    private static string TicketOwner(int adminId) => string.Create(CultureInfo.InvariantCulture, $"user:{adminId}");
 
     public static void Map(RouteGroupBuilder api) =>
         // Admins only, checked in the handler: a guest on the public host is sent to sign in there rather than refused.
@@ -83,6 +93,12 @@ internal static partial class TraktOAuth
         if (!TraktClient.IsUsable(clientId) || string.IsNullOrEmpty(saved.ClientSecret))
         {
             return Back(http, "setup");
+        }
+
+        if (caller.Id is not { } adminId ||
+            !OidcLinkTickets.Take(http.RequestServices.GetRequiredService<IMemoryCache>(), query[OidcLinkTickets.Parameter], TicketOwner(adminId), TraktWidget.TypeId))
+        {
+            return Back(http, "expired");
         }
 
         var state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
@@ -188,7 +204,7 @@ internal static partial class TraktOAuth
             return null;
         }
 
-        return RedirectUri(BaseUrl(http)) + "?" + OnPublicMarker + "=1";
+        return WithTicket(http, RedirectUri(BaseUrl(http)) + "?" + OnPublicMarker + "=1");
     }
 
     /// <summary>Whether the request came in on the public URL's host (false when there's no public URL).</summary>
@@ -206,10 +222,13 @@ internal static partial class TraktOAuth
         return string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static string WithTicket(HttpContext http, string url) =>
+        http.Request.Query[OidcLinkTickets.Parameter].ToString() is { Length: > 0 } ticket ? QueryHelpers.AddQueryString(url, OidcLinkTickets.Parameter, ticket) : url;
+
     /// <summary>The sign-in page on this host, coming back to this route afterwards; null if that path isn't a local one.</summary>
     private static string? SignInHere(HttpContext http)
     {
-        var back = $"{http.Request.PathBase}/api/v2/{RoutePath}";
+        var back = WithTicket(http, $"{http.Request.PathBase}/api/v2/{RoutePath}");
         return ReturnUrls.IsLocalPath(back)
             ? $"{http.Request.PathBase}{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(back)}"
             : null;
