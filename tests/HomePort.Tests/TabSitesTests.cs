@@ -121,6 +121,29 @@ public sealed partial class TabSitesTests : IDisposable
         Assert.Equal(1, await _factory.QueryAsync(db => db.Tabs.CountAsync(t => t.Name == "Notes" || t.Name == "Odd", Ct)));
     }
 
+    // Type 0 is a HomePort page, whose address needs no slash.
+    [Theory]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("data:text/html,x", false)]
+    [InlineData("/app\nx", false)]
+    [InlineData("api/v2/page/homepage", true)]
+    public async Task A_homeport_page_has_a_plain_address_too(string url, bool saved)
+    {
+        await SetUpAsync();
+        using var client = await CoAdminAsync();
+        var id = await _factory.QueryAsync(db => db.Tabs.Where(t => t.Name == "Notes").Select(t => t.Id).SingleAsync(Ct));
+        var expected = saved ? HttpStatusCode.OK : HttpStatusCode.UnprocessableEntity;
+        Assert.Equal(expected, (await SendAsync(client, HttpMethod.Post, "/api/v2/tabs", new { name = "Page", image = "i", type = 0, url })).Status);
+        Assert.Equal(expected, (await SendAsync(client, HttpMethod.Post, "/api/v2/tabs", new { name = "Local", image = "i", type = 0, url = "api/v2/page/homepage", url_local = url })).Status);
+        Assert.Equal(expected, (await SendAsync(client, HttpMethod.Put, $"/api/v2/tabs/{id}", new { type = 0, url })).Status);
+    }
+
+    [Theory]
+    [InlineData("https://xn--bücher.example/")]
+    [InlineData("https://-ü.example/")]
+    [InlineData("https://ü..example/")]
+    public void An_address_that_cannot_be_read_never_counts_as_known(string url) => Assert.Equal(TabUrls.AnySite, TabUrls.SiteOf(url));
+
     [Fact]
     public async Task Tokens_and_the_api_key_are_not_asked_and_their_sites_are_known_afterwards()
     {

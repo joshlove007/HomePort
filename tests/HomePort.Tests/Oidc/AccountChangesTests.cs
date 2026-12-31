@@ -115,6 +115,62 @@ public sealed partial class AccountChangesTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task One_code_covers_the_next_settings_in_that_session_but_not_what_takes_a_new_one(bool required)
+    {
+        await SaveAsync(new StepUpSettings { Required = required });
+        var (admin, caller, client) = await SignedInAsync(Password);
+        using var _1 = client;
+        var secret = await GiveCodeAsync(admin);
+        var other = await _test.AddUserAsync("bob", GroupLevels.Admin);
+        var code = Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow));
+
+        Assert.Equal("stepup.code", (await NewTabAsync(caller, 8001, null))?.Code);
+        Assert.Null(await NewTabAsync(caller, 8001, code));
+        Assert.Null(await NewTabAsync(caller, 8002, null));
+        Assert.Null(await OnPageAsync(caller, call => call.ConfirmSecondStepAsync(null, Ct)));
+
+        // Another session, the API and what takes a new code each time still ask. The used code again isn't a wrong try.
+        Assert.Equal("stepup.code", (await NewTabAsync(caller with { SessionId = "another" }, 8003, null))?.Code);
+        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => new AdminCall(call.Services, call.Caller, new AdminVia(AdminVia.Api)).ConfirmAsync(Ct)))?.Code);
+        for (var i = 0; i <= FreshCode.Attempts; i++)
+        {
+            var again = await OnPageAsync(caller, async call => await SignInProof.RequireSecondStepAsync(call, await call.Db.Users.SingleAsync(u => u.Id == admin.Id, Ct), code, "admin-high-code", Ct));
+            Assert.Equal(("stepup.code", FreshCode.UsedMessage), (again?.Code, again?.Message));
+        }
+
+        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => SignInProof.RequireForSettingsAsync(call, null, "plan-approve-code", Ct, newCode: true)))?.Code);
+        Assert.Null(await NewTabAsync(caller, 8004, null));
+
+        // One change to an account uses it up, like a password.
+        Assert.Null(await SetPasswordAsync(caller, other.Id));
+        Assert.Equal("stepup.code", (await NewTabAsync(caller, 8005, null))?.Code);
+    }
+
+    [Fact]
+    public async Task A_code_stops_counting_when_the_account_changes()
+    {
+        var (admin, caller, client) = await SignedInAsync(Password);
+        using var _1 = client;
+        var secret = await GiveCodeAsync(admin);
+        Assert.Null(await NewTabAsync(caller, 8001, Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow))));
+        Assert.Null(await NewTabAsync(caller, 8002, null));
+
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.SecurityStamp, User.NewSecurityStamp()), Ct);
+        }
+
+        Assert.NotNull(await OnPageAsync(caller, call => call.ConfirmAsync(Ct)));
+    }
+
+    // What the Tabs page does with a tab on another port of the same server.
+    private Task<AdminError?> NewTabAsync(CurrentUser caller, int port, string? code) =>
+        OnPageAsync(caller, call => HomePort.Web.Tabs.TabSites.CheckAsync(call.Db, call.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>(),
+            [$"http://apps.example.com:{port}/"], cancellationToken => (call with { Confirmation = new Confirmation(code) }).ConfirmAsync(cancellationToken), Ct));
+
+    [Theory]
     [InlineData(60, 9, true, true)]
     [InlineData(60, 11, false, true)]
     [InlineData(StepUpSettings.WholeSession, 300, false, true)]
