@@ -162,7 +162,7 @@ public sealed class LastWayInTests : IDisposable
         "provider off" => SaveProviderAsync(admin, p => p.Enabled = false),
         "no client id" => SaveProviderAsync(admin, p => p.ClientId = string.Empty),
         "no client secret" => SaveProviderAsync(admin, _ => { }, string.Empty),
-        "a secret file that isn't there" => SaveProviderAsync(admin, p => p.ClientSecretFile = SecretStore.FileReferencePrefix + "/run/secrets/not-there"),
+        "a secret file that isn't there" => SaveProviderAsync(admin, p => p.ClientSecretFile = SecretStore.FileReferencePrefix + Path.Combine(_test.SecretFilesPath, "not-there")),
         _ => SaveProviderAsync(admin, p => (p.TwoFactor, p.TrustProviderTwoFactor) = (OidcProviderSettings.TwoFactorAdmins, false)),
     };
 
