@@ -59,8 +59,6 @@ internal static class HostingSetup
             app.UseHsts();
         }
 
-        app.UseCancelledRequests();
-
         app.UseHomePortSecurityHeaders(options);
 
         app.UseStatusCodePagesWithReExecute("/status/{0}", createScopeForStatusCodePages: true);
