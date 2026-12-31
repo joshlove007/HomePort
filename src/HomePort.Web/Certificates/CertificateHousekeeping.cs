@@ -9,7 +9,8 @@ namespace HomePort.Web.Certificates;
 /// <summary>
 /// Deletes private keys nothing needs any more: right after a change let go of one (<see cref="CertificatesAdmin"/>'s
 /// callers run it), at every start and once an hour, so one a crash or a locked file left behind goes too. Signing
-/// requests that waited too long go the same way.
+/// requests that waited too long go the same way. Each round also looks whether a certificate needs attention
+/// (<see cref="CertificateWatch"/>).
 /// <para>
 /// A key the database doesn't know is never deleted right away: after restoring an older backup, the certificates added
 /// since are among those, and undoing the restore needs them back. It's moved to a folder with the date, comes back by
@@ -38,23 +39,23 @@ internal sealed partial class CertificateHousekeeping(
             await using var scope = scopes.CreateAsyncScope();
             var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
             var settings = await store.GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken);
-            if (settings.Items.Count == 0 && settings.Discard.Count == 0 && !Directory.Exists(files.Folder))
+            if (settings.Items.Count > 0 || settings.Discard.Count > 0 || Directory.Exists(files.Folder))
             {
-                return;
+                // Again inside the write lock: no change is half done then, so every file is either known or left over.
+                var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+                await AdminWrite.RunAsync(db, async () =>
+                {
+                    settings = await store.GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken);
+                    if (Clean(db, settings, time.GetUtcNow().UtcDateTime))
+                    {
+                        await store.SaveAsync(CertificateSettings.Section, settings, cancellationToken);
+                    }
+
+                    return null;
+                }, cancellationToken);
             }
 
-            // Again inside the write lock: no change is half done then, so every file is either known or left over.
-            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            await AdminWrite.RunAsync(db, async () =>
-            {
-                settings = await store.GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken);
-                if (Clean(db, settings, time.GetUtcNow().UtcDateTime))
-                {
-                    await store.SaveAsync(CertificateSettings.Section, settings, cancellationToken);
-                }
-
-                return null;
-            }, cancellationToken);
+            await CertificateWatch.RunAsync(scope.ServiceProvider, time.GetUtcNow().UtcDateTime, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or DbUpdateException or JsonException)
         {

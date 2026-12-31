@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Tests.Backups;
+using HomePort.Web.Address;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
@@ -169,22 +170,17 @@ public sealed class CertificatesApiTests : IDisposable
     }
 
     [Fact]
-    public async Task The_last_certificate_stays_while_https_is_on_or_tested()
+    public async Task The_last_valid_certificate_for_homeports_own_name_stays_while_https_is_on()
     {
-        async Task HttpsAsync(HttpsState state) => await _factory.UpdateAsync(db =>
-            new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = state }, Ct));
-        async Task<string> MakeAsync(string id)
-        {
-            var asked = await AskAsync(id);
-            return (await SendAsync(asked, _made.Answer(asked.Text("csr")))).ETag!;
-        }
-
         var last = (HttpStatusCode.Conflict, (string?)"certificates.last-one");
         await MakeAsync("wildcard");
         var etag = await MakeAsync("wildcard");
-        await HttpsAsync(HttpsState.Testing);
+        await HttpsAsync(HttpsState.On);
         Assert.Equal((HttpStatusCode.PreconditionFailed, "precondition-failed"), Of(await DeleteAsync("wildcard", "\"old\"")));
-        Assert.Equal(last, Of(await DeleteAsync("wildcard", etag)));
+        var kept = await DeleteAsync("wildcard", etag);
+        Assert.Equal(last, Of(kept));
+        Assert.Contains("homepage.example.com", kept.Text("detail"), StringComparison.Ordinal);
+        Assert.Equal("homepage.example.com", kept.Text("name"));
         Assert.Equal(etag, (await GetAsync()).ETag);
 
         // A leaked key can always go once there's a new certificate, and one of two certificates can too.
@@ -208,9 +204,83 @@ public sealed class CertificatesApiTests : IDisposable
         Lose(stored.Previous!.File);
         Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("other", other)).Status);
 
+        // One for other names doesn't stand in for it, and can't push it out by being renewed over it either.
         etag = await MakeAsync("wildcard");
-        await HttpsAsync(HttpsState.Off);
-        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("wildcard", etag)).Status);
+        await MakeAsync("app", "app.example.com");
+        Assert.Equal(last, Of(await DeleteAsync("wildcard", etag)));
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("app", (await GetAsync("app")).ETag)).Status);
+        await MakeAsync("wildcard", "app.example.com");
+        var pushing = await AskAsync("wildcard", names: ["app.example.com"]);
+        var chain = _made.Answer(pushing.Text("csr"));
+        var refused = await SendAsync(pushing, chain);
+        Assert.Equal((last, "homepage.example.com"), (Of(refused), refused.Text("name")));
+        Assert.Contains("under another id first, then send this one again", refused.Text("detail"), StringComparison.Ordinal);
+        Assert.Equal(last, Of(await DeleteAsync("wildcard/previous", (await GetAsync()).ETag)));
+
+        // What it says to do works, with the same request and chain.
+        await MakeAsync("spare");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(pushing, chain)).Status);
+
+        // Once it has expired it's kept as long as nothing else has the name, and a valid one takes over.
+        _clock.Advance(TimeSpan.FromDays(100));
+        _token = null;
+        Assert.Equal(last, Of(await DeleteAsync("spare", (await GetAsync("spare")).ETag)));
+        await MakeAsync("other");
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("spare", (await GetAsync("spare")).ETag)).Status);
+
+        // While going back is still being tried, https may be on again in a moment.
+        etag = (await GetAsync("other")).ETag;
+        await HttpsAsync(HttpsState.Testing);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section,
+            new AddressSettings { Pending = new PendingAddress { Id = "1", Until = _clock.GetUtcNow().UtcDateTime.AddMinutes(2), Sections = [new SectionBefore { Section = HttpsSettings.Section, Json = "{\"state\":\"On\"}" }] } }, Ct));
+        Assert.Equal(last, Of(await DeleteAsync("other", etag)));
+        await _factory.UpdateAsync(db => db.Settings.Where(s => s.Name == AddressSettings.Section).ExecuteDeleteAsync(Ct));
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync("other", etag)).Status);
+    }
+
+    [Fact]
+    public async Task While_homeport_moves_to_another_name_the_last_certificate_of_either_stays_and_the_answer_says_whose()
+    {
+        const string Old = "homepage.example.com", New = "portal.example.com";
+        async Task RefusedAsync(Task<Answer> sent, string name, bool both)
+        {
+            var answer = await sent;
+            Assert.Equal((HttpStatusCode.Conflict, "certificates.last-one"), Of(answer));
+            Assert.Equal(name, answer.Text("name"));
+            Assert.Equal((both || name == Old, both || name == New),
+                (answer.Text("detail").Contains(Old, StringComparison.Ordinal), answer.Text("detail").Contains(New, StringComparison.Ordinal)));
+        }
+
+        async Task<Answer> DropAsync(string id) => await DeleteAsync(id, (await GetAsync(id)).ETag);
+        await MakeAsync("wildcard");
+        await HttpsAsync(HttpsState.On);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, new AddressSettings
+        {
+            Saved = new AddressValues { PublicUrl = $"https://{New}:8443" },
+            Pending = new PendingAddress { Id = "1", Until = _clock.GetUtcNow().UtcDateTime.AddMinutes(2), OldPublicUrl = $"https://{Old}:8443" },
+        }, Ct));
+
+        // One certificate for both: the old name first, and with that one covered, the new one.
+        await RefusedAsync(DropAsync("wildcard"), Old, both: true);
+        await MakeAsync("old", Old);
+        await RefusedAsync(DropAsync("wildcard"), New, both: false);
+        await MakeAsync("new", New);
+        Assert.Equal(HttpStatusCode.NoContent, (await DropAsync("wildcard")).Status);
+        await RefusedAsync(DropAsync("old"), Old, both: false);
+        await RefusedAsync(DropAsync("new"), New, both: false);
+
+        // The same for a chain that would push it out.
+        await MakeAsync("wildcard");
+        Assert.Equal(HttpStatusCode.NoContent, (await DropAsync("old")).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await DropAsync("new")).Status);
+        await MakeAsync("wildcard", "app.example.com");
+        var pushing = await AskAsync("wildcard", names: ["app.example.com"]);
+        var chain = _made.Answer(pushing.Text("csr"));
+        await RefusedAsync(SendAsync(pushing, chain), Old, both: true);
+        await MakeAsync("old", Old);
+        await RefusedAsync(SendAsync(pushing, chain), New, both: false);
+        await MakeAsync("new", New);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(pushing, chain)).Status);
     }
 
     [Fact]
@@ -515,6 +585,17 @@ public sealed class CertificatesApiTests : IDisposable
         });
         Assert.Equal([true, false], alerts.Select(alert => alert.Always || settings.IsOn(alert.Event)));
         Assert.All(alerts, alert => Assert.StartsWith("Rigging (API token ", alert.Text, StringComparison.Ordinal));
+    }
+
+    private Task HttpsAsync(HttpsState state) => _factory.UpdateAsync(db =>
+        new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = state }, Ct));
+
+    // Asks and sends, valid for 90 days from the test's clock.
+    private async Task<string> MakeAsync(string id, params string[] names)
+    {
+        var asked = await AskAsync(id, names: names.Length > 0 ? names : null);
+        var days = (int)(_clock.GetUtcNow() - DateTimeOffset.UtcNow).TotalDays;
+        return (await SendAsync(asked, _made.Answer(asked.Text("csr"), days: days + 90))).ETag!;
     }
 
     private static (HttpStatusCode, string?) Of(Answer answer) => (answer.Status, answer.Code);

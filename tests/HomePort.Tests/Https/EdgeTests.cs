@@ -31,13 +31,15 @@ namespace HomePort.Tests.Https;
 /// HomePort's own https over real connections on 127.0.0.1, next to its http port on two addresses, as ASPNETCORE_URLS sets
 /// them for a container with an address of its own (docs/https.md).
 /// </summary>
-public sealed class EdgeTests : IAsyncLifetime
+public sealed partial class EdgeTests : IAsyncLifetime
 {
     private const string Portal = "portal.example.com";
     private const string App = "app.example.com";
 
     // Only turns a hang into a failure.
     private static readonly TimeSpan Guard = TimeSpan.FromMinutes(1);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> GivenOut = new();
 
     private readonly MadeCertificates _made = new();
     private readonly HomePortFactory _factory;
@@ -48,6 +50,7 @@ public sealed class EdgeTests : IAsyncLifetime
     {
         _factory = new HomePortFactory
         {
+            TestServices = services => services.AddSingleton(new CertificateRoots([_made.Root])),
             Settings =
             [
                 ("environment", "Production"), ("urls", "http://127.0.0.1:0;http://127.0.0.2:0"), ("HomePort:PublicUrl", "https://" + Portal),
@@ -261,6 +264,33 @@ public sealed class EdgeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_international_name_finds_its_certificate()
+    {
+        // .NET hands over the name with its accents, while HomePort's names are in ASCII.
+        const string name = "xn--bcher-kva.example.net";
+        await using var backend = await GateBackend.StartAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
+            db.GatedApps.Add(new GatedApp { Host = name, BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, MinGroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Ct);
+        });
+        await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        var own = await AddCertificateAsync("own", name);
+        await StartAsync();
+        Assert.Equal(own, await ShownAsync(name));
+
+        using var client = Client(out _);
+        using var answer = await client.SendAsync(Get(name, "/"), Ct);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => ShownAsync("xn--mnchen-3ya.example.net"));
+
+        await SetAsync(HttpsState.On);
+        await UntilAsync(status => status is { Https: true, Redirect: true });
+        Assert.Equal((HttpStatusCode.TemporaryRedirect, $"https://{name}/x"), await PlainAsync(name, "/x"));
+    }
+
+    [Fact]
     public async Task A_renewed_certificate_is_used_without_a_restart()
     {
         var first = await AddCertificateAsync("wildcard", "*.example.com");
@@ -277,7 +307,7 @@ public sealed class EdgeTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_certificate_is_in_use_while_https_listens_and_the_last_one_stays()
+    public async Task A_certificate_is_in_use_while_https_listens_and_the_last_one_stays_while_its_the_way_in()
     {
         await AddCertificateAsync("wildcard", "*.example.com");
         await AddCertificateAsync("elsewhere", "other.example.net");
@@ -310,6 +340,7 @@ public sealed class EdgeTests : IAsyncLifetime
         Assert.Equal("wildcard", await InUseAsync());
 
         Assert.Null(await RemoveAsync("elsewhere"));
+        await SetAsync(HttpsState.On);
         Assert.Equal("certificates.last-one", await RemoveAsync("wildcard"));
         await SetAsync(HttpsState.Off);
         await UntilAsync(status => status == EdgeStatus.Closed);
@@ -509,6 +540,8 @@ public sealed class EdgeTests : IAsyncLifetime
         Assert.True(Listeners.IsClosed(http));
         Assert.Equal("address.pending", (await SaveAsync(admin, new HttpsEdit(HttpsState.Testing, _https, _redirect, null, null, (await SavedAsync()).Version())))?.Code);
 
+        // Going back never asks, whatever saving asks for.
+        await AskAsync(secondStep: true);
         var changes = _factory.Services.GetRequiredService<AddressChanges>();
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
@@ -910,7 +943,7 @@ public sealed class EdgeTests : IAsyncLifetime
         return shown();
     }
 
-    private HttpsSettings Settings(HttpsState state, string address = "127.0.0.1") => new() { State = state, Port = _https, RedirectPort = _redirect, Address = address };
+    private HttpsSettings Settings(HttpsState state, string address = "127.0.0.1") => new() { State = state, Port = _https, RedirectPort = _redirect, Address = address, LocalAddress = "192.168.1.10" };
 
     private async Task StartAsync()
     {
@@ -965,22 +998,43 @@ public sealed class EdgeTests : IAsyncLifetime
         }
     }
 
+    // Below the numbers the system gives out itself, to HomePort's own http port 0 as well as to any outgoing connection, so
+    // nothing takes it in the meantime. Never the same one twice in a run.
     private static int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        while (true)
+        {
+            var port = Random.Shared.Next(20_000, 30_000);
+            if (!GivenOut.TryAdd(port, true))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Any, port) { ExclusiveAddressUse = true };
+                listener.Start();
+                return port;
+            }
+            catch (SocketException)
+            {
+                // Something else has it, or Windows keeps it for itself.
+            }
+        }
     }
 
     private async Task<HttpsSettings> SavedAsync() =>
         HttpsSettings.Parse(await _factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleOrDefaultAsync(Ct)))!;
 
-    private async Task<AdminError?> SaveAsync(User user, HttpsEdit edit)
+    private Task AskAsync(bool secondStep) =>
+        _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = secondStep }, Ct));
+
+    private async Task<AdminError?> SaveAsync(User user, HttpsEdit edit, bool confirmed = true)
     {
         AdminError? error;
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
-            var call = AdminCall.ForPage(scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, user));
+            var call = AdminCall.ForPage(scope.ServiceProvider, confirmed ? Confirmed.Caller(scope.ServiceProvider, user) : new CurrentUser(user.Id, user.Username, user.GroupId, "not-confirmed"));
             error = await AdminWrite.RunAsync(call.Db, () => HttpsAdmin.SaveAsync(call, edit, Portal, null, Ct), Ct);
         }
 

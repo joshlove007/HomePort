@@ -210,7 +210,7 @@ internal static partial class CertificatesAdmin
             return stale;
         }
 
-        if (await LastOneAsync(call, settings, item, onlyPrevious, cancellationToken) is { } last)
+        if (await LastOneAsync(call, settings, onlyPrevious ? [item.Previous] : [item.Current, item.Previous], null, cancellationToken) is { } last)
         {
             return last;
         }

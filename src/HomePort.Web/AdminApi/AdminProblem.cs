@@ -31,7 +31,8 @@ internal static class AdminProblem
     /// <param name="title">Human words, in HomePort's tone. Never a value the caller sent.</param>
     /// <param name="errors">Per-field messages for <c>422</c>, keyed by the field's JSON name.</param>
     /// <param name="extra">More members for the body (an <c>etag</c>, for example). Never a secret.</param>
-    public static IResult Result(int status, string code, string title, IDictionary<string, string[]>? errors = null, IDictionary<string, object?>? extra = null)
+    /// <param name="detail">What it's about and what to do, for the few codes that document it.</param>
+    public static IResult Result(int status, string code, string title, IDictionary<string, string[]>? errors = null, IDictionary<string, object?>? extra = null, string? detail = null)
     {
         var extensions = new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = code };
         if (errors is { Count: > 0 })
@@ -49,7 +50,7 @@ internal static class AdminProblem
             extensions["traceId"] = trace;
         }
 
-        return TypedResults.Problem(statusCode: status, title: title, type: TypeBase, extensions: extensions);
+        return TypedResults.Problem(detail: detail, statusCode: status, title: title, type: TypeBase, extensions: extensions);
     }
 
     /// <summary>Writes a problem as the whole response (for middleware and authentication handlers).</summary>
