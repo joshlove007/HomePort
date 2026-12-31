@@ -6,6 +6,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLog
+@inject SecretFileRule FileRule
 @inject HomePort.Web.Homepage.ConnectionTest Connection
 
 @* The settings form of one *arr app, shared by the Sonarr, Radarr and Lidarr pages. *@
@@ -122,7 +123,7 @@
 
     private ArrForm Form() => new(_url, _token, _disableCertCheck, _useCustomCertificate, _unmonitored, _cinemaRelease, _digitalRelease, _physicalRelease, _pastDays, _futureDays);
 
-    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLog);
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, FileRule, SecretLog);
 
     private async Task SaveAsync()
     {

@@ -36,6 +36,12 @@ internal static class SeerrConnectionTest
             return checks;
         }
 
+        var files = services.GetRequiredService<SecretFileRule>();
+        foreach (var problem in new[] { files.Problem(settings.ApiKeyFile), files.Problem(settings.FallbackPasswordFile) }.OfType<string>().Distinct())
+        {
+            checks.Add(new SsoCheck(false, problem));
+        }
+
         var apiKey = await services.GetRequiredService<SecretStore>().ResolveAsync(
             SeerrSsoSettings.ApiKeySecret, string.IsNullOrWhiteSpace(settings.ApiKeyFile) ? null : settings.ApiKeyFile.Trim(), cancellationToken);
         if (!string.IsNullOrEmpty(apiKey))

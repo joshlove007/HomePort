@@ -64,11 +64,15 @@ public sealed class CapturedText
 public sealed class HomePortFactory : WebApplicationFactory<Program>
 {
     private readonly TempDirectory _data = new();
+    private readonly TempDirectory _secretFiles = new();
 
     /// <summary>A data folder another host left, as if this one is HomePort restarted on it.</summary>
     public string? DataFolder { get; init; }
 
     public string DataPath => DataFolder ?? _data.Path;
+
+    /// <summary>The folder <c>file:</c> settings may name files in, as <c>/run/secrets</c> is in the container.</summary>
+    public string SecretFilesPath => _secretFiles.Path;
 
     /// <summary>Request header that sets the connection's remote address, as a real client or proxy would have.</summary>
     public const string RemoteAddressHeader = "X-Test-Remote-Address";
@@ -87,6 +91,7 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("HomePort:DataPath", DataPath);
+        builder.UseSetting("HomePort:SecretFileFolder", SecretFilesPath);
         // Like an install that has its Admin: no setup token at startup, so /signin is the sign-in page whether or not a
         // test has added anyone yet. The first-run tests turn it on.
         builder.UseSetting("HomePort:Setup:Enabled", "false");
@@ -220,6 +225,7 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         if (disposing)
         {
             _data.Dispose();
+            _secretFiles.Dispose();
         }
     }
 

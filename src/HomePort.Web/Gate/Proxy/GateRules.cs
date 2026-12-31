@@ -253,6 +253,13 @@ internal static class GateRules
         return entries.Where(entry => !kept.Contains(entry.Trim())).Select(TooWide).FirstOrDefault(problem => problem is not null);
     }
 
+    /// <summary>Whether <paramref name="entries"/> let in an address that <paramref name="saved"/> didn't. Writing one differently, or narrower, adds nothing.</summary>
+    public static bool AddsNetworks(IEnumerable<string> entries, IEnumerable<string?>? saved)
+    {
+        var before = ParseNetworks((saved ?? []).OfType<string>()).Networks;
+        return ParseNetworks(entries).Networks.Any(network => !HomeNetwork.Covers(before, network));
+    }
+
     /// <summary>The saved entries of a LAN list that cover too much (<see cref="TooWide"/>), for the gate page's warning.</summary>
     public static List<string> TooWideEntries(IEnumerable<string?>? entries) =>
         [.. (entries ?? []).OfType<string>().Where(entry => TooWide(entry) is not null).Select(entry => entry.Trim())];

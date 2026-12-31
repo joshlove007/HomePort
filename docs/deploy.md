@@ -275,6 +275,13 @@ HomePort can also answer on HTTPS without DSM's proxy, off by default: [HomePort
   password (*Admin > System > Email*, see [email-and-self-service.md](email-and-self-service.md)) takes one too, and
   so do the Jellyfin and Seerr API keys and the Seerr fallback password (*Admin > App sign-on*) and the SHIP card's
   metrics token (*Admin > Homepage > SHIP*). Other settings don't take file references yet.
+
+  HomePort only reads such files in `/run/secrets`, up to 64 KB each. If yours are mounted somewhere else, name that
+  folder with `HomePort__SecretFileFolder` (one folder, in the compose file; it isn't in the UI). A whole disk (`/`), the data folder, a folder in it and a folder that contains
+  it are ignored: HomePort says so in the log and on those pages, and keeps to `/run/secrets`. Links are followed as
+  long as they stay in the folder, so Kubernetes secrets work. Paths with `..`, network and device paths and anything in
+  HomePort's data folder are never read. A setting that names another file stays as it
+  is but counts as a missing file: its page and the log say which folder is allowed.
 - **Entra without a client secret.** The Entra provider page can make a certificate instead (kept in `/config/keys`,
   valid two years); upload the public `.cer` to the app registration under *Certificates & secrets*. Then there's no
   client secret to store at all.
