@@ -12,7 +12,7 @@
 @inject TimeProvider Time
 @inject NavigationManager Navigation
 
-<PageTitle>Import from Organizr · HomePort</PageTitle>
+<PageTitle>Import from Organizr · Admin · HomePort</PageTitle>
 
 <AdminPageShell Title="Import from Organizr">
     <DescriptionContent>
@@ -46,10 +46,10 @@
                             Your own tab images from <code>data/userTabs/</code> and avatars from <code>plugins/images/userAvatars/</code>,
                             up to @MaxImages files of @(MaxImageBytes / 1024 / 1024) MB each. Organizr's bundled images aren't needed.
                         </MudText>
-                        <MudText Typo="Typo.body2" Class="mt-2">Tab images (<code>data/userTabs/</code>)</MudText>
-                        <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.TabImage)" multiple accept="image/*" disabled="@_busy" />
-                        <MudText Typo="Typo.body2" Class="mt-2">Avatars (<code>plugins/images/userAvatars/</code>)</MudText>
-                        <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.Avatar)" multiple accept="image/*" disabled="@_busy" />
+                        <MudText Typo="Typo.body2" Class="mt-2 d-block" HtmlTag="label" for="import-tab-images">Tab images (<code>data/userTabs/</code>)</MudText>
+                        <InputFile id="import-tab-images" OnChange="e => UploadImagesAsync(e, ImportImageKind.TabImage)" multiple accept="image/*" disabled="@_busy" />
+                        <MudText Typo="Typo.body2" Class="mt-2 d-block" HtmlTag="label" for="import-avatars">Avatars (<code>plugins/images/userAvatars/</code>)</MudText>
+                        <InputFile id="import-avatars" OnChange="e => UploadImagesAsync(e, ImportImageKind.Avatar)" multiple accept="image/*" disabled="@_busy" />
                         @if (_uploads.Images.Count > 0)
                         {
                             <MudText Typo="Typo.body2" Color="Color.Success">@_uploads.Images.Count image(s) uploaded</MudText>
@@ -70,7 +70,7 @@
 
         @if (_busy)
         {
-            <MudProgressLinear Indeterminate="true" Class="mb-4" />
+            <MudProgressLinear Indeterminate="true" Class="mb-4" aria-label="Working" />
         }
 
         @if (_error is not null)

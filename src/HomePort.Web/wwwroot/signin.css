@@ -390,6 +390,11 @@
   border-color: var(--hp-muted);
 }
 
+/* The field a refused form is about (FormError.cs); the message above the form says why. */
+.hp-signin-page .hp-signin-form input[aria-invalid="true"]:not([type="checkbox"]):not([type="hidden"]) {
+  border-color: var(--hp-error);
+}
+
 .hp-signin-page .hp-signin-form input:not([type="checkbox"]):focus-visible {
   border-color: var(--hp-signin-focus);
   outline: 2px solid var(--hp-signin-focus);

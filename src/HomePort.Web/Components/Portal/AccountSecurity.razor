@@ -29,7 +29,7 @@
 
     @if (_error is not null)
     {
-        <p class="hp-account-note hp-account-note-warn" role="alert">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error</span></p>
+        <p class="hp-account-note hp-account-note-warn" role="alert" id="@_error.Id">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error.Message</span></p>
     }
 
     @if (_offer == PasswordChangeOffer.Directory && _surface is { } surface && !ManageHomePortTwoFactor)
@@ -69,19 +69,19 @@
 
         @if (_passwordError is not null)
         {
-            <p class="hp-account-note hp-account-note-warn" role="alert" id="password-error">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_passwordError</span></p>
+            <p class="hp-account-note hp-account-note-warn" role="alert" id="@_passwordError.Id">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_passwordError.Message</span></p>
         }
 
         @if (_offer == PasswordChangeOffer.Available)
         {
-            <form method="post" @formname="password-change" @onsubmit="ChangePasswordAsync" data-enhance="false" class="hp-account-form" aria-describedby="@(_passwordError is null ? null : "password-error")">
+            <form method="post" @formname="password-change" @onsubmit="ChangePasswordAsync" data-enhance="false" class="hp-account-form">
                 <AntiforgeryToken />
                 @* A hidden user name lets password managers file the new password under the right account. *@
                 <input type="text" name="username" value="@_user?.Username" autocomplete="username" hidden />
                 <label for="password-current">Current password</label>
-                <input id="password-current" name="CurrentPassword" type="password" autocomplete="current-password" required maxlength="@PasswordSignIn.MaxPasswordLength" />
+                <input id="password-current" name="CurrentPassword" type="password" autocomplete="current-password" required maxlength="@PasswordSignIn.MaxPasswordLength" @attributes="@FormError.Attributes(_passwordError, "password-current", first: _passwordError is not null)" />
                 <label for="password-new">New password</label>
-                <input id="password-new" name="NewPassword" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" aria-describedby="password-rules" />
+                <input id="password-new" name="NewPassword" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" @attributes="@FormError.Attributes(_passwordError, "password-new", hint: "password-rules")" />
                 <p class="hp-muted hp-account-small" id="password-rules">At least @PasswordDialog.MinimumLength characters. A few unrelated words make a strong password that's easy to remember.</p>
                 <label for="password-confirm">New password again</label>
                 <input id="password-confirm" name="ConfirmPassword" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" />
@@ -116,11 +116,11 @@
             }
             @if (_offer == PasswordChangeOffer.Directory && _portalChange is not null)
             {
-                <p><a class="hp-account-link" href="@_portalChange" target="_blank" rel="noopener">Change it in @_portalName</a></p>
+                <p><a class="hp-account-link" href="@_portalChange" target="_blank" rel="noopener">Change it in @_portalName<span class="hp-visually-hidden"> (opens in a new window)</span></a></p>
             }
             @if (_resetUrl is not null)
             {
-                <p><a class="hp-account-link" href="@_resetUrl" rel="noopener" target="@(_resetNewTab ? "_blank" : null)">@_resetText</a></p>
+                <p><a class="hp-account-link" href="@_resetUrl" rel="noopener" target="@(_resetNewTab ? "_blank" : null)">@_resetText@if (_resetNewTab){<span class="hp-visually-hidden"> (opens in a new window)</span>}</a></p>
             }
         }
     </section>
@@ -177,7 +177,7 @@
             <form method="post" @formname="totp-disable" @onsubmit="DisableAsync" class="hp-account-form">
                 <AntiforgeryToken />
                 <label for="totp-disable-code">To turn it off, enter a current code or a recovery code</label>
-                <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required />
+                <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required @attributes="@FormError.Attributes(_error, "totp-disable-code")" />
                 <div class="hp-account-actions">
                     <button type="submit" class="hp-account-button">Turn off two-factor sign-in</button>
                 </div>
@@ -192,7 +192,7 @@
                 <AntiforgeryToken />
                 <input type="hidden" name="EnrollToken" value="@_enrollToken" />
                 <label for="totp-confirm-code">Code from the app</label>
-                <input id="totp-confirm-code" name="ConfirmCode" inputmode="numeric" autocomplete="one-time-code" required autofocus />
+                <input id="totp-confirm-code" name="ConfirmCode" inputmode="numeric" autocomplete="one-time-code" required @attributes="@FormError.Attributes(_error, "totp-confirm-code", first: true)" />
                 <div class="hp-account-actions">
                     <button type="submit" class="hp-account-button hp-account-primary">Turn on two-factor sign-in</button>
                 </div>
@@ -271,7 +271,7 @@
     private string? _portalChange;
     private string _portalName = PasswordPortalSettings.DefaultName;
     private bool _passwordChanged;
-    private string? _passwordError;
+    private FormError? _passwordError;
 
     private User? _user;
     private bool _hasTwoFactor;
@@ -284,7 +284,7 @@
     private string? _enrollToken;
     private IReadOnlyList<string>? _recoveryCodes;
     private string? _message;
-    private string? _error;
+    private FormError? _error;
 
     private CancellationToken Aborted => HttpContext.RequestAborted;
 
@@ -395,7 +395,7 @@
             return;
         }
 
-        _passwordError = result switch
+        var message = result switch
         {
             PasswordChangeResult.WrongCurrent => "Your current password isn't right. Nothing was changed.",
             PasswordChangeResult.LockedOut => "Too many wrong passwords. Please wait a minute and try again.",
@@ -408,6 +408,13 @@
             PasswordChangeResult.CrossSite => "That request didn't come from this page. Please try again here.",
             _ => "Your password can't be changed here.",
         };
+        // None of the passwords comes back in the page. The one to blame takes focus; for the new one twice, the first.
+        _passwordError = new FormError("password-error", message, result switch
+        {
+            PasswordChangeResult.WrongCurrent => "password-current",
+            PasswordChangeResult.Mismatch or PasswordChangeResult.TooShort or PasswordChangeResult.TooLong or PasswordChangeResult.SameAsCurrent => "password-new",
+            _ => null,
+        });
     }
 
     private static string? SafeLink(string? url) =>
@@ -436,7 +443,7 @@
         _expiredConfirmPosted = false;
         if (_user is null || _hasTwoFactor || ReadEnrollToken() is not { } secret)
         {
-            _error = _hasTwoFactor ? "Two-factor sign-in is already on." : "That took too long. Please start again.";
+            _error = new FormError("security-error", _hasTwoFactor ? "Two-factor sign-in is already on." : "That took too long. Please start again.");
             return;
         }
 
@@ -447,7 +454,7 @@
 
         if (Totp.Match(secret, ConfirmCode, Time.GetUtcNow(), null) is not { } step)
         {
-            _error = "That code didn't work. Check the time on your phone and try the next code.";
+            _error = new FormError("security-error", "That code didn't work. Check the time on your phone and try the next code.", "totp-confirm-code");
             ShowEnrollment(secret);
             return;
         }
@@ -460,7 +467,7 @@
             if (await Secrets.ExistsAsync(PasswordSignIn.TotpSecretName(_user.Id), Aborted))
             {
                 _hasTwoFactor = true;
-                _error = "Two-factor sign-in is already on.";
+                _error = new FormError("security-error", "Two-factor sign-in is already on.");
                 return;
             }
 
@@ -488,7 +495,7 @@
         var status = await PasswordSignIn.CheckTwoFactorAsync(HttpContext, settings, _user, DisableCode, _user.SecurityStamp, Aborted);
         if (status != SignInStatus.Success)
         {
-            _error = status == SignInStatus.LockedOut ? "Too many attempts. Please wait a minute and try again." : "That code didn't work.";
+            _error = new FormError("security-error", status == SignInStatus.LockedOut ? "Too many attempts. Please wait a minute and try again." : "That code didn't work.", "totp-disable-code");
             return;
         }
 
