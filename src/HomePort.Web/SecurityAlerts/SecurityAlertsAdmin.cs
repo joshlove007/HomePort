@@ -129,8 +129,9 @@ internal static partial class SecurityAlertsAdmin
             }
         }
 
-        if ((Quiets(saved, submitted) || (saved.Webhook.Enabled && !SecretStore.KeepsStored(typed.WebhookUrl) && url != await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName)) ||
-                (saved.Ntfy.Enabled && (serverChanged || (!SecretStore.KeepsStored(typed.NtfyTopic) && topic != await secrets.GetAsync(SecurityAlertSettings.NtfyTopicName))))) &&
+        if ((Quiets(saved, submitted) ||
+                (saved.Webhook.Enabled && (await ChangesAsync(SecurityAlertSettings.WebhookUrlName, typed.WebhookUrl) || await ChangesAsync(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret))) ||
+                (saved.Ntfy.Enabled && (serverChanged || await ChangesAsync(SecurityAlertSettings.NtfyTopicName, typed.NtfyTopic) || await ChangesAsync(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken)))) &&
             await confirm(CancellationToken.None) is { } unconfirmed)
         {
             return unconfirmed;
@@ -150,6 +151,9 @@ internal static partial class SecurityAlertsAdmin
         }
         await db.SaveChangesAsync();
         return null;
+
+        async Task<bool> ChangesAsync(string name, string? value) =>
+            !SecretStore.KeepsStored(value) && value.Trim() != (await secrets.GetAsync(name) ?? string.Empty);
     }
 
     // Whether somebody who heard about something wouldn't any more. A channel's other address counts too (SaveAsync).
@@ -157,7 +161,8 @@ internal static partial class SecurityAlertsAdmin
         Enum.GetValues<SecurityEvent>().Any(kind => kind != SecurityEvent.Test && before.IsOn(kind) && !after.IsOn(kind)) ||
         after.FailedSignInCount > before.FailedSignInCount || after.FailedSignInMinutes < before.FailedSignInMinutes ||
         (before.Email.Enabled && (!after.Email.Enabled || before.Email.UserIds.Except(after.Email.UserIds).Any())) ||
-        (before.Webhook.Enabled && !after.Webhook.Enabled) || (before.Ntfy.Enabled && !after.Ntfy.Enabled);
+        (before.Webhook.Enabled && (!after.Webhook.Enabled || (before.Webhook.AllowLan && !after.Webhook.AllowLan))) ||
+        (before.Ntfy.Enabled && (!after.Ntfy.Enabled || (before.Ntfy.AllowLan && !after.Ntfy.AllowLan)));
 
     /// <summary>
     /// Puts back the saved channel, but for being off, when it's off, and keeps its secrets as stored: email its chosen

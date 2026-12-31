@@ -251,18 +251,21 @@ internal static class GateAdmin
     /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
     /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
     /// visitors' cookies, learns who they are or stops checking the server's certificate. Who gets in, how it looks and
-    /// turning things off don't ask.
+    /// turning things off don't ask, and header rules for its answers have their own rule (<see cref="GateHeaderRules.NeedsProof"/>).
     /// </summary>
     internal static bool NeedsProof(HomePortDb db, GatedApp app)
     {
         var entry = db.Entry(app);
         return entry.State == EntityState.Added ||
-            entry.Property(a => a.BackendUrl).IsModified || entry.Property(a => a.Host).IsModified || entry.Property(a => a.PathPrefix).IsModified ||
+            entry.Property(a => a.BackendUrl).OriginalValue.TrimEnd('/') != app.BackendUrl.TrimEnd('/') ||
+            entry.Property(a => a.Host).IsModified || entry.Property(a => a.PathPrefix).IsModified ||
             TurnedOn(a => a.PassPortalCookies) || TurnedOn(a => a.SendIdentityHeaders) || TurnedOn(a => a.AcceptAnyCertificate) ||
             (app.ForwardCookies == GateCookieForwarding.All
                 ? entry.Property(a => a.ForwardCookies).OriginalValue != GateCookieForwarding.All
                 : app.CookieAllowList.Except(entry.Property(a => a.CookieAllowList).OriginalValue ?? [], StringComparer.Ordinal).Any() &&
-                    entry.Property(a => a.ForwardCookies).OriginalValue != GateCookieForwarding.All);
+                    entry.Property(a => a.ForwardCookies).OriginalValue != GateCookieForwarding.All) ||
+            (entry.ComplexCollection(a => a.HeaderRules).IsModified &&
+                GateHeaderRules.NeedsProof(((GatedApp)entry.OriginalValues.ToObject()).HeaderRules, app.HeaderRules));
 
         bool TurnedOn(System.Linq.Expressions.Expression<Func<GatedApp, bool>> setting) =>
             entry.Property(setting) is { CurrentValue: true, OriginalValue: false };

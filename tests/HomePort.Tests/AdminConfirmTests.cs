@@ -12,6 +12,7 @@ using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using HomePort.Web.Logbook;
 using HomePort.Web.Mail;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.SelfService;
@@ -48,6 +49,12 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: another cookie")]
     [InlineData("gate: who's signed in")]
     [InlineData("gate: any certificate")]
+    [InlineData("gate: header rule for the answers")]
+    [InlineData("gate: changed header rule")]
+    [InlineData("gate: protection no longer sent")]
+    [InlineData("gate: app's protection removed")]
+    [InlineData("import: header rule")]
+    [InlineData("sign-in page: links")]
     [InlineData("import: new app")]
     [InlineData("import: server")]
     [InlineData("tab: app address")]
@@ -67,6 +74,12 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("alerts: fewer people")]
     [InlineData("alerts: more tries")]
     [InlineData("alerts: another webhook")]
+    [InlineData("alerts: another signing secret")]
+    [InlineData("alerts: another ntfy token")]
+    [InlineData("alerts: no ntfy token")]
+    [InlineData("alerts: no LAN addresses")]
+    [InlineData("logbook: shorter")]
+    [InlineData("logbook: later silence warning")]
     [InlineData("groups: co-admin by default")]
     public async Task These_changes_ask_first(string change)
     {
@@ -86,6 +99,9 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: who gets in")]
     [InlineData("gate: off")]
     [InlineData("gate: less for the app")]
+    [InlineData("gate: header rule for the app")]
+    [InlineData("gate: ordinary header rule gone")]
+    [InlineData("sign-in page: words")]
     [InlineData("import: who gets in")]
     [InlineData("mail: sender")]
     [InlineData("recovery: words")]
@@ -94,6 +110,8 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("audit: forever")]
     [InlineData("forward auth: fewer hosts")]
     [InlineData("alerts: more")]
+    [InlineData("logbook: longer")]
+    [InlineData("logbook: earlier silence warning")]
     [InlineData("groups: ordinary by default")]
     public async Task These_changes_next_to_them_do_not(string change)
     {
@@ -107,6 +125,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     // Saving a page as it is asks for nothing.
     [Theory]
     [InlineData("gate: nothing")]
+    [InlineData("gate: a slash after the server")]
     [InlineData("mail: nothing")]
     [InlineData("recovery: nothing")]
     [InlineData("alerts: nothing")]
@@ -151,6 +170,8 @@ public sealed partial class AdminConfirmTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, status);
         Assert.Contains("send your password as currentPassword", body, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { upstream = "http://192.168.0.99/", currentPassword = "wrong" })).Status);
+        var rules = new[] { new { on = "response", action = "set", name = "Link", value = "</app.css>; rel=preload" } };
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { headerRules = rules })).Status);
         var import = new { format = "homeport-gate/1", apps = new[] { new { host = "new.example.com", upstream = "http://192.168.0.31/", group = "User" } } };
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Post, GateUrl + "/import?preview=false", import)).Status);
         Assert.Equal(before, await StateAsync());
@@ -197,7 +218,8 @@ public sealed partial class AdminConfirmTests : IDisposable
         foreach (var (key, value) in new[]
         {
             ("oidcEntraDiscoveryUrl", "https://id.example.test/.well-known/openid-configuration"), ("oidcEnabled", "true"), ("authBackendHost", "ldaps://dc.example.test"),
-            ("registrationPassword", "synthetic-new"), ("jellyfinURL", "https://media.example.test"), ("somethingHomePortDoesntKnow", "1"),
+            ("registrationPassword", "synthetic-new"), ("jellyfinURL", "https://media.example.test"),
+            ("loginResetUrl", "https://reset.example.test"), ("loginRegisterUrl", "https://register.example.test"), ("loginForgotUsernameUrl", "https://username.example.test"), ("somethingHomePortDoesntKnow", "1"),
         })
         {
             // Its own password next to the key adds nothing.
@@ -237,16 +259,20 @@ public sealed partial class AdminConfirmTests : IDisposable
             {
                 ImportRun = false,
                 Email = new() { Enabled = true, UserIds = [alice.Id, bob.Id] },
-                Webhook = new() { Enabled = true, Host = "hooks.example.com" },
+                Webhook = new() { Enabled = true, Host = "hooks.example.com", AllowLan = true },
+                Ntfy = new() { Enabled = true, Server = "https://ntfy.example.com" },
             }, Ct);
             db.Secrets.RemoveRange(db.Secrets);
-            db.GatedApps.Add(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.168.0.20:8989/", MinGroupId = GroupLevels.User, SendIdentityHeaders = false, ForwardCookies = GateCookieForwarding.OnlyNamed, CookieAllowList = ["lang"] });
+            db.GatedApps.Add(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.168.0.20:8989/", MinGroupId = GroupLevels.User, SendIdentityHeaders = false, ForwardCookies = GateCookieForwarding.OnlyNamed, CookieAllowList = ["lang"],
+                HeaderRules = [Answer("Strict-Transport-Security", "max-age=600"), Answer("X-Frame-Note", "one")] });
             await db.SaveChangesAsync(Ct);
         });
         await using var scope = _factory.Services.CreateAsyncScope();
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
         await secrets.SetAsync(SecurityAlertSettings.WebhookUrlName, "https://hooks.example.com/one", Ct);
         await secrets.SetAsync(SecurityAlertSettings.WebhookSecretName, "synthetic-signing-secret", Ct);
+        await secrets.SetAsync(SecurityAlertSettings.NtfyTopicName, "synthetic-topic", Ct);
+        await secrets.SetAsync(SecurityAlertSettings.NtfyTokenName, "synthetic-ntfy", Ct);
         await secrets.SetAsync(SelfServiceSettings.RegistrationPasswordSecret, "synthetic", Ct);
         await _factory.UpdateAsync(db =>
         {
@@ -256,6 +282,9 @@ public sealed partial class AdminConfirmTests : IDisposable
         });
         return new CurrentUser(alice.Id, alice.Username, GroupLevels.Admin, "alices-session");
     }
+
+    private static GateHeaderRule Answer(string name, string? value, GateHeaderAction action = GateHeaderAction.Set) =>
+        new() { Direction = GateHeaderDirection.Response, Action = action, Name = name, Value = value };
 
     private Task<User> UserAsync(string name) => _factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Username == name, Ct));
 
@@ -276,7 +305,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             }
 
             async Task<AdminError?> Import(string app) =>
-                (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options, $$"""{ "format": "homeport-gate/1", "apps": [{{app}}] }""", call.ConfirmAsync)).Error;
+                (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options, $$"""{ "format": "homeport-gate/1.1", "apps": [{{app}}] }""", call.ConfirmAsync)).Error;
 
             async Task<AdminError?> Mail(Action<MailSettings> edit, string? password = SecretStore.Masked)
             {
@@ -292,14 +321,21 @@ public sealed partial class AdminConfirmTests : IDisposable
                 return await SelfServiceAdmin.SaveAsync(services, current, settings, SecretStore.Masked, call.ConfirmAsync);
             }
 
-            async Task<AdminError?> Alerts(Action<SecurityAlertSettings> edit, string? webhook = SecretStore.Masked)
+            async Task<AdminError?> Alerts(Action<SecurityAlertSettings> edit, string? webhook = SecretStore.Masked, string? signing = SecretStore.Masked, string? ntfy = SecretStore.Masked)
             {
                 var settings = await store.GetAsync<SecurityAlertSettings>(SecurityAlertSettings.Section, Ct);
                 edit(settings);
-                return await SecurityAlertsAdmin.SaveAsync(services, current, settings, new SecurityAlertSecrets(webhook, SecretStore.Masked, SecretStore.Masked, SecretStore.Masked), call.ConfirmAsync);
+                return await SecurityAlertsAdmin.SaveAsync(services, current, settings, new SecurityAlertSecrets(webhook, signing, SecretStore.Masked, ntfy), call.ConfirmAsync);
             }
 
             Task<AdminError?> Retention(int days) => AuditRetention.SetDaysAsync(call.Db, current, days, TimeProvider.System, call.ConfirmAsync, Ct);
+            async Task<AdminError?> SignInPage(Action<SigninSettings> edit)
+            {
+                var (form, ldap) = (await store.GetAsync<SigninSettings>(SigninSettings.Section, Ct), await store.GetAsync<LdapSettings>(LdapSettings.Section, Ct));
+                edit(form);
+                return await SigninSettingsAdmin.SaveAsync(call, form, ldap, SecretStore.Masked, null, "", _ => { }, Ct);
+            }
+
             Task<AdminError?> Forward(string hosts, string? page = null) =>
                 ForwardAuthPage.SaveSettingsAsync(call.Db, current, TimeProvider.System, hosts, page is not null, page, null, call.ConfirmAsync);
             async Task<AdminError?> Default(int group) =>
@@ -315,6 +351,22 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: another cookie": return await Gate(f => f.CookieAllowList = "lang, session");
                 case "gate: who's signed in": return await Gate(f => f.SendIdentityHeaders = true);
                 case "gate: any certificate": return await Gate(f => f.AcceptAnyCertificate = true);
+                case "gate: header rule for the answers": return await Gate(f => f.HeaderRules.Add(Answer("Link", "</app.css>; rel=preload")));
+                case "gate: changed header rule": return await Gate(f => f.HeaderRules[1].Value = "two");
+                case "gate: protection no longer sent": return await Gate(f => f.HeaderRules.RemoveAt(0));
+                case "gate: app's protection removed": return await Gate(f => f.HeaderRules.Add(Answer("X-Content-Type-Options", null, GateHeaderAction.Remove)));
+                case "gate: ordinary header rule gone": return await Gate(f => f.HeaderRules.RemoveAt(1));
+                case "gate: header rule for the app": return await Gate(f => f.HeaderRules.Add(new GateHeaderRule { Direction = GateHeaderDirection.Request, Action = GateHeaderAction.Set, Name = "X-Theme", Value = "dark" }));
+                case "gate: a slash after the server":
+                    await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.BackendUrl, "http://192.168.0.20:8989"), Ct);
+                    return await Gate(f => f.ActivityTimeoutSeconds = 45);
+                case "import: header rule": return await Import("""{ "host": "app.example.com", "headerRules": [{ "on": "response", "action": "set", "name": "Link", "value": "</a.css>" }] }""");
+                case "sign-in page: links": return await SignInPage(s => s.ResetUrl = "https://reset.example.net");
+                case "sign-in page: words": return await SignInPage(s => (s.Title, s.ResetText) = ("Welcome", "Lost it?"));
+                case "logbook: shorter": return await LogbookSources.SetRetentionAsync(services, current, 30, call.ConfirmAsync, Ct);
+                case "logbook: longer": return await LogbookSources.SetRetentionAsync(services, current, 700, call.ConfirmAsync, Ct);
+                case "logbook: later silence warning": return await LogbookSources.SetSilenceAsync(services, current, 10_080, call.ConfirmAsync, Ct);
+                case "logbook: earlier silence warning": return await LogbookSources.SetSilenceAsync(services, current, 30, call.ConfirmAsync, Ct);
                 case "gate: who gets in": return await Gate(f => (f.MinGroupId, f.ShowOnStartPage) = (GroupLevels.AnySignedIn, true));
                 case "gate: off": return await Gate(f => f.Enabled = false);
                 case "gate: less for the app": return await Gate(f => f.CookieAllowList = "");
@@ -355,6 +407,10 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "alerts: fewer people": return await Alerts(s => s.Email.UserIds = [current.Id!.Value]);
                 case "alerts: more tries": return await Alerts(s => s.FailedSignInCount = 50);
                 case "alerts: another webhook": return await Alerts(_ => { }, "https://hooks.example.net/two");
+                case "alerts: another signing secret": return await Alerts(_ => { }, signing: "synthetic-other-secret-1234567890");
+                case "alerts: another ntfy token": return await Alerts(_ => { }, ntfy: "synthetic-other");
+                case "alerts: no ntfy token": return await Alerts(_ => { }, ntfy: "");
+                case "alerts: no LAN addresses": return await Alerts(s => s.Webhook.AllowLan = false);
                 case "alerts: more": return await Alerts(s => (s.ImportRun, s.FailedSignInCount) = (true, 3));
                 case "alerts: nothing": return await Alerts(_ => { });
                 case "groups: co-admin by default": return await Default(GroupLevels.CoAdmin);
@@ -365,7 +421,7 @@ public sealed partial class AdminConfirmTests : IDisposable
 
     private Task<string> StateAsync() => _factory.QueryAsync(async db => string.Join('\n',
     [
-        .. (await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(Ct)).Select(a => JsonSerializer.Serialize(new { a.Id, a.Host, a.BackendUrl, a.Enabled, a.MinGroupId, a.PassPortalCookies, a.ForwardCookies, a.CookieAllowList, a.SendIdentityHeaders, a.AcceptAnyCertificate })),
+        .. (await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(Ct)).Select(a => JsonSerializer.Serialize(new { a.Id, a.Host, a.BackendUrl, a.Enabled, a.MinGroupId, a.PassPortalCookies, a.ForwardCookies, a.CookieAllowList, a.SendIdentityHeaders, a.AcceptAnyCertificate, a.HeaderRules })),
         .. (await db.Settings.AsNoTracking().OrderBy(s => s.Name).ToListAsync(Ct)).Select(s => s.Name + s.Json),
         .. (await db.Secrets.AsNoTracking().Where(s => s.Name != "compat.apiKey").OrderBy(s => s.Name).ToListAsync(Ct)).Select(s => s.Name + s.ProtectedValue),
         "default " + await db.Groups.Where(g => g.IsDefault).Select(g => g.Id).SingleAsync(Ct),

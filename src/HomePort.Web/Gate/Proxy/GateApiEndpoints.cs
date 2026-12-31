@@ -221,7 +221,7 @@ internal static class GateApiEndpoints
         }
 
         if (patch.Upstream is not null || patch.Host is not null || patch.IdentityHeaders == true || patch.AcceptAnyCertificate == true ||
-            patch.ForwardCookies is not null || patch.CookieAllowList is not null)
+            patch.ForwardCookies is not null || patch.CookieAllowList is not null || patch.HeaderRules is not null)
         {
             call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "changing where an app leads or what it gets");
         }

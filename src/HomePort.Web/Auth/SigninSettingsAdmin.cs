@@ -17,7 +17,7 @@ internal static class SigninSettingsAdmin
 
     public static AdminError AdminsOnly { get; } = new(StatusCodes.Status403Forbidden, "Only admins can do that.");
 
-    /// <summary>Whether <paramref name="form"/> changes more than what the sign-in page says and links to.</summary>
+    /// <summary>Whether <paramref name="form"/> changes more than what the sign-in page says.</summary>
     /// <param name="bindPassword">As typed: masked keeps the stored one, empty clears it.</param>
     public static bool NeedsProof(
         SigninSettings stored, SigninSettings form, LdapSettings storedLdap, LdapSettings ldap, string? bindPassword, bool hasBindPassword)

@@ -577,19 +577,23 @@ its 10 minutes:
 - **Loosening these settings**, SHIP's groups for HomePort's levels, and starting or stopping to follow SHIP.
 - **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
 - **Admin › Sign-in**: how passwords are checked, the directory, its lookup password and CA certificate, how long sessions
-  last and which hosts people may return to. What the sign-in page says and links to doesn't ask. `PUT /api/v2/config`
+  last and which hosts people may return to. Where the sign-in page's links lead (**Forgot password**, **Forgot username**,
+  **Create account**) asks too, and only an Admin may change it; what the page says doesn't ask. `PUT /api/v2/config`
   with a session asks for the same as `current_password` or `code`, and for every key but the portal's and the homepage's.
 - **Admin › App sign-on** for Jellyfin and Seerr, which get people's passwords when they sign in.
 - **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
   address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending
-  it the identity headers, accepting any certificate from it. Its name, icon, order and who gets in don't ask, nor does turning something off.
+  it the identity headers, accepting any certificate from it, a new or changed header rule for its answers, or taking away
+  one that sets a protection (such as `Strict-Transport-Security`). Its name, icon, order and who gets in don't ask, nor
+  does turning something off.
 - **Connecting an app through the Dock**, and **Approve again**, before the app is asked; and taking an update that moves
   the app's page. **Check for updates** doesn't ask.
 - **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for
   **Forward auth**, a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
 - **Recovery & sign-up** when it lets more people do something, and **Admin or Co-Admin as the group new accounts start in**.
-- **What's written down**: a shorter time to keep the audit log, turning off a security alert or where alerts go, and
-  sending them to another webhook or ntfy address.
+- **What's written down**: a shorter time to keep the audit log or the Logbook, a later warning about a silent Logbook
+  source, turning off a security alert or where alerts go, sending them to another webhook or ntfy address, another
+  webhook signing secret or ntfy token, and turning off **Allow LAN addresses**.
 - **Linking a sign-in to an Admin or Co-Admin account.** The page checks it. Every link carries a one-time ticket for this
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
   on the error page repeats the link.

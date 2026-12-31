@@ -292,7 +292,7 @@ checks again each time it loads the rules:
   `Access-Control-*`, which could let other sites read the app with someone's sign-in;
 - caching: `Cache-Control`, `Vary`, `ETag`, `Last-Modified` and their like;
 - the connection and the body: `Connection`, `Upgrade`, `Transfer-Encoding`, `Content-Length`, `Content-Type`,
-  `Content-Encoding`, `Range`, `Alt-Svc` and their like, `Location`, `Service-Worker-Allowed`, and headers that steer a proxy in front
+  `Content-Encoding`, `Range`, `Alt-Svc` and their like, `Location`, `Refresh`, `Service-Worker-Allowed`, and headers that steer a proxy in front
   (`X-Accel-*`, `X-Sendfile`).
 
 For a gated Dock pairing, the gate leaves the app's framing headers, redirects and validators alone. Its own

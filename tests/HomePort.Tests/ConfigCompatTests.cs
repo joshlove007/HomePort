@@ -264,12 +264,11 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         using var client = await SignedInAsync(GroupLevels.CoAdmin);
         var title = Unique("Portal");
 
-        (await PutAsync(client, "/api/v2/config", new { title, loginResetText = "Forgot?", loginForgotUsernameUrl = "https://ship.example.test/forgot-username", homepageBookmarksEnabled = true }))
+        (await PutAsync(client, "/api/v2/config", new { title, loginResetText = "Forgot?", homepageBookmarksEnabled = true }))
             .AssertSuccess("Config items updated");
         Assert.Equal(title, (await GetAsync(client, "/api/v2/config/title")).Data.GetString());
-        Assert.Equal("https://ship.example.test/forgot-username", (await GetAsync(client, "/api/v2/config/loginForgotUsernameUrl")).Data.GetString());
 
-        foreach (var forbidden in new object[] { new { title = "x", authType = "both" }, new { plexToken = "synthetic" }, new { plexURL = "https://evil.example.test" }, new { someUnknownKey = "x" } })
+        foreach (var forbidden in new object[] { new { title = "x", authType = "both" }, new { plexToken = "synthetic" }, new { plexURL = "https://evil.example.test" }, new { loginForgotUsernameUrl = "https://ship.example.test/forgot-username" }, new { someUnknownKey = "x" } })
         {
             (await PutAsync(client, "/api/v2/config", forbidden)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         }
