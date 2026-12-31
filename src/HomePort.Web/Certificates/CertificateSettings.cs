@@ -1,0 +1,97 @@
+namespace HomePort.Web.Certificates;
+
+/// <summary>
+/// HomePort's own certificates (settings section <c>certificates</c>; docs/certificates.md): what there is and which name
+/// uses which. Nothing here is secret: private keys are only in <see cref="CertificateFiles"/>, and only
+/// <see cref="CertificatesAdmin"/> writes the section.
+/// </summary>
+internal sealed class CertificateSettings
+{
+    public const string Section = "certificates";
+
+    public List<StoredCertificate> Items { get; set; } = [];
+
+    /// <summary>The certificate an Admin chose for a name (name to <see cref="StoredCertificate.Id"/>).</summary>
+    public Dictionary<string, string> Choices { get; set; } = [];
+
+    /// <summary>The certificate used first for every name it covers that has no choice of its own.</summary>
+    public string? DefaultId { get; set; }
+
+    /// <summary>
+    /// Key files no certificate uses any more, and when they're deleted (<see cref="CertificateHousekeeping"/>). In the
+    /// same save as the change that let go of them, so a crash in between can't leave a removed key behind for good.
+    /// </summary>
+    public Dictionary<string, DateTime> Discard { get; set; } = [];
+
+    public StoredCertificate? Find(string id) => Items.Find(item => item.Id == id);
+}
+
+/// <summary>One certificate: what it serves now, the one before it, and a signing request waiting for its certificate.</summary>
+internal sealed class StoredCertificate
+{
+    /// <summary>A plain name (<see cref="CertificateNames.IsId"/>). Never part of a file path.</summary>
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>Who manages it (<see cref="Data.ItemOwners"/>).</summary>
+    public string Owner { get; set; } = "homeport";
+
+    /// <summary>An Admin loaded it, so while it's valid it goes before the others.</summary>
+    public bool ByHand { get; set; }
+
+    public CertificateVersion? Current { get; set; }
+
+    /// <summary>The one <see cref="Current"/> replaced, used when that can't be.</summary>
+    public CertificateVersion? Previous { get; set; }
+
+    public CertificateRequested? Pending { get; set; }
+
+    /// <summary>The names of the files this certificate needs.</summary>
+    public IEnumerable<string> Files() => new[] { Current?.File, Previous?.File, Pending?.File }.OfType<string>();
+}
+
+/// <summary>A certificate as it was added. All of it can be read from the certificate itself.</summary>
+internal sealed class CertificateVersion
+{
+    /// <summary>The name of its files in <see cref="CertificateFiles"/>, made by HomePort.</summary>
+    public string File { get; set; } = string.Empty;
+
+    public List<string> Names { get; set; } = [];
+
+    public string Issuer { get; set; } = string.Empty;
+
+    public DateTime NotBefore { get; set; }
+
+    public DateTime NotAfter { get; set; }
+
+    /// <summary>SHA-256 of the certificate, 64 lower-case hex digits.</summary>
+    public string Fingerprint { get; set; } = string.Empty;
+
+    /// <summary>"ECDSA P-256", "RSA 2048".</summary>
+    public string KeyType { get; set; } = string.Empty;
+
+    /// <summary>One of <see cref="CertificateTrust"/>'s words, as judged when it was added.</summary>
+    public string Trust { get; set; } = string.Empty;
+}
+
+/// <summary>A key HomePort made and its signing request (public), waiting for the certificate.</summary>
+internal sealed class CertificateRequested
+{
+    /// <summary>As <see cref="CertificateVersion.File"/>; the certificate that answers the request keeps it.</summary>
+    public string File { get; set; } = string.Empty;
+
+    public List<string> Names { get; set; } = [];
+
+    public string Csr { get; set; } = string.Empty;
+
+    public DateTime Created { get; set; }
+
+    public DateTime Expires { get; set; }
+}
+
+/// <summary>Who trusts a certificate, for the page's warnings.</summary>
+internal static class CertificateTrust
+{
+    public const string Public = "public";
+    public const string Private = "private";
+    public const string SelfSigned = "self-signed";
+}

@@ -1,0 +1,652 @@
+@page "/admin/gate/certificates"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Certificates", Icon = Icons.Material.Outlined.WorkspacePremium, Group = "Access", Parent = "/admin/gate", Order = 43)]
+@inherits AdminPage
+@using System.Security.Cryptography
+@using System.Text
+@using HomePort.Web.Admin
+@using HomePort.Web.Certificates
+@using HomePort.Web.Components.Shared
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject CertificateHousekeeping Housekeeping
+
+<PageTitle>Certificates · Admin · HomePort</PageTitle>
+<link rel="stylesheet" href="@Assets["css/certificates.css"]" />
+
+<BrowserZone>
+<AdminPageShell Title="Certificates" Docs="certificates.md"
+                Description="The certificates HomePort will use when it answers on HTTPS itself, and which address uses which.">
+    <Actions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => Open(Panel.Upload)" Disabled="_busy">Add certificate</MudButton>
+    </Actions>
+    <Help>
+        <p>
+            Add a certificate you already have (PEM or PFX), or let HomePort make the private key and give you a signing
+            request for your certificate authority. With a signing request the key never leaves HomePort.
+        </p>
+        <p>
+            Private keys are stored encrypted in the data folder's <code>tls/</code>. They're never shown again, and they
+            aren't in HomePort's backups or exports: after moving to a new server, add the certificates again.
+        </p>
+    </Help>
+    <ChildContent>
+        <MudAlert Severity="Severity.Info" Class="mb-4">
+            <strong>Not in use yet.</strong> This version of HomePort can't turn HTTPS on, so nothing here changes how people reach
+            it. Your reverse proxy keeps serving its own certificate. You can get certificates ready here for when it can.
+        </MudAlert>
+
+        @if (_panel != Panel.None)
+        {
+            <MudPaper Outlined="true" Class="pa-4 mb-4" id="hp-certificate-form">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">@PanelTitle</MudText>
+                <MudStack Spacing="3">
+                    @if (_panel is Panel.Upload or Panel.Request)
+                    {
+                        <MudRadioGroup T="Panel" Value="_panel" ValueChanged="Switch" Class="hp-radio-stack" aria-label="Where the private key comes from">
+                            <MudRadio T="Panel" Value="Panel.Upload" Color="Color.Primary">
+                                <span class="hp-radio-title">I have a certificate and its key</span>
+                                <span class="hp-radio-hint">Upload PEM files or a PFX.</span>
+                            </MudRadio>
+                            <MudRadio T="Panel" Value="Panel.Request" Color="Color.Primary">
+                                <span class="hp-radio-title">Make a key and a signing request</span>
+                                <span class="hp-radio-hint">HomePort keeps the key. You send the request (CSR) to your certificate authority and put in what comes back.</span>
+                            </MudRadio>
+                        </MudRadioGroup>
+                    }
+                    @if (_panel == Panel.Upload && !MaySendKeys)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true">
+                            You opened HomePort over plain HTTP, so a private key you upload could be read on the way. Open HomePort over
+                            HTTPS to upload one, or make a key and a signing request here instead: that's safe over HTTP too.
+                        </MudAlert>
+                    }
+                    else if (_panel == Panel.Upload)
+                    {
+                        <DropZone Id="hp-certificate-file" What="the certificate" Accept=".pem,.crt,.cer,.pfx,.p12" Hint="PEM with its chain (often fullchain.pem), or a PFX"
+                                  MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _certificateFile = e.File" OnRejected="_ => _certificateFile = null" />
+                        <DropZone Id="hp-certificate-key" What="the private key" Accept=".key,.pem" Hint="Only if it's in a file of its own (often privkey.pem)"
+                                  MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _keyFile = e.File" OnRejected="_ => _keyFile = null" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_passphrase" Label="Password (optional)" InputType="InputType.Password" autocomplete="off"
+                                      HelperText="Only if the PFX or key has one. HomePort uses it once and doesn't keep it." />
+                    }
+                    @if (_panel == Panel.Request)
+                    {
+                        <MudTextField T="string" Immediate="true" @bind-Value="_names" Label="Names" Lines="2" MaxLength="20000"
+                                      HelperText="The addresses it's for, separated by spaces or lines, like *.example.com example.com" />
+                    }
+                    @if (_target is null && (_panel == Panel.Request || (_panel == Panel.Upload && MaySendKeys)))
+                    {
+                        <MudTextField T="string" Immediate="true" @bind-Value="_id" Label="Call it (optional)" MaxLength="CertificateNames.MaxIdLength"
+                                      HelperText="Lowercase letters, digits and dashes, like &quot;wildcard&quot;. Empty: made from its first name." />
+                    }
+                    @if (_panel == Panel.Answer && _target?.Item.Pending is { } pending)
+                    {
+                        <div>
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3">1. Send this signing request to your certificate authority</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                For @CertificateNames.Shorten(pending.Names, 10). It isn't secret. HomePort keeps its key until <LocalDate Value="pending.Expires" />.
+                            </MudText>
+                            <pre class="hp-certificate-pem" tabindex="0" aria-label="Signing request">@pending.Csr</pre>
+                            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="() => CopyAsync(pending.Csr)">Copy</MudButton>
+                            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Class="ml-2"
+                                       Href="@($"data:application/pkcs10;base64,{Convert.ToBase64String(Encoding.ASCII.GetBytes(pending.Csr))}")"
+                                       download="@($"{_target.Item.Id}.csr")">Download</MudButton>
+                        </div>
+                        <div>
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-2">2. Put in the certificate they send back</MudText>
+                            <DropZone Id="hp-certificate-answer" What="the certificate" Accept=".pem,.crt,.cer" Hint="With its intermediates, if they sent any"
+                                      MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _certificateFile = e.File" OnRejected="_ => _certificateFile = null" />
+                            <MudTextField T="string" Immediate="true" @bind-Value="_answer" Label="Or paste it" Lines="4" MaxLength="CertificateReader.MaxFileBytes" Class="mt-2"
+                                          Placeholder="-----BEGIN CERTIFICATE-----" Disabled="@(_certificateFile is not null)" />
+                        </div>
+                    }
+                    @if (PanelWarning is { } warning)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
+                    }
+                    @if (_problem is not null)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" role="alert">@_problem</MudAlert>
+                    }
+                    @if (_panel != Panel.Upload || MaySendKeys)
+                    {
+                        <StepUpField @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+                    }
+                </MudStack>
+                <MudStack Row="true" Spacing="2" Class="mt-3">
+                    @if (_panel != Panel.Upload || MaySendKeys)
+                    {
+                        <MudButton Variant="Variant.Filled" Color="@(Destroys ? Color.Error : Color.Primary)" OnClick="SubmitAsync" Disabled="@(_busy || !_ready || !HasInput)">@SubmitLabel</MudButton>
+                    }
+                    <MudButton Variant="Variant.Text" OnClick="Close" Disabled="_busy">@(_panel == Panel.Answer ? "Close" : "Cancel")</MudButton>
+                </MudStack>
+            </MudPaper>
+        }
+
+        @if (_overview is null)
+        {
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading certificates" />
+        }
+        else
+        {
+            <MudStack Spacing="4">
+                <section aria-labelledby="hp-certificates-title">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" id="hp-certificates-title" Class="mb-2">Your certificates</MudText>
+                    @if (_overview.Certificates.Count == 0)
+                    {
+                        <EmptyState Icon="@Icons.Material.Outlined.WorkspacePremium" Text="No certificates yet. Add one you have, or make a signing request." />
+                    }
+                    else
+                    {
+                        <div class="hp-list hp-certificate-list" role="list" aria-labelledby="hp-certificates-title">
+                            @foreach (var row in _overview.Certificates)
+                            {
+                                <div class="hp-list-row hp-certificate-row" role="listitem">
+                                    <div class="hp-list-main">
+                                        <div class="hp-certificate-name">@row.Item.Id <StatusBadge Status="Badge(row)" Label="@StateWords(row)" /></div>
+                                        @if (Shown(row) is { } shown)
+                                        {
+                                            <div class="hp-certificate-line">@CertificateNames.Shorten(shown.Names)</div>
+                                            <div class="hp-certificate-line mud-text-secondary">
+                                                @(shown.Trust == CertificateTrust.SelfSigned ? "Self-signed" : $"From {shown.Issuer}") · @shown.KeyType ·
+                                                @(shown.NotAfter > _now ? "valid until" : "expired") <LocalDate Value="shown.NotAfter" />
+                                            </div>
+                                            <details class="hp-certificate-more">
+                                                <summary>Details</summary>
+                                                <dl>
+                                                    <dt>All names</dt><dd>@string.Join(", ", shown.Names)</dd>
+                                                    <dt>SHA-256</dt><dd><code>@shown.Fingerprint</code></dd>
+                                                    <dt>Valid from</dt><dd><LocalDate Value="shown.NotBefore" /></dd>
+                                                    <dt>Added</dt><dd>@(row.Item.ByHand ? "By hand" : $"By {row.Item.Owner}")</dd>
+                                                    @if (row.Item.Previous is { } previous)
+                                                    {
+                                                        <dt>Previous</dt><dd>@previous.Issuer, until <LocalDate Value="previous.NotAfter" />@(row.Previous is null ? " (its key isn't here)" : null)</dd>
+                                                    }
+                                                </dl>
+                                            </details>
+                                        }
+                                        @foreach (var note in Notes(row))
+                                        {
+                                            <div class="hp-certificate-note">@note</div>
+                                        }
+                                        @if (row.Item.Pending is not null)
+                                        {
+                                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Class="mt-1" OnClick="() => Open(Panel.Answer, row)" Disabled="@(_busy || !row.HasPendingKey)">Finish signing request</MudButton>
+                                        }
+                                    </div>
+                                    <div class="hp-list-actions">
+                                        <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {row.Item.Id}")" Dense="true"
+                                                 AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Disabled="_busy">
+                                            <MudMenuItem Icon="@Icons.Material.Outlined.UploadFile" OnClick="() => Open(Panel.Upload, row)">Replace…</MudMenuItem>
+                                            <MudMenuItem Icon="@Icons.Material.Outlined.Key" OnClick="() => Open(Panel.Request, row)">New signing request…</MudMenuItem>
+                                            @if (row.Item.Pending is not null)
+                                            {
+                                                <MudMenuItem Icon="@Icons.Material.Outlined.Cancel" Class="hp-menu-danger" OnClick="() => Open(Panel.Cancel, row)">Cancel signing request…</MudMenuItem>
+                                            }
+                                            @if (row.Item.Previous is not null)
+                                            {
+                                                <MudMenuItem Icon="@Icons.Material.Outlined.History" Class="hp-menu-danger" OnClick="() => Open(Panel.DropPrevious, row)">Delete the previous one…</MudMenuItem>
+                                            }
+                                            <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Class="hp-menu-danger" OnClick="() => Open(Panel.Remove, row)">Remove…</MudMenuItem>
+                                        </MudMenu>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </section>
+
+                <MudPaper Outlined="true" Class="hp-settings-card pa-4">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="hp-settings-card-title">Which address uses which</MudText>
+                    <MudText Class="hp-settings-card-help">
+                        On Automatic, a certificate you added by hand goes first, then an exact name before a wildcard, then the one that
+                        lasts longest. An expired certificate is never used while a valid one covers the address.
+                    </MudText>
+                    @if (_overview.Names.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2">HomePort doesn't know its own address yet. Set <code>HomePort__PublicUrl</code> to see it here.</MudText>
+                    }
+                    else
+                    {
+                        @if (_overview.Certificates.Any(row => row.Item.Current is not null))
+                        {
+                            <MudSelect T="string" @bind-Value="_form.Default" Label="Use first" Class="mb-4"
+                                       HelperText="For every address it covers that has no choice of its own below.">
+                                <MudSelectItem T="string" Value="string.Empty">Automatic</MudSelectItem>
+                                @foreach (var row in _overview.Certificates.Where(row => row.Item.Current is not null))
+                                {
+                                    <MudSelectItem T="string" Value="row.Item.Id">@row.Item.Id</MudSelectItem>
+                                }
+                            </MudSelect>
+                        }
+                        <div class="hp-certificate-names" role="list" aria-label="Addresses">
+                            @foreach (var name in _overview.Names)
+                            {
+                                <div class="hp-certificate-address" role="listitem">
+                                    <div>
+                                        <div class="hp-certificate-host">@name.Name</div>
+                                        <div class="hp-certificate-why @(name.Id is null || name.Reason == ChoiceReason.NothingValid || name.Overruled ? "hp-certificate-why-bad" : null)">@Why(name)</div>
+                                    </div>
+                                    @if (OptionsFor(name.Name) is { Count: > 0 } options)
+                                    {
+                                        <MudSelect T="string" Value="_form.Choices.GetValueOrDefault(name.Name, string.Empty)" ValueChanged="id => _form.Choices[name.Name] = id"
+                                                   Label="Certificate" aria-label="@($"Certificate for {name.Name}")">
+                                            <MudSelectItem T="string" Value="string.Empty">Automatic</MudSelectItem>
+                                            @foreach (var option in options)
+                                            {
+                                                <MudSelectItem T="string" Value="option">@option</MudSelectItem>
+                                            }
+                                        </MudSelect>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </MudPaper>
+
+                @if (_saved.IsDirty(_form))
+                {
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Confirm it's you to change which certificate is used.</MudText>
+                        <StepUpField @key="@($"choices-{_choicesAttempt}")" @ref="_choicesStepUp" @bind-Ready="_choicesReady" ConfirmLabel="Yes, it's me" />
+                    </MudPaper>
+                }
+                <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" CanSave="_choicesReady" OnSave="SaveChoicesAsync" OnDiscard="LoadAsync" />
+            </MudStack>
+        }
+    </ChildContent>
+</AdminPageShell>
+</BrowserZone>
+
+@code {
+    public const string Path = "/admin/gate/certificates";
+
+    private enum Panel
+    {
+        None,
+        Upload,
+        Request,
+        Answer,
+        Cancel,
+        DropPrevious,
+        Remove,
+    }
+
+    private sealed class Form
+    {
+        public Dictionary<string, string> Choices { get; set; } = [];
+
+        /// <summary>Empty for none: a select shows null as nothing picked.</summary>
+        public string Default { get; set; } = string.Empty;
+    }
+
+    private CertificateOverview? _overview;
+    private DateTime _now;
+    private Form _form = new();
+    private readonly FormSnapshot _saved = new();
+    private bool _busy;
+
+    private Panel _panel;
+    private CertificateStatus? _target;
+    private string? _problem;
+    private int _attempt;
+    private StepUpField? _stepUp;
+    private bool _ready;
+    private string? _id;
+    private string? _names;
+    private string? _answer;
+    private string? _passphrase;
+    private IBrowserFile? _certificateFile;
+    private IBrowserFile? _keyFile;
+
+    private int _choicesAttempt;
+    private StepUpField? _choicesStepUp;
+    private bool _choicesReady;
+
+    private bool MaySendKeys => CertificatesAdmin.MaySendKeys(new Uri(Navigation.Uri));
+
+    private bool Destroys => _panel is Panel.Cancel or Panel.DropPrevious or Panel.Remove;
+
+    private bool HasInput => _panel switch
+    {
+        Panel.Upload => _certificateFile is not null,
+        Panel.Request => !string.IsNullOrWhiteSpace(_names),
+        Panel.Answer => _certificateFile is not null || !string.IsNullOrWhiteSpace(_answer),
+        _ => true,
+    };
+
+    private string PanelTitle => (_panel, _target?.Item.Id) switch
+    {
+        (Panel.Upload or Panel.Request, { } id) => $"Replace \"{id}\"",
+        (Panel.Answer, { } id) => $"Finish \"{id}\"",
+        (Panel.Cancel, { } id) => $"Cancel the signing request for \"{id}\"?",
+        (Panel.DropPrevious, { } id) => $"Delete the previous certificate of \"{id}\"?",
+        (Panel.Remove, { } id) => $"Remove \"{id}\"?",
+        _ => "Add a certificate",
+    };
+
+    private string SubmitLabel => _panel switch
+    {
+        Panel.Upload => _target is null ? "Add certificate" : "Replace certificate",
+        Panel.Request => "Make signing request",
+        Panel.Answer => "Add certificate",
+        Panel.Cancel => "Cancel request",
+        Panel.DropPrevious => "Delete it",
+        _ => "Remove",
+    };
+
+    private string? PanelWarning => _panel switch
+    {
+        Panel.Request when _target?.Item.Pending is not null => "This takes the place of the request that's waiting now: a certificate made from that one won't work any more.",
+        Panel.Cancel => "HomePort deletes the request's private key. A certificate made from this request won't work any more.",
+        Panel.DropPrevious => "HomePort deletes its private key too, so it can't go back to it.",
+        Panel.Remove when _target is { } target => "HomePort deletes its private key too. That can't be undone: to use it again you need your own copy." +
+            (target.UsedFor.Count > 0 ? $" It's the one for {CertificateNames.Shorten(target.UsedFor)}." : string.Empty),
+        _ => null,
+    };
+
+    private protected override async Task LoadAsync()
+    {
+        _now = Time.GetUtcNow().UtcDateTime;
+        await using var scope = Scopes.CreateAsyncScope();
+        _overview = await CertificateOverview.ReadAsync(scope.ServiceProvider, CancellationToken.None);
+        _form = new Form
+        {
+            Choices = _overview.Names.ToDictionary(n => n.Name, n => _overview.Settings.Choices.GetValueOrDefault(n.Name, string.Empty), StringComparer.Ordinal),
+            Default = _overview.Settings.DefaultId ?? string.Empty,
+        };
+        _saved.Take(_form);
+    }
+
+    private void Open(Panel panel, CertificateStatus? target = null)
+    {
+        Clear();
+        (_panel, _target) = (panel, target);
+        _names = panel == Panel.Request && target is not null ? string.Join(' ', (Shown(target)?.Names ?? target.Item.Pending?.Names) ?? []) : null;
+        Focus.Open("#hp-certificate-form");
+    }
+
+    private void Switch(Panel panel)
+    {
+        var target = _target;
+        Clear();
+        (_panel, _target) = (panel, target);
+        _names = panel == Panel.Request && target is not null ? string.Join(' ', Shown(target)?.Names ?? []) : null;
+    }
+
+    private void Close()
+    {
+        Clear();
+        Focus.Return();
+    }
+
+    private void Clear()
+    {
+        _panel = Panel.None;
+        _target = null;
+        _problem = null;
+        _ready = false;
+        _attempt++;
+        _id = _names = _answer = _passphrase = null;
+        _certificateFile = _keyFile = null;
+    }
+
+    private async Task SubmitAsync()
+    {
+        _busy = true;
+        _problem = null;
+        try
+        {
+            // Files are read (and a key's passphrase worked out) only for someone who is an Admin right now.
+            if (await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not { GroupId: GroupLevels.Admin })
+            {
+                await ShowRefusalAsync(AdminError.NotAuthorized);
+                return;
+            }
+
+            // What the page can tell by itself, before it uses up the code.
+            _problem = TypingProblem();
+            if (_problem is not null)
+            {
+                return;
+            }
+
+            var id = _target?.Item.Id;
+            switch (_panel)
+            {
+                case Panel.Upload:
+                    await UploadAsync(id);
+                    break;
+                case Panel.Request:
+                    var (names, made) = (_names, id ?? (string.IsNullOrWhiteSpace(_id) ? CertificateNames.SuggestId(CertificateNames.Parse(_names).Names) : _id.Trim()));
+                    if (await ChangeAsync((call, code) => CertificatesAdmin.RequestAsync(call, made, names, replace: id is not null, code, CancellationToken.None), "Signing request made") &&
+                        _overview?.Certificates.FirstOrDefault(row => row.Item.Id == made) is { } created)
+                    {
+                        Open(Panel.Answer, created);
+                    }
+
+                    break;
+                case Panel.Answer when _target?.Item.Pending is { } pending:
+                    var answer = _certificateFile is null ? Encoding.UTF8.GetBytes(_answer ?? string.Empty) : await ReadFileAsync(_certificateFile);
+                    if (answer is not null)
+                    {
+                        await ChangeAsync((call, code) => CertificatesAdmin.AnswerAsync(call, id!, pending.File, answer, code, CancellationToken.None), "Certificate added");
+                    }
+
+                    break;
+                case Panel.Cancel:
+                    await ChangeAsync((call, code) => CertificatesAdmin.CancelRequestAsync(call, id!, code, CancellationToken.None), "Signing request cancelled");
+                    break;
+                case Panel.DropPrevious:
+                    await ChangeAsync((call, code) => CertificatesAdmin.DropPreviousAsync(call, id!, code, CancellationToken.None), "Previous certificate deleted");
+                    break;
+                case Panel.Remove:
+                    await ChangeAsync((call, code) => CertificatesAdmin.RemoveAsync(call, id!, code, CancellationToken.None), "Certificate removed");
+                    break;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string? TypingProblem()
+    {
+        if (_panel == Panel.Request && CertificateNames.Parse(_names).Problem is { } names)
+        {
+            return names;
+        }
+
+        return _target is not null || string.IsNullOrWhiteSpace(_id) || CertificateNames.IsId(_id.Trim())
+            ? null
+            : $"What you call it has to be lowercase letters, digits and dashes, at most {CertificateNames.MaxIdLength}.";
+    }
+
+    private async Task UploadAsync(string? id)
+    {
+        // The page hides the form over plain HTTP; this is for one that was open before.
+        if (!MaySendKeys || _certificateFile is null)
+        {
+            return;
+        }
+
+        byte[]? certificateBytes = null, keyBytes = null;
+        try
+        {
+            certificateBytes = await ReadFileAsync(_certificateFile);
+            keyBytes = _keyFile is null || certificateBytes is null ? null : await ReadFileAsync(_keyFile);
+            if (certificateBytes is null || (_keyFile is not null && keyBytes is null))
+            {
+                return;
+            }
+
+            // Working out a passphrase takes a moment: not on the page's thread, and before the write lock.
+            var (passphrase, now) = (_passphrase, Time.GetUtcNow().UtcDateTime);
+            var (certificate, problem) = await Task.Run(() => CertificateReader.Read(certificateBytes, keyBytes, passphrase, now));
+            using (certificate)
+            {
+                if (certificate is null)
+                {
+                    _problem = problem;
+                    return;
+                }
+
+                await ChangeAsync((call, code) => CertificatesAdmin.SaveAsync(call, id ?? _id, certificate, replace: id is not null, code, CancellationToken.None),
+                    id is null ? "Certificate added" : "Certificate replaced");
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(certificateBytes);
+            CryptographicOperations.ZeroMemory(keyBytes);
+        }
+    }
+
+    // Makes the change with the code typed, then deletes the keys it let go of. Closes the panel when it worked.
+    private async Task<bool> ChangeAsync(Func<AdminCall, string?, Task<AdminError?>> change, string success)
+    {
+        var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
+        if (await ChangeInScopeAsync((services, caller) => change(AdminCall.ForPage(services, caller), code), success) is { } error)
+        {
+            _problem = error.Message;
+            return false;
+        }
+
+        await Housekeeping.RunAsync(CancellationToken.None);
+        Close();
+        return true;
+    }
+
+    private async Task SaveChoicesAsync()
+    {
+        _busy = true;
+        try
+        {
+            var code = _choicesStepUp is null ? null : await _choicesStepUp.TakeCodeAsync();
+            var choices = _form.Choices.ToDictionary(c => c.Key, string? (c) => c.Value, StringComparer.Ordinal);
+            if (await ChangeInScopeAsync((services, caller) => CertificatesAdmin.SaveChoicesAsync(AdminCall.ForPage(services, caller), choices, _form.Default, code, CancellationToken.None), "Certificate choices saved") is null)
+            {
+                _choicesReady = false;
+                _choicesAttempt++;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // The whole file in one buffer the caller can wipe, or null (and the problem shown) when the browser couldn't send it.
+    private async Task<byte[]?> ReadFileAsync(IBrowserFile file)
+    {
+        if (file.Size is <= 0 or > CertificateReader.MaxFileBytes)
+        {
+            _problem = file.Size <= 0 ? $"{file.Name} is empty." : $"{file.Name} is larger than 64 KB, which is more than a certificate or key needs.";
+            return null;
+        }
+
+        var bytes = new byte[file.Size];
+        try
+        {
+            await using var stream = file.OpenReadStream(CertificateReader.MaxFileBytes);
+            await stream.ReadExactlyAsync(bytes);
+            return bytes;
+        }
+        catch (Exception exception) when (exception is IOException or JSException or InvalidOperationException or TimeoutException)
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            _problem = $"{file.Name} couldn't be read. Choose it again.";
+            return null;
+        }
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            Snackbar.Add("Signing request copied", Severity.Normal);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("Couldn't copy. Select the request and copy it yourself", Severity.Warning);
+        }
+    }
+
+    // What the row is about: the version in use, else what the database remembers of one whose key isn't here.
+    private static CertificateVersion? Shown(CertificateStatus row) => row.UsesPrevious ? row.Previous : row.Current ?? row.Item.Current;
+
+    private static AdminStatus Badge(CertificateStatus row) => row.State switch
+    {
+        CertificateState.Ok => AdminStatus.Ok,
+        CertificateState.Expired => AdminStatus.Problem,
+        _ => AdminStatus.NeedsSetup,
+    };
+
+    private static string StateWords(CertificateStatus row) => row.State switch
+    {
+        CertificateState.Ok => "Ready",
+        CertificateState.Expired => "Expired",
+        CertificateState.Pending => "Waiting for its certificate",
+        _ => "Needs its certificate again",
+    };
+
+    private static IEnumerable<string> Notes(CertificateStatus row)
+    {
+        if (row.UsesPrevious)
+        {
+            yield return "The current certificate can't be used, so this is the previous one.";
+        }
+        else if (row.State == CertificateState.NeedsCertificate)
+        {
+            yield return "HomePort doesn't have its private key, because keys aren't in backups. Use Replace or New signing request in its menu.";
+        }
+
+        if (Shown(row)?.Trust == CertificateTrust.SelfSigned)
+        {
+            yield return "Browsers warn about it until you add it to each device.";
+        }
+        else if (Shown(row)?.Trust == CertificateTrust.Private)
+        {
+            yield return "Devices may not trust its issuer. Add the issuer's root to each device, or, if it's a public certificate, replace it with one that includes the intermediates (often fullchain.pem).";
+        }
+
+        if (row.Item.Pending is not null && !row.HasPendingKey)
+        {
+            yield return "HomePort no longer has the key for its signing request. Make a new one.";
+        }
+    }
+
+    private List<string> OptionsFor(string name)
+    {
+        var options = _overview!.Certificates
+            .Where(row => CertificateNames.Covers((row.Item.Current?.Names ?? []).Concat(row.Item.Previous?.Names ?? []), name))
+            .Select(row => row.Item.Id).ToList();
+        // A choice that stopped covering the name still shows, so it can be changed.
+        if (_overview.Settings.Choices.GetValueOrDefault(name) is { } chosen && !options.Contains(chosen))
+        {
+            options.Add(chosen);
+        }
+
+        return options;
+    }
+
+    private string Why(CertificateChoice choice)
+    {
+        var chosen = choice.Overruled ? $"Your choice, {_overview!.Settings.Choices[choice.Name]}, can't be used here now. " : string.Empty;
+        return choice.Reason switch
+        {
+            ChoiceReason.None => chosen + "No certificate covers it.",
+            ChoiceReason.NothingValid => $"{chosen}{choice.Id}, which isn't valid now, but nothing valid covers it.",
+            ChoiceReason.Chosen => $"{choice.Id}: you chose it.",
+            ChoiceReason.Default => $"{chosen}{choice.Id}: the one to use first.",
+            ChoiceReason.OnlyOne => $"{chosen}{choice.Id}: the only valid one that covers it.",
+            ChoiceReason.ByHand => $"{chosen}{choice.Id}: added by hand.",
+            ChoiceReason.ExactName => $"{chosen}{choice.Id}: has this exact name.",
+            _ => $"{chosen}{choice.Id}: lasts longest.",
+        };
+    }
+}

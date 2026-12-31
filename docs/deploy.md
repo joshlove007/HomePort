@@ -513,6 +513,7 @@ Everything is in `/path/to/homeport/config`:
 | `backups/` | Automatic database copies made before each upgrade's migrations and before a restore, scheduled ones, and the ones Admins make on *Backup & restore* or with `POST /api/v2/backup`. | Yes |
 | `images/` | Uploaded and imported tab images and avatars. | Yes |
 | `certs/` | The custom CA uploaded on the Homepage admin page. | Yes |
+| `tls/` | The private keys of the certificates on the [Certificates](certificates.md) page, encrypted with `keys/`. A copy of both can be decrypted, so keep this one out. After moving to a new NAS, add the certificates again. | **No** |
 | `cache/` | Homepage artwork cache. Rebuilt on demand. | No |
 | `import/` | Temporary import copies, deleted after each import. | No |
 | `backup-work/`, `restore-pending/` | Exports waiting to be downloaded, archives being checked, a restore staged for the next start. Short-lived. | No |
@@ -526,9 +527,12 @@ The simplest consistent backup: stop the container, copy or Hyper Backup the fol
 ```bash
 cd /path/to/homeport
 sudo docker compose stop
-sudo sh -c 'umask 077; tar -C /path/to/homeport -czf /path/to/your/backups/homeport-$(date +%Y%m%d).tar.gz config'
+sudo sh -c 'umask 077; tar -C /path/to/homeport -czf /path/to/your/backups/homeport-$(date +%Y%m%d).tar.gz --exclude=config/tls config'
 sudo docker compose start
 ```
+
+With Hyper Backup, leave out `config/tls` too, and nothing else: without `config/keys` every stored secret is lost.
+Snapshots of the folder can't leave it out, so they also keep the keys of certificates you removed since.
 
 `umask 077` makes the archive owner-only (root) from the moment it's created. Treat the backup like a password store:
 the database alone holds password hashes and user data, the keys alone recover the Entra credential, and together

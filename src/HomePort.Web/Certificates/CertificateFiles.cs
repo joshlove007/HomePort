@@ -1,0 +1,158 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using HomePort.Web.Backups;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.DataProtection;
+
+namespace HomePort.Web.Certificates;
+
+/// <summary>
+/// The private keys of HomePort's certificates and their public chains, in <c>&lt;DataPath&gt;/tls/</c> (mode 700, files
+/// 600): <c>&lt;file&gt;.key</c>, encrypted with the Data Protection keys, and <c>&lt;file&gt;.pem</c>, the certificate and
+/// its intermediates. The names are random and made here, never from what anyone typed; one read from the database is
+/// checked before it's part of a path (<see cref="IsFileName"/>), since a restored database may hold anything.
+/// <para>
+/// The folder isn't in HomePort's backups or exports (docs/backup.md), and nothing outside this folder of code gets a key
+/// from it. Never log or show an exception's text from here with more than its type.
+/// </para>
+/// </summary>
+internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionProvider protection)
+{
+    public const string FolderName = "tls";
+    public const string Purpose = "HomePort.Tls.PrivateKey";
+    private const string KeySuffix = ".key";
+    private const string ChainSuffix = ".pem";
+    private const string TemporaryPrefix = ".new-";
+
+    public string Folder => Path.Combine(options.ResolvedDataPath, FolderName);
+
+    public static string NewName() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>Whether <paramref name="name"/> is one <see cref="NewName"/> could have made.</summary>
+    public static bool IsFileName(string? name) => name is { Length: 32 } && name.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+
+    public void SaveKey(string name, byte[] pkcs8) => Write(PathOf(name, KeySuffix), ProtectorOf(name).Protect(pkcs8));
+
+    public void SaveChain(string name, IEnumerable<X509Certificate2> chain) =>
+        Write(PathOf(name, ChainSuffix), Encoding.ASCII.GetBytes(string.Join('\n', chain.Select(c => c.ExportCertificatePem())) + "\n"));
+
+    /// <summary>The key as PKCS#8, which the caller wipes; null when it isn't here or can't be decrypted (another machine's, or damaged).</summary>
+    public byte[]? ReadKey(string name)
+    {
+        if (!IsFileName(name))
+        {
+            return null;
+        }
+
+        try
+        {
+            return ProtectorOf(name).Unprotect(File.ReadAllBytes(PathOf(name, KeySuffix)));
+        }
+        catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// What the stored certificate really says, or null when HomePort can't serve it: a file is missing or damaged, the key
+    /// isn't its own, or it isn't the certificate that was added (<see cref="CertificateVersion.Fingerprint"/>).
+    /// </summary>
+    public CertificateVersion? Check(CertificateVersion version)
+    {
+        if (ReadKey(version.File) is not { } key)
+        {
+            return null;
+        }
+
+        var chain = new X509Certificate2Collection();
+        try
+        {
+            chain.ImportFromPem(File.ReadAllText(PathOf(version.File, ChainSuffix)));
+            if (chain.Count == 0 || !CertificateReader.IsKeyOf(key, chain[0]))
+            {
+                return null;
+            }
+
+            var facts = CertificateReader.FactsOf(chain[0]);
+            (facts.File, facts.Trust) = (version.File, version.Trust);
+            return facts.Fingerprint == version.Fingerprint ? facts : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException || CertificateReader.IsBadInput(exception))
+        {
+            return null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            foreach (var certificate in chain)
+            {
+                certificate.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Deletes a key and its chain; false when a file is still there.</summary>
+    public bool Delete(string name)
+    {
+        if (!IsFileName(name))
+        {
+            return true;
+        }
+
+        // The key first: it's the one that matters if the second delete fails.
+        string[] paths = [PathOf(name, KeySuffix), PathOf(name, ChainSuffix)];
+        foreach (var path in paths)
+        {
+            BackupFolders.TryDelete(path);
+        }
+
+        return !paths.Any(File.Exists);
+    }
+
+    /// <summary>The names that have a file here.</summary>
+    public IReadOnlySet<string> List() =>
+        Directory.Exists(Folder)
+            ? Directory.EnumerateFiles(Folder).Select(Path.GetFileNameWithoutExtension).Where(IsFileName).OfType<string>().ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>();
+
+    /// <summary>Deletes half-written files a crash left. Only while no change is running (inside a write transaction).</summary>
+    public void DeleteHalfWritten()
+    {
+        if (Directory.Exists(Folder))
+        {
+            foreach (var path in Directory.EnumerateFiles(Folder, TemporaryPrefix + "*"))
+            {
+                BackupFolders.TryDelete(path);
+            }
+        }
+    }
+
+    // Each key has its own purpose, so one file's content can't stand in for another's.
+    private IDataProtector ProtectorOf(string name) => protection.CreateProtector(Purpose, name);
+
+    private string PathOf(string name, string suffix) =>
+        IsFileName(name) ? Path.Combine(Folder, name + suffix) : throw new ArgumentException("Not a certificate file name.", nameof(name));
+
+    // On disk in full (flushed) before it gets its name, so a crash leaves the old file or the new one, never half of one.
+    private void Write(string path, byte[] content)
+    {
+        PrivateDirectory.Ensure(Folder);
+        var temporary = Path.Combine(Folder, TemporaryPrefix + NewName());
+        try
+        {
+            using (var stream = BackupFolders.CreatePrivate(temporary))
+            {
+                stream.Write(content);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            BackupFolders.TryDelete(temporary);
+        }
+    }
+}

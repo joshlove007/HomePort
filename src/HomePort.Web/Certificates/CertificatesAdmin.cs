@@ -1,0 +1,438 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+
+namespace HomePort.Web.Certificates;
+
+/// <summary>
+/// Every change to HomePort's certificates. Each one is for an Admin on the admin pages who confirmed it's them
+/// (<see cref="FreshCode"/>), never a token, and is audited with ids, names, dates and fingerprints only. Run them inside
+/// <see cref="AdminWrite"/>, then <see cref="CertificateHousekeeping.RunAsync"/>, which deletes the keys a change let go of
+/// once that change is saved.
+/// </summary>
+internal static class CertificatesAdmin
+{
+    public const int MaxCertificates = 100;
+
+    /// <summary>The wrong-code limit's name.</summary>
+    public const string CodePurpose = "certificates-code";
+
+    /// <summary>
+    /// How long a signing request made on the page waits for its certificate. Longer than C26's 7 days for Rigging: a
+    /// certificate authority that checks by hand can take weeks.
+    /// </summary>
+    public static readonly TimeSpan RequestLifetime = TimeSpan.FromDays(30);
+
+    private static readonly AdminError CouldNotSave = new(StatusCodes.Status500InternalServerError,
+        "The certificate couldn't be saved. Check that HomePort can write to its data folder, then try again.", Code: "certificates.not-saved");
+
+    /// <summary>
+    /// Whether a page opened at <paramref name="address"/> may send a private key: over HTTPS, or to this computer itself (an
+    /// SSH tunnel). Over plain HTTP anyone on the way could read it.
+    /// </summary>
+    public static bool MaySendKeys(Uri address) => address.Scheme == Uri.UriSchemeHttps || address.IsLoopback;
+
+    /// <summary>
+    /// Adds a certificate with its key, or with <paramref name="replace"/> puts it in the place of an existing one, which is
+    /// kept as the previous.
+    /// </summary>
+    public static async Task<AdminError?> SaveAsync(AdminCall call, string? id, ReadCertificate certificate, bool replace, string? code, CancellationToken cancellationToken)
+    {
+        if (await RefusedAsync(call, code, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var settings = await ReadAsync(call, cancellationToken);
+        id = string.IsNullOrWhiteSpace(id) ? CertificateNames.SuggestId(certificate.Facts.Names) : id.Trim();
+        var (item, error) = replace ? Existing(call, settings, id) : New(settings, id);
+        if (item is null)
+        {
+            return error;
+        }
+
+        if (settings.Items.Find(other => other.Current?.Fingerprint == certificate.Facts.Fingerprint && Files(call).Check(other.Current) is not null) is { } same)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, $"That certificate is here already, as \"{same.Id}\".", Code: "certificates.already-here");
+        }
+
+        return await InstallAsync(call, settings, item, certificate, CertificateFiles.NewName(), certificate.Key!, cancellationToken);
+    }
+
+    /// <summary>
+    /// Makes a key and the signing request for it. With <paramref name="replace"/> it's for an existing certificate, which
+    /// carries on until the answer is here, and takes the place of a request already waiting.
+    /// </summary>
+    public static async Task<AdminError?> RequestAsync(AdminCall call, string? id, string? names, bool replace, string? code, CancellationToken cancellationToken)
+    {
+        if (await RefusedAsync(call, code, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var (wanted, problem) = CertificateNames.Parse(names);
+        if (problem is not null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, problem, Code: "certificates.invalid-names");
+        }
+
+        var settings = await ReadAsync(call, cancellationToken);
+        id = string.IsNullOrWhiteSpace(id) ? CertificateNames.SuggestId(wanted) : id.Trim();
+        var (item, error) = replace ? Existing(call, settings, id) : New(settings, id);
+        if (item is null)
+        {
+            return error;
+        }
+
+        var file = CertificateFiles.NewName();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var pkcs8 = key.ExportPkcs8PrivateKey();
+        try
+        {
+            Files(call).SaveKey(file, pkcs8);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return CouldNotSave;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(pkcs8);
+        }
+
+        Discard(settings, item.Pending?.File, call.Now);
+        item.Pending = new CertificateRequested { File = file, Names = wanted, Csr = SigningRequest(key, wanted), Created = call.Now, Expires = call.Now + RequestLifetime };
+        AdminAudit.Add(call, "certificate.request", $"Certificate '{item.Id}': made a signing request for {CertificateNames.Shorten(wanted, 10)}");
+        await SaveAsync(call, settings, cancellationToken);
+        return null;
+    }
+
+    /// <summary>Puts in the certificate that answers a signing request (PEM or DER, no key).</summary>
+    public static async Task<AdminError?> AnswerAsync(AdminCall call, string id, string requestFile, byte[] certificateFile, string? code, CancellationToken cancellationToken)
+    {
+        if (await RefusedAsync(call, code, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var settings = await ReadAsync(call, cancellationToken);
+        var (item, error) = Existing(call, settings, id);
+        if (item is null)
+        {
+            return error;
+        }
+
+        // The request the page showed, not one that took its place meanwhile.
+        if (item.Pending is not { } pending || pending.File != requestFile || pending.Expires <= call.Now)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "That signing request isn't waiting any more. Make a new one.", Code: "certificates.request-not-found");
+        }
+
+        if (Files(call).ReadKey(pending.File) is not { } key)
+        {
+            return new AdminError(StatusCodes.Status409Conflict,
+                "HomePort no longer has the key for this signing request (keys aren't in backups). Make a new request.", Code: "certificates.key-missing");
+        }
+
+        try
+        {
+            var (certificate, problem) = CertificateReader.ReadAnswer(certificateFile, key, call.Now);
+            using (certificate)
+            {
+                if (certificate is null)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, problem!, Code: "certificates.invalid-chain");
+                }
+
+                // An authority may add a name (www.), but one that's missing would be missed later.
+                if (pending.Names.Except(certificate.Facts.Names).ToList() is { Count: > 0 } missing)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                        $"That certificate doesn't have every name you asked for. Missing: {CertificateNames.Shorten(missing, 10)}.", Code: "certificates.names-mismatch");
+                }
+
+                item.Pending = null;
+                return await InstallAsync(call, settings, item, certificate, pending.File, null, cancellationToken);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    /// <summary>Stops waiting for a signing request's certificate and deletes its key.</summary>
+    public static Task<AdminError?> CancelRequestAsync(AdminCall call, string id, string? code, CancellationToken cancellationToken) =>
+        ChangeAsync(call, id, code, (settings, item) =>
+        {
+            if (item.Pending is not { } pending)
+            {
+                return "certificates.request-not-found";
+            }
+
+            Discard(settings, pending.File, call.Now);
+            item.Pending = null;
+            if (item.Current is null && item.Previous is null)
+            {
+                Forget(settings, item);
+            }
+
+            AdminAudit.Add(call, "certificate.request-cancel", $"Certificate '{id}': cancelled the signing request and deleted its key");
+            return null;
+        }, cancellationToken);
+
+    /// <summary>Removes a certificate, with every key it has.</summary>
+    public static Task<AdminError?> RemoveAsync(AdminCall call, string id, string? code, CancellationToken cancellationToken) =>
+        ChangeAsync(call, id, code, (settings, item) =>
+        {
+            foreach (var file in item.Files())
+            {
+                Discard(settings, file, call.Now);
+            }
+
+            Forget(settings, item);
+            AdminAudit.Add(call, "certificate.remove", $"Certificate '{id}' and its key{(item.Current is { } current ? $": {Describe(current)}" : string.Empty)}");
+            return null;
+        }, cancellationToken);
+
+    /// <summary>Drops the certificate kept from before the last replacement, with its key, so nothing can fall back to it.</summary>
+    public static Task<AdminError?> DropPreviousAsync(AdminCall call, string id, string? code, CancellationToken cancellationToken) =>
+        ChangeAsync(call, id, code, (settings, item) =>
+        {
+            if (item.Previous is not { } previous)
+            {
+                return "certificates.no-previous";
+            }
+
+            Discard(settings, previous.File, call.Now);
+            item.Previous = null;
+            AdminAudit.Add(call, "certificate.drop-previous", $"Certificate '{id}': previous one and its key, {Describe(previous)}");
+            return null;
+        }, cancellationToken);
+
+    /// <summary>Saves which certificate each name uses (empty: decided by the rules) and which goes first for the rest.</summary>
+    public static async Task<AdminError?> SaveChoicesAsync(
+        AdminCall call, IReadOnlyDictionary<string, string?> choices, string? defaultId, string? code, CancellationToken cancellationToken)
+    {
+        if (await RefusedAsync(call, code, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var settings = await ReadAsync(call, cancellationToken);
+        defaultId = string.IsNullOrEmpty(defaultId) ? null : defaultId;
+        if (defaultId is not null && settings.Find(defaultId) is null)
+        {
+            return NotFound(defaultId);
+        }
+
+        var names = CertificateOverview.NamesOf(call.Services);
+        var changes = new List<string>();
+        foreach (var (name, id) in choices)
+        {
+            var before = settings.Choices.GetValueOrDefault(name);
+            if ((string.IsNullOrEmpty(id) ? null : id) == before)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(id))
+            {
+                settings.Choices.Remove(name);
+                changes.Add($"{name}: automatic");
+                continue;
+            }
+
+            if (!names.Contains(name))
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, $"HomePort doesn't answer to {name} any more. Reload the page.", Code: "certificates.unknown-name");
+            }
+
+            if (settings.Find(id) is not { } item)
+            {
+                return NotFound(id);
+            }
+
+            if (!CertificateNames.Covers((item.Current?.Names ?? []).Concat(item.Previous?.Names ?? []), name))
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, $"\"{id}\" doesn't cover {name}, so browsers would refuse it there.", Code: "certificates.not-covered");
+            }
+
+            settings.Choices[name] = id;
+            changes.Add($"{name}: '{id}'");
+        }
+
+        if (settings.DefaultId != defaultId)
+        {
+            settings.DefaultId = defaultId;
+            changes.Add(defaultId is null ? "no default" : $"default '{defaultId}'");
+        }
+
+        if (changes.Count > 0)
+        {
+            AdminAudit.Add(call, "certificate.choices", string.Join(", ", changes));
+            await SaveAsync(call, settings, cancellationToken);
+        }
+
+        return null;
+    }
+
+    private static async Task<AdminError?> InstallAsync(
+        AdminCall call, CertificateSettings settings, StoredCertificate item, ReadCertificate certificate, string file, byte[]? key, CancellationToken cancellationToken)
+    {
+        var files = Files(call);
+        try
+        {
+            if (key is not null)
+            {
+                files.SaveKey(file, key);
+            }
+
+            files.SaveChain(file, certificate.Chain);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            if (key is not null)
+            {
+                files.Delete(file);
+            }
+
+            return CouldNotSave;
+        }
+
+        var facts = certificate.Facts;
+        facts.File = file;
+        var before = item.Current;
+        var routine = before is not null && before.Names.ToHashSet(StringComparer.Ordinal).SetEquals(facts.Names);
+
+        // One without its key is no use to fall back to; then the one before it stays.
+        if (before is not null && files.Check(before) is not null)
+        {
+            Discard(settings, item.Previous?.File, call.Now);
+            item.Previous = before;
+        }
+        else
+        {
+            Discard(settings, before?.File, call.Now);
+        }
+
+        item.Current = facts;
+        item.ByHand = true;
+        AdminAudit.Add(call, routine ? "certificate.renew" : "certificate.install", $"Certificate '{item.Id}': {Describe(facts)}");
+        await SaveAsync(call, settings, cancellationToken);
+        return null;
+    }
+
+    private static async Task<AdminError?> ChangeAsync(
+        AdminCall call, string id, string? code, Func<CertificateSettings, StoredCertificate, string?> change, CancellationToken cancellationToken)
+    {
+        if (await RefusedAsync(call, code, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var settings = await ReadAsync(call, cancellationToken);
+        var (item, error) = Existing(call, settings, id);
+        if (item is null)
+        {
+            return error;
+        }
+
+        if (change(settings, item) is { } problem)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "That's gone already. Reload the page.", Code: problem);
+        }
+
+        await SaveAsync(call, settings, cancellationToken);
+        return null;
+    }
+
+    private static async Task<AdminError?> RefusedAsync(AdminCall call, string? code, CancellationToken cancellationToken) =>
+        call.IsToken || call.Caller.IsScopedToken || call.Via.Kind != AdminVia.Ui || call.Caller.GroupId != GroupLevels.Admin
+            ? new AdminError(StatusCodes.Status403Forbidden, "Only an Admin on the Certificates page can change certificates.", Code: "certificates.admin-only")
+            : await FreshCode.RequireAsync(call, code, CodePurpose, cancellationToken);
+
+    private static (StoredCertificate? Item, AdminError? Error) New(CertificateSettings settings, string id)
+    {
+        if (!CertificateNames.IsId(id))
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity,
+                $"A certificate's name is lowercase letters, digits and dashes, at most {CertificateNames.MaxIdLength}, like \"wildcard\" or \"homepage\".", Code: "certificates.invalid-id"));
+        }
+
+        if (settings.Find(id) is not null)
+        {
+            return (null, new AdminError(StatusCodes.Status409Conflict,
+                $"There's already a certificate called \"{id}\". Pick another name, or use Replace in its menu.", Code: "certificates.id-taken"));
+        }
+
+        if (settings.Items.Count >= MaxCertificates)
+        {
+            return (null, new AdminError(StatusCodes.Status409Conflict, $"HomePort keeps at most {MaxCertificates} certificates. Remove one first.", Code: "certificates.too-many"));
+        }
+
+        var item = new StoredCertificate { Id = id, Owner = ItemOwners.Name(ItemOwner.HomePort), ByHand = true };
+        settings.Items.Add(item);
+        return (item, null);
+    }
+
+    private static (StoredCertificate? Item, AdminError? Error) Existing(AdminCall call, CertificateSettings settings, string id) =>
+        settings.Find(id) is not { } item ? (null, NotFound(id))
+        : call.MayChange(ItemOwners.Parse(item.Owner) ?? ItemOwner.External) is { } refused ? (null, refused)
+        : (item, null);
+
+    private static AdminError NotFound(string id) =>
+        new(StatusCodes.Status404NotFound, $"The certificate \"{id}\" is gone. Reload the page.", Code: "certificates.not-found");
+
+    private static void Forget(CertificateSettings settings, StoredCertificate item)
+    {
+        settings.Items.Remove(item);
+        foreach (var name in settings.Choices.Where(choice => choice.Value == item.Id).Select(choice => choice.Key).ToList())
+        {
+            settings.Choices.Remove(name);
+        }
+
+        settings.DefaultId = settings.DefaultId == item.Id ? null : settings.DefaultId;
+    }
+
+    private static void Discard(CertificateSettings settings, string? file, DateTime now)
+    {
+        if (file is not null)
+        {
+            settings.Discard[file] = now;
+        }
+    }
+
+    private static string SigningRequest(ECDsa key, List<string> names)
+    {
+        var subject = new X500DistinguishedNameBuilder();
+        // Authorities go by the names below; some want a common name as well, which holds at most 64 characters.
+        if (names.Find(name => name.Length <= 64) is { } common)
+        {
+            subject.AddCommonName(common);
+        }
+
+        var request = new CertificateRequest(subject.Build(), key, HashAlgorithmName.SHA256);
+        var alternatives = new SubjectAlternativeNameBuilder();
+        names.ForEach(alternatives.AddDnsName);
+        request.CertificateExtensions.Add(alternatives.Build());
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(Integrations.CustomCertificateAuthority.ServerAuthenticationOid)], critical: false));
+        return request.CreateSigningRequestPem() + "\n";
+    }
+
+    // The fingerprint in pairs, as openssl and browsers show it: the audit log masks 64 hex digits in one run as a secret.
+    private static string Describe(CertificateVersion version) => string.Create(CultureInfo.InvariantCulture,
+        $"{CertificateNames.Shorten(version.Names, 10)}, from {version.Issuer}, valid until {version.NotAfter:yyyy-MM-dd}, SHA-256 {string.Join(':', version.Fingerprint.ToUpperInvariant().Chunk(2).Select(pair => new string(pair)))}");
+
+    private static CertificateFiles Files(AdminCall call) => call.Services.GetRequiredService<CertificateFiles>();
+
+    private static Task<CertificateSettings> ReadAsync(AdminCall call, CancellationToken cancellationToken) =>
+        call.Services.GetRequiredService<SettingsStore>().GetAsync<CertificateSettings>(CertificateSettings.Section, cancellationToken);
+
+    private static Task SaveAsync(AdminCall call, CertificateSettings settings, CancellationToken cancellationToken) =>
+        call.Services.GetRequiredService<SettingsStore>().SaveAsync(CertificateSettings.Section, settings, cancellationToken);
+}
