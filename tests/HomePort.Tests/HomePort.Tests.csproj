@@ -6,6 +6,8 @@
     <IsPackable>false</IsPackable>
     <!-- The suite starts over a thousand short-lived app hosts; profiling code that runs a few times costs more than it saves. -->
     <TieredPGO>false</TieredPGO>
+    <!-- As the app itself runs (HomePort.Web.csproj): with ICU, host names, casing and formats can come out differently. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>

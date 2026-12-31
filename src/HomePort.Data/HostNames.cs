@@ -6,8 +6,8 @@ public static class HostNames
 {
     /// <summary>
     /// <see cref="Uri.IdnHost"/> (international names in ASCII), without its exception: <see cref="Uri"/> accepts some
-    /// names that have no ASCII form, such as one with a hyphen before a dot next to an international part, and only
-    /// throws when asked for it. Those come back as they were written, so they equal no real host. Before letting anything
+    /// names that have no ASCII form, such as an international part that starts with <c>xn--</c> itself, and only throws
+    /// when asked for it. Those come back as they were written, so they equal no real host. Before letting anything
     /// through by a suffix of the name, check <see cref="HasValidHost"/>.
     /// </summary>
     public static string HostName(this Uri uri)
