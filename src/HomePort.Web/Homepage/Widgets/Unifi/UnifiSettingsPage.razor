@@ -7,6 +7,7 @@
 @using HomePort.Integrations
 @using HomePort.Integrations.UniFi
 @using HomePort.Web.Admin
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>UniFi · Admin · HomePort</PageTitle>
 
@@ -90,7 +91,7 @@
                 </MudCardActions>
             </MudCard>
 
-            <ConnectionResult Result="_result" Unsaved="_saved.IsDirty(Snapshot)" Class="mt-4" />
+            <ConnectionResult Result="_result" Test="Connection" Class="mt-4" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -131,6 +132,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var settings = await services.GetRequiredService<SettingsStore>().GetAsync<UnifiSettings>(UnifiSettings.Section);
@@ -215,6 +217,12 @@
     {
         _busy = true;
         _result = null;
+        // Finding sites isn't a test: a controller can answer it and still refuse the site that's saved.
+        if (!findSites)
+        {
+            Connection.Start(_saved.IsDirty(Snapshot));
+        }
+
         try
         {
             await using var scope = Scopes.CreateAsyncScope();

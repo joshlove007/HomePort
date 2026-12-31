@@ -7,6 +7,7 @@
 @using HomePort.Integrations.Monitorr
 @using HomePort.Web.Admin
 @inject IServiceScopeFactory ScopeFactory
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Monitorr · Homepage · Admin · HomePort</PageTitle>
 
@@ -37,7 +38,7 @@
                     <div>
                         <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
                     </div>
-                    <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" />
+                    <ConnectionResult Result="_test" Test="Connection" />
                 </MudStack>
             </MudPaper>
 
@@ -65,6 +66,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         _form = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<MonitorrSettings>(MonitorrSettings.Section));
         _saved.Take(_form);
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
@@ -91,6 +93,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(_form));
         try
         {
             // A fresh scope per test; the caller is checked again first, as for every change.

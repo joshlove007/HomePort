@@ -571,8 +571,8 @@ A widget: `{ "type": "welcome", "title": "Welcome", "installed": true, "enabled"
 or name (`"User"`), `998`/`"anyone signed in"`, or `999`/`"everyone"`. A stored group with one of those names wins
 over the alias; use its level to avoid ambiguity. `refreshSeconds` is a number from 5 to 86,400, `0` to load once, or
 `null` to use the widget's default. `status` is `off`, `needs-setup`, `problem`, `ok` (its app answered the
-last time) or `not-checked` (set up, but its app hasn't been asked anything since HomePort started or the settings were
-saved).
+last time) or `not-checked` (set up, but its app hasn't been asked anything with the settings it has now, or since
+HomePort started).
 `not-checked` is new: earlier versions said `ok` for it. More values may follow, so treat a `status` you don't know as not OK.
 Widgets with a saved place come before those still at their default position; `order` is their one-based place in the list.
 

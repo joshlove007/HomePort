@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLogger
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Healthchecks · Homepage · Admin · HomePort</PageTitle>
 
@@ -55,7 +56,7 @@
                 </MudCardActions>
             </MudCard>
 
-            <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -79,6 +80,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         (_form, var hasKey) = await ReadAsync(async db =>
             (await new SettingsStore(db, Time).GetAsync<HealthChecksSettings>(HealthChecksSettings.Section),
              await Secrets(db).ExistsAsync(HealthChecksSettings.ApiKeySecret)));
@@ -115,6 +117,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             _form!.RefreshMs = _refreshSeconds * 1000;

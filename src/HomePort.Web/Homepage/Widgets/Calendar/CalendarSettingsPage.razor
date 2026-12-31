@@ -147,7 +147,7 @@
                 </MudCardActions>
             </MudCard>
 
-            <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" Counts="false" />
+            <ConnectionResult Result="_test" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />

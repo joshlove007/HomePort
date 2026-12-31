@@ -6,6 +6,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLog
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 @* The settings form of one *arr app, shared by the Sonarr, Radarr and Lidarr pages. *@
 <AdminPageShell Title="@App.Name">
@@ -61,7 +62,7 @@
                 </MudCardActions>
             </MudCard>
 
-            <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -104,6 +105,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         _form = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
@@ -159,6 +161,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             // A fresh scope per test; ArrAdmin checks the caller again first, as for every change.

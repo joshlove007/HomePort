@@ -14,8 +14,7 @@ namespace HomePort.Web.Components.Admin;
 /// missing a setting), Problem (on, and its latest load or test since HomePort started failed) or OK.
 /// </summary>
 /// <param name="Unchecked">OK as far as the settings go, but its app hasn't been asked anything with them yet.</param>
-/// <param name="SettingsSaved">When its settings were last saved, if ever.</param>
-internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds, AdminStatus Status, bool Unchecked = false, DateTime? SettingsSaved = null)
+internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds, AdminStatus Status, bool Unchecked = false)
 {
     /// <summary>
     /// The widgets this row stands for when one settings page edits them together (<see cref="AdminNavAttribute.GroupsWidgets"/>):
@@ -47,16 +46,15 @@ internal static class HomepageWidgetRows
         var time = services.GetRequiredService<TimeProvider>();
         var settings = new SettingsStore(db, time);
         var items = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Order).ThenBy(i => i.Id).ToListAsync();
-        var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => (DateTime?)s.Updated);
+        var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, CancellationToken.None);
         var rows = new List<WidgetRow>();
         foreach (var widget in widgets.All.Where(widget => include?.Invoke(widget) ?? true))
         {
             var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(widget.SettingsSection);
             var refreshMs = HomepageCards.ConfiguredMs(section.GetValueOrDefault(widget.Attribute.RefreshSetting));
             var item = items.FirstOrDefault(i => i.Type == widget.Type);
-            var settingsSaved = saved.GetValueOrDefault(widget.SettingsSection);
-            var (status, isUnchecked) = item is { Enabled: true } ? await StatusAsync(services, widget, item, caller, settingsSaved) : (AdminStatus.Off, false);
-            rows.Add(new WidgetRow(widget.Type, widget.Title, widget, item, refreshMs / 1000, status, isUnchecked, settingsSaved));
+            var (status, isUnchecked) = item is { Enabled: true } ? await StatusAsync(services, widget, item, caller, prints.GetValueOrDefault(widget.Type)) : (AdminStatus.Off, false);
+            rows.Add(new WidgetRow(widget.Type, widget.Title, widget, item, refreshMs / 1000, status, isUnchecked));
         }
 
         if (include is null)
@@ -76,7 +74,7 @@ internal static class HomepageWidgetRows
     /// or test failed (<see cref="WidgetHealth"/>). Unchecked while nothing was read or tested with these settings.
     /// </summary>
     private static async Task<(AdminStatus Status, bool Unchecked)> StatusAsync(
-        IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, ClaimsPrincipal caller, DateTime? settingsSaved)
+        IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, ClaimsPrincipal caller, string? print)
     {
         // A stand-in request: the live connection has none, but the checks read the services and the caller from one.
         var http = new DefaultHttpContext { RequestServices = services, User = caller };
@@ -89,8 +87,8 @@ internal static class HomepageWidgetRows
                 return (AdminStatus.NeedsSetup, false);
             }
 
-            return services.GetService<WidgetHealth>()?.Snapshot().GetValueOrDefault(widget.Type) is { } loads && loads.Holds(settingsSaved)
-                ? (loads.Failing ? AdminStatus.Problem : AdminStatus.Ok, false)
+            return services.GetService<WidgetHealth>()?.Snapshot().GetValueOrDefault(widget.Type)?.FailingWith(print) is { } failing
+                ? (failing ? AdminStatus.Problem : AdminStatus.Ok, false)
                 : (AdminStatus.Ok, await component.ReadsAppAsync(context));
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -157,7 +155,7 @@ internal static class HomepageWidgetRows
             return null;
         };
 
-    public static Func<HomePortDb, CurrentUser, Task<AdminError?>> SetRefresh(WidgetRow row, int? seconds, TimeProvider time, WidgetHealth health) =>
+    public static Func<HomePortDb, CurrentUser, Task<AdminError?>> SetRefresh(WidgetRow row, int? seconds, TimeProvider time) =>
         async (db, caller) =>
         {
             if (await HomepageRules.SetRefreshAsync(new SettingsStore(db, time), row.Widget!, seconds, CancellationToken.None) is { } error)
@@ -167,7 +165,6 @@ internal static class HomepageWidgetRows
 
             AdminAudit.Add(db, caller, time, "homepage.update", $"Homepage widget '{row.Type}': refresh");
             await db.SaveChangesAsync();
-            health.StillHolds(row.Type, row.SettingsSaved);
             return null;
         };
 }

@@ -17,7 +17,6 @@ public sealed class HomepageShownTests : IDisposable
 {
     private const string Pihole = "pihole";
 
-    private readonly ManualClock _clock = new(DateTimeOffset.UtcNow);
     private readonly HomePortFactory _factory = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -118,58 +117,169 @@ public sealed class HomepageShownTests : IDisposable
         // HomePort's own card has no app to ask.
         Assert.Equal((AdminStatus.Ok, false), await StatusAsync("welcome"));
 
-        Health.Tested(Pihole, ok: false);
+        Health.Tested(Pihole, ok: false, await PrintAsync(Pihole));
         Assert.Equal((AdminStatus.Problem, false), await StatusAsync(Pihole));
-        Health.Tested(Pihole, ok: true);
+        var first = await PrintAsync(Pihole);
+        Health.Tested(Pihole, ok: true, first);
         Assert.Equal((AdminStatus.Ok, false), await StatusAsync(Pihole));
 
         // Another address: what the old one answered says nothing about it.
-        await SavePiholeAsync("http://other.example.test", DateTimeOffset.UtcNow.AddMinutes(1));
+        await SaveAsync("homepage.pihole", "http://other.example.test");
         Assert.Equal((AdminStatus.Ok, true), await StatusAsync(Pihole));
+        // Nor does an answer from the old one that arrives only now, good or bad.
+        var prints = _factory.Services.GetRequiredService<WidgetPrints>();
+        Assert.Null(await prints.IfCurrentAsync(Pihole, first + "0", Health));
+        Health.Loaded(Pihole, ok: false, await prints.IfCurrentAsync(Pihole, first, Health));
+        Assert.Equal((AdminStatus.Ok, true), await StatusAsync(Pihole));
+        Health.Tested(Pihole, ok: true, await PrintAsync(Pihole));
+        Health.Loaded(Pihole, ok: false, await prints.IfCurrentAsync(Pihole, first, Health));
+        Assert.Equal((AdminStatus.Ok, false), await StatusAsync(Pihole));
     }
 
     [Fact]
-    public void A_test_decides_the_status_but_isnt_a_load()
+    public async Task What_is_known_goes_by_everything_the_widget_is_asked_with_but_not_by_how_often()
     {
-        var health = new WidgetHealth(_clock);
-        health.Succeeded(Pihole);
-        var loaded = _clock.GetUtcNow().UtcDateTime;
-        _clock.Advance(TimeSpan.FromMinutes(1));
+        await SaveAsync("homepage.pihole", "http://pi.hole.test");
+        var print = await PrintAsync(Pihole);
 
-        health.Tested(Pihole, ok: false);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(
+            "homepage.pihole", new Dictionary<string, JsonNode?> { ["refreshMs"] = 5000, ["url"] = "http://pi.hole.test" }, Ct));
+        Assert.Equal(print, await PrintAsync(Pihole));
 
-        Assert.Equal(new WidgetLoads(loaded, null, 0, Failing: true, loaded.AddMinutes(1)), health.Snapshot()[Pihole]);
-        Assert.True(health.Snapshot()[Pihole].Holds(loaded));
-        Assert.False(health.Snapshot()[Pihole].Holds(loaded.AddMinutes(2)));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("homepage.pihole.token", "synthetic-token", Ct);
+        Assert.NotEqual(print, await PrintAsync(Pihole));
+        Assert.DoesNotContain("synthetic", await PrintAsync(Pihole), StringComparison.OrdinalIgnoreCase);
+        // The same settings give another fingerprint in another process, so it says nothing to anyone who sees it.
+        using var other = new HomePortFactory();
+        await other.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.pihole", new Dictionary<string, JsonNode?> { ["url"] = "http://pi.hole.test" }, Ct));
+        Assert.NotEqual(print, await other.QueryAsync(db => other.Services.GetRequiredService<WidgetPrints>().ReadAsync(db, Pihole, Ct)));
+    }
+
+    [Theory]
+    [InlineData("jellyfin", "sso.jellyfin")]
+    [InlineData("overseerr", "sso.seerr")]
+    [InlineData("embylivetvtracker", "homepage.emby")]
+    [InlineData("calendar", "homepage.sonarr")]
+    [InlineData("calendar", "homepage.trakt")]
+    [InlineData("sonarrqueue", "homepage.sonarr")]
+    [InlineData("netdata", "homepage.netdata.chart2")]
+    public async Task Settings_kept_in_another_section_count_too(string type, string section)
+    {
+        var print = await PrintAsync(type);
+
+        await SaveAsync("homepage.weather", "http://unrelated.example.test");
+        Assert.Equal(print, await PrintAsync(type));
+        await SaveAsync(section, "http://other.example.test");
+
+        Assert.NotEqual(print, await PrintAsync(type));
+        var all = await _factory.QueryAsync(db => _factory.Services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, Ct));
+        Assert.Equal(await PrintAsync(type), all[type]);
     }
 
     [Fact]
-    public void Another_refresh_interval_keeps_what_is_known_but_not_what_was_out_of_date()
+    public async Task A_new_key_file_or_custom_ca_counts_as_other_settings()
     {
-        var health = new WidgetHealth(_clock);
-        health.Succeeded(Pihole);
-        var loaded = _clock.GetUtcNow().UtcDateTime;
-        _clock.Advance(TimeSpan.FromMinutes(5));
+        var file = Path.Combine(Path.GetTempPath(), $"homeport-key-{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(file, "synthetic", Ct);
+        try
+        {
+            await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("sso.seerr", new Dictionary<string, JsonNode?> { ["apiKeyFile"] = "file:" + file }, Ct));
+            var print = await PrintAsync("overseerr");
+            Assert.Equal(print, await PrintAsync("overseerr"));
 
-        health.StillHolds(Pihole, loaded.AddMinutes(1));
-        Assert.False(health.Snapshot()[Pihole].Holds(loaded.AddMinutes(5)));
-        health.StillHolds(Pihole, loaded);
-        Assert.True(health.Snapshot()[Pihole].Holds(loaded.AddMinutes(5)));
-        health.StillHolds("adguard", null);
-        Assert.False(health.Snapshot().ContainsKey("adguard"));
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-5));
+
+            Assert.NotEqual(print, await PrintAsync("overseerr"));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
+
+    [Theory]
+    [InlineData(true, false, false, true)]
+    // The form had unsaved changes, somebody else saved another address meanwhile, or the test was refused before it asked.
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, false, false, false)]
+    public async Task A_test_counts_only_when_the_app_was_asked_with_the_saved_settings(bool asks, bool unsaved, bool savedMeanwhile, bool counts)
+    {
+        await AddPiholeAsync();
+        var page = new ConnectionTest(_factory.Services.GetRequiredService<IServiceScopeFactory>(), new Address("/admin/homepage/pihole?x=1"));
+        await page.ReadingAsync();
+        if (savedMeanwhile)
+        {
+            await SaveAsync("homepage.pihole", "http://other.example.test");
+        }
+
+        await RunAsync();
+
+        Assert.Equal(counts, await page.FinishAsync(ok: false));
+        Assert.Equal(counts ? (AdminStatus.Problem, false) : (AdminStatus.Ok, true), await StatusAsync(Pihole));
+        // The same result isn't counted twice, nor another button's.
+        Assert.False(await page.FinishAsync(ok: true));
+        // Loads weren't touched, so the metric isn't either.
+        Assert.Equal(0, await FailingMetricAsync());
+
+        async Task RunAsync()
+        {
+            page.Start(unsaved);
+            if (asks)
+            {
+                using var client = new HttpClient(new UpstreamReads.Mark(new Microsoft.AspNetCore.Http.HttpContextAccessor()) { InnerHandler = new Unreachable() });
+                await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(new Uri("http://pi.hole.test/"), Ct));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task The_metric_counts_failed_loads_of_widgets_that_are_on_with_the_settings_they_have()
+    {
+        await AddPiholeAsync();
+        Health.Loaded(Pihole, ok: false, await PrintAsync(Pihole));
+        Health.Loaded("adguard", ok: false, await PrintAsync("adguard"));
+        Assert.Equal(1, await FailingMetricAsync());
+
+        await SaveAsync("homepage.pihole", "http://corrected.example.test");
+
+        Assert.Equal(0, await FailingMetricAsync());
+    }
+
+    private async Task<int> FailingMetricAsync()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var text = await HomePort.Web.Health.HomePortMetrics.ReadAsync(scope.ServiceProvider, Ct);
+        var line = text.Split('\n').Single(line => line.StartsWith("homeport_homepage_widgets_failing ", StringComparison.Ordinal));
+        return int.Parse(line.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private sealed class Address : Microsoft.AspNetCore.Components.NavigationManager
+    {
+        public Address(string path) => Initialize("http://localhost/", "http://localhost" + path);
+    }
+
+    private sealed class Unreachable : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(new HttpRequestException("refused"));
+    }
+
+    private async Task<string> PrintAsync(string type) =>
+        (await _factory.QueryAsync(db => _factory.Services.GetRequiredService<WidgetPrints>().ReadAsync(db, type, Ct)))!;
 
     private Task AddPiholeAsync() => _factory.UpdateAsync(async db =>
     {
         db.HomepageItems.Add(new HomepageItem { Type = Pihole, Enabled = true, Order = 1 });
         await db.SaveChangesAsync(Ct);
-        await SaveAsync(db, "http://pi.hole.test", TimeProvider.System);
+        await SaveAsync(db, "homepage.pihole", "http://pi.hole.test");
     });
 
-    private Task SavePiholeAsync(string url, DateTimeOffset at) => _factory.UpdateAsync(db => SaveAsync(db, url, new ManualClock(at)));
+    private Task SaveAsync(string section, string url) => _factory.UpdateAsync(db => SaveAsync(db, section, url));
 
-    private static Task SaveAsync(HomePortDb db, string url, TimeProvider time) =>
-        new SettingsStore(db, time).SaveAsync("homepage.pihole", new Dictionary<string, JsonNode?> { ["url"] = url }, Ct);
+    private static Task SaveAsync(HomePortDb db, string section, string url) =>
+        new SettingsStore(db, TimeProvider.System).SaveAsync(section, new Dictionary<string, JsonNode?> { ["url"] = url }, Ct);
 
     private Task AddTabsAsync(params Tab[] tabs) => _factory.UpdateAsync(async db =>
     {

@@ -11,7 +11,6 @@
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @inject HomepageWidgets Widgets
-@inject WidgetHealth Health
 @inject HomePortOptions Options
 
 <PageTitle>Homepage · Admin · HomePort</PageTitle>
@@ -254,7 +253,7 @@
         ChangeAsync(HomepageWidgetRows.SaveItem(row, row.Enabled, groupId, Time), $"Saved who sees {row.Title}");
 
     private Task SetRefreshAsync(WidgetRow row, int? seconds) =>
-        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time, Health), $"Saved how often {row.Title} refreshes");
+        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time), $"Saved how often {row.Title} refreshes");
 
     private async Task OnDroppedAsync(MudItemDropInfo<WidgetRow> drop)
     {

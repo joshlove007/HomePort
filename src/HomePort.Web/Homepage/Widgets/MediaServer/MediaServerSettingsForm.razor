@@ -6,6 +6,7 @@
 @using HomePort.Web.Homepage.Widgets.Jellyfin
 @using HomePort.Web.Sso.Jellyfin
 @using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 @* The Jellyfin and Emby settings pages: the page files only add the route and the menu entry. *@
 <AdminPageShell Title="@_app.Title">
@@ -112,7 +113,7 @@
                     </MudCardContent>
                 </MudCard>
 
-                <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
+                <ConnectionResult Result="_test" Test="Connection" />
 
                 <div>
                 </div>
@@ -156,6 +157,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
@@ -230,6 +232,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             await using var scope = Scopes.CreateAsyncScope();

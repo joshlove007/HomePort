@@ -135,8 +135,8 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         if (!frontDoor)
         {
-            var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => (DateTime?)s.Updated, cancellationToken);
-            health.Add(WidgetRow(widgetTypes, homepageShown, saved, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
+            var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, cancellationToken);
+            health.Add(WidgetRow(widgetTypes, homepageShown, prints, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
         }
         if (SsoRow(oidc, services.GetRequiredService<EntraCertificate>(), now) is { } ssoRow)
         {
@@ -382,7 +382,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         : "HomePort passwords, a directory (LDAP) or single sign-on.";
 
     private static HealthRow WidgetRow(
-        List<string> enabled, bool shown, Dictionary<string, DateTime?> saved, WidgetHealth health, HomepageWidgets widgets, DateTime now)
+        List<string> enabled, bool shown, IReadOnlyDictionary<string, string> prints, WidgetHealth health, HomepageWidgets widgets, DateTime now)
     {
         if (enabled.Count == 0)
         {
@@ -395,8 +395,10 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         }
 
         var loads = health.Snapshot().Where(load => enabled.Contains(load.Key)).ToList();
-        var failing = loads.Where(load => load.Value.Failing && load.Value.Holds(widgets.Find(load.Key) is { } widget ? saved.GetValueOrDefault(widget.SettingsSection) : null))
+        // Only what was found with the settings as they are now.
+        var failing = loads.Where(load => load.Value.FailingWith(prints.GetValueOrDefault(load.Key)) == true)
             .Select(load => widgets.Find(load.Key)?.Title ?? load.Key).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var known = loads.Exists(load => load.Value.FailingWith(prints.GetValueOrDefault(load.Key)) is not null);
         var lastGood = loads.Select(load => load.Value.LastSuccess).Max();
         var failures = loads.Sum(load => load.Value.Failures);
         var lastGoodText = lastGood is { } good ? $"Last good load {HumanText.Ago(good, now)}" : "No good load yet";
@@ -407,6 +409,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 lastGoodText + failuresText, "/admin/homepage", "Check")
             : lastGood is null
                 ? new("Homepage widgets", $"{enabled.Count} on", HealthLevel.Neutral, "Not loaded since HomePort started")
+                : !known ? new("Homepage widgets", $"{enabled.Count} on", HealthLevel.Neutral, "Not loaded since their settings changed")
                 : new("Homepage widgets", $"{enabled.Count} on, loading fine", HealthLevel.Ok, lastGoodText + failuresText);
     }
 

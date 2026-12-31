@@ -12,6 +12,8 @@ internal static class HomepageSetup
         var widgets = HomepageWidgets.Discover();
         builder.Services.AddSingleton(widgets);
         builder.Services.AddSingleton<WidgetHealth>();
+        builder.Services.AddSingleton<WidgetPrints>();
+        builder.Services.AddTransient(services => new ConnectionTest(services.GetRequiredService<IServiceScopeFactory>(), services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()));
         builder.Services.AddHttpContextAccessor();
         builder.Services.ConfigureAll<HttpClientFactoryOptions>(options => options.HttpMessageHandlerBuilderActions.Add(handlers =>
             handlers.AdditionalHandlers.Add(new UpstreamReads.Mark(handlers.Services.GetRequiredService<IHttpContextAccessor>()))));

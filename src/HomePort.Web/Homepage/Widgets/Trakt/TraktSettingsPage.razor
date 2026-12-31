@@ -14,6 +14,7 @@
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
 @inject Microsoft.Extensions.Caching.Memory.IMemoryCache Cache
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Trakt · Homepage · Admin · HomePort</PageTitle>
 
@@ -66,7 +67,7 @@
                 {
                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save the client id and secret first.</MudText>
                 }
-                <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" Class="mt-4" />
+                <ConnectionResult Result="_test" Test="Connection" Class="mt-4" />
             </MudPaper>
 
             <MudPaper Outlined="true" Class="pa-4">
@@ -124,6 +125,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         var (settings, hasSecret, hasToken) = await ReadAsync(async db =>
         {
             var secrets = new SecretStore(db, Protection, Time, SecretLog);
@@ -179,6 +181,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(_form));
         try
         {
             await using var scope = ScopeFactory.CreateAsyncScope();

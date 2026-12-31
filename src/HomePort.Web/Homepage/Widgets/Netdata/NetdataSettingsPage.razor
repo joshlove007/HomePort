@@ -7,6 +7,7 @@
 @using HomePort.Integrations.Netdata
 @using HomePort.Web.Admin
 @inject IServiceScopeFactory ScopeFactory
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Netdata · Homepage · Admin · HomePort</PageTitle>
 
@@ -95,7 +96,7 @@
                 <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
             </div>
 
-            <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -120,6 +121,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         var (settings, charts) = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
@@ -193,6 +195,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             _form!.RefreshMs = _refreshSeconds * 1000;

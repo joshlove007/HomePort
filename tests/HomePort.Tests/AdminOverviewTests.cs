@@ -374,13 +374,13 @@ public sealed class AdminOverviewTests : IDisposable
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var health = new WidgetHealth(clock);
 
-        health.Succeeded("plex");
+        health.Loaded("plex", ok: true, "print");
         clock.Advance(TimeSpan.FromMinutes(1));
-        health.Failed("plex");
+        health.Loaded("plex", ok: false, "print");
         Assert.True(health.Snapshot()["plex"].Failing);
 
         clock.Advance(TimeSpan.FromMinutes(1));
-        health.Succeeded("plex");
+        health.Loaded("plex", ok: true, "print");
         Assert.False(health.Snapshot()["plex"].Failing);
         Assert.Equal(1, health.Snapshot()["plex"].Failures);
     }
@@ -432,16 +432,53 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.False(loads.Failing);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_answer_from_an_address_replaced_while_it_was_asked_says_nothing_about_the_new_one(bool card)
+    {
+        var admin = await _factory.AddUserAsync($"overview-late-{card}", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        (FlakyWidget.Down, FlakyWidget.CardFails) = (false, card);
+        FlakyWidget.During = () => _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(
+            "homepage." + FlakyWidget.TypeId, new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["url"] = $"http://{Guid.NewGuid():N}.example.test" }, Ct));
+        try
+        {
+            async Task LoadAsync()
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(card ? HomepageEndpoints.DataPath + FlakyWidget.TypeId : FlakyWidget.QueuePath, UriKind.Relative));
+                request.Headers.Add(HomepageEndpoints.RequestHeader, "1");
+                using var response = await client.SendAsync(request, Ct);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+
+            async Task<bool?> FailingAsync() => _factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId]
+                .FailingWith(await _factory.QueryAsync(db => _factory.Services.GetRequiredService<WidgetPrints>().ReadAsync(db, FlakyWidget.TypeId, Ct)));
+
+            await LoadAsync();
+            Assert.Null(FlakyWidget.During);
+            Assert.Null(await FailingAsync());
+
+            await LoadAsync();
+            Assert.Equal(card, await FailingAsync());
+        }
+        finally
+        {
+            (FlakyWidget.During, FlakyWidget.CardFails) = (null, false);
+        }
+    }
+
     [Fact]
     public void The_latest_outcome_wins_even_in_the_same_instant()
     {
         var health = new WidgetHealth(new ManualClock(DateTimeOffset.UtcNow));
 
-        health.Failed("plex");
-        health.Succeeded("plex");
+        health.Loaded("plex", ok: false, "print");
+        health.Loaded("plex", ok: true, "print");
         Assert.False(health.Snapshot()["plex"].Failing);
 
-        health.Failed("plex");
+        health.Loaded("plex", ok: false, "print");
         Assert.True(health.Snapshot()["plex"].Failing);
     }
 
@@ -647,6 +684,16 @@ public sealed class AdminOverviewTests : IDisposable
         /// <summary>The card asks "the app" and answers 200 with a <c>failure</c>, as UniFi does when its controller answers 500.</summary>
         public static volatile bool CardFails;
 
+        /// <summary>Runs while "the app" is answering, once.</summary>
+        public static Func<Task>? During { get; set; }
+
+        private static Task RunDuringAsync()
+        {
+            var during = During;
+            During = null;
+            return during?.Invoke() ?? Task.CompletedTask;
+        }
+
         public const string RegionPath = "/homepage/test-flaky/region";
 
         // Like Jellyfin's card: its regions load separately, so the card's own load reads nothing.
@@ -659,26 +706,33 @@ public sealed class AdminOverviewTests : IDisposable
 
             using var response = await context.Services.GetRequiredService<IHttpClientFactory>().CreateClient(TypeId)
                 .GetAsync(new Uri("http://flaky.example.test/health"), context.Aborted);
+            await RunDuringAsync();
             return new { problem = "Not ready.", failure = HomepageCardFailure.Unavailable };
         }
 
         public override void MapEndpoints(IEndpointRouteBuilder app)
         {
             app.MapGet(SearchPath, IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
-            app.MapGet(RegionPath, IResult () => Results.Json(new { items = Array.Empty<int>(), failure = HomepageCardFailure.Credentials })).WithWidgetErrors(TypeId);
+            app.MapGet(RegionPath, async (HttpContext http) => (await HomepageGate.CheckCompatAsync(http, TypeId)).Failure?.ToCompatResult() ?? Results.Json(new { items = Array.Empty<int>(), failure = HomepageCardFailure.Credentials })).WithWidgetErrors(TypeId);
         }
 
         public override void MapCompat(RouteGroupBuilder api)
         {
-            api.MapGet("/homepage/test-flaky/queue", (IHttpClientFactory clients) => ReadAsync(clients)).WithWidgetErrors(TypeId);
-            api.MapGet("/homepage/test-flaky/tags/{tag}", (IHttpClientFactory clients, string tag) => ReadAsync(clients)).WithWidgetErrors(TypeId);
+            api.MapGet("/homepage/test-flaky/queue", (HttpContext http, IHttpClientFactory clients) => ReadAsync(http, clients)).WithWidgetErrors(TypeId);
+            api.MapGet("/homepage/test-flaky/tags/{tag}", (HttpContext http, IHttpClientFactory clients, string tag) => ReadAsync(http, clients)).WithWidgetErrors(TypeId);
             api.MapPost("/test/test-flaky", IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
         }
 
         // Asks "the app" (the test's outbound handler) like a real widget, many calls at once as Plex and the media
         // servers do, then fails while Down.
-        private static async Task<IResult> ReadAsync(IHttpClientFactory clients)
+        private static async Task<IResult> ReadAsync(HttpContext http, IHttpClientFactory clients)
         {
+            var (_, refused) = await HomepageGate.CheckCompatAsync(http, TypeId);
+            if (refused is not null)
+            {
+                return refused.ToCompatResult();
+            }
+
             var client = clients.CreateClient(TypeId);
             var responses = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => client.GetAsync(new Uri($"http://flaky.example.test/queue/{i}"))));
             foreach (var response in responses)
@@ -686,6 +740,7 @@ public sealed class AdminOverviewTests : IDisposable
                 response.Dispose();
             }
 
+            await RunDuringAsync();
             return Down ? throw new HttpRequestException("down") : HomePort.Web.Compat.OrganizrResponse.Success(new { queue = 0 });
         }
 

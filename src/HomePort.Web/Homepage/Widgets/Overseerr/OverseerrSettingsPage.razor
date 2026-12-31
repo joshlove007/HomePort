@@ -8,6 +8,7 @@
 @using HomePort.Web.Admin
 @using HomePort.Web.Sso.Seerr
 @using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Seerr requests · Homepage · Admin · HomePort</PageTitle>
 
@@ -65,7 +66,7 @@
                 </MudCardActions>
             </MudCard>
 
-            <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -90,6 +91,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var store = services.GetRequiredService<SettingsStore>();
@@ -150,6 +152,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             await using var scope = Scopes.CreateAsyncScope();

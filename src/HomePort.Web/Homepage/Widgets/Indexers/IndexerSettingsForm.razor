@@ -4,6 +4,7 @@
 @using HomePort.Integrations
 @using HomePort.Integrations.Indexers
 @using HomePort.Web.Admin
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <AdminPageShell Title="@App.Title">
     <DescriptionContent>
@@ -41,7 +42,7 @@
                 <div class="mt-4">
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || !_isAdmin)">Test connection</MudButton>
                 </div>
-                <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" Class="mt-4" />
+                <ConnectionResult Result="_test" Test="Connection" Class="mt-4" />
             </MudPaper>
 
             <MudPaper Outlined="true" Class="pa-4">
@@ -87,6 +88,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var settings = await services.GetRequiredService<SettingsStore>().GetAsync<IndexerSettings>(App.Section);
@@ -122,6 +124,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(_form));
         try
         {
             // A fresh scope per test; the caller is checked again first, as for every change.

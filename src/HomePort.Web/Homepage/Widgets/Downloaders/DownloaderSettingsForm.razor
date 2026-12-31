@@ -8,6 +8,7 @@
 @using HomePort.Integrations.RTorrent
 @using HomePort.Integrations.Sabnzbd
 @using HomePort.Web.Admin
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <AdminPageShell Title="@App.Title">
     <DescriptionContent>
@@ -97,7 +98,7 @@
                 </MudCardActions>
             </MudCard>
 
-            <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
+            <ConnectionResult Result="_test" Test="Connection" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -131,6 +132,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
@@ -173,6 +175,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(Snapshot));
         try
         {
             // A fresh scope per test; the caller is checked again first, as for every change.

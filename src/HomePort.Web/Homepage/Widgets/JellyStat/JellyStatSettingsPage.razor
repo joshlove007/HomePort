@@ -9,6 +9,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLog
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>JellyStat · Homepage · Admin · HomePort</PageTitle>
 
@@ -43,7 +44,7 @@
                 <div class="mt-4">
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
                 </div>
-                <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" Class="mt-4" />
+                <ConnectionResult Result="_test" Test="Connection" Class="mt-4" />
             </MudPaper>
 
             <MudPaper Outlined="true" Class="pa-4">
@@ -101,6 +102,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         var (settings, hasKey) = await ReadAsync(async db =>
             (await new SettingsStore(db, Time).GetAsync<JellyStatSettings>(JellyStatSettings.Section),
              await new SecretStore(db, Protection, Time, SecretLog).ExistsAsync(JellyStatSettings.ApiKeySecret)));
@@ -130,6 +132,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(_form));
         try
         {
             // A fresh scope per test; the caller is checked again first, as for every change.

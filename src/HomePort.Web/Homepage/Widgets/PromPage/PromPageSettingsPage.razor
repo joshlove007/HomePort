@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLogger
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>PromPage · Homepage · Admin · HomePort</PageTitle>
 
@@ -43,7 +44,7 @@
                     <div>
                         <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
                     </div>
-                    <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" />
+                    <ConnectionResult Result="_test" Test="Connection" />
                 </MudStack>
             </MudPaper>
 
@@ -80,6 +81,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         var (settings, hasToken) = await ReadAsync(async db =>
             (await new SettingsStore(db, Time).GetAsync<PromPageSettings>(PromPageSettings.Section),
              await Secrets(db).ExistsAsync(PromPageSettings.TokenSecret)));
@@ -112,6 +114,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(_form));
         try
         {
             // A fresh scope per test; the caller is checked again first, as for every change.

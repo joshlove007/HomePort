@@ -1,13 +1,9 @@
 @inherits AdminPage
 @using HomePort.Web.Homepage
-@inject HomepageWidgets Widgets
-@inject WidgetHealth Health
-@inject NavigationManager Navigation
 @inject IJSRuntime Script
 
 @* What Test connection found on a widget's settings page. Scrolled into view above the unsaved-changes bar, which would
-   lie over it otherwise. A test of the saved settings also counts for the widget's status (WidgetHealth); one of
-   settings that aren't saved says nothing about the widget on the homepage. *@
+   lie over it otherwise. It also counts for the widget's status when it's about the saved settings (ConnectionTest). *@
 @if (Result is { } result)
 {
     <div @ref="_element" class="hp-test-result">
@@ -20,13 +16,9 @@
     [Parameter, EditorRequired]
     public (bool Ok, string Message)? Result { get; set; }
 
-    /// <summary>The form differs from what's saved, so the test wasn't one of what the homepage uses.</summary>
-    [Parameter, EditorRequired]
-    public bool Unsaved { get; set; }
-
-    /// <summary>False when the test only looks at a part of what the widget reads.</summary>
+    /// <summary>The page's test; null when the test only looks at a part of what the widget reads.</summary>
     [Parameter]
-    public bool Counts { get; set; } = true;
+    public ConnectionTest? Test { get; set; }
 
     [Parameter]
     public Severity FailureSeverity { get; set; } = Severity.Error;
@@ -45,28 +37,17 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Result == _shown)
+        if (Result != _shown)
         {
-            return;
+            _shown = Result;
+            _reveal = Result is not null;
         }
 
-        _shown = Result;
-        _reveal = Result is not null;
-        // The caller is checked again: a test refused because they're no longer an admin says nothing about the app.
-        if (Result is not { } result || Unsaved || !Counts ||
-            await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is null)
+        // The same words twice in a row are still a new test. The panel at the top of the page shows the status.
+        if (Result is { } result && Test is not null && await Test.FinishAsync(result.Ok))
         {
-            return;
+            Changes.Raise(this);
         }
-
-        var page = "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
-        foreach (var widget in Widgets.All.Where(widget => WidgetSettingsLinks.SamePath(widget.Attribute.SettingsPage, page)))
-        {
-            Health.Tested(widget.Type, result.Ok);
-        }
-
-        // The panel at the top of the page shows the status.
-        Changes.Raise(this);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
