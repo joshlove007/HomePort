@@ -122,7 +122,7 @@ internal static partial class ShipSwitch
                 plan is null ? First
                 : !admin && locked.Count > 0 ? $"The only Admins SHIP gives can't sign in now: {string.Join(", ", locked.Take(5))} {(locked.Count == 1 ? "is" : "are")} locked in SHIP or in HomePort. Unlock one, then read SHIP again."
                 : !admin ? "Nobody in SHIP would be an Admin. Put somebody in the Admins' group in SHIP, or pick another group."
-                : stuck.Count > 0 ? $"HomePort asks Admins for a second sign-in step, and this SHIP is too old to be asked for one. {string.Join(", ", stuck.Take(5))}{(stuck.Count > 5 ? " and others" : null)} couldn't sign in. Update SHIP, or have them set up two-factor sign-in in HomePort first." : null)
+                : stuck.Count > 0 ? $"HomePort asks Admins for a second sign-in step, and this SHIP is too old to be asked for one. {string.Join(", ", stuck.Take(5))}{(stuck.Count > 5 ? " and others" : null)} wouldn't get in. Update SHIP, or have them set up two-factor sign-in in HomePort first." : null)
             {
                 WhoTitle = "These won't be an Admin any more:",
                 Who = [.. leaving.Select(r => $"{r.Name}: {(r.After is null ? "loses access" : "gets a lower level")}{(r.Detail is null ? null : $". {r.Detail}")}")],

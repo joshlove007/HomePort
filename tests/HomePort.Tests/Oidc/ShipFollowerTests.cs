@@ -810,7 +810,7 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Equal(works, await _test.WithDbAsync(db => ShipMode.IsOnAsync(db, Ct)));
         if (!works)
         {
-            Assert.Contains("too old to be asked for one. boss couldn't sign in", error!.Message, StringComparison.Ordinal);
+            Assert.Contains("too old to be asked for one. boss wouldn't get in", error!.Message, StringComparison.Ordinal);
         }
     }
 

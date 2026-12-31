@@ -158,11 +158,11 @@
                                                         {
                                                             <MudCheckBox T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true"
                                                                          Label="@TickText(row)" />
-                                                            <span>@row.Compare </span>
+                                                            <span>@(row.Compare + " ")</span>
                                                         }
                                                         @if (row.MaybeNotAPerson)
                                                         {
-                                                            <strong>No email address: is this a person? It may be a service account. </strong>
+                                                            <strong>@("No email address: is this a person? It may be a service account. ")</strong>
                                                         }
                                                         @row.Detail
                                                     </td>
@@ -755,18 +755,20 @@
         {
             const string stay = "You stay signed in when you turn this on.";
             const string day = "You stay signed in for a day at most when you turn this on.";
-            const string wayBack = $" If SHIP ever doesn't let you in, use the Local account at {LocalAccount.SignInPath}.";
             if (_callerIsLocal)
             {
                 return $"you're signed in with the Local account. {stay} It keeps working the same way, at {LocalAccount.SignInPath}.";
             }
 
-            var me = _plan?.Rows.FirstOrDefault(r => r.AccountId == Caller.Id && r.ShipId is not null)?.ShipName;
-            var name = me is null ? null : $" as {me}";
+            var me = _plan?.Rows.FirstOrDefault(r => r.AccountId == Caller.Id && r.ShipId is not null);
+            var name = me is null ? null : $" as {me.ShipName}";
+            var wayBack = me is { Locked: true }
+                ? $" You're locked in SHIP now, and until you're unlocked there only the Local account gets you in, at {LocalAccount.SignInPath}."
+                : $" If SHIP ever doesn't let you in, use the Local account at {LocalAccount.SignInPath}.";
             return _signedInWith switch
             {
                 null => $"you're signed in with a HomePort password. {day} The password stops working here: next time, choose \"Sign in with SHIP\" and sign in{name}.{wayBack}",
-                { IsShip: true } => $"you're signed in with SHIP. {stay} Next time you sign in with SHIP as you do now.{wayBack}",
+                { IsShip: true } => $"you're signed in with SHIP. {stay}{(me is { Locked: true } ? null : " Next time you sign in with SHIP as you do now.")}{wayBack}",
                 { } other => $"you're signed in with {other.Name}. {day} HomePort only takes SHIP then: next time, choose \"Sign in with SHIP\" and sign in{name}.{wayBack}",
             };
         }
