@@ -534,6 +534,7 @@ internal static partial class ShipSwitch
         settings.On = false;
         await store.SaveAsync(ShipDirectorySettings.Section, settings, cancellationToken);
         await store.SaveAsync(ShipDirectoryState.Section, new ShipDirectoryState(), cancellationToken);
+        await store.SaveAsync(ShipRoleSettings.Section, new ShipRoleSettings(), cancellationToken);
         await ShipCopy.ClearAsync(db, cancellationToken);
         if (seen is not null)
         {

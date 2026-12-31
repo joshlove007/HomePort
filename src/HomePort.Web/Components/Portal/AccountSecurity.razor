@@ -42,6 +42,11 @@
                 <span class="hp-pill">From @surface.TabName</span>
             </div>
             <DockSurfaceFrame View="surface" Title="@($"{surface.TabName}: password and sign-in security")" />
+            @* What the card can do depends on settings in SHIP that HomePort can't see, so its own page is always there too. *@
+            @if (_ship is not null)
+            {
+                <p><a class="hp-account-link" href="@_ship.Password.Href" target="@_ship.Password.Target" rel="@_ship.Password.Rel">Change your password on SHIP's own page</a></p>
+            }
         </section>
     }
     else if (_surface is null || !ManageHomePortTwoFactor)
@@ -118,7 +123,11 @@
                 <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl" data-self="@_self"></div>
                 <script src="@Assets["js/dock-status.js"]" defer></script>
             }
-            @if (_offer == PasswordChangeOffer.Directory && _portalChange is not null)
+            @if (_ship is { Password: { } shipPassword })
+            {
+                <p><a class="hp-account-link" href="@shipPassword.Href" target="@shipPassword.Target" rel="@shipPassword.Rel">Change your password in SHIP<span class="hp-visually-hidden">@(shipPassword.NewWindow ? " (opens in a new window)" : null)</span></a></p>
+            }
+            else if (_offer == PasswordChangeOffer.Directory && _portalChange is not null)
             {
                 <p><a class="hp-account-link" href="@_portalChange" target="_blank" rel="noopener">Change it in @_portalName<span class="hp-visually-hidden"> (opens in a new window)</span></a></p>
             }
@@ -309,6 +318,9 @@
     // A docked app's account.security surface, for people whose password is the directory's.
     private DockSurfaceView? _surface;
 
+    // Where SHIP is, for people whose account comes from it.
+    private ShipDock? _ship;
+
     // Without that card: the app's status source and the person's objectGUID, to read and check their own status.
     private DockStatusSource? _status;
     private string? _self;
@@ -379,7 +391,8 @@
             _portalName = portal.DisplayName;
             if (_offer == PasswordChangeOffer.Directory)
             {
-                _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.security", Aborted, HttpContext.RequestServices);
+                _ship = _user.IsLocalAccount ? null : await ShipDock.FindAsync(HttpContext.RequestServices, CurrentUser.From(HttpContext).GroupId, null, Aborted);
+                _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.security", Aborted, HttpContext.RequestServices, _ship?.Origin);
                 if (_surface is not null)
                 {
                     // The app's frame may sign in through a popup (protocol §13.2), as on the portal page.

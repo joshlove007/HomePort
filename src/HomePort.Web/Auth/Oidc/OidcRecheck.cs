@@ -238,6 +238,11 @@ internal static partial class OidcRecheck
             return await EndAsync(http, providerId, sessionId, userId, "a second sign-in step is needed for this account", returnUrl);
         }
 
+        if (await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
+        {
+            await services.GetRequiredService<ShipDirectory.ShipRoles>().RememberAsync(userId, redeemed.Identity.Issuer, redeemed.Claims, cancellationToken);
+        }
+
         await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s
             .SetProperty(x => x.ProviderCheckedAt, now)
             // Sensitive actions date the provider's second step by this: a newer sign-in without one doesn't move it.

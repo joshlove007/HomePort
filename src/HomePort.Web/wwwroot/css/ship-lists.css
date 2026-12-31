@@ -1,0 +1,102 @@
+/* Admin > Users and Admin > Groups while HomePort follows SHIP. */
+
+/* Stays in view under the header while the list scrolls, and takes no room, so the list doesn't move when it comes and goes. */
+.hp-ship-checking {
+  position: sticky;
+  z-index: 5;
+  top: calc(var(--mud-appbar-height, 64px) + 8px);
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+  pointer-events: none;
+}
+
+.hp-ship-checking > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: max-content;
+  padding: 6px 14px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 18px;
+  background: var(--mud-palette-surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+  color: var(--mud-palette-text-primary);
+  font-size: .875rem;
+}
+
+.hp-ship-returned {
+  animation: hp-ship-returned 3s ease-out;
+}
+
+@keyframes hp-ship-returned {
+  from {
+    background: var(--hp-selected-bg);
+  }
+}
+
+.hp-ship-section {
+  margin-top: 32px;
+}
+
+.hp-ship-section h2 {
+  margin: 0 0 4px;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.hp-ship-section > p {
+  margin: 0 0 12px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+}
+
+.hp-ship-list {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.hp-ship-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px;
+}
+
+.hp-ship-list > li + li {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-ship-name {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hp-ship-name small {
+  display: block;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
+.hp-ship-members {
+  flex-basis: 100%;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.hp-ship-members summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-ship-returned {
+    animation: none;
+    background: var(--hp-selected-bg);
+  }
+}
