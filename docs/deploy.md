@@ -9,6 +9,10 @@ reverse proxy, next to an existing Organizr until you switch over. Everything he
 The examples use `homepage.example.com` for the portal and `homeport-test.example.com` for the side-by-side test.
 Use your own names.
 
+**Replace `/path/to/homeport` everywhere** with the full path of a folder on one of the NAS's storage volumes, for
+example inside the `docker` shared folder that Container Manager makes. Run as written, the commands would put HomePort's data on DSM's small system partition,
+which DSM updates can wipe.
+
 ## What the container is
 
 - Image: `joshlove007/homeport`, built from `main` for amd64 and arm64. Tags: `latest` and `sha-<commit>` (first
@@ -63,7 +67,7 @@ Edit `.env`:
 | `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network. |
 | `HOMEPORT_TRUSTED_PROXY` | `10.250.80.1/32` | Required. The network's gateway, the only address whose `X-Forwarded-*` headers count: `HomePort__TrustedProxyNetworks__0`. Change it together with `HOMEPORT_SUBNET`. See [Trusted proxy network](#4-trusted-proxy-network). |
 | `HOMEPORT_PORT` | `8090` | Port on `127.0.0.1` that DSM's reverse proxy forwards to. Any free port. |
-| `HOMEPORT_TZ` | `America/Chicago` | Becomes `TZ`: HomePort's own time zone, an IANA name. The days and times on the homepage widgets (calendars, upcoming, Live TV, JellyStat, SHIP) are in this zone, and cron schedules (profile picture refresh, health checks) run by it. The container doesn't take the NAS's zone, so leaving it empty means UTC. The admin pages (audit log, announcements, account times) use each viewer's browser zone instead. |
+| `HOMEPORT_TZ` | `Europe/London` | Becomes `TZ`: HomePort's own time zone, an IANA name. The days and times on the homepage widgets (calendars, upcoming, Live TV, JellyStat, SHIP) are in this zone, and cron schedules (profile picture refresh, health checks) run by it. The container doesn't take the NAS's zone, so leaving it empty means UTC. The admin pages (audit log, announcements, account times) use each viewer's browser zone instead. |
 | `HOMEPORT_CONFIG` | `/path/to/homeport/config` | The `/config` folder on the NAS. |
 | `HOMEPORT_IMPORT` | `/path/to/homeport/import` | Only for the import, see [Import from Organizr](#7-import-from-organizr). |
 
@@ -566,6 +570,10 @@ sudo docker compose pull
 sudo docker compose up -d
 sudo docker logs homeport
 ```
+
+If you also take a newer `compose.synology.yml`: it no longer assumes a data folder, and doesn't start until
+`HOMEPORT_CONFIG` is set in `.env`. Point it at the folder you already use, or HomePort starts empty in a new one.
+`docker inspect homeport` shows the current folder under `Mounts`.
 
 At startup HomePort copies the database to `config/backups/homeport-<yyyyMMddHHmmss>.db` (UTC) before applying
 schema changes, and logs "Backed up the database to ...". Old copies are only removed by the retention set on

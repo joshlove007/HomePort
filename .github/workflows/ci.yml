@@ -25,8 +25,8 @@ env:
   PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
 jobs:
-  # Pull requests that only touch documentation skip the build and image jobs. A skipped job still counts as passed
-  # for the required "Build" and "Docker image" checks, so docs-only PRs can merge without waiting. Pushes to main
+  # Pull requests that only touch documentation skip Compile, the tests and the image job. "Build" then only needs
+  # Private names, and a skipped "Docker image" still counts as passed, so docs-only PRs can merge without waiting. Pushes to main
   # always build, so the published image never misses code from an earlier push whose run was cancelled or failed.
   changes:
     name: Changes
@@ -62,10 +62,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Test the check
+        run: python3 .github/scripts/test_check_private_names.py
       - name: Check for private names
         env:
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
-        run: bash .github/scripts/check-private-names.sh
+        run: python3 .github/scripts/check_private_names.py
 
   # The whole solution with the analyzers, so a warning fails the build, and the parity project's tests that run
   # without Docker.
@@ -149,21 +151,23 @@ jobs:
 
   # The required check: passes only when Private names, Compile and every test part passed. It runs even when one of
   # them failed, was skipped or was cancelled, because a skipped required check would count as passed. Docs-only pull
-  # requests skip it, as before.
+  # requests have no Compile or tests, so there it only needs Private names.
   build:
     name: Build
     needs: [changes, private-names, compile, test]
-    if: ${{ always() && needs.changes.outputs.code != 'false' }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Check Private names, Compile and the tests
         env:
+          CODE: ${{ needs.changes.outputs.code }}
           NAMES: ${{ needs.private-names.result }}
           COMPILE: ${{ needs.compile.result }}
           TEST: ${{ needs.test.result }}
         run: |
           echo "Private names: $NAMES, Compile: $COMPILE, tests: $TEST"
-          [ "$NAMES" = "success" ] && [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]
+          [ "$NAMES" = "success" ] || exit 1
+          [ "$CODE" = "false" ] || { [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]; }
 
   # Runs alongside Build: the image is built from source in its own job, so it doesn't need Build's output. Only
   # publishing waits for both (Publish image below).

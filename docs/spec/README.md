@@ -28,12 +28,12 @@ Apache-2.0 C# homepage portal that is **compatible** with Organizr; it is not a 
 * **Author:** written by an AI spec-writer (GitHub Copilot) acting as the "dirty-room" side of a light
   clean-room process for the owner (GitHub `joshlove007`), on **2026-12-17**.
 * **Sources studied (read-only):**
-  * `C:\Repos\organizr` – the owner's fork of causefx/Organizr (GPL-3.0). Studied at fork commit
+  * `organizr` – the owner's fork of causefx/Organizr (GPL-3.0). Studied at fork commit
     **`2853c1385ac6cc0532756faa0af5b47e34636866`** (`origin/v2-master`, 2026-12-16), which contains upstream
     `causefx/Organizr` v2-master **`6b27515ff3bc6f4998ed83aca8c08be0998fd118`** (2026-05-19, product
     version string `2.1.5000`) plus 24 fork commits. Read from a `git archive` snapshot; nothing in the
     repository was modified.
-  * `C:\Repos\jellyfin-plugin-organizr-sso` at `49b73d11fd39bf2a17c997df59e492b4e6e1bb48` (the owner's own
+  * `jellyfin-plugin-organizr-sso` at `49b73d11fd39bf2a17c997df59e492b4e6e1bb48` (the owner's own
     plugin; cited by file/line where useful).
   * No running Organizr instance, NAS, or container was contacted. Public web docs were not needed.
 * **Clean-room rules applied:**

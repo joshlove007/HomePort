@@ -175,7 +175,7 @@ A token with only `config:write`, for the NAS script that renews the Entra app's
 # the token HomePort showed once, and the new client secret the renewal step just wrote.
 set -eu
 umask 077
-HOMEPORT_TOKEN="$(cat /path/to/secrets/homeport-rotation-token)"
+HOMEPORT_TOKEN="$(cat /path/to/secrets/homeport-token)"
 NEW_SECRET="$(cat /path/to/secrets/entra-new-client-secret)"
 EXPIRES="$1"             # its end date, YYYY-MM-DD (not a secret)
 
