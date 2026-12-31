@@ -12,8 +12,11 @@ namespace HomePort.Web.Auth.Oidc;
 /// </summary>
 internal sealed record OidcSessionInfo(
     string ProviderId, string? Amr, string? Acr, DateTime? AuthTime, string? Sid, string? SecondFactor, string? IdTokenHint,
-    DateTime? PasswordExpires = null, bool PasswordNeverExpires = false)
+    DateTime? PasswordExpires = null, bool PasswordNeverExpires = false, bool AuthTimeAhead = false, DateTime? Issued = null)
 {
+    /// <summary>What's wrong with the time in an answer that counts all the same.</summary>
+    public OidcTimeFault? TimeFault => AuthTimeAhead ? OidcTimeFault.ClockAhead : AuthTime is null ? OidcTimeFault.Missing : null;
+
     private const int MaxClaimLength = 200;
 
     /// <summary>How far ahead of HomePort's clock <c>auth_time</c> may be (SHIP's docs/suite/sign-in-profile.md).</summary>
@@ -21,21 +24,25 @@ internal sealed record OidcSessionInfo(
 
     /// <summary>
     /// Read from the ID token's own claims (never userinfo's). An <c>auth_time</c> in the future counts as none: with the
-    /// provider's clock ahead, an old sign-in would look new.
+    /// provider's clock ahead, an old sign-in would look new. <see cref="AuthTimeAhead"/> says that's why it's missing.
     /// </summary>
     public static OidcSessionInfo From(string providerId, JsonElement idClaims, string? secondFactor, string? protectedIdToken, DateTime now)
     {
         var amr = OidcAssurance.Amr(idClaims);
+        var signedIn = Time(idClaims, "auth_time");
+        var ahead = signedIn > now + MaxAhead;
         return new(
             providerId,
             Cut(amr.Count == 0 ? null : string.Join(' ', amr)),
             Cut(OidcHttp.StringOf(idClaims, "acr")),
-            Time(idClaims, "auth_time") is { } at && at <= now + MaxAhead ? at : null,
+            ahead ? null : signedIn,
             StoredSid(OidcHttp.StringOf(idClaims, "sid")),
             secondFactor,
             protectedIdToken,
             Time(idClaims, "ship_pwd_expires_at"),
-            OidcHttp.StringOf(idClaims, "ship_pwd_expires_at") == "never");
+            OidcHttp.StringOf(idClaims, "ship_pwd_expires_at") == "never",
+            ahead,
+            Time(idClaims, "iat"));
     }
 
     // Seconds since 1970, as JWT times are, or an ISO 8601 text.

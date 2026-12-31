@@ -291,10 +291,17 @@ internal static partial class OidcFlow
         // Asked in place of a HomePort code: only that person, signed in at SHIP just now with a second step, gets in with it.
         // Anything else is refused here, so it never leads to the code step again or back to SHIP.
         if (pending.SecondStepFor is { } secondStepFor &&
-            !await OidcShipStep.IsProvedAsync(db, pending, secondStepFor, user, provider, redeemed, now, cancellationToken))
+            await OidcShipStep.CheckAsync(db, pending, secondStepFor, user, provider, redeemed, now, cancellationToken) is var (stepProved, answer) && !stepProved)
         {
-            await AuditAsync(db, now, secondStepFor, null, "signin.oidc-refused", $"{providerId} didn't confirm a second step for this account, asked in place of the HomePort code", cancellationToken);
-            return OidcShipStep.Refused(http, pending, null);
+            var clock = answer is null ? null : OidcSignInTimes.ClockFault(preset, answer, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), now);
+            if (clock is not null)
+            {
+                await services.GetRequiredService<OidcSignInTimes>().NoteAsync(preset, provider, clock, OidcAnswer.Refused, cancellationToken);
+            }
+
+            await AuditAsync(db, now, secondStepFor, null, "signin.oidc-refused",
+                $"{providerId} didn't confirm a second step for this account, asked in place of the HomePort code{OidcSignInTimes.AuditNote(clock)}", cancellationToken);
+            return OidcShipStep.Refused(http, pending, null, clock is not null);
         }
 
         var stamp = user?.SecurityStamp;
@@ -371,6 +378,7 @@ internal static partial class OidcFlow
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
             provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null, now);
+        await services.GetRequiredService<OidcSignInTimes>().NoteAsync(preset, provider, info.TimeFault, pending.SecondStepFor is null ? OidcAnswer.SignIn : OidcAnswer.Confirmed, cancellationToken);
         switch (step)
         {
             case TwoFactorStep.RetryAtProvider:

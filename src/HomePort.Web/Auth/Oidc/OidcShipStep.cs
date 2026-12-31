@@ -70,27 +70,37 @@ internal static partial class OidcShipStep
         }
     }
 
-    /// <summary>Whether SHIP's answer is about account <paramref name="userId"/>, fresh, and proves a second step.</summary>
-    public static async Task<bool> IsProvedAsync(
+    /// <summary>
+    /// Whether SHIP's answer is about account <paramref name="userId"/>, fresh, and proves a second step. With the answer when
+    /// only its time was wrong.
+    /// </summary>
+    public static async Task<(bool Proved, OidcSessionInfo? Answer)> CheckAsync(
         HomePortDb db, OidcPending pending, int userId, User? user, OidcProviderSettings provider, OidcFlow.Redeemed redeemed, DateTime now, CancellationToken cancellationToken)
     {
         if (user?.Id != userId || !await ShipMode.IsShipAsync(db, pending.Provider, redeemed.Identity.Issuer, cancellationToken))
         {
-            return false;
+            return (false, null);
         }
 
         await ShipMode.UseSecondStepAcrAsync(db, pending.Provider, provider, cancellationToken);
         // This stands in for the HomePort code, so it has to be certain that they signed in just now: asked with max_age, SHIP
         // always says when (auth_time), and an answer that doesn't, or dates it before this began or in the future, isn't good enough.
-        var signedInAt = OidcSessionInfo.From(pending.Provider, redeemed.IdClaims, null, null, now).AuthTime;
-        return OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr) &&
-            signedInAt >= (DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs) - OidcConfirm.Skew).UtcDateTime;
+        var answer = OidcSessionInfo.From(pending.Provider, redeemed.IdClaims, null, null, now);
+        return OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr)
+            ? (answer.AuthTime >= (DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs) - OidcConfirm.Skew).UtcDateTime, answer)
+            : (false, null);
     }
 
     /// <summary>SHIP said no, with its own <paramref name="reason"/> when it gave one, or its answer didn't prove it.</summary>
-    public static IResult Refused(HttpContext http, OidcPending pending, string? reason)
+    /// <param name="clock">Its answer was good, but its clock and HomePort's don't agree.</param>
+    public static IResult Refused(HttpContext http, OidcPending pending, string? reason, bool clock = false)
     {
         LogFailed(Logger(http), pending.Provider, "no second step was confirmed for the person who was asked for their HomePort code");
+        if (clock)
+        {
+            return Page(http, "SHIP's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.", pending.SecondStepKey);
+        }
+
         return Page(http, "SHIP didn't confirm a second step for the account you're signing in to." + (string.IsNullOrWhiteSpace(reason) ? null : $" SHIP says: \"{reason.Trim()}\""), pending.SecondStepKey);
     }
 

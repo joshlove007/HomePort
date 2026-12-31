@@ -205,6 +205,76 @@ public sealed class StepUpTests : IDisposable
     }
 
     [Fact]
+    public async Task The_providers_page_says_when_a_confirmation_had_no_sign_in_time_until_one_has_it()
+    {
+        // An ordinary sign-in isn't asked for the time, so one without it says nothing about confirming.
+        _test.Idp.Claims.Remove("auth_time");
+        await SignedInAsync("pwd", "mfa");
+        Assert.False(await SaysSoAsync());
+
+        using (await CallbackAsync(_client!, await StartConfirmAsync(_client!)))
+        {
+        }
+
+        Assert.True(await SaysSoAsync());
+
+        // Set up for another client, what the old one left out doesn't count.
+        await ReconfigureAsync(p => p.ClientId = "another");
+        Assert.False(await SaysSoAsync());
+
+        // Switched off, nobody can make it go away.
+        await ReconfigureAsync(p => p.Enabled = false);
+        Assert.False(await SaysSoAsync());
+        await ReconfigureAsync();
+        Assert.True(await SaysSoAsync());
+
+        // Neither does an ordinary sign-in without it take the note away, but one that has it does.
+        using var again = _test.Client();
+        using (await _test.SignInAsync(again))
+        {
+        }
+
+        Assert.True(await SaysSoAsync());
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
+        using (await _test.SignInAsync(again))
+        {
+        }
+
+        Assert.False(await SaysSoAsync());
+
+        async Task<bool> SaysSoAsync() => await TimeNoteAsync() is not null;
+    }
+
+    private async Task<string?> TimeNoteAsync(string provider = "keycloak")
+    {
+        var page = System.Net.WebUtility.HtmlDecode(await _client!.GetStringAsync(new Uri("/admin/oidc/" + provider, UriKind.Relative), Ct));
+        var at = page.IndexOf("hp-provider-no-time", StringComparison.Ordinal);
+        return at < 0 ? null : page[at..page.IndexOf("Read more", at, StringComparison.Ordinal)];
+    }
+
+    [Theory]
+    [InlineData("google", "can't get the time people signed in from Google", "auth_time")]
+    [InlineData("entra", "and choose Add.", "If it can")]
+    [InlineData("keycloak", "If it can, have it put", "Entra")]
+    public async Task The_note_about_the_sign_in_time_only_gives_steps_that_work_there(string provider, string says, string not)
+    {
+        await SignedInAsync("pwd", "mfa");
+        await _test.ConfigureAsync(provider);
+        var preset = OidcPresets.Find(provider)!;
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            var settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(provider), Ct);
+            await scope.ServiceProvider.GetRequiredService<OidcSignInTimes>().NoteAsync(
+                preset, settings, OidcTimeFault.Missing, OidcAnswer.Confirmed, Ct);
+        }
+
+        var note = await TimeNoteAsync(provider);
+
+        Assert.Contains(says, note, StringComparison.Ordinal);
+        Assert.DoesNotContain(not, note, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_sign_in_time_in_the_future_counts_as_none()
     {
         var future = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
@@ -217,7 +287,15 @@ public sealed class StepUpTests : IDisposable
         Assert.Equal("/admin/plans/pl_1", back.Headers.Location!.OriginalString);
         var confirmed = (await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt;
         Assert.InRange(confirmed!.Value, DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddSeconds(5));
-        Assert.Contains("didn't say when", await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcConfirm.AuditAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+        Assert.Contains(OidcSignInTimes.AuditNote(OidcTimeFault.ClockAhead)!, await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcConfirm.AuditAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+
+        var note = await TimeNoteAsync();
+        Assert.Contains("ahead of HomePort's clock", note, StringComparison.Ordinal);
+        Assert.DoesNotContain("doesn't say when", note, StringComparison.Ordinal);
+
+        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        using var right = await CallbackAsync(_client!, await StartConfirmAsync(_client!));
+        Assert.Null(await TimeNoteAsync());
     }
 
     [Fact]

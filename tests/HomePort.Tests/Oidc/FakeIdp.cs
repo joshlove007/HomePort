@@ -268,6 +268,9 @@ internal sealed class FakeIdp : HttpMessageHandler
                publicKey.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), Base64Url.DecodeFromChars(parts[2]), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
     }
 
+    /// <summary>How far its clock is off, for <c>iat</c>.</summary>
+    public TimeSpan Clock { get; set; }
+
     private string IdToken(string nonce)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -275,7 +278,7 @@ internal sealed class FakeIdp : HttpMessageHandler
         {
             ["iss"] = TokenIssuer,
             ["aud"] = Audience,
-            ["iat"] = now,
+            ["iat"] = now + (long)Clock.TotalSeconds,
             ["exp"] = now + 300,
             ["nonce"] = nonce,
         };

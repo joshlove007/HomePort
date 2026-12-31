@@ -545,12 +545,33 @@ Microsoft doesn't promise it for `max_age`). HomePort also asks for it in the `c
 discovery document says it reads that. Without it HomePort can't tell a new sign-in from one the provider still
 remembered, so someone at your unlocked browser could confirm without your password. The audit log then says the
 provider didn't say when they signed in. To close that gap, make the provider send `auth_time`.
-A time more than 60 seconds in the future counts as none, because then the provider's clock is wrong.
+A time more than 60 seconds in the future counts as none, because then one of the two clocks is wrong.
 While HomePort follows SHIP it is required: SHIP always sends it, so an answer without it confirms nothing.
 
 Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,
 is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
 them. On the server, `admin approve-plan` can't use single sign-on: it takes a code unless asking is off.
+
+### When a provider doesn't say when people signed in
+
+Once a provider answered a confirmation without `auth_time`, its page under **Single sign-on** tells Admins so. The
+confirmation still counts (not while HomePort follows SHIP), but HomePort can't tell whether it's fresh. What to do:
+
+- **Microsoft Entra:** open HomePort's app registration, choose **Token configuration › Add optional claim › ID**, tick
+  `auth_time` and choose **Add**.
+- **Google:** HomePort can't get the time from Google, so a confirmation there may go through without a new password.
+  Confirming with a HomePort code is the surer way.
+- **Another provider:** if it can, have it put `auth_time` in its ID tokens. SHIP always does.
+
+When the time is there but more than 60 seconds ahead of HomePort's clock, the page says that instead, and so does the
+audit log. The same when a confirmation was refused because the provider's clock is more than 2 minutes behind (not for
+Entra, which can date its tokens five minutes back). Check the clock on both servers: HomePort can't know which one is
+wrong. A provider that's behind can't confirm anything until that's put right. While HomePort follows SHIP, that goes for
+a SHIP that's ahead too, and for its second step in place of a HomePort code.
+
+The note about a missing time goes away at the next sign-in or confirmation that has it, the one about the clocks only
+at the next confirmation that works. Both go when you set the provider up with another address or client id, and neither
+is shown while the provider is switched off.
 
 ### What else asks for it
 
