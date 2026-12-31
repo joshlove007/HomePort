@@ -5,7 +5,9 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Yarp.ReverseProxy.Configuration;
 
 namespace HomePort.Tests.Gate;
 
@@ -16,15 +18,20 @@ public sealed class InternationalHostTests : IAsyncLifetime
     private const string App = "xn--bcher-kva.example.com";
     private const string Closed = "xn--gschlossen-x7a.example.com";
 
+    private const string Broken = "xn--a.example.com";
     private const string Other = "xn--mnchen-3ya.example.com";
 
-    private readonly HomePortFactory _factory = new()
-    {
-        Settings = [("HomePort:PublicUrl", "https://" + Portal), ("HomePort:TrustedProxyNetworks:0", "10.250.80.1/32")],
-    };
+    private readonly RefuseAll _refuse = new();
+    private readonly HomePortFactory _factory;
 
     private GateBackend _backend = null!;
     private Uri _http = null!;
+
+    public InternationalHostTests() => _factory = new()
+    {
+        Settings = [("HomePort:PublicUrl", "https://" + Portal), ("HomePort:TrustedProxyNetworks:0", "10.250.80.1/32")],
+        ConfigureServices = services => services.AddSingleton<IProxyConfigFilter>(_refuse),
+    };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -39,7 +46,7 @@ public sealed class InternationalHostTests : IAsyncLifetime
             await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true, LanNetworks = [] }, Ct);
             GatedApp Made(string host, GateMode mode) => new() { Host = host, BackendUrl = _backend.Url, AllowLocalBackend = true, Mode = mode, MinGroupId = GroupLevels.User };
             // The first one isn't the right way to write any name. It must not take the others down.
-            db.GatedApps.AddRange(Made("xn--a.example.com", GateMode.Open), Made(App, GateMode.Open), Made(Closed, GateMode.Gate), Made("plain.example.com", GateMode.Open));
+            db.GatedApps.AddRange(Made(Broken, GateMode.Open), Made(App, GateMode.Open), Made(Closed, GateMode.Gate), Made("plain.example.com", GateMode.Open));
             await db.SaveChangesAsync(Ct);
         });
         await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
@@ -64,6 +71,47 @@ public sealed class InternationalHostTests : IAsyncLifetime
         using var portal = await SendAsync(Portal, "/signin");
         Assert.Equal(HttpStatusCode.OK, portal.StatusCode);
     }
+
+    [Fact]
+    public async Task An_app_the_proxy_cant_use_is_closed_and_says_so()
+    {
+        var gate = _factory.Services.GetRequiredService<GateConfig>();
+        var health = _factory.Services.GetRequiredService<GateHealth>();
+        var ids = await _factory.QueryAsync(db => db.GatedApps.ToDictionaryAsync(app => app.Host, app => app.Id, Ct));
+        Assert.Contains("isn't a valid name", gate.Refusal(ids[Broken]), StringComparison.Ordinal);
+        Assert.False(health.Status(ids[Broken])!.Up);
+        Assert.Null(gate.Refusal(ids[App]));
+        // It stays the gate's name: closed, and not one of HomePort's own.
+        Assert.NotNull(gate.Match(new HostString(Broken)));
+        Assert.Null(gate.EndpointFor(gate.Find(ids[Broken])!));
+        Assert.Contains(_factory.Logs.Entries, entry => entry.Message.StartsWith($"Gated app {ids[Broken]} is closed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task What_was_open_before_isnt_served_when_the_proxy_refuses_everything_new()
+    {
+        using (var before = await SendAsync(App, "/some/page"))
+        {
+            Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        }
+
+        // The app is for signed-in people from now on, but the proxy doesn't take the new configuration.
+        _refuse.On = true;
+        await _factory.UpdateAsync(db => db.GatedApps.Where(app => app.Host == App).ExecuteUpdateAsync(set => set.SetProperty(app => app.Mode, GateMode.Gate), Ct));
+        await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        using var after = await SendAsync(App, "/some/page");
+        Assert.NotEqual(HttpStatusCode.OK, after.StatusCode);
+        using var other = await SendAsync("plain.example.com", "/some/page");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, other.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("Bücher.example.com", App)]
+    [InlineData(App, App)]
+    [InlineData(Broken, null)]
+    [InlineData("ｅxample.com", null)]
+    [InlineData("plain.example.com", "plain.example.com")]
+    public void An_apps_address_is_kept_in_ascii(string typed, string? kept) => Assert.Equal(kept, GateRules.NormalizeAppHost(typed));
 
     [Theory]
     [InlineData(true)]
@@ -161,6 +209,17 @@ public sealed class InternationalHostTests : IAsyncLifetime
         Assert.Equal((App, App + ":8443"), (request.HostName(), request.Authority()));
         request.Host = new HostString("[::1]", 8080);
         Assert.Equal(("[::1]", "[::1]:8080"), (request.HostName(), request.Authority()));
+    }
+
+    // Stands for anything the proxy might refuse that the check of each app didn't see.
+    private sealed class RefuseAll : IProxyConfigFilter
+    {
+        public bool On { get; set; }
+
+        public ValueTask<ClusterConfig> ConfigureClusterAsync(ClusterConfig cluster, CancellationToken cancel) =>
+            On ? throw new InvalidOperationException("Refused by the test.") : ValueTask.FromResult(cluster);
+
+        public ValueTask<RouteConfig> ConfigureRouteAsync(RouteConfig route, ClusterConfig? cluster, CancellationToken cancel) => ValueTask.FromResult(route);
     }
 
     private static string Cookies(HttpResponseMessage response) =>

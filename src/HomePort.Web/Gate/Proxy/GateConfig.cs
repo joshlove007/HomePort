@@ -184,6 +184,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     // Ahead of every HomePort endpoint, should routing ever pick one of these for a gated host.
     private const int RouteOrder = -100_000;
 
+    private const string NotServed = "HomePort can't use its settings, so nobody gets in. HomePort's log says why.";
+
     private readonly SemaphoreSlim _reloading = new(1, 1);
     private long _revision;
     private Snapshot _current = Snapshot.Off;
@@ -245,6 +247,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// nothing is served, checked or decided by them.
     /// </summary>
     public IReadOnlyList<GateRoute> DisabledRoutes => Volatile.Read(ref _current).Disabled;
+
+    /// <summary>Why nobody gets into this app now although it's on, in words for its admin page, or null.</summary>
+    public string? Refusal(int id) => Volatile.Read(ref _current).Refused.GetValueOrDefault(id);
 
     /// <summary>Another object after every reload, for telling whether the rules may have changed.</summary>
     internal object CurrentRules => Volatile.Read(ref _current);
@@ -320,6 +325,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             // runs while endpoints are still being mapped, so doing it for every reload made routing build them again for
             // each one mapped after it.
             HashSet<string>? reserved = null;
+            var refused = new Dictionary<int, string>();
             foreach (var app in apps)
             {
                 if (app.PathPrefix is not null)
@@ -333,6 +339,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                     }
                     else
                     {
+                        refused[app.Id] = NotServed;
                         LogSkipped(logger, app.Id);
                     }
 
@@ -346,6 +353,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 }
                 else
                 {
+                    refused[app.Id] = NotServed;
                     LogSkipped(logger, app.Id);
                 }
             }
@@ -367,12 +375,32 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var routes = byHost.Values.Concat(byPrefix).OrderBy(route => route.Id).ToList();
             await Dock.DockGate.RecordRoutesAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(),
                 byHost.Keys, cancellationToken);
-            proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
+            // YARP takes all of it or nothing, so each app is checked by itself first. One it doesn't take is left out of YARP
+            // only: its name stays the gate's, its rules still count, and whoever passes them gets the "unavailable" page.
+            var validator = scope.ServiceProvider.GetRequiredService<IConfigValidator>();
+            var accepted = new List<(RouteConfig Route, ClusterConfig Cluster)>();
+            foreach (var route in routes)
+            {
+                var (routeConfig, clusterConfig) = (ToRouteConfig(route), ToClusterConfig(route));
+                if (await RefusalAsync(validator, routeConfig, clusterConfig) is { } reason)
+                {
+                    LogRefused(logger, route.Id, reason);
+                    refused[route.Id] = HostNames.Readable(route.Host) is null
+                        ? "Its web address isn't a valid name, so nobody gets in."
+                        : NotServed;
+                    continue;
+                }
+
+                accepted.Add((routeConfig, clusterConfig));
+            }
+
+            proxy.Update([.. accepted.Select(app => app.Route)], [.. accepted.Select(app => app.Cluster)]);
             // Longest prefix first, so /apps/x wins over a (never reserved, but possible) /apps.
             Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)])
             {
                 ForwardAuthByHost = forwardAuth.ToFrozenDictionary(StringComparer.Ordinal),
                 Disabled = disabled,
+                Refused = refused.ToFrozenDictionary(),
             });
             _externalStamp = externalStamp;
             // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
@@ -382,6 +410,20 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         finally
         {
             _reloading.Release();
+        }
+    }
+
+    private static async Task<string?> RefusalAsync(IConfigValidator validator, RouteConfig route, ClusterConfig cluster)
+    {
+        try
+        {
+            var errors = (await validator.ValidateRouteAsync(route)).Concat(await validator.ValidateClusterAsync(cluster)).ToList();
+            return errors.Count == 0 ? null : string.Join(" ", errors.Select(error => error.Message));
+        }
+        catch (Exception e)
+        {
+            // Settings the check itself stumbles over would stop everything just the same.
+            return e.GetType().Name;
         }
     }
 
@@ -457,12 +499,6 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         GatedApp app, IReadOnlyList<IPNetwork> globalLan, string? portalOrigin, IReadOnlyList<string> homePortAncestors, long revision,
         IReadOnlyDictionary<string, string>? headerSecrets = null)
     {
-        if (app.Host.Contains("xn--", StringComparison.OrdinalIgnoreCase) && HostNames.Readable(GateSettings.NormalizeHostName(app.Host)) is null)
-        {
-            // Not the right way to write a name, so nobody gets there.
-            return null;
-        }
-
         if (!Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend))
         {
             return null;
@@ -520,7 +556,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         Order = RouteOrder,
         // No limit unless the app has one: uploads of any size stream through (Kestrel's default stops at 30 MB).
         MaxRequestBodySize = route.MaxRequestBodyBytes ?? -1,
-        // YARP refuses the xn-- form, and with it every other change.
+        // YARP wants international names in their readable form.
         Match = new RouteMatch { Hosts = [HostNames.Readable(route.Host) ?? route.Host], Path = route.PathPrefix + "/{**catch-all}" },
         Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
         Transforms = route.PathPrefix is { } prefix
@@ -578,6 +614,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
         /// <summary>The apps that are turned off, for <see cref="DisabledRoutes"/>.</summary>
         public IReadOnlyList<GateRoute> Disabled { get; init; } = [];
+
+        /// <summary>The apps that are on but closed because their settings can't be used, for <see cref="Refusal"/>.</summary>
+        public FrozenDictionary<int, string> Refused { get; init; } = FrozenDictionary<int, string>.Empty;
     }
 
     private sealed record EndpointIndex(IReadOnlyList<Endpoint> List, Dictionary<string, Endpoint> ByRoute);
@@ -587,6 +626,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
     [LoggerMessage(EventId = 902, Level = LogLevel.Error, Message = "The settings section {Section} can't be read; the built-in gate treats it as its defaults (off) until it's saved again")]
     private static partial void LogUnreadable(ILogger logger, string section);
+
+    [LoggerMessage(EventId = 903, Level = LogLevel.Error, Message = "Gated app {Id} is closed: its settings can't be used. {Reason}")]
+    private static partial void LogRefused(ILogger logger, int id, string reason);
 
     [LoggerMessage(EventId = 901, Level = LogLevel.Warning, Message = "Gated app {Id} was skipped: its backend URL or host isn't usable")]
     private static partial void LogSkipped(ILogger logger, int id);

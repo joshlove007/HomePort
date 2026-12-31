@@ -67,7 +67,7 @@ internal sealed partial class UnknownHosts
     /// <summary>An additional host name in the form requests are compared in, or null when it isn't a name or address.</summary>
     internal static string? OwnName(string? entry)
     {
-        var host = GateSettings.NormalizeHostName(entry ?? string.Empty);
+        var host = GateSettings.NormalizeHostName(HostNames.Ascii(entry));
         return !IPAddress.TryParse(host.Trim('[', ']'), out _) && (host.StartsWith('*') || host.StartsWith('.') || !GateSettings.IsValid(host))
             ? null
             : host.Trim('[', ']');
