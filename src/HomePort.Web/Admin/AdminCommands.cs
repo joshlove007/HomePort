@@ -259,6 +259,11 @@ internal static class AdminCommands
             return await RefuseAsync(services, command, output, Taken(username, email));
         }
 
+        if (UserRules.UsernameProblem(username, null) is { } unusable)
+        {
+            return await RefuseAsync(services, command, output, unusable + ".");
+        }
+
         var password = await input.ReadLineAsync();
         Outcome? outcome = null;
         await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
@@ -528,6 +533,12 @@ internal static class AdminCommands
         else if (ldap.Mode == LdapSettings.External)
         {
             message += Environment.NewLine + "Note: sign-in is set to the directory only (external), so this password works once the mode is both or internal.";
+        }
+
+        var linked = await LinkedSignIns.AfterPasswordAsync(db, scope.GetRequiredService<SettingsStore>(), user.Id, CancellationToken.None);
+        if (linked.Count > 0)
+        {
+            message += Environment.NewLine + $"Note: {LinkedSignIns.Names(linked)} can still sign in to this account. If one isn't theirs, remove it with 'admin unlink <user> <provider>' ({string.Join(", ", linked.Select(l => l.Id))}).";
         }
 
         return new Outcome(message + BlockedNote(user));

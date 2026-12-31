@@ -150,8 +150,8 @@ public sealed class LocalAccountTests : IDisposable
             Assert.NotNull(await UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, Ct));
             Assert.False(await TwoFactorReset.ResetAsync(db, services.GetRequiredService<SecretStore>(), TimeProvider.System, user.Id, caller, Ct));
             Assert.Equal(LocalAccount.NoOtherSignIn, (await UserSignIns.LinkDirectoryAsync(services, caller, user.Id, Ct))?.Message);
-            await Assert.ThrowsAsync<OidcSignInException>(() => OidcAccounts.LinkToAsync(
-                db, OidcPresets.Ship, "SHIP", new OidcIdentity("https://ship.example.com", "someone", "someone", null, null, []), user.Id, DateTime.UtcNow, Ct));
+            Assert.Equal(LocalAccount.NoOtherSignIn, await OidcAccounts.LinkProblemAsync(
+                db, OidcPresets.Ship, "SHIP", new OidcIdentity("https://ship.example.com", "someone", "someone", null, null, []), user.Id, Ct));
             UserRules.NoteIdentifierChange(caller, target);
             Assert.False(target.IdentifiersTrusted);
             // Its password, name and end are only on its own page, which asks who's there and raises an alert.

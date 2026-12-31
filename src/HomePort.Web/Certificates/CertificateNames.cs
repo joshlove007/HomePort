@@ -45,12 +45,6 @@ internal static class CertificateNames
         return GateSettings.IsValid(text) && !text.StartsWith('.') && !text[(text.LastIndexOf('.') + 1)..].All(char.IsAsciiDigit) ? text : null;
     }
 
-    /// <summary>
-    /// The name a browser asked for, as HomePort's names and those in certificates are compared. .NET hands over an international
-    /// name in its readable form, both from the TLS greeting and in <c>Request.Host</c>, whatever was sent.
-    /// </summary>
-    public static string Asked(string? name) => Normalize(name) ?? GateSettings.NormalizeHostName(name ?? string.Empty);
-
     /// <summary>The names typed for a signing request (spaces, commas or lines between them), or what's wrong with them.</summary>
     public static (List<string> Names, string? Problem) Parse(string? text)
     {

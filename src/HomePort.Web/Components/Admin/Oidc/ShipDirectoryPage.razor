@@ -811,9 +811,7 @@
             return;
         }
 
-        var (url, _) = await OidcLinkTickets.StartAsync(Scopes, Caller, provider, null, Path, CancellationToken.None);
-        // When it has to be confirmed first, the single sign-on page asks.
-        Navigation.NavigateTo(url ?? $"/admin/oidc?link={Uri.EscapeDataString(provider)}", forceLoad: url is not null);
+        AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskLink, provider, AccountLinkEndpoints.FromShipPeople);
     }
 
     private async Task LoadMeAsync()

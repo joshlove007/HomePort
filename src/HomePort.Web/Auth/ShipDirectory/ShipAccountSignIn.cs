@@ -142,6 +142,12 @@ internal static partial class ShipAccountSignIn
         ? id
         : throw new OidcSignInException("SHIP didn't say who you are in a way HomePort understands. Update SHIP.");
 
+    /// <summary>
+    /// How such a link ends in the audit log. Nobody is told: the Admin who turned this on let SHIP say whose account it is,
+    /// and everybody's first sign-in after that makes one.
+    /// </summary>
+    public const string ByShipsId = "by the id SHIP has for them";
+
     private static async Task LinkAsync(HomePortDb db, User user, string providerId, OidcIdentity identity, DateTime now, CancellationToken cancellationToken)
     {
         // One link for each provider. An old one here is from another address of SHIP, or the same id written differently.
@@ -160,7 +166,7 @@ internal static partial class ShipAccountSignIn
             Linked = now,
             IdentifiersVouched = identity.IdentifiersVouched,
         });
-        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "oidc.link", Detail = $"Linked {providerId} by the id SHIP has for them" });
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = OidcAccounts.LinkAction, Detail = $"Linked {providerId} {ByShipsId}" });
     }
 
     [LoggerMessage(EventId = 784, Level = LogLevel.Warning, Message = "SHIP directory: reading SHIP for a sign-in failed, so the last good copy decides")]

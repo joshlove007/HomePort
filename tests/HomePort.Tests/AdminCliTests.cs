@@ -46,10 +46,16 @@ public sealed class AdminCliTests : IDisposable
     {
         var root = await AddUserAsync("root", GroupLevels.Admin, authSource: OrganizrImport.ImportedAuthSource);
         await AddSessionAsync(root.Id);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = "https://id.example.test", Subject = "root", UserId = root.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
 
         var (code, output) = await RunAsync("New-pass-word-1\n", "set-password", "ROOT");
 
         Assert.Equal(0, code);
+        Assert.Contains("Keycloak can still sign in to this account. If one isn't theirs, remove it with 'admin unlink <user> <provider>' (keycloak).", output, StringComparison.Ordinal);
         Assert.DoesNotContain("New-pass-word-1", output, StringComparison.Ordinal);
         var stored = await UserAsync(root.Id);
         Assert.True(LocalPasswords.Verify(stored, "New-pass-word-1", out _));
@@ -366,6 +372,7 @@ public sealed class AdminCliTests : IDisposable
     [InlineData("new-name", null, "short\n")]
     [InlineData("new-name", null, "")]
     [InlineData("new-name", "not an email", "Good-pass-word-1\n")]
+    [InlineData("new name!", null, "Good-pass-word-1\n")]
     public async Task Create_admin_refuses_taken_names_and_bad_input_and_creates_nothing(string username, string? email, string input)
     {
         await _factory.UpdateAsync(async db =>

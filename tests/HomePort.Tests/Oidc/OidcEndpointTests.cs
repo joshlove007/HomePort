@@ -8,6 +8,7 @@ using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Oidc;
@@ -91,14 +92,15 @@ public sealed class OidcEndpointTests : IDisposable
         var admin = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
         using var signedIn = await SignedInAsync(admin);
 
-        // An admin's link carries the ticket the page gives once it's confirmed (OidcLinkTickets).
+        // The link carries the ticket the page gives once it's confirmed (OidcLinkTickets).
         var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(Ct));
-        SignInProof.RememberPassword(_test.App.Services, session, admin.SecurityStamp);
-        var (link, _) = await OidcLinkTickets.StartAsync(_test.Scopes, new CurrentUser(admin.Id, admin.Username, admin.GroupId, session), "keycloak", null, "/admin/oidc", Ct);
-        using var start = await signedIn.GetAsync(new Uri(link!, UriKind.Relative), Ct);
+        var ticket = OidcLinkTickets.Issue(_test.App.Services.GetRequiredService<IMemoryCache>(), session, admin.SecurityStamp, "keycloak", from: AccountLinkEndpoints.FromSingleSignOn);
+        using var start = await signedIn.GetAsync(new Uri($"/oidc/keycloak/link?ticket={ticket}", UriKind.Relative), Ct);
         var authorizeUrl = start.Headers.Location!;
         var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
-        using var linked = await signedIn.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
+        using var found = await signedIn.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+        using var linked = await AccountLinkTests.SaveAsync(signedIn, found.Headers.Location!);
 
         Assert.Equal("/admin/oidc", linked.Headers.Location!.ToString());
         Assert.Equal(admin.Id, (await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct))).UserId);

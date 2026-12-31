@@ -8,7 +8,7 @@ internal static class InviteEmails
 {
     public static OutgoingMail Invitation(string to, string? name, string inviter, Uri linkBase, string code, DateTime expires)
     {
-        var link = Mailer.Link(linkBase, $"{InviteRules.RedeemPath.TrimStart('/')}?code={Uri.EscapeDataString(code)}");
+        var link = InviteRules.LinkFor(linkBase, code);
         var page = Mailer.Link(linkBase, InviteRules.RedeemPath.TrimStart('/'));
         var greeting = string.IsNullOrWhiteSpace(name) ? "Hello," : $"Hello {name},";
         return new OutgoingMail(to, "You're invited to HomePort",

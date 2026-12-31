@@ -363,3 +363,27 @@
   font-weight: 600;
   line-height: 18px;
 }
+
+/* A value to paste somewhere else and its copy button (Components/Admin/CopyField.razor, js/copy.js). */
+.hp-copy-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.hp-copy-field > .mud-input-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-copy-field > .hp-copy-icon {
+  margin-top: 4px;
+}
+
+.hp-copy-icon[data-hp-copied] {
+  color: var(--mud-palette-success);
+}
+
+.hp-copy-value {
+  overflow-wrap: anywhere;
+}

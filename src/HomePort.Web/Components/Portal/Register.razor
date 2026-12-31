@@ -40,8 +40,8 @@
             <AntiforgeryToken />
             <label for="register-username">User name</label>
             <input id="register-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false"
-                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+" @attributes="@FormError.Attributes(_error, "register-username", hint: "register-username-hint", first: true)" />
-            <p class="hp-signin-hint" id="register-username-hint">Letters, digits, dots, dashes and underscores.</p>
+                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="@UserRules.UsernameHtmlPattern" @attributes="@FormError.Attributes(_error, "register-username", hint: "register-username-hint", first: true)" />
+            <p class="hp-signin-hint" id="register-username-hint">@UserRules.UsernameHint</p>
             <label for="register-email">Email</label>
             <input id="register-email" name="Email" type="email" value="@Email" autocomplete="email" spellcheck="false" required maxlength="@UserRules.EmailLimit"
                    @attributes="@FormError.Attributes(_error, "register-email", hint: _state.VerifiesEmail ? "register-email-hint" : null)" />

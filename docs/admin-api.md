@@ -12,10 +12,10 @@ as it is for Organizr's scripts and apps.
 
 This page covers the foundation (authentication, scopes, errors, concurrency, the setup token, tokens, the overview and
 diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
-[homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
+[homepage](#homepage), [announcements](#announcements), [settings by area](#settings), the [gate](#gate), and [plans](#plans), which an Admin
 [approves](#approving-an-agents-plan). [Items by your own id, and Rigging's status
 token](#items-by-your-own-id-and-riggings-status-token) are agreed but not built yet.
-More (settings, ...) are listed in the OpenAPI document as they're added.
+More are listed in the OpenAPI document as they're added.
 
 ## Agents
 
@@ -217,6 +217,7 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `not-found`, `*.not-found` | 404 | No such route or resource. |
 | `conflict` | 409 | The change clashes with what's there (a name already taken, say). |
 | `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
+| `precondition-required` | 428 | The change needs [`If-Match`](#etags), and it was missing or `*`. |
 | `request.too-large` | 413 | The body is too large. |
 | `request.media-type` | 415 | The body isn't marked as JSON: send `Content-Type: application/json`. |
 | `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
@@ -228,7 +229,8 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 Every single resource answers with an `ETag`. Send it back in `If-Match` with `PUT`, `PATCH` or `DELETE`; if the
 resource changed meanwhile, the answer is `412` with code `precondition-failed`, and the current ETag in the `ETag`
 header and the body's `etag`. Read it again, check your change still makes sense, and retry with the new ETag.
-`If-Match` is optional (a missing or empty one means "no check"), but agents should always send it.
+`If-Match` is optional (a missing or empty one means "no check"), but agents should always send it. Where it's required
+([settings](#settings), for example), the answer without it is `428`.
 
 ```bash
 # A GET that prints only the headers (the API answers GET, not HEAD).
@@ -275,7 +277,7 @@ token** at startup while no Admin exists:
 
 ```text
 HomePort has no Admin yet. Setup token (single use, valid until 06:30 UTC): hps_Q2xh... It's also in /config/setup-token.
-Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>
+Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exec -it 0123456789ab dotnet HomePort.Web.dll admin create-admin <user>
 ```
 
 - It works **once**: the first successful setup ends it for good. A refused setup (a weak password, say) leaves it for
@@ -330,6 +332,8 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
 }
 ```
 
+- `username` is 2 to 50 letters (a to z), digits, dots, dashes or underscores, starting with a letter or digit, and not
+  `guest` (`setup.invalid-username`).
 - The password comes from `passwordFile` (a file in `/run/secrets`, a [Docker secret](deploy.md#6-secrets)), or from
   `password` in the body over HTTPS or from a loopback or private address. From a file only the first line counts. It's
   checked like any password (at least 8 characters) and never repeated, logged or audited. The body is at most 16 KB.
@@ -387,6 +391,38 @@ The settings on [Address and network](deploy.md#address-and-network).
 
 A change is undone after two minutes (five once the new address is reached) unless an Admin confirms it on the page; a token can't confirm. While one waits,
 another change is refused (409 `address.pending`).
+
+## Settings
+
+The settings of some admin pages, one area each. A change is checked, saved and audited by the same code as on the page.
+
+| Route | Who changes it | Fields |
+| --- | --- | --- |
+| `/settings/portal` | Co-Admins | `navigationStyle` (`sidebar`, `launcher`), `unsortedTabs` (`top`, `bottom`), `expandCategoriesByDefault`, `autoCollapseCategories`, `iconBackgrounds` (`none`, `subtle`), `sectionIcons`, and `frameSources` (`any`, `tabs`) with `frameSourcesList` (a list of origins) |
+| `/settings/bookmarks` | Co-Admins | `enabled`, `header` (empty for "Bookmarks", at most 100 characters), `showHeader` |
+| `/settings/speedtest` | Co-Admins | `enabled`, `menuGroupId` (the lowest group that may run it) |
+| `/settings/chat` | Co-Admins; `groupId` Admins only | `enabled`, `groupId` (the lowest group that may chat, signed in only), `messageLoadLimit` (1 to 500), `retentionDays` (0 to 3650, 0 keeps messages) |
+| `/settings/profile-pictures` | Admins | `sync`, `overwrite`, `fromDirectory`, `cronEnabled`, `cronSchedule` (five fields, the server's time) |
+
+- `GET` (`read`) answers every field, with an `ETag`.
+- `PATCH` (`config:apply`) changes only the fields you send, and answers all of them with the new `ETag`.
+  - **`If-Match` is required:** without it, or with `*`, it's `428` `precondition-required`. An old one is `412`.
+  - It's all or nothing: an unknown field or one wrong value is `422`, and nothing is saved. `errors` names the field when
+    a value isn't allowed.
+  - Sending what's already there changes nothing and isn't audited.
+- **High risk:** changing `frameSources` or `frameSourcesList` needs `admin:high` from a token (`403` `auth.high-risk`). A
+  signed-in person confirms it's them when more may be shown than before (a new site, or `any` instead of `tabs`), as on
+  the page: `currentPassword` or `code` in the body, with the same answers as for
+  [people](#people-and-groups) (`403` `stepup.confirm` says what to send). The other fields don't ask.
+- A token limited to one [owner](#owners) can read these but not change them (`403` `owner.not-yours`).
+- Settings that can't be read are never overwritten: `409` `settings.unreadable`.
+- Not here: the portal's mode ([`PUT /portal/mode`](#portal-mode)). [Plans](#plans) have no step for settings.
+
+```bash
+url=https://homeport.example.com/api/admin/v1/settings/chat
+etag=$(hp_curl -s -D - -o /dev/null "$url" | sed -n 's/^etag: //Ip' | tr -d '\r')
+hp_curl -X PATCH -H "If-Match: $etag" -H 'Content-Type: application/json' -d '{"retentionDays": 30}' "$url"
+```
 
 ## Tokens
 
@@ -515,7 +551,7 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | --- | --- | --- |
 | `GET /users` | `users` | Every account, by id: `{ "items": [...] }`. |
 | `GET /users/{id}`, `GET /users/by-name/{name}` | `users` | One account (the name ignores case), with its `ETag`. |
-| `POST /users` | `users`, High | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. No `Idempotency-Key`, since the body holds a password; on a lost answer, read `GET /users/by-name/{name}`. |
+| `POST /users` | `users`, High | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. A new user name, here and in `PATCH`, is 2 to 50 letters (a to z), digits, dots, dashes or underscores, starting with a letter or digit, and not `guest` (`user.invalid-username`, 422); a name an account already has stays valid. `201` with `Location` and `ETag`. No `Idempotency-Key`, since the body holds a password; on a lost answer, read `GET /users/by-name/{name}`. |
 | `PATCH /users/{id}` | `users` | Change the fields the body gives (not the password). Takes `If-Match`. |
 | `DELETE /users/{id}` | `users`, High | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |

@@ -82,6 +82,42 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         Assert.Equal(PasswordVerificationResult.Success, new PasswordHasher<User>().VerifyHashedPassword(user, user.PasswordHash!, "a-good-password"));
     }
 
+    [Theory]
+    [InlineData("ux user!")]
+    [InlineData("-dash")]
+    [InlineData("x")]
+    [InlineData("someone@example.test")]
+    [InlineData("Guest")]
+    [InlineData("Ren\u00e9")]
+    public async Task A_new_user_name_follows_the_rule_and_nothing_is_saved(string name)
+    {
+        var (_, client) = await SignInAsync(GroupLevels.Admin);
+        using var disposeFirst = client;
+        var target = await _factory.AddUserAsync(Unique("t"), GroupLevels.User);
+
+        var added = await PostAsync(client, "/api/v2/users", new { username = name, password = "a-good-password", email = $"{Unique("n")}@example.test" });
+        var renamed = await PutAsync(client, $"/api/v2/users/{target.Id}", new { username = name });
+
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity), (added.Status, renamed.Status));
+        Assert.False(await _factory.QueryAsync(db => db.Users.AnyAsync(u => u.Username == name)));
+    }
+
+    /// <summary>Names from before the rule, a directory or an import keep working: same name, other fields, other capitals.</summary>
+    [Theory]
+    [InlineData("old name!", "Old Name!")]
+    [InlineData("\u00c4nne M\u00fcller", "\u00e4nne m\u00fcller")]
+    public async Task An_account_with_an_older_name_stays_editable(string name, string otherCapitals)
+    {
+        var (_, client) = await SignInAsync(GroupLevels.Admin);
+        using var disposeFirst = client;
+        var target = await _factory.AddUserAsync(name, GroupLevels.User);
+
+        (await PutAsync(client, $"/api/v2/users/{target.Id}", new { username = name, email = $"{Unique("old")}@example.test" })).AssertSuccess("User info updated");
+        (await PutAsync(client, $"/api/v2/users/{target.Id}", new { username = otherCapitals })).AssertSuccess("User info updated");
+
+        Assert.Equal(otherCapitals, await _factory.QueryAsync(db => db.Users.Where(u => u.Id == target.Id).Select(u => u.Username).SingleAsync()));
+    }
+
     [Fact]
     public async Task Nobody_gets_the_guest_address_forward_auth_reports_for_stale_cookies()
     {
