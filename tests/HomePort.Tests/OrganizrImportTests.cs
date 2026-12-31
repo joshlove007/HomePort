@@ -899,6 +899,7 @@ public sealed class OrganizrImportTests
     [Theory]
     [InlineData("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => false")]
     [InlineData("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => true, 'oidcEnabled' => true, 'oidcEntraTenantId' => 'other.example.test', 'oidcEntraClientId' => 'theirs'")]
+    [InlineData("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => true, 'oidcEnabled' => true, 'oidcEntraTenantId' => 'own.example.test', 'oidcEntraClientId' => 'ours', 'oidcEntraClientSecretExpires' => '2020-01-01'")]
     public async Task Single_sign_on_set_up_in_homeport_keeps_working(string from, string to)
     {
         using var factory = new HomePortFactory();
@@ -1034,6 +1035,60 @@ public sealed class OrganizrImportTests
 
         Assert.Contains(check.Warnings, w => w.Message.StartsWith("2 other HomePort accounts can't sign in with their HomePort password after this import, because sign-in uses the directory only: 'frank', 'gina'.", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task A_provider_that_only_works_after_the_import_isnt_an_admins_way_in_yet()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE id = 1");
+        organizr.EditConfig("'oidcEntraEnabled' => true", "'oidcEntraEnabled' => true, 'oidcEnabled' => true, 'oidcEntraTenantId' => 'own.example.test', 'oidcEntraClientId' => 'ours'");
+        await SeedSsoAdminAsync(factory);
+        await factory.UpdateAsync(db => db.Secrets.ExecuteDeleteAsync(Cancel));
+
+        await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
+    }
+
+    [Fact]
+    public async Task The_same_directory_keeps_the_bind_password_homeport_uses()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await SetSecretAsync(factory, "ldap.bindPassword", "own-bind");
+        await SeedDirectoryAdminAsync(factory);
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE id = 1");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { ActorUserId = 500, ActorUsername = "dir-admin" });
+
+        Assert.Equal("own-bind", await SecretAsync(factory, "ldap.bindPassword"));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("secret ldap.bindPassword stays as it is", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_directory_sign_in_the_import_changes_isnt_counted_as_an_admins_way_in()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await SeedDirectoryAdminAsync(factory);
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'both', 'ldapBindUsername' => 'someone-else'");
+        var options = new ImportOptions { ActorUserId = 500, ActorUsername = "dir-admin" };
+
+        var check = await RunAsync(factory, organizr, apply: false, options);
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true, options));
+
+        Assert.Contains(check.Warnings, w => w.Message.StartsWith("Applying would fail: After this import you", StringComparison.Ordinal));
+        Assert.Contains("Choose Make local", error.Message, StringComparison.Ordinal);
+    }
+
+    // An Admin who signs in through the directory HomePort uses now, and in no other way.
+    private static Task SeedDirectoryAdminAsync(HomePortFactory factory) => factory.UpdateAsync(async db =>
+    {
+        db.Users.Add(new User { Id = 500, Username = "dir-admin", GroupId = GroupLevels.Admin, AuthSource = DirectoryIdentity.Provider, Created = DateTime.UtcNow });
+        db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty), Subject = "dir-admin", UserId = 500, Linked = DateTime.UtcNow });
+        await db.SaveChangesAsync(Cancel);
+    });
 
     private static async Task SeedSsoAdminAsync(HomePortFactory factory, bool enabled = true)
     {
@@ -1268,12 +1323,15 @@ public sealed class OrganizrImportTests
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
         organizr.EditConfig("'ldapBindPassword' =>", "'ldapBindPasswordGone' =>");
+        organizr.EditConfig("'sonarrToken' =>", "'sonarrTokenGone' =>");
 
         await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
-        Assert.Equal(OrganizrFixture.BindPassword, await SecretAsync(factory, "ldap.bindPassword"));
+        Assert.Equal("fake-sonarr-token", await SecretAsync(factory, "homepage.sonarr.token"));
 
         await RunAsync(factory, organizr, apply: true);
-        Assert.Null(await SecretAsync(factory, "ldap.bindPassword"));
+        Assert.Null(await SecretAsync(factory, "homepage.sonarr.token"));
+        // HomePort signs people in with this one.
+        Assert.Equal(OrganizrFixture.BindPassword, await SecretAsync(factory, "ldap.bindPassword"));
     }
 
     [Fact]

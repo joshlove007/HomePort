@@ -156,17 +156,20 @@ accounts whose HomePort password stops working (the first 10).
 **Ways to sign in that are in use stay on.** Settings are otherwise replaced, but these sections and their credentials
 stay as set up in HomePort, and the report says so:
 
-- `oidc.entra` and `oidc.synology`, when the provider is on in HomePort and Organizr has it off, or has another address,
-  tenant or client for it;
-- `oidc`, when a provider is on in HomePort and Organizr has single sign-on off;
-- `ldap`, when HomePort signs people in through a directory and Organizr didn't.
+- `oidc.entra` and `oidc.synology`, when the provider works in HomePort. Organizr's secret for the same client can only be
+  the same one or an older one. A provider that's on but misses its secret takes Organizr's settings if they're for the
+  same address, tenant and client;
+- `oidc`, when a provider is on in HomePort;
+- `ldap`, when HomePort signs people in through a directory and Organizr didn't. When both use the same directory and bind
+  account, only the bind password stays.
 
 To use Organizr's instead, turn it off in HomePort and import again.
 
 An import is refused, before anything is written, when no Admin could sign in afterwards or when the Admin running it
-couldn't, and the dry run says so. A single sign-on link only counts while its provider is on after the import, HomePort
-has what it needs to use it (a client id, and a secret unless it needs none), and it's still the provider the link was
-made with.
+couldn't, and the dry run says so. Only ways in that surely still work count. A single sign-on link counts when HomePort
+could already use its provider (it's on, with a client id and a secret unless it needs none) and the import leaves it
+alone. A directory link counts unless the import changes the settings or bind password HomePort already signed people in
+with, because nobody has tried the new ones yet.
 
 A **group** that comes in at the level of a deleted one doesn't get into the apps that still allow the deleted group; the
 report says which.
