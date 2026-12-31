@@ -1,7 +1,10 @@
 using System.Data.Common;
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Bookmarks;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Homepage.Widgets.CustomHtml;
+using HomePort.Web.Plugins.Speedtest;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,6 +16,10 @@ namespace HomePort.Tests;
 /// </summary>
 public sealed class SlowReadTests : IDisposable
 {
+    private static readonly string[] Views = ["/homepage", "/bookmarks", "/plugins/speedtest"];
+
+    private static readonly string[] Widgets = ["welcome", "customhtml01", "customhtml02"];
+
     private readonly HomePortFactory _factory = new()
     {
         ConfigureServices = services => services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(new WaitingReads())),
@@ -25,12 +32,30 @@ public sealed class SlowReadTests : IDisposable
     [Fact]
     public async Task Pages_wait_for_what_they_show()
     {
+        // The portal page shows every view of its own at once, next to each other.
+        await _factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync(BookmarksSettings.Section, new BookmarksSettings { PluginEnabled = true }, Ct);
+            await settings.SaveAsync(SpeedtestSettings.Section, new SpeedtestSettings { Enabled = true }, Ct);
+            db.Tabs.AddRange(Views.Select((url, order) =>
+                new Tab { Name = url[1..], Type = TabType.Internal, Url = url, Enabled = true, IsDefault = order == 0, Order = order, GroupId = GroupLevels.Guest }));
+            for (var block = 1; block <= 2; block++)
+            {
+                await settings.SaveAsync(CustomHtmlSettings.SectionFor(block), new CustomHtmlSettings { Html = "<p>Hello</p>" }, Ct);
+            }
+
+            db.HomepageItems.AddRange(Widgets.Select((type, order) =>
+                new HomepageItem { Type = type, Enabled = true, Order = order, RequiredGroupId = GroupLevels.Guest }));
+            await db.SaveChangesAsync(Ct);
+        });
+
         using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("slow-admin", GroupLevels.Admin));
         using var guest = _factory.CreateClient();
         var failed = new List<string>();
         foreach (var (client, path) in AdminNav.Items.Select(item => item.Href.Split('?', '#')[0])
-                     .Concat(["/", "/account", "/account/security", "/account/sessions", "/account/preferences", "/not-here"]).Distinct().Select(path => (admin, path))
-                     .Concat([(guest, "/"), (guest, "/signin"), (guest, "/signin/recover")]))
+                     .Concat(["/", "/account", "/account/security", "/account/sessions", "/account/preferences", "/plugins/speedtest", "/not-here"]).Distinct().Select(path => (admin, path))
+                     .Concat([(guest, "/"), (guest, "/signin"), (guest, "/signin/recover"), (guest, "/signin/register"), (guest, "/signin/invite")]))
         {
             using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Ct);
             if (response.StatusCode == HttpStatusCode.InternalServerError)
