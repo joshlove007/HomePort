@@ -31,7 +31,7 @@
                     }
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="AdGuard Home URL" Placeholder="http://adguard.lan:3000" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="AdGuardAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach AdGuard Home's web interface." />
-                    <MudTextField Immediate="true" @bind-Value="_form.Username" Label="Username" Class="mt-4" Disabled="!_isAdmin" MaxLength="AdGuardAdmin.MaxUsernameLength"
+                    <MudTextField Immediate="true" @bind-Value="_form.Username" Label="User name" Class="mt-4" Disabled="!_isAdmin" MaxLength="AdGuardAdmin.MaxUsernameLength"
                                   autocomplete="off" HelperText="Leave empty when AdGuard Home has no users." />
                     <MudTextField Immediate="true" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                                   MaxLength="AdGuardAdmin.MaxPasswordLength" autocomplete="new-password"

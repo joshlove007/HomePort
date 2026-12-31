@@ -1443,9 +1443,8 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   height: 22px;
 }
 
-/* Up/down dot on the icon's corner (TabLink.razor): a full dot, a cross, an empty ring, or two bars for an app that's
-   off on purpose, so not by colour alone. The
-   surface-coloured edge keeps it apart from the icon. */
+/* Up/down dot on the icon's corner (TabLink.razor): a full dot is up, a ring is down, a dash isn't known yet, and two bars
+   are off on purpose, so not by colour alone. The surface-coloured edge keeps it apart from the icon. */
 .hp-icon-tile:has(.hp-health) {
   position: relative;
 }
@@ -1478,7 +1477,6 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 
 .hp-health-down {
   stroke: var(--hp-error);
-  stroke-linecap: round;
 }
 
 .hp-health-unknown,
@@ -1489,12 +1487,12 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 [data-health="up"] .hp-health-up,
 [data-health="down"] .hp-health-down,
 [data-health="unknown"] .hp-health-unknown,
-[data-health="off"] .hp-health-off {
+:is([data-health="off"], [data-health="disabled"]) .hp-health-off {
   display: inline;
 }
 
-/* An app in maintenance: greyed, and it says so. */
-[data-health="off"] .hp-icon-tile :is(.hp-icon, .hp-icon-text) {
+/* An app in maintenance or turned off: greyed, and it says so. */
+:is([data-health="off"], [data-health="disabled"]) .hp-icon-tile :is(.hp-icon, .hp-icon-text) {
   filter: grayscale(1);
   opacity: .55;
 }
@@ -1507,8 +1505,12 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   font-weight: 400;
 }
 
-[data-health="off"] .hp-off-note {
+:is([data-health="off"], [data-health="disabled"]) .hp-off-note {
   display: inline;
+}
+
+[data-health="disabled"] .hp-off-why {
+  display: none;
 }
 
 [data-icon-tiles="subtle"] .hp-icon-tile {

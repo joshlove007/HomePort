@@ -629,8 +629,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             (s.Email.Enabled, s.Ntfy.Enabled) = (true, true);
             s.Email.UserIds = [1];
         }, ntfyLast: true);
-        Assert.Equal("Delivering to email and ntfy", working.Summary);
-        Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
+        Assert.Equal("Delivering to ntfy · email not tried yet", working.Summary);
+        Assert.Equal((AdminStatus.Ok, null, AdminStatus.Ok), (working.Status, working[AlertChannel.Email].Shown, working[AlertChannel.Ntfy].Shown));
+
+        // Set up, but nothing went through anything yet: nobody knows whether it works, so it isn't called OK.
+        var untried = Status(s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true));
+        Assert.Equal((null, true, "Webhook and ntfy not tried yet"), (untried.Status, untried.Delivering, untried.Summary));
+        var half = Status(s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), secret: false);
+        Assert.Equal((AdminStatus.NeedsSetup, "Ntfy not tried yet · webhook needs setup"), (half.Status, half.Summary));
 
         var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.AlertsFromRigging, s.AlertsFromShip, s.TrustedChange, s.Certificate, s.Ntfy.Enabled) =
             (false, false, false, false, false, false, false, false, false, false, false, false, false, true));

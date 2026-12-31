@@ -69,7 +69,7 @@ from scratch in C# on .NET 11, runs as one small container with a SQLite databas
 - Forward auth for nginx, Traefik and Caddy: the proxy asks HomePort whether this person may open the app
   ([docs/forward-auth.md](docs/forward-auth.md)).
 - A built-in gate that proxies the apps itself, for proxies that can't call an auth endpoint (Synology DSM): per app
-  "sign-in everywhere", "LAN skips sign-in", "LAN only" or per-path rules, with a plain-language summary of who gets
+  everyone signs in, no sign-in at home, only from home, or per-path rules, with a plain-language summary of who gets
   in ([docs/gate.md](docs/gate.md)).
 
 **Admin and security**

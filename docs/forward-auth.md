@@ -248,7 +248,7 @@ Admin > Gate (`?app=`), or copy its `allow` and `deny` lines into the `location 
 ## One app's rules
 
 With `app`, `/auth/check` decides by one app's rules on Admin > Gate, the way the [built-in gate](gate.md#apps) would:
-its mode (sign-in everywhere, LAN skips sign-in, LAN only, sign-in on some paths, no sign-in), its group, its
+its **Sign-in** setting (who has to sign in, and from where), its group, its
 **Also allow** users and groups, its LAN networks (or the gate's) and its [path rules](gate.md#path-rules). The app has
 to be on Admin > Gate and enabled, with a host of its own; **Proxy the hosts below** can stay off, since HomePort
 doesn't proxy anything here.

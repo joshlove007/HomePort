@@ -34,7 +34,7 @@
                         <MudSelectItem T="string" Value="@QBittorrentSettings.CurrentApi">v2 (qBittorrent 4.1 and later)</MudSelectItem>
                         <MudSelectItem T="string" Value="@QBittorrentSettings.LegacyApi">Legacy (qBittorrent before 4.1)</MudSelectItem>
                     </MudSelect>
-                    <MudTextField Immediate="true" @bind-Value="_form.Username" Label="Username" Class="mt-4" Disabled="!_isAdmin" />
+                    <MudTextField Immediate="true" @bind-Value="_form.Username" Label="User name" Class="mt-4" Disabled="!_isAdmin" />
                     <MudTextField Immediate="true" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                                   HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />

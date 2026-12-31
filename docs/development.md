@@ -418,6 +418,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
 
 ### UI
 
+- **Words.** HomePort, SHIP and Rigging use the same words for the same things: the
+  [OwnWaters glossary](https://github.com/joshlove007/OwnWaters/blob/main/docs/glossary.md) has them (the gate's sign-in
+  modes and fields, status words, Delete or Remove). Ids, API values and the import format keep their own names.
 - Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.
   A static page outside that folder says `@attribute [ExcludeFromInteractiveRouting]` itself (the Portal folder's
   `_Imports.razor` does it there), so a link to it from an admin page is a full page load; a test checks every page in
@@ -756,9 +759,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   but something is missing, `--hp-warn`), **OK** (on and working, `--hp-ok`) and **Problem** (on and failing,
   `--hp-error`). Widgets (a widget whose latest load since HomePort started failed is a Problem), single sign-on
   providers, gated apps and the custom CA use them; a state nobody knows yet (a gated app before its first health
-  check) shows a dash, not a fifth word. A page may name a state more exactly with `Label` and keep its colour: single
-  sign-on cards say **Not set up** (with what it needs, such as "needs a tenant ID and a client ID"), **Off**,
-  **Needs a client ID** (or whatever else it lacks), **Ready** and **Error** (an expired client secret or certificate).
+  check) shows a dash, not a fifth word. A state that may fix itself can have its own
+  exact `Label` ("Reconnecting") and keep its colour. Single sign-on cards use the four too, with what's missing on a
+  line of its own ("Needs a tenant ID and a client ID.").
   Each card is one link (its name, stretched over the card); "Link my account" or "Set up" sits above it.
 - **Logos.** Pages about one app give `[AdminNav(..., Logo = "plex")]` (a dashboard-icons name) and the drawer and
   the switcher show that logo instead of the Material icon (`Icon` is still required). Widget rows and gallery tiles
@@ -844,12 +847,14 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `TabLink.razor`). It repeats what `GateHealth`'s last round saw (unknown before the first one, and after a timeout), so
   a tab the gate doesn't check has no dot and nothing is contacted for it. The tab's address must be the app's, with
   HomePort's own scheme and port (another port is another service, `PortalMenu.HealthRouteFor`), and the gate must let the
-  person in there (`GateRules.LetsIn`). An app in maintenance is `off` for the people it would let in, on every tab, with
-  or without the setting: greyed and marked "Off", and without the setting `portal.js` takes that away once it's over
+  person in there (`GateRules.LetsIn`). An app in maintenance is `off`, and one turned off on Admin > Gate while
+  the gate is on is `disabled` (`GateConfig.DisabledRoutes`), for the people it would let in, on every tab, with or
+  without the setting: greyed and marked "Off", and without the setting `portal.js` takes that away once it's over
   (`data-hp-health-off-only`). *Admin > Tabs* switches the dots of all the tabs the gate checks at once (`TabDots`, one
   `tab.dots` audit entry). `Tab.PingUrl` is only kept for the
-  Organizr-compatible routes and the API. Each state has its own shape, and its words follow the name for screen readers.
-  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"off"|"unknown"}`, the caller's own tabs only) once a
+  Organizr-compatible routes and the API. Each state has its own shape (a full dot is up, a ring is down, a dash isn't known yet, two bars are
+  off), and its words follow the name for screen readers.
+  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"off"|"disabled"|"unknown"}`, the caller's own tabs only) once a
   minute while the page is visible; that request never renews the session cookie or counts as "Last active" (`SessionCookie.IsUnattended`). No answer turns the dots to unknown.
 - **Apps without a tab.** `StartPageApps` adds the gated apps with "Show on the start page" on (`GatedApp.ShowOnStartPage`)
   to `PortalMenu` as new-window entries, after the front door's filter, so the start page, the menu, Ctrl K and the HomePort
@@ -1495,7 +1500,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
-  or a plan: `GateAdmin.IsPublic` is No sign-in, or sign-in on some paths unless `/` is one, and `GateAdmin.OpeningAsync`
+  or a plan: `GateAdmin.IsPublic` is *Anyone on the internet, no sign-in*, or *Sign-in only on some paths* unless `/` is one, and `GateAdmin.OpeningAsync`
   compares the app with the row still in the database before the save; one alert per entry, naming the app's host);
   paths made public (`gate.app.public-paths`, written instead when the save doesn't make the whole app public but leaves
   paths open that weren't: `OpeningAsync` asks `GatePathRules.Access` about every path a rule or the paths mode names,
@@ -1533,8 +1538,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   secrets as the sender reads them (`SecurityAlertConfig`: one that can't be decrypted counts as missing), whether email is set up as `Mailer` would send (with a readable password when it signs in with a user name) and reaches a chosen admin now (`SecurityAlertChannels.RecipientsAsync`)
   and each channel's latest alert. A channel is Off, Needs setup (on but missing something), Problem (its latest alert
   failed; for email, for any admin it went to: whole alerts newest first, all rows of one `AlertId`, or by time for rows without one; an email alert
-  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK
-  ("Ready" until something went through it). The page shows it as a strip under its title ("Not delivering: turn on
+  the sender still has pending, or a test still being sent, that hasn't failed for anyone yet leaves the one before it to decide) or OK,
+  with a dash until something went through it. The page shows it as a strip under its title ("Not delivering: turn on
   email, a webhook or ntfy" in amber, "Delivering to ntfy · webhook has a problem"), its channels first with their
   status beside the title and their fields folded while off, then what to alert on. Switching a channel off puts its
   fields back to the saved values (and says so), and the save keeps a channel that's off as it was saved (secrets, the
@@ -1927,7 +1932,7 @@ SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`
 `calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
 
 Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
-register in the Trakt app; the settings page shows it). The page's Connect button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+register in the Trakt app; the settings page shows it). The page's **Link a Trakt account** button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
 `TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
 replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
 

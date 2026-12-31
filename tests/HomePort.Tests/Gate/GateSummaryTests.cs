@@ -196,6 +196,77 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, asUser.StatusCode);
     }
 
+    [Theory]
+    [InlineData(GateMode.Gate, "User")]
+    [InlineData(GateMode.Lan, "User, from outside")]
+    [InlineData(GateMode.Paths, "User, on those paths")]
+    [InlineData(GateMode.LanOnly, "Anyone at home")]
+    [InlineData(GateMode.Open, "Anyone")]
+    public void The_table_names_a_group_only_where_a_sign_in_decides(GateMode mode, string who) =>
+        Assert.Equal(who, GateSummary.WhoText(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", Mode = mode, MinGroupId = GroupLevels.User }, new GateNames(Groups, new Dictionary<int, string>())));
+
+    [Theory]
+    [InlineData(GateMode.Gate, new[] { 7 }, new int[0], "Admin and bob")]
+    [InlineData(GateMode.Gate, new int[0], new[] { GroupLevels.Guest }, "Admin and the Guest group")]
+    [InlineData(GateMode.Gate, new[] { 7, 8 }, new[] { GroupLevels.Guest }, "Admin and 3 more")]
+    [InlineData(GateMode.Lan, new[] { 7 }, new int[0], "Admin and bob, from outside")]
+    [InlineData(GateMode.Paths, new[] { 7, 8 }, new int[0], "Admin and 2 more, on those paths")]
+    [InlineData(GateMode.LanOnly, new[] { 7 }, new int[0], "Anyone at home")]
+    // Someone deleted since, and the group that gets in anyway, add nobody.
+    [InlineData(GateMode.Gate, new[] { 99 }, new[] { GroupLevels.Admin }, "Admin")]
+    public void The_table_counts_who_the_allow_lists_add(GateMode mode, int[] users, int[] groups, string who)
+    {
+        var app = new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", Mode = mode, MinGroupId = GroupLevels.Admin, AllowedUserIds = [.. users], AllowedGroupIds = [.. groups] };
+        var names = new GateNames(Groups, new Dictionary<int, string> { [7] = "bob", [8] = "alice" });
+
+        Assert.Equal(who, GateSummary.WhoText(app, names));
+        if (users.Contains(8) && groups.Length > 0)
+        {
+            Assert.Equal(["alice", "bob", "the Guest group"], GateSummary.AllowedToo(app, names));
+        }
+    }
+
+    [Theory]
+    [InlineData(new int[0], "Admin and 3 more", null)]
+    [InlineData(new[] { 7 }, "Admin and 2 more", "bob is blocked")]
+    [InlineData(new[] { 7, 8 }, "Admin and carol", "alice and bob are blocked")]
+    [InlineData(new[] { 7, 8, 9 }, "Admin", "alice, bob and carol are blocked")]
+    // Blocked, but not on this app's list.
+    [InlineData(new[] { 10 }, "Admin and 3 more", null)]
+    public void Somebody_blocked_isnt_listed_as_getting_in(int[] blocked, string who, string? note)
+    {
+        var app = new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", MinGroupId = GroupLevels.Admin, AllowedUserIds = [7, 8, 9] };
+        var names = new GateNames(Groups, new Dictionary<int, string> { [7] = "bob", [8] = "alice", [9] = "carol", [10] = "dave" }) { Blocked = blocked.ToHashSet() };
+
+        Assert.Equal(who, GateSummary.WhoText(app, names));
+        Assert.Equal(note, GateSummary.BlockedText(app, names));
+        Assert.Equal(!blocked.Contains(7), GateSummary.For(app, [], names).Text.Contains("bob", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task The_gate_page_leaves_out_whoever_cant_sign_in(bool disabled, bool locked)
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("ann", GroupLevels.Admin);
+        var bob = await factory.AddUserAsync("bob", GroupLevels.User);
+        await factory.UpdateAsync(async db =>
+        {
+            var user = await db.Users.FindAsync([bob.Id], TestContext.Current.CancellationToken);
+            (user!.Disabled, user.Locked) = (disabled, locked);
+            db.GatedApps.Add(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.0.2.1/", MinGroupId = GroupLevels.Admin, AllowedUserIds = [bob.Id] });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        });
+        using var client = await factory.SignedInClientAsync(admin);
+
+        var html = await client.GetStringAsync(new Uri("/admin/gate", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("app.example.com", html, StringComparison.Ordinal);
+        Assert.Equal(!disabled && !locked, html.Contains("Admin and bob", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void The_form_summary_follows_unsaved_fields_and_says_what_it_leaves_out()
     {
@@ -243,10 +314,10 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
     }
 
     [Theory]
-    [InlineData(GateMode.Gate, "Sign-in everywhere")]
-    [InlineData(GateMode.Lan, "LAN skips sign-in · 2 path rules")]
-    [InlineData(GateMode.LanOnly, "LAN only (no sign-in, refuse others) · 2 path rules")]
-    [InlineData(GateMode.Paths, "Sign-in on some paths · 2 path rules")]
+    [InlineData(GateMode.Gate, "Everyone signs in")]
+    [InlineData(GateMode.Lan, "No sign-in at home, sign-in from outside · 2 path rules")]
+    [InlineData(GateMode.LanOnly, "Only from home, no sign-in · 2 path rules")]
+    [InlineData(GateMode.Paths, "Sign-in only on some paths · 2 path rules")]
     public void The_table_names_modes_in_words(GateMode mode, string text)
     {
         List<GatePathRule> rules = mode == GateMode.Gate ? [] : [new() { Prefix = "/a" }, new() { Prefix = "/b" }];

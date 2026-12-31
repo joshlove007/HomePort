@@ -370,34 +370,37 @@ For the built-in gate:
 1. **Turn the gate on.** On *Admin > Gate* (`/admin/gate`) switch on *Proxy the hosts below*, fill in *LAN networks*,
    and save with the bar at the bottom of the page. The gate is off by default, and saving an app doesn't turn it on:
    while it's off nothing is proxied, so a host you point at HomePort gets HomePort's own pages instead of the app.
-2. **Add the app** for one host, mapping the nginx rule. New apps start at group 0 (Admins only), so set *Highest
-   group allowed* to the old threshold, or only Admins get in (the form says who the chosen group lets in):
+2. **Add the app** for one host, mapping the nginx rule. New apps start open to anyone signed in, so set *Who gets
+   in* to the old threshold (the form says who the chosen group lets in):
 
    | nginx gate | Built-in gate |
    | --- | --- |
-   | Whole host behind `auth_request`, home network let in by `satisfy any` | Mode `lan`, *Highest group allowed* = the old threshold |
-   | Whole host behind `auth_request`, no LAN bypass | Mode `gate`, *Highest group allowed* = the old threshold |
-   | Home network only, nobody from outside | No exact match: `lan` mode still lets allowed people in from outside. Keep such hosts on nginx, or put an access control profile on the reverse proxy rule. |
-   | Public app with protected paths (`/admin`) | Mode `paths`, *Highest group allowed* = the old threshold. The listed paths need sign-in for everyone, home network included. |
-   | Public app with its own sign-in and its own phone and TV apps (Jellyfin) | Mode `open`. For Jellyfin, single sign-on into the web page keeps working ([Jellyfin's hand-off](gate.md#jellyfins-hand-off)); check it signed in to HomePort, signed out, and from a phone or TV app. |
+   | Whole host behind `auth_request`, home network let in by `satisfy any` | *Sign-in*: **No sign-in at home, sign-in from outside**, *Who gets in* = the old threshold |
+   | Whole host behind `auth_request`, no LAN bypass | *Sign-in*: **Everyone signs in**, *Who gets in* = the old threshold |
+   | Home network only, nobody from outside | *Sign-in*: **Only from home, no sign-in** |
+   | Public app with protected paths (`/admin`) | *Sign-in*: **Sign-in only on some paths**, *Who gets in* = the old threshold. The listed paths need sign-in for everyone, home network included. |
+   | Public app with its own sign-in and its own phone and TV apps (Jellyfin) | *Sign-in*: **Anyone on the internet, no sign-in**. For Jellyfin, single sign-on into the web page keeps working ([Jellyfin's hand-off](gate.md#jellyfins-hand-off)); check it signed in to HomePort, signed out, and from a phone or TV app. |
 
-   The backend URL must be reachable **from inside the HomePort container**: `127.0.0.1` is the container itself.
+   **Where the app listens** must be reachable **from inside the HomePort container**: `127.0.0.1` is the container itself.
    Use the host's LAN address, or the `homeport` network's gateway (`10.250.80.1` with the default subnet) for an app on
    host networking. An app published only on the host's `127.0.0.1` can't be reached from the container at all.
 3. Point that host's reverse proxy rule at `HTTP` / `localhost` / `8090` (with the WebSocket header if the app needs
    it). HomePort picks the app by host name.
-4. Check, by the app's mode (*Admin > Gate* should also show the app as up). Everywhere, "denied" means: signed out,
+4. Check, by what you chose for *Sign-in* (*Admin > Gate* should also show the app as up). Everywhere, "denied" means: signed out,
    HomePort's sign-in page and back to the page afterwards; signed in with a group above the threshold, a 403 page.
 
-   | Mode | At home | From outside |
+   | Sign-in | At home | From outside |
    | --- | --- | --- |
-   | `lan` | Opens without signing in | Denied unless signed in at or below the threshold |
-   | `gate` | Denied unless signed in at or below the threshold (no home bypass) | Same |
-   | `paths` | Other paths open signed out; the protected paths are denied unless signed in at or below the threshold | Same |
+   | **No sign-in at home, sign-in from outside** | Opens without signing in | Denied unless signed in at or below the threshold |
+   | **Everyone signs in** | Denied unless signed in at or below the threshold (no home bypass) | Same |
+   | **Only from home, no sign-in** | Opens without signing in | A 403 page, signed in or not |
+   | **Sign-in only on some paths** | Other paths open signed out; the protected paths are denied unless signed in at or below the threshold | Same |
+   | **Anyone on the internet, no sign-in** | Opens without HomePort asking; the app's own sign-in decides | Same |
 
 5. Next host. When none is left on nginx, stop the gate container.
 
-Rolling one host back is pointing its rule at the nginx gate again.
+Rolling one host back is pointing its rule at the nginx gate again. Leave the app on in *Admin > Gate*, or delete it there.
+Don't turn it off: the menu would then show it greyed out as off, though it works through the nginx gate.
 
 ## Rollback
 

@@ -165,6 +165,47 @@ public sealed partial class StartPageAppsTests(FrontDoorFixture fixture) : IClas
     }
 
     [Fact]
+    public async Task A_tab_whose_app_is_turned_off_says_off_to_the_people_it_would_let_in()
+    {
+        static Tab New(string name, string url, bool ping = false) =>
+            new() { Name = "Extra " + name, Url = url, Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Ping = ping };
+        static void TurnOff(GatedApp app) => app.Enabled = false;
+        var asks = New("asks", "https://paint.example.com/", ping: true);
+        var silent = New("silent", "https://paint.example.com/two");
+        var path = New("path", "/reader/");
+        var secret = New("secret", "https://vault.example.com/", ping: true);
+        await SetUpAsync(PortalMode.Full,
+        [
+            App("paint.example.com", TurnOff), App("vault.example.com", app => (app.Enabled, app.MinGroupId) = (false, GroupLevels.Admin)),
+            App("portal.example.com", app => (app.PathPrefix, app.SameOriginConfirmed, app.Enabled) = ("/reader", true, false)),
+        ], asks, silent, path, secret);
+        using var user = await ClientAsync(GroupLevels.User);
+
+        var page = await user.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+        using var states = JsonDocument.Parse(await user.GetStringAsync(new Uri(TabsEndpoints.HealthPath, UriKind.Relative), Ct));
+
+        foreach (var tab in new[] { asks, silent, path })
+        {
+            Assert.Equal("disabled", State(states, tab));
+        }
+
+        Assert.Contains($"data-hp-health=\"{silent.Id}\" data-health=\"disabled\" data-hp-health-off-only", page, StringComparison.Ordinal);
+        Assert.Null(State(states, secret));
+        // Turned off, it has no entry of its own, and the gate still doesn't serve it.
+        Assert.Null(Factory.Services.GetRequiredService<GateConfig>().MatchForwardAuth("paint.example.com"));
+        Assert.DoesNotContain("data-hp-health=\"-", page, StringComparison.Ordinal);
+
+        await Factory.UpdateAsync(db => db.GatedApps.ExecuteUpdateAsync(set => set.SetProperty(app => app.Enabled, true), Ct));
+        await Factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        using var after = JsonDocument.Parse(await user.GetStringAsync(new Uri(TabsEndpoints.HealthPath, UriKind.Relative), Ct));
+        Assert.NotEqual("disabled", State(after, asks));
+        Assert.Null(State(after, silent));
+
+        static string? State(JsonDocument states, Tab tab) =>
+            states.RootElement.TryGetProperty(tab.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), out var state) ? state.GetString() : null;
+    }
+
+    [Fact]
     public async Task Every_tab_the_gate_checks_gets_its_dot_at_once_and_loses_it_again()
     {
         static Tab New(string name, string url, bool enabled = true, bool ping = false, TabType type = TabType.NewWindow) =>

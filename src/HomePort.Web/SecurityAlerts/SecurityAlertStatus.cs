@@ -11,8 +11,11 @@ namespace HomePort.Web.SecurityAlerts;
 /// </summary>
 internal sealed record AlertChannelState(AlertChannel Channel, AdminStatus Status, bool Used)
 {
-    /// <summary>"Ready" while it's set up but nothing went through it yet: ready, not known to work.</summary>
-    public string? Label => Status == AdminStatus.Ok && !Used ? "Ready" : null;
+    /// <summary>Set up, but nothing went through it yet, so nobody knows whether it works.</summary>
+    public bool Untried => Status == AdminStatus.Ok && !Used;
+
+    /// <summary>What the page shows: null (a dash) while it's <see cref="Untried"/>.</summary>
+    public AdminStatus? Shown => Untried ? null : Status;
 }
 
 /// <summary>
@@ -29,9 +32,13 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
     /// <summary>Some alert is on and at least one channel is set up and its latest delivery didn't fail.</summary>
     public bool Delivering => EventsOn > 0 && Channels.Any(state => state.Status == AdminStatus.Ok);
 
-    /// <summary>OK when every channel that's on works, Off with no event on, otherwise Needs setup (amber).</summary>
-    public AdminStatus Status =>
+    /// <summary>
+    /// OK when something arrived and no channel is known not to work, Off with no event on, null when nothing went
+    /// through any channel yet, otherwise Needs setup (amber).
+    /// </summary>
+    public AdminStatus? Status =>
         EventsOn == 0 ? AdminStatus.Off
+        : Channels.Any(state => state.Untried) && Channels.All(state => state.Untried || state.Status == AdminStatus.Off) ? null
         : Delivering && Channels.All(state => state.Status is AdminStatus.Ok or AdminStatus.Off) ? AdminStatus.Ok
         : AdminStatus.NeedsSetup;
 
@@ -46,13 +53,24 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
                 return "Off: no alerts are switched on";
             }
 
-            var working = Channels.Where(state => state.Status == AdminStatus.Ok).Select(state => SecurityAlertChannels.Name(state.Channel)).ToList();
+            var working = Channels.Where(state => state.Status == AdminStatus.Ok && !state.Untried).Select(state => SecurityAlertChannels.Name(state.Channel)).ToList();
             var issues = Channels.Where(state => state.Status is AdminStatus.NeedsSetup or AdminStatus.Problem)
                 .Select(state => SecurityAlertChannels.Name(state.Channel) + (state.Status == AdminStatus.Problem ? " has a problem" : " needs setup"))
                 .ToList();
+            var untried = Channels.Where(state => state.Untried).Select(state => SecurityAlertChannels.Name(state.Channel)).ToList();
+            if (untried.Count > 0)
+            {
+                issues.Insert(0, $"{List(untried)} not tried yet");
+            }
+
             if (working.Count > 0)
             {
                 return string.Join(" · ", [$"Delivering to {List(working)}", .. issues]);
+            }
+
+            if (untried.Count > 0)
+            {
+                return Capital(string.Join(" · ", issues));
             }
 
             return issues.Count > 0 ? "Not delivering: " + string.Join(" · ", issues) : "Not delivering: turn on email, a webhook or ntfy";
@@ -150,6 +168,8 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
             passed.Add(id);
         }
     }
+
+    private static string Capital(string text) => char.ToUpperInvariant(text[0]) + text[1..];
 
     // "email", "email and ntfy", "email, webhook and ntfy".
     private static string List(List<string> names) =>
