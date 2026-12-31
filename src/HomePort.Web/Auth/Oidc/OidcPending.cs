@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
@@ -21,6 +22,19 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     public const string CookiePrefix = "homeport_oidc_";
 
     public const string CookiePath = "/api/v2/oidc";
+
+    /// <summary>
+    /// A longer return address (in bytes) waits in <see cref="OidcReturnUrls"/>: a proxy refuses a request whose cookies
+    /// together are too long (nginx at 8 KB), and that browser couldn't sign in until they expire.
+    /// </summary>
+    public const int LongestReturnUrl = 120;
+
+    // "&" and "+" as they are; escaped they'd take six characters each.
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
+    };
 
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
@@ -69,8 +83,17 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     public bool Matches(string providerId, string state) =>
         Provider == providerId && state.Length > 0 && FixedTimeEquals(State, state);
 
-    public void Save(HttpContext http) =>
-        FlowCookies.Append(http, CookieFor(State)!, Protector(http).Protect(JsonSerializer.Serialize(this)), Options(http, KeepFor));
+    public void Save(HttpContext http)
+    {
+        var saved = this;
+        if (ReturnUrl is not null && JsonEncodedText.Encode(ReturnUrl, Json.Encoder).EncodedUtf8Bytes.Length > LongestReturnUrl)
+        {
+            http.RequestServices.GetRequiredService<OidcReturnUrls>().Keep(State, ReturnUrl);
+            saved = this with { ReturnUrl = null };
+        }
+
+        FlowCookies.Append(http, CookieFor(State)!, Protector(http).Protect(JsonSerializer.Serialize(saved, Json)), Options(http, KeepFor));
+    }
 
     /// <summary>Marks this sign-in as finished server-side, unless it already was or too many are remembered right now.</summary>
     public StateUse TryConsume(HttpContext http) =>
@@ -87,23 +110,32 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
             return null;
         }
 
-        OidcPending? pending;
-        try
-        {
-            pending = JsonSerializer.Deserialize<OidcPending>(Protector(http).Unprotect(cookie));
-        }
-        catch (Exception exception) when (exception is CryptographicException or JsonException)
-        {
-            pending = null;
-        }
-
+        var pending = Read(http, cookie);
         if (pending is not null && !FixedTimeEquals(pending.State, state))
         {
             return null;
         }
 
         FlowCookies.Delete(http, name, Options(http, null));
-        return pending;
+        return pending is { ReturnUrl: null }
+            ? pending with { ReturnUrl = http.RequestServices.GetRequiredService<OidcReturnUrls>().Find(pending.State) }
+            : pending;
+    }
+
+    /// <summary>When the attempt in this browser's <paramref name="slot"/> began (<see cref="StartedMs"/>), or null when it's free.</summary>
+    public static long? StartedIn(HttpContext http, int slot) =>
+        FlowCookies.Read(http, CookiePrefix + slot.ToString(CultureInfo.InvariantCulture)) is { Length: > 0 } cookie ? Read(http, cookie)?.StartedMs : null;
+
+    private static OidcPending? Read(HttpContext http, string cookie)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<OidcPending>(Protector(http).Unprotect(cookie), Json);
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Whether a confirmation (<see cref="Confirm"/>) was started with <paramref name="state"/>, by its looks: anyone can make one up.</summary>

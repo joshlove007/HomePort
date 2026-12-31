@@ -337,7 +337,7 @@ Security does it in the same tab. You're sent there with `prompt=login` and `max
 set). Only this session is updated, only when the answer is for an identity already yours, proves a second step, and
 (when the provider reports `auth_time`) is from this sign-in. It never signs anyone in, links an account or changes
 groups. It's recorded as `stepup.confirm`. You have 10 minutes; after that, start again.
-Up to five can be waiting in one browser, sign-ins and links included; a sixth takes the oldest one's place.
+Up to four can be waiting in one browser, sign-ins and links included; a fifth takes the oldest one's place.
 
 `auth_time` is asked for but not required, because not every provider sends it (Entra only as an optional claim, and
 Microsoft doesn't promise it for `max_age`). HomePort also asks for it in the `claims` parameter when the provider's

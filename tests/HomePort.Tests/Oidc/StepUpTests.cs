@@ -294,6 +294,127 @@ public sealed class StepUpTests : IDisposable
     }
 
     [Fact]
+    public async Task Sign_ins_of_other_browsers_leave_your_two_tabs_alone()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+        for (var strangers = 0; strangers <= OidcSlots.Count; strangers++)
+        {
+            var first = await OidcTestApp.StartAsync(client);
+            for (var i = 0; i < strangers; i++)
+            {
+                using var stranger = _test.Client();
+                await OidcTestApp.StartAsync(stranger);
+            }
+
+            var second = await OidcTestApp.StartAsync(client);
+            foreach (var tab in new[] { first, second })
+            {
+                using var signedIn = await CallbackAsync(client, tab);
+                Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+            }
+
+            // Signed out again for the next round, with the same cookies.
+            await _test.WithDbAsync(db => db.Sessions.ExecuteDeleteAsync(Ct));
+        }
+    }
+
+    [Fact]
+    public async Task Without_a_free_place_the_oldest_goes()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+        var started = new List<Uri>();
+        for (var i = 0; i < OidcSlots.Count; i++)
+        {
+            started.Add(await OidcTestApp.StartAsync(client));
+            await Task.Delay(5, Ct);
+        }
+
+        // One in the middle is done, so the next has a free place, and only the one after that pushes the oldest out.
+        using (var done = await CallbackAsync(client, started[1]))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        }
+
+        started.RemoveAt(1);
+        started.Add(await OidcTestApp.StartAsync(client));
+        started.Add(await OidcTestApp.StartAsync(client));
+        using (var gone = await CallbackAsync(client, started[0]))
+        {
+            Assert.Equal(HttpStatusCode.OK, gone.StatusCode);
+        }
+
+        foreach (var tab in started.Skip(1))
+        {
+            using var signedIn = await CallbackAsync(client, tab);
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Waiting_sign_ins_with_long_addresses_stay_small_and_still_go_back_there()
+    {
+        await SignedInAsync("pwd", "mfa");
+        var jar = new Dictionary<string, string>();
+        using var bare = _test.App.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+        using (var signedIn = await bare.GetAsync(new Uri($"/test/signin?user={(await _test.WithDbAsync(db => db.Users.SingleAsync(Ct))).Id}", UriKind.Relative), Ct))
+        {
+            Keep(signedIn);
+        }
+
+        // A dashboard with its filters in the address, in every tab, and then more confirmations.
+        var page = "/dashboard?" + string.Join('&', Enumerable.Range(0, 200).Select(i => $"filter{i}=a+b%20c"));
+        Uri? last = null;
+        for (var i = 0; i < OidcSlots.Count * 3; i++)
+        {
+            var path = i % 3 == 2 ? "/oidc/keycloak/confirm?rd=" : "/api/v2/oidc/keycloak/authorize?rd=";
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path + Uri.EscapeDataString(page), UriKind.Relative));
+            request.Headers.Add("Cookie", Header());
+            using var start = await bare.SendAsync(request, Ct);
+            Assert.StartsWith(FakeIdp.Issuer, start.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
+            Keep(start);
+            last = i % 3 == 2 ? last : start.Headers.Location;
+        }
+
+        // Everything the callback gets: the waiting ones and the session. nginx takes 8 KB for all cookies together.
+        Assert.Equal(OidcSlots.Count, jar.Keys.Count(name => name.StartsWith(OidcPending.CookiePrefix, StringComparison.Ordinal)));
+        Assert.InRange(Header().Length, 1000, 3500);
+
+        using var callback = new HttpRequestMessage(HttpMethod.Get, new Uri(
+            $"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(last!)}&state={QueryHelpers.ParseQuery(last!.Query)["state"]}", UriKind.Relative));
+        callback.Headers.Add("Cookie", Header());
+        using var back = await bare.SendAsync(callback, Ct);
+        Assert.Equal(page, back.Headers.Location!.OriginalString);
+
+        string Header() => string.Join("; ", jar.Select(c => $"{c.Key}={c.Value}"));
+
+        void Keep(HttpResponseMessage response)
+        {
+            foreach (var cookie in response.Headers.TryGetValues("Set-Cookie", out var set) ? set : [])
+            {
+                var pair = cookie.Split(';')[0].Split('=', 2);
+                jar[pair[0]] = pair[1];
+            }
+        }
+    }
+
+    [Fact]
+    public void Long_return_addresses_are_kept_for_the_newest_sign_ins_only()
+    {
+        var urls = new OidcReturnUrls(capacity: 2);
+        urls.Keep("one", "/1");
+        urls.Keep("two", "/2");
+        urls.Keep("three", "/3");
+        urls.Keep("huge", "/" + new string('x', OidcReturnUrls.Longest));
+
+        Assert.Null(urls.Find("one"));
+        Assert.Equal("/2", urls.Find("two"));
+        Assert.Equal("/3", urls.Find("three"));
+        Assert.Null(urls.Find("huge"));
+    }
+
+    [Fact]
     public async Task Only_the_newest_few_wait_and_an_answer_that_is_gone_offers_to_try_again()
     {
         await SignedInAsync("pwd", "mfa");

@@ -58,7 +58,7 @@ internal static partial class OidcFlow
         }
 
         var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
-            http.RequestServices.GetRequiredService<OidcSlots>().Next(CurrentUser.From(http).SessionId), confirm: options?.Confirm is not null) with
+            http.RequestServices.GetRequiredService<OidcSlots>().Next(http), confirm: options?.Confirm is not null) with
         {
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
