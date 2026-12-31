@@ -59,6 +59,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     /// <summary>Without automatic backups, how long the newest copy counts as a backup for the setup checklist.</summary>
     internal static readonly TimeSpan RecentBackup = TimeSpan.FromDays(30);
 
+    /// <summary>How long after saving the backup settings the first automatic copy may take: a few of the scheduler's looks.</summary>
+    internal static readonly TimeSpan FirstBackup = 4 * BackupScheduler.Tick;
+
     /// <summary>Every required step is done, so the checklist can go.</summary>
     public bool SetupDone => Setup.All(step => step.Done || step.Optional);
 
@@ -129,8 +132,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
             // No key: hiding the import never hides this one.
             var backups = await BackupSettings.ReadAsync(settings, cancellationToken);
-            setup.Add(new("Keep a backup", BackupHint(backups, backup, now), "/admin/backups",
-                backups.Interval is not null || backup > now - RecentBackup));
+            var backupsSaved = await db.Settings.Where(section => section.Name == BackupSettings.Section).Select(section => (DateTime?)section.Updated).FirstOrDefaultAsync(cancellationToken);
+            var (backedUp, backupHint) = BackupState(backups, backupsSaved, backup, now);
+            setup.Add(new("Keep a backup", backupHint, "/admin/backups", backedUp));
         }
 
         setup.Add(new("Built-in gate (optional)",
@@ -501,15 +505,21 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     internal static long DatabaseBytes(string path) =>
         new[] { path, path + "-wal" }.Where(File.Exists).Sum(file => new FileInfo(file).Length);
 
-    private static string BackupHint(BackupSettings settings, DateTime? latest, DateTime now)
+    // Automatic backups that are on but don't happen (a full disk, a folder that can't be written) leave the step open.
+    private static (bool Done, string Hint) BackupState(BackupSettings settings, DateTime? saved, DateTime? latest, DateTime now)
     {
-        var last = latest is { } made ? $"The last copy was made {HumanText.Ago(made, now)}" : null;
-        return settings.Schedule switch
+        var last = latest is { } made ? HumanText.Ago(made, now) : null;
+        if (settings.Interval is not { } interval)
         {
-            BackupSettings.Daily => $"Automatic, every day. {last ?? "The first copy is on its way"}.",
-            BackupSettings.Weekly => $"Automatic, every week. {last ?? "The first copy is on its way"}.",
-            _ => last is null ? "Turn on automatic backups, or make one now." : latest > now - RecentBackup ? $"{last}." : $"{last}. Turn on automatic backups, or make a new one.",
-        };
+            return last is null ? (false, "Turn on automatic backups, or make one now.")
+                : latest >= now - RecentBackup ? (true, $"The last copy was made {last}.")
+                : (false, $"The last copy was made {last}. Turn on automatic backups, or make a new one.");
+        }
+
+        var schedule = settings.Schedule == BackupSettings.Daily ? "Automatic, every day." : "Automatic, every week.";
+        return latest >= now - (2 * interval) ? (true, $"{schedule} The last copy was made {last}.")
+            : saved > now - FirstBackup ? (true, $"{schedule} The {(last is null ? "first" : "next")} copy is on its way.")
+            : (false, $"Automatic backups are on, but {(last is null ? "there's no copy yet" : $"the last copy is from {last}")}. Check Backup & restore.");
     }
 
     private static string? Shorten(string text) =>

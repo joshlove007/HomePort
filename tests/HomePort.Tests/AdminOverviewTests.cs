@@ -9,6 +9,7 @@ using HomePort.Web.Homepage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 
@@ -96,12 +97,20 @@ public sealed class AdminOverviewTests : IDisposable
     }
 
     [Theory]
-    [InlineData(BackupSettings.Off, null, false, "Turn on automatic backups, or make one now.")]
-    [InlineData(BackupSettings.Off, 3, true, "The last copy was made 3 days ago.")]
-    [InlineData(BackupSettings.Off, 60, false, "Turn on automatic backups, or make a new one.")]
-    [InlineData(BackupSettings.Daily, null, true, "Automatic, every day. The first copy is on its way.")]
-    [InlineData(BackupSettings.Weekly, 3, true, "Automatic, every week. The last copy was made 3 days ago.")]
-    public async Task Keeping_a_backup_is_its_own_step_whether_or_not_Organizr_was_imported_or_hidden(string schedule, int? daysOld, bool done, string hint)
+    [InlineData(BackupSettings.Off, null, 48, false, "Turn on automatic backups, or make one now.")]
+    [InlineData(BackupSettings.Off, 3, 48, true, "The last copy was made 3 days ago.")]
+    [InlineData(BackupSettings.Off, 60, 48, false, "Turn on automatic backups, or make a new one.")]
+    // Only just turned on.
+    [InlineData(BackupSettings.Daily, null, 0, true, "Automatic, every day. The first copy is on its way.")]
+    [InlineData(BackupSettings.Weekly, 60, 0, true, "Automatic, every week. The next copy is on its way.")]
+    // Running.
+    [InlineData(BackupSettings.Daily, 1, 48, true, "Automatic, every day. The last copy was made yesterday.")]
+    [InlineData(BackupSettings.Weekly, 13, 48, true, null)]
+    // On, but failing.
+    [InlineData(BackupSettings.Daily, null, 2, false, "Automatic backups are on, but there's no copy yet. Check Backup & restore.")]
+    [InlineData(BackupSettings.Daily, 3, 48, false, "Automatic backups are on, but the last copy is from 3 days ago. Check Backup & restore.")]
+    [InlineData(BackupSettings.Weekly, 14, 48, false, null)]
+    public async Task Keeping_a_backup_is_its_own_step_whether_or_not_Organizr_was_imported_or_hidden(string schedule, int? daysOld, int savedHoursAgo, bool done, string? hint)
     {
         var admin = await _factory.AddUserAsync("overview-backup", GroupLevels.Admin);
         var caller = new CurrentUser(admin.Id, admin.Username, admin.GroupId, null);
@@ -109,6 +118,7 @@ public sealed class AdminOverviewTests : IDisposable
         {
             db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow, Action = "import.organizr" });
             await new SettingsStore(db, TimeProvider.System).SaveAsync(BackupSettings.Section, new BackupSettings { Schedule = schedule }, Ct);
+            (await db.Settings.SingleAsync(section => section.Name == BackupSettings.Section, Ct)).Updated = DateTime.UtcNow.AddHours(-savedHoursAgo);
             await db.SaveChangesAsync(Ct);
             var folder = Directory.CreateDirectory(DatabaseBackups.Folder(db)).FullName;
             foreach (var file in Directory.EnumerateFiles(folder))
@@ -136,7 +146,7 @@ public sealed class AdminOverviewTests : IDisposable
         {
             var step = steps.Single(step => step.Href == "/admin/backups");
             Assert.Equal((done, false, null), (step.Done, step.Optional, step.Key));
-            Assert.EndsWith(hint, step.Hint, StringComparison.Ordinal);
+            Assert.EndsWith(hint ?? "", step.Hint, StringComparison.Ordinal);
         }
 
         async Task<IReadOnlyList<SetupStep>> SetupAsync()
