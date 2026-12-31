@@ -294,6 +294,8 @@ public sealed class DockGateTests
             await db.SaveChangesAsync(Ct);
         });
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        // A sign-in just now would do for somebody with nothing to confirm with.
+        await factory.UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Ct));
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();

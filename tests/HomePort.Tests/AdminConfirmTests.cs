@@ -153,12 +153,16 @@ public sealed partial class AdminConfirmTests : IDisposable
     public async Task One_confirmation_covers_the_next_saves_of_the_same_session()
     {
         var caller = await SetUpAsync();
-        Confirmed.Again(_factory.Services, caller);
+        await Confirmed.ForHoursAsync(_factory.Services, caller, Ct);
 
         Assert.Null(await RunAsync("gate: server", caller));
         Assert.Null(await RunAsync("mail: server", caller));
 
-        await _factory.UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Id, "another"), Ct));
+        await _factory.UpdateAsync(db =>
+        {
+            db.Sessions.Add(new Session { Id = "another", UserId = caller.Id!.Value, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1) });
+            return db.SaveChangesAsync(Ct);
+        });
         Assert.Equal("stepup.needs-2fa", (await RunAsync("audit: shorter", caller with { SessionId = "another" }))?.Code);
     }
 

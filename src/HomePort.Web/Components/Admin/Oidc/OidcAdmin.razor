@@ -178,17 +178,6 @@ else
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
     private object Snapshot => new { _settings, _mappingRows };
 
-    // The server asks an Admin to confirm only a change to who may sign in or which group they get.
-    private bool NeedsConfirmation => _isAdmin && _saved.IsDirty(Snapshot) && ChangesPrivilege(_stored!, _settings!, _mappingRows);
-
-    /// <summary>Whether an Admin saving the form would change who may sign in or which group they get, as the server sees it.</summary>
-    internal static bool ChangesPrivilege(OidcSettings stored, OidcSettings settings, IReadOnlyList<GroupMappingRow> rows)
-    {
-        // A copy, so the form isn't changed under the person; rows that don't build can't be saved at all.
-        var submitted = JsonSerializer.Deserialize<OidcSettings>(JsonSerializer.Serialize(settings))!;
-        return PrepareSave(submitted, rows, isAdmin: true) is null && OidcAdminActions.PrivilegeChanged(stored, submitted);
-    }
-
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
     private string GroupName(int id) => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? "a group that no longer exists";
 

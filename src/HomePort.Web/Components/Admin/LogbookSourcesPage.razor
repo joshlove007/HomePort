@@ -52,7 +52,7 @@ else
     </MudStack>
     <MudStack Row="true" Spacing="3" Class="mt-2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
         <MudNumericField T="int" @bind-Value="_retention" Label="Keep Logbook entries for (days)" Min="LogbookSettings.MinRetentionDays"
-                         Max="LogbookSettings.MaxRetentionDays" Margin="Margin.Dense" Style="max-width: 22rem" />
+                         Max="LogbookSettings.MaxRetentionDays" HelperText="Older entries are deleted for good." Margin="Margin.Dense" Style="max-width: 22rem" />
         <MudButton Variant="Variant.Outlined" OnClick="SaveRetentionAsync" aria-label="Save how long entries are kept">Save</MudButton>
     </MudStack>
 }

@@ -29,9 +29,6 @@ public sealed class UserForm
 
     public int GroupId { get; set; }
 
-    /// <summary>The Users page's confirmation, where <see cref="UserFormSave.NeedsProof"/> asks for one; never saved.</summary>
-    public string? ConfirmCode { get; set; }
-
     public bool Locked { get; set; }
 
     public bool Disabled { get; set; }
@@ -79,7 +76,7 @@ internal static class UserFormSave
         await db.Users.AnyAsync(u => u.Id == id && u.GroupId <= GroupLevels.CoAdmin, cancellationToken);
 
     /// <summary>
-    /// A save on the Users page, with <see cref="UserForm.ConfirmCode"/> where <see cref="NeedsProof"/> says so.
+    /// A save on the Users page, once they confirmed it's them where <see cref="NeedsProof"/> says so.
     /// </summary>
     /// <param name="userId">The account being edited; null when adding.</param>
     public static async Task<AdminError?> GuardAsync(
@@ -88,7 +85,7 @@ internal static class UserFormSave
         var user = userId is null ? null : await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
         // No such account is for the save itself to report.
         return (userId is null || user is not null) && NeedsProof(user, form)
-            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), ConfirmGroup.People, form.ConfirmCode, ProofPurpose, save, cancellationToken)
+            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), ConfirmGroup.People, null, ProofPurpose, save, cancellationToken)
             : await save();
     }
 
@@ -100,8 +97,8 @@ internal static class UserFormSave
             : await change();
 
     /// <summary>
-    /// <see cref="GuardAdminAsync"/> for ending an account or its sessions: another Admin's or Co-Admin's, so nobody clears the way
-    /// by taking the others out first. Signing yourself out never asks.
+    /// <see cref="GuardAdminAsync"/> for ending an account or its sessions: another Admin's or Co-Admin's asks, as changing it does.
+    /// Signing yourself out never asks.
     /// </summary>
     public static Task<AdminError?> GuardOtherAdminAsync(
         IServiceProvider services, CurrentUser caller, int id, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
@@ -117,7 +114,8 @@ internal static class UserFormSave
     /// <paramref name="groupId"/> outside the Users page is refused: that has nowhere to confirm it's them.
     /// </summary>
     public static async Task<bool> PromotionNeedsPageAsync(IServiceProvider services, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
-        groupId <= GroupLevels.CoAdmin && groupId < fromGroupId && (await StepUp.SettingsAsync(services, cancellationToken)).ChoiceFor(ConfirmGroup.People) != ConfirmChoice.Never;
+        groupId <= GroupLevels.CoAdmin && groupId < fromGroupId && await StepUp.SettingsAsync(services, cancellationToken) is { Required: true } settings &&
+        settings.ChoiceFor(ConfirmGroup.People) != ConfirmChoice.Never;
 
     public static async Task<AdminError?> CreateAsync(HomePortDb db, CurrentUser caller, UserForm form, TimeProvider time, int minimumPasswordLength, CancellationToken cancellationToken)
     {

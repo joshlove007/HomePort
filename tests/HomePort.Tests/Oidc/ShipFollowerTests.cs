@@ -1038,9 +1038,21 @@ public sealed class ShipFollowerTests : IDisposable
         var (_, users) = await FamilyOfAsync(1);
         var user = users[0].User;
         await _test.SignedInClientAsync(user);
+        var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        await Confirmed.ForHoursAsync(_test.App.Services, new CurrentUser(user.Id, user.Username, user.GroupId, session), Ct);
         _admins.Add(users[0].Id);
         Members(_adminGroup, _admins);
         await ReadAsync();
+
+        // A change from SHIP ends what they confirmed, also if the session were kept.
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, false), Ct));
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, session));
+            Assert.NotNull(await SignInProof.RequireAsync(call, ConfirmGroup.Apps, null, "test-code", Ct));
+        }
+
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
 
         Assert.Equal(GroupLevels.Admin, (await UserAsync(user.Id)).GroupId);
         Assert.Equal(0, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));

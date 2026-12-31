@@ -147,8 +147,8 @@ public sealed partial class AccountLinkTests : IDisposable
             Assert.Contains("You're confirmed.", await PageAsync(client, confirmed.Headers.Location!.OriginalString), StringComparison.Ordinal);
         }
 
-        // It isn't a second factor, so it doesn't count for sensitive actions.
-        Assert.Null(await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.ConfirmedAt).SingleAsync(Ct)));
+        // It's remembered as a sign-in without a second step, so it never does where one is needed.
+        Assert.StartsWith("sso:synology#", await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.ConfirmedProvider).SingleAsync(Ct)), StringComparison.Ordinal);
         _test.Idp.Claims = FakeIdp.Person("sub-new", "bob", "bob@example.test");
         using var found = await AnswerAsync(client);
         using var done = await SaveAsync(client, found.Headers.Location!);
@@ -183,7 +183,7 @@ public sealed partial class AccountLinkTests : IDisposable
         using var client = await _test.SignedInClientAsync(user);
         var token = await TokenAsync(client);
         var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
-        Confirmed.WithPassword(_test.App.Services, session, await _test.StampAsync(user.Id));
+        Confirmed.WithPassword(_test.App.Services, session, await _test.StampAsync(user.Id), forOwn: true);
 
         var clicks = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {

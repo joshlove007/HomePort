@@ -24,6 +24,7 @@ public sealed class StepUpTests : IDisposable
     [Fact]
     public async Task A_providers_second_step_counts_for_its_window_and_no_longer()
     {
+        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var (user, _) = await SignedInAsync("pwd", "mfa");
 
         Assert.True(await CountsAsync(user));
@@ -47,6 +48,7 @@ public sealed class StepUpTests : IDisposable
     [Fact]
     public async Task It_counts_only_for_that_persons_proved_live_session_at_a_trusted_enabled_provider()
     {
+        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var (user, session) = await SignedInAsync("pwd", "mfa");
         var other = await _test.AddUserAsync("bob", GroupLevels.Admin);
 
@@ -99,10 +101,19 @@ public sealed class StepUpTests : IDisposable
             return await db.SaveChangesAsync(Ct);
         });
 
-        await using var scope = _test.App.Services.CreateAsyncScope();
-        var error = await ApiTokenTrust.SetAsync(AdminCall.ForPage(scope.ServiceProvider, Caller(user, session)), token.Id, true, null, Ct);
+        async Task<AdminError?> TurnOnAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return await ApiTokenTrust.SetAsync(AdminCall.ForPage(scope.ServiceProvider, Caller(user, session)), token.Id, true, null, Ct);
+        }
 
-        Assert.Null(error);
+        // It asks every time, so the sign-in isn't enough and confirming there again is.
+        Assert.Equal("token.trust-needs-2fa", (await TurnOnAsync())?.Code);
+        using (await CallbackAsync(_client!, await StartConfirmAsync(_client!)))
+        {
+        }
+
+        Assert.Null(await TurnOnAsync());
         Assert.NotNull((await _test.WithDbAsync(db => db.ApiTokens.AsNoTracking().SingleAsync(Ct))).TrustedSince);
     }
 
@@ -113,6 +124,8 @@ public sealed class StepUpTests : IDisposable
         using var client = await _test.SignedInClientAsync(admin);
         var session = await SessionAsync();
         var off = new StepUpSettings { Required = false };
+        // A sign-in just now does for somebody with nothing to confirm with.
+        await UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Ct));
 
         Assert.Equal("stepup.needs-2fa", (await SaveAsync(admin, session, off, null))?.Code);
         await using (var scope = _test.App.Services.CreateAsyncScope())
@@ -183,6 +196,59 @@ public sealed class StepUpTests : IDisposable
 
         Assert.Equal("/admin/plans/pl_1?confirm=" + outcome, back.Headers.Location!.OriginalString);
         Assert.Equal(before, await ConfirmedAtAsync());
+        Assert.False(await CountsAsync(user));
+    }
+
+    [Theory]
+    [InlineData("pwd otp", null, false)]
+    [InlineData("pwd swk", "https://id.example.test/other", false)]
+    [InlineData("pwd swk mfa", null, true)]
+    [InlineData("pwd otp", "https://id.example.test/mfa", true)]
+    public async Task Only_a_provider_that_says_it_asked_for_a_second_step_starts_the_hours(string amr, string? acr, bool starts)
+    {
+        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (acr is not null)
+        {
+            _test.Idp.Claims["acr"] = acr;
+        }
+
+        var (user, session) = await SignedInAsync(p => p.TwoFactorAcr = "https://id.example.test/mfa", amr.Split(' '));
+
+        // For signing in each of them is a second step, as before.
+        Assert.Equal(OidcAssurance.ByProvider, await _test.WithDbAsync(db => db.Sessions.Select(s => s.SecondFactor).SingleAsync(Ct)));
+        Assert.Equal(starts, await CountsAsync(user));
+
+        using (var back = await CallbackAsync(_client!, await StartConfirmAsync(_client!)))
+        {
+            Assert.Equal("/admin/plans/pl_1" + (starts ? string.Empty : "?confirm=unclear"), back.Headers.Location!.OriginalString);
+        }
+
+        Assert.Equal(starts, await CountsAsync(user));
+        if (starts)
+        {
+            return;
+        }
+
+        // The box says why and what does work; with a HomePort code they give that.
+        using (var tab = await CallbackAsync(_client!, await StartConfirmAsync(_client!, OidcConfirm.DonePath)))
+        {
+            Assert.Contains("say clearly", WebUtility.HtmlDecode(await _client!.GetStringAsync(tab.Headers.Location, Ct)), StringComparison.Ordinal);
+        }
+
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await _test.WithDbAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, "synthetic"), Ct));
+            var offer = await SignInProof.OfferForPageAsync(scope.ServiceProvider, Caller(user, session), ConfirmNeed.Any, Ct);
+            Assert.NotNull(offer!.Unclear);
+            Assert.True(offer.Password);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), Totp32, Ct);
+            Assert.True((await SignInProof.OfferForPageAsync(scope.ServiceProvider, Caller(user, session), ConfirmNeed.SecondStep, Ct))!.Code);
+        }
+
+        // For their own account page it does, as before, so they can set a code up there.
+        using var start = await _client!.GetAsync(new Uri("/oidc/keycloak/confirm?signins=1&rd=%2Faccount%2Fsecurity", UriKind.Relative), Ct);
+        using var own = await CallbackAsync(_client!, start.Headers.Location!);
+        Assert.DoesNotContain("confirm=unclear", own.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.False(await CountsAsync(user));
     }
 
@@ -322,7 +388,7 @@ public sealed class StepUpTests : IDisposable
         using var done = await CallbackAsync(_client!, await StartConfirmAsync(_client!, OidcConfirm.DonePath));
         Assert.Equal("/oidc/confirmed?confirm=ok", done.Headers.Location!.OriginalString);
         var page = await _client!.GetStringAsync(done.Headers.Location, Ct);
-        Assert.Contains("Close this tab and carry on", page, StringComparison.Ordinal);
+        Assert.Contains("Close this window and carry on", page, StringComparison.Ordinal);
         Assert.Contains("/js/confirm-done.js\" data-result=\"ok\" data-page=\"\"", page, StringComparison.Ordinal);
 
         _test.Idp.Claims["amr"] = new[] { "pwd" };
@@ -564,9 +630,11 @@ public sealed class StepUpTests : IDisposable
     private HttpClient? _client;
 
     // An Admin with the identity linked a day ago, signed in through the provider with these amr values.
-    private async Task<(User User, string Session)> SignedInAsync(params string[] amr)
+    private async Task<(User User, string Session)> SignedInAsync(params string[] amr) => await SignedInAsync(null, amr);
+
+    private async Task<(User User, string Session)> SignedInAsync(Action<OidcProviderSettings>? provider, string[] amr)
     {
-        await _test.ConfigureAsync();
+        await _test.ConfigureAsync(provider: provider);
         var user = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
         await UpdateAsync(async db =>
         {

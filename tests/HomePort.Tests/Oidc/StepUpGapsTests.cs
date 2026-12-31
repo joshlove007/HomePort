@@ -32,11 +32,12 @@ public sealed class StepUpGapsTests : IDisposable
     {
         await _test.ConfigureAsync();
         var (admin, caller) = await AdminAsync();
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Ct));
         var (stored, _) = await OidcAdminActions.SavedProviderAsync(_test.Scopes, "keycloak", Ct);
 
         // Saving it unchanged asks for nothing.
         Assert.Null(await SaveProviderAsync(caller, stored, null));
-        // With nothing to confirm with yet it stops; with a password they confirm first; with a code that's asked for.
+        // With nothing to confirm with yet, and signed in a while ago, it stops; with a password they confirm first; with a code that's asked for.
         stored.Name = "Before a code";
         Assert.Equal(SignInProof.NothingYet, await SaveProviderAsync(caller, stored, null));
         GavePassword(admin, caller);
@@ -223,27 +224,6 @@ public sealed class StepUpGapsTests : IDisposable
     }
 
     [Fact]
-    public void The_single_sign_on_page_asks_to_confirm_only_what_the_server_asks_for()
-    {
-        var stored = new OidcSettings { GroupMappings = new() { ["Staff"] = GroupLevels.PowerUser } };
-        var form = JsonSerializer.Deserialize<OidcSettings>(JsonSerializer.Serialize(stored))!;
-        var rows = GroupMappingRows.From(form.GroupMappings);
-        Assert.False(OidcAdmin.ChangesPrivilege(stored, form, rows));
-
-        // Where sign-in goes first decides nobody's access.
-        form.AutoRedirect = !form.AutoRedirect;
-        Assert.False(OidcAdmin.ChangesPrivilege(stored, form, rows));
-
-        // A new mapping does, and the check leaves the form as it was.
-        rows.Add(new GroupMappingRow { Source = "Everyone", GroupId = GroupLevels.Admin });
-        Assert.True(OidcAdmin.ChangesPrivilege(stored, form, rows));
-        Assert.Single(form.GroupMappings!);
-        rows.RemoveAt(rows.Count - 1);
-        form.AutoCreateUsers = !form.AutoCreateUsers;
-        Assert.True(OidcAdmin.ChangesPrivilege(stored, form, rows));
-    }
-
-    [Fact]
     public async Task Making_someone_an_admin_on_the_users_page_needs_a_second_factor()
     {
         var (admin, caller) = await AdminAsync();
@@ -255,7 +235,8 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.Null(await ConfirmAsync(user.Id, new UserForm { GroupId = GroupLevels.PowerUser }));
         Assert.Equal("stepup.code", (await ConfirmAsync(user.Id, new UserForm { GroupId = GroupLevels.CoAdmin }))?.Code);
         Assert.Equal("stepup.code", (await ConfirmAsync(null, new UserForm { GroupId = GroupLevels.Admin }))?.Code);
-        Assert.Null(await ConfirmAsync(user.Id, new UserForm { GroupId = GroupLevels.Admin, ConfirmCode = Code() }));
+        await Confirmed.ForHoursAsync(_test.App.Services, caller, Ct);
+        Assert.Null(await ConfirmAsync(user.Id, new UserForm { GroupId = GroupLevels.Admin }));
 
         Task<AdminError?> ConfirmAsync(int? id, UserForm form)
         {

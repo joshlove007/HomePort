@@ -88,7 +88,11 @@ public sealed partial class AccountChangesTests : IDisposable
 
         Assert.Equal(409, (await EditAsync(caller, admin.Id, f => f.Username = "taken"))?.Status);
         // Confirmed already, so the page goes on without asking.
-        Assert.Contains("confirm-done", await client.GetStringAsync(new Uri("/account/confirm", UriKind.Relative), Ct), StringComparison.Ordinal);
+        using (var open = await client.GetAsync(new Uri("/account/confirm", UriKind.Relative), Ct))
+        {
+            Assert.EndsWith("/oidc/confirmed?confirm=ok", open.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        }
+
         Assert.Null(await EditAsync(caller, admin.Id, f => f.Username = "alice2"));
         Assert.Equal(Needed, (await EditAsync(caller, admin.Id, f => f.Username = "alice3"))?.Code);
 
@@ -207,6 +211,7 @@ public sealed partial class AccountChangesTests : IDisposable
     {
         var (_, caller, client) = await SignedInWithProviderAsync(false);
         using var _1 = client;
+        await SaveAsync(Confirmed.EveryTime());
         var kid = await _test.AddUserAsync("kid", GroupLevels.User);
 
         Assert.Equal(Needed, (await EditAsync(caller, kid.Id, f => f.GroupId = GroupLevels.Admin))?.Code);
@@ -221,30 +226,38 @@ public sealed partial class AccountChangesTests : IDisposable
 
         // Saving their only provider and correcting it takes one confirmation.
         Assert.NotNull(await SaveProviderAsync(caller, "wrong"));
+        await SaveAsync(new StepUpSettings());
+        await AgeAsync(30);
+        await _test.WithDbAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow.AddDays(-2)), Ct));
+        await _test.WithDbAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct));
         Assert.Equal("ok", await ConfirmAsync(client));
         Assert.Null(await SaveProviderAsync(caller, "wrong"));
         Assert.Null(await SaveProviderAsync(caller, "right"));
     }
 
     [Theory]
-    [InlineData(true, 1, false)]
-    [InlineData(false, 1, true)]
-    [InlineData(false, 11, false)]
-    public async Task With_nothing_to_confirm_with_it_stops_and_says_what_to_do_but_the_command_line_works(bool required, int signedInAgo, bool settings)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task With_nothing_to_confirm_with_it_stops_and_says_what_to_do_but_the_command_line_works(bool required)
     {
         await SaveAsync(Confirmed.EveryTime(required));
         var (admin, caller, client) = await SignedInAsync(null);
         using var _1 = client;
         var kid = await _test.AddUserAsync("kid", GroupLevels.User);
-        await AgeAsync(signedInAgo);
+        await AgeAsync(11);
 
         var refused = await EditAsync(caller, kid.Id, f => f.GroupId = GroupLevels.Admin);
         Assert.Equal((Needed, SignInProof.NothingYet), (refused?.Code, refused?.Message));
         Assert.Equal(Needed, (await TokenAsync(caller, AgentScopes.Read)).Error?.Code);
         var (status, body) = await AdminApiAsync(client, HttpMethod.Patch, $"/users/{admin.Id}", new { email = "alice2@example.test" });
         Assert.Equal((HttpStatusCode.Forbidden, SignInProof.NothingYet), (status, body.GetProperty("title").GetString()));
-        // While no second step is asked for, a sign-in just now does for the settings, as for a code of their own.
-        Assert.Equal(settings ? null : SignInProof.NothingYet, await SaveProviderAsync(caller, "one"));
+        Assert.Equal(SignInProof.NothingYet, await SaveProviderAsync(caller, "one"));
+
+        // A sign-in just now does, but never where a second step is needed.
+        await AgeAsync(1);
+        Assert.Null(await SaveProviderAsync(caller, "one"));
+        Assert.Null(await EditAsync(caller, kid.Id, f => f.GroupId = GroupLevels.Admin));
+        Assert.Equal(required ? "token.high-needs-2fa" : null, (await TokenAsync(caller, AgentScopes.AdminHigh)).Error?.Code);
 
         await using var scope = _test.App.Services.CreateAsyncScope();
         Assert.Null(await UserSignIns.ResetTwoFactorAsync(scope.ServiceProvider, AdminCommands.Caller, admin.Id, Ct));
@@ -315,6 +328,91 @@ public sealed partial class AccountChangesTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await AdminApiAsync(client, HttpMethod.Patch, $"/users/{other.Id}", new { displayName = "Bob" })).Status);
         Assert.Equal(HttpStatusCode.NoContent, (await AdminApiAsync(client, HttpMethod.Put, $"/users/{plain.Id}/password", new { password = Next })).Status);
         Assert.Equal(HttpStatusCode.NoContent, (await AdminApiAsync(client, HttpMethod.Post, $"/users/{plain.Id}/reset-2fa", null)).Status);
+    }
+
+    [Fact]
+    public async Task Taking_another_admin_out_asks_on_the_pages_and_in_both_apis()
+    {
+        await SaveAsync(Confirmed.EveryTime(false));
+        var (_, caller, client) = await SignedInAsync(Password);
+        using var _1 = client;
+
+        Func<int, Task<AdminError?>>[] pages =
+        [
+            id => EditAsync(caller, id, f => f.GroupId = GroupLevels.User),
+            id => EditAsync(caller, id, f => f.Locked = true),
+            id => EditAsync(caller, id, f => f.Disabled = true),
+            id => OnPageAsync(caller, call => UserFormSave.GuardOtherAdminAsync(call.Services, caller, id, () =>
+                SessionActions.SignOutEverywhereAsync(call.Db, caller, id, TimeProvider.System, Ct), Ct)),
+            id => OnPageAsync(caller, call => UserFormSave.GuardOtherAdminAsync(call.Services, caller, id, () => UserFormSave.DeleteAsync(call.Db, caller, id, TimeProvider.System, Ct), Ct)),
+        ];
+        Func<int, string?, Task<HttpStatusCode>>[] apis =
+        [
+            async (id, p) => (await AdminApiAsync(client, HttpMethod.Patch, $"/users/{id}", new { group = "User", currentPassword = p })).Status,
+            async (id, p) => (await AdminApiAsync(client, HttpMethod.Patch, $"/users/{id}", new { disabled = true, currentPassword = p })).Status,
+            async (id, p) => (await AdminApiAsync(client, HttpMethod.Delete, $"/users/{id}/sessions", p is null ? null : new { currentPassword = p })).Status,
+            async (id, p) => (await AdminApiAsync(client, HttpMethod.Delete, $"/users/{id}", p is null ? null : new { currentPassword = p })).Status,
+            (id, p) => CompatAsync(client, id, new { group_id = GroupLevels.User, current_password = p }),
+            (id, p) => CompatAsync(client, id, new { locked = "1", current_password = p }),
+            (id, p) => CompatDeleteAsync(client, id, p),
+        ];
+        var n = 0;
+        foreach (var level in new[] { GroupLevels.Admin, GroupLevels.CoAdmin })
+        {
+            foreach (var change in pages)
+            {
+                var target = await TargetAsync(level);
+                Assert.Equal(Needed, (await change(target.Id))?.Code);
+                Assert.True(await AsBeforeAsync(target));
+                Assert.Null(await GivePasswordAsync(client, Password));
+                Assert.Null(await change(target.Id));
+                Assert.False(await AsBeforeAsync(target));
+            }
+
+            foreach (var change in apis)
+            {
+                var target = await TargetAsync(level);
+                Assert.Equal(HttpStatusCode.Forbidden, await change(target.Id, null));
+                Assert.Equal(HttpStatusCode.Forbidden, await change(target.Id, "wrong-password"));
+                Assert.True(await AsBeforeAsync(target));
+                Assert.True((int)await change(target.Id, Password) < 300);
+                Assert.False(await AsBeforeAsync(target));
+            }
+        }
+
+        // An ordinary user's needs nothing more, nor does signing yourself out.
+        foreach (var change in pages.Skip(1))
+        {
+            Assert.Null(await change((await TargetAsync(GroupLevels.User)).Id));
+        }
+
+        foreach (var change in apis.Skip(1).Where((_, i) => i != 3))
+        {
+            Assert.True((int)await change((await TargetAsync(GroupLevels.User)).Id, null) < 300);
+        }
+
+        Assert.Null(await pages[3](caller.Id!.Value));
+
+        async Task<User> TargetAsync(int level)
+        {
+            var user = await _test.AddUserAsync("target" + ++n, level);
+            using var _2 = await _test.SignedInClientAsync(user);
+            return user;
+        }
+
+        Task<bool> AsBeforeAsync(User user) => _test.WithDbAsync(async db =>
+            await db.Users.AnyAsync(u => u.Id == user.Id && u.GroupId == user.GroupId && !u.Locked && !u.Disabled, Ct) &&
+            await db.Sessions.AnyAsync(s => s.UserId == user.Id && !s.Revoked, Ct));
+
+        static async Task<HttpStatusCode> CompatDeleteAsync(HttpClient client, int id, string? password)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Delete, new Uri($"/api/v2/users/{id}", UriKind.Relative))
+            {
+                Content = password is null ? null : JsonContent.Create(new { current_password = password }),
+            };
+            using var response = await client.SendAsync(request, Ct);
+            return response.StatusCode;
+        }
     }
 
     [Fact]
@@ -440,6 +538,7 @@ public sealed partial class AccountChangesTests : IDisposable
             return await db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct);
         });
         _test.Idp.Claims["amr"] = trusted ? new[] { "pwd", "mfa" } : ["pwd"];
+        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var client = _test.Client();
         using var signedIn = await _test.SignInAsync(client);
         Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);

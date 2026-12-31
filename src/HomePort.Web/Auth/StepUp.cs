@@ -59,7 +59,7 @@ internal sealed class StepUpSettings
 
     /// <summary>Whether saving <paramref name="next"/> over these lets more through.</summary>
     public bool IsWeakenedBy(StepUpSettings next) =>
-        (Ask && !next.Ask) || next.Window() > Window() || (Required && !next.Required) || (!AcceptSso && next.AcceptSso) ||
+        (Ask && (!next.Ask || next.Window() > Window())) || (Required && !next.Required) || (!AcceptSso && next.AcceptSso) ||
         Enum.GetValues<ConfirmGroup>().Any(group => next.Chosen(group) < Chosen(group));
 
     /// <summary>The stronger of each choice, for a restore: it never loosens what this install asks.</summary>

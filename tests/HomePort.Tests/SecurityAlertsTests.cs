@@ -265,13 +265,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await AuditAsync("user.2fa.off", null, member);
         await AuditAsync("user.2fa.reset", $"two-factor sign-in turned off for user {admin.Id}", member);
         await AuditAsync(AuditAlerts.ApiKeyAction, "New API key generated", admin);
+        await AuditAsync(StepUpAdmin.WeakenAction, "Confirm it's you: off", admin);
         await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"], VerifyCertificate = false });
 
         var raised = await ScanAsync();
 
         Assert.All(raised, a => Assert.Equal(SecurityEvent.ProtectionOff, a.Event));
         Assert.Equal(
-            ["Two-factor sign-in turned off for admin alerts-2fa-admin", "API key replaced", "Directory (LDAP): TLS check weakened"],
+            ["Two-factor sign-in turned off for admin alerts-2fa-admin", "API key replaced", "Confirming sensitive actions was loosened", "Directory (LDAP): TLS check weakened"],
             raised.Select(a => a.Title));
         Assert.Contains("They turned it off themselves", raised[0].Text, StringComparison.Ordinal);
     }

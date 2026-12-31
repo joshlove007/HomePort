@@ -196,7 +196,7 @@
                 }
             }
 
-            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(_snapshot is not null)" OnSave="SaveAsync" OnDiscard="Discard" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(_snapshot is not null)" Waiting="HomePort hasn't read SHIP yet" OnSave="SaveAsync" OnDiscard="Discard" />
         }
     </ChildContent>
 </AdminPageShell>

@@ -247,7 +247,7 @@ internal static class SignInProof
         services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), fresh, JustNow);
 
     // From when it was given: nothing done later moves it.
-    private static async Task RecordAsync(IServiceProvider services, string sessionId, User user, string how, DateTime? at, CancellationToken cancellationToken)
+    internal static async Task RecordAsync(IServiceProvider services, string sessionId, User user, string how, DateTime? at, CancellationToken cancellationToken)
     {
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var given = at is { } time && time < now ? time : now;
@@ -318,8 +318,15 @@ internal static class SignInProof
             return true;
         }
 
-        return !strong && kind + ":" != AtSignIn &&
-               (await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken)).Any(p => p.Id == provider);
+        if (strong || kind + ":" == AtSignIn)
+        {
+            return false;
+        }
+
+        // They proved it there, by the provider's settings of that moment. Changing those since doesn't take it back, or an admin
+        // who mistyped something in their only provider couldn't put it right. While HomePort follows SHIP only SHIP counts.
+        var db = services.GetRequiredService<HomePortDb>();
+        return !await ShipMode.FollowsAsync(db, user, cancellationToken) || (await ShipMode.ProviderIdsAsync(db, cancellationToken)).Contains(provider);
     }
 
     /// <summary>

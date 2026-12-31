@@ -33,8 +33,16 @@ internal static class Confirmed
     }
 
     /// <summary>The person just gave their password in this session.</summary>
-    public static void WithPassword(IServiceProvider services, string sessionId, string stamp) =>
-        SignInProof.Keep(services, sessionId, new SignInProof.FreshSignIn(stamp, SignInProof.ByPassword, string.Empty));
+    public static void WithPassword(IServiceProvider services, string sessionId, string stamp, bool forOwn = false) =>
+        SignInProof.Keep(services, sessionId, new SignInProof.FreshSignIn(stamp, SignInProof.ByPassword, string.Empty, forOwn));
+
+    /// <summary>The person gave their password in this session and the setting's hours are running.</summary>
+    public static async Task ForHoursAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var user = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.Id == caller.Id, cancellationToken);
+        await SignInProof.RecordAsync(scope.ServiceProvider, caller.SessionId!, user, SignInProof.ByPassword, null, cancellationToken);
+    }
 
     /// <summary>The person just signed in again at a provider, without a second step.</summary>
     public static void WithProvider(IServiceProvider services, string sessionId, string stamp, string provider, string issuer) =>

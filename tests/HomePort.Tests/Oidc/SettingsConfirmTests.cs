@@ -53,6 +53,7 @@ public sealed class SettingsConfirmTests : IDisposable
     {
         var admin = await PersonAsync("alice", GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(admin);
+        await EveryTimeAsync();
         var before = await StateAsync();
 
         var (status, message) = await PutAsync(client, new() { [key] = value });
@@ -75,6 +76,12 @@ public sealed class SettingsConfirmTests : IDisposable
         Assert.Equal(isSecret ? HttpStatusCode.Forbidden : HttpStatusCode.OK, (await PutAsync(client, new() { [key] = value })).Status);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(client, new() { [key] = isSecret ? SecretStore.Masked : value })).Status);
     }
+
+    private Task<int> EveryTimeAsync() => _test.WithDbAsync(async db =>
+    {
+        await new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, Confirmed.EveryTime(), Ct);
+        return 0;
+    });
 
     [Fact]
     public async Task Ordinary_config_and_the_api_key_go_through_as_before()
@@ -139,14 +146,14 @@ public sealed class SettingsConfirmTests : IDisposable
         Assert.Equal("stepup.needs-2fa", (await NewKeyAsync(caller)).Error?.Code);
 
         // One password does for several saves here.
-        Confirmed.WithPassword(_test.App.Services, caller.SessionId!, admin.SecurityStamp);
+        await Confirmed.ForHoursAsync(_test.App.Services, caller, Ct);
         foreach (var change in changes)
         {
             Assert.Null(await SavePageAsync(caller, change));
         }
 
-        // A new API key is like a token: one each.
         Assert.NotNull((await NewKeyAsync(caller)).Key);
+        await EveryTimeAsync();
         Assert.Equal("stepup.needs-2fa", (await NewKeyAsync(caller)).Error?.Code);
 
         var coAdmin = await PersonAsync("carol", GroupLevels.CoAdmin);
