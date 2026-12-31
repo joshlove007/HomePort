@@ -16,7 +16,8 @@ namespace HomePort.Web.Gate.Proxy;
 /// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie,
 /// Sec-Fetch-Site</c>).
 /// On the way back it also drops <c>Set-Cookie</c> fields for HomePort's credential cookies (always) and applies the app's
-/// "Showing inside HomePort" settings (<see cref="GateFramingRewrite"/>).
+/// "Showing inside HomePort" settings (<see cref="GateFramingRewrite"/>). The app's own header rules
+/// (<see cref="GateHeaderRules"/>) come after all of that, and can't name anything it depends on.
 /// <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
 /// </summary>
 internal sealed partial class GateTransforms : ITransformProvider
@@ -105,6 +106,10 @@ internal sealed partial class GateTransforms : ITransformProvider
             headers.TryAddWithoutValidation("Remote-Name", ForwardAuthEndpoints.HeaderValue(identity.NameToShow));
         }
 
+        if (route is not null)
+        {
+            GateHeaderRules.ApplyRequest(context, route);
+        }
     }
 
     private static ValueTask TransformResponseAsync(ResponseTransformContext context)
@@ -134,6 +139,12 @@ internal sealed partial class GateTransforms : ITransformProvider
             // doesn't tell them apart, because the gate ignores the Organizr cookie on cross-site requests.
             AddVary(response.Headers, HeaderNames.Cookie);
             AddVary(response.Headers, "Sec-Fetch-Site");
+        }
+
+        // Not on a WebSocket's 101: those headers are the handshake's.
+        if (GateMiddleware.Route(context.HttpContext) is { Headers.Count: > 0 } ruled && response.StatusCode != StatusCodes.Status101SwitchingProtocols)
+        {
+            GateHeaderRules.ApplyResponse(context.HttpContext, ruled);
         }
 
         return ValueTask.CompletedTask;

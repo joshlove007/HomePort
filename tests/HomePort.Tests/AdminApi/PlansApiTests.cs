@@ -377,6 +377,59 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task Header_rules_are_high_and_a_secret_goes_in_directly_but_never_through_a_plan()
+    {
+        var (normal, _) = await AgentAsync(AgentScopes.GateRead, AgentScopes.GateWrite, AgentScopes.ConfigPlan);
+        var (high, _) = await AgentAsync(AgentScopes.GateRead, AgentScopes.GateWrite, AgentScopes.AdminHigh);
+        var (secrets, _) = await AgentAsync(AgentScopes.GateRead, AgentScopes.GateWrite, AgentScopes.AdminHigh, AgentScopes.SecretsWrite);
+        var appId = await Factory.QueryAsync(async db =>
+        {
+            var app = new GatedApp { Host = Unique("hdr") + ".example.com", BackendUrl = "http://192.168.0.66/", MinGroupId = GroupLevels.Admin };
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+            return app.Id;
+        });
+        static object[] Secret(string value) => [new { on = "request", action = "set", name = "X-Api-Key", value, secret = true }];
+        static string Body(string value) => JsonSerializer.Serialize(new { headerRules = Secret(value) });
+        const string Plain = """{ "headerRules": [ { "on": "response", "action": "set", "name": "Referrer-Policy", "value": "same-origin" } ] }""";
+
+        using var direct = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", normal, Plain);
+        using var planned = await PostAsync(normal, Steps(new { op = "gate.app.update", id = appId, body = JsonElement.Parse(Plain) }));
+        using var plannedSecret = await PostAsync(normal, Steps(new { op = "gate.app.update", id = appId, body = new { headerRules = Secret("top-secret-1") } }));
+        using var importedSecret = await PostAsync(normal, Steps(new
+        {
+            op = "gate.import",
+            body = new { format = "homeport-gate/1.1", apps = new[] { new { host = Unique("hdr") + ".example.com", upstream = "http://192.168.0.67", headerRules = Secret("top-secret-1") } } },
+        }));
+        using var noScope = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", high, Body("top-secret-1"));
+        using var refused = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", secrets,
+            """{ "headerRules": [ { "on": "request", "action": "set", "name": "Remote-User", "value": "admin" } ] }""");
+
+        Assert.Equal("auth.high-risk", await CodeAsync(direct));
+        var plan = JsonElement.Parse(await planned.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal("High", plan.GetProperty("steps")[0].GetProperty("risk").GetString());
+        var (admin, _) = await AdminAsync(withTwoFactor: false);
+        var changes = Assert.Single(await PreviewAsync(admin, plan.GetProperty("id").GetString()!)).Changes;
+        Assert.Contains(changes.SelectMany(change => change.Fields), field => field.Label == "Header rules" && field.After!.Contains("Referrer-Policy", StringComparison.Ordinal));
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity), (plannedSecret.StatusCode, importedSecret.StatusCode));
+        Assert.Equal("auth.scope", await CodeAsync(noScope));
+        Assert.Contains("Remote-User", await refused.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+
+        using var first = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", secrets, Body("top-secret-1"));
+        using var second = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", secrets, Body("top-secret-2"));
+        using var same = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", secrets, Body(SecretStore.Masked));
+        var shown = await second.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (first.StatusCode, second.StatusCode));
+        Assert.DoesNotContain("top-secret", shown, StringComparison.Ordinal);
+        Assert.Equal(SecretStore.Masked, JsonElement.Parse(shown).GetProperty("app").GetProperty("headerRules")[0].GetProperty("value").GetString());
+        // A replaced secret looks the same but is a change, so someone else's If-Match no longer fits.
+        Assert.NotEqual(first.Headers.ETag, second.Headers.ETag);
+        Assert.Contains("No change", await same.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.False(await Factory.QueryAsync(db => db.AgentPlans.AnyAsync(p => p.Operations!.Contains("top-secret"), Cancel)));
+    }
+
+    [Fact]
     public async Task A_gated_app_is_deleted_directly_with_gate_write_and_if_match()
     {
         var (token, _) = await AgentAsync(AgentScopes.GateRead, AgentScopes.GateWrite);

@@ -63,7 +63,7 @@ internal static class PlanSnapshots
     {
         ["whoGetsIn"] = "Who gets in", ["host"] = "Host", ["upstream"] = "Backend URL", ["mode"] = "Mode", ["group"] = "Who may open it",
         ["allowUsers"] = "Also allow these users", ["allowGroups"] = "Also allow these groups", ["lanNetworks"] = "LAN networks for this app",
-        ["signInPaths"] = "Paths that need sign-in", ["paths"] = "Path rules", ["acceptAnyCertificate"] = "Accept any certificate from an https backend",
+        ["signInPaths"] = "Paths that need sign-in", ["paths"] = "Path rules", ["headerRules"] = "Header rules", ["acceptAnyCertificate"] = "Accept any certificate from an https backend",
         ["allowLocalBackend"] = "Allow a local backend (loopback or link-local)", ["preserveHost"] = "Send the public host name to the app",
         ["passPortalCookies"] = "Pass the Organizr-compatible cookie to the app", ["hostOnlyCookie"] = "Use a cookie of this host only",
         ["framing"] = "Framing", ["extraFrameAncestors"] = "Other sites allowed to embed it", ["fixHttpRedirects"] = "Fix http:// redirects to https",
@@ -350,6 +350,11 @@ internal static class PlanSnapshots
             ("Tab", "group", JsonValueKind.Number) => Group(value) + " and up",
             ("Tab", "groupMax", JsonValueKind.Number) or ("Gated app", "group", JsonValueKind.Number) => Group(value),
             ("Gated app", "allowGroups", JsonValueKind.Array) => value.GetArrayLength() == 0 ? None : string.Join(", ", value.EnumerateArray().Select(Group).Select(Listed)),
+            ("Gated app", "headerRules", JsonValueKind.Array) => Numbered([.. value.Deserialize<List<GateImportHeader>>(Json)!.Select(rule => GateHeaderRules.Describe(new GateHeaderRule
+            {
+                Direction = GateHeaderRules.ParseDirection(rule.On)!.Value, Action = GateHeaderRules.ParseAction(rule.Action)!.Value,
+                Name = rule.Name!, Value = rule.Value, Secret = rule.Secret,
+            }))]),
             // A category that isn't there (any more) shows its tabs as Unsorted, as the portal does.
             ("Tab", "categoryId", JsonValueKind.Number) => names.Categories.GetValueOrDefault(value.GetInt32(), CategoryRules.UnsortedName),
             ("Tab", "timeoutMs", JsonValueKind.Number) => Math.Round(value.GetInt32() / 60000.0, 2).ToString(CultureInfo.InvariantCulture),
