@@ -249,7 +249,8 @@
     // The Admins and Co-Admins matched by user name that somebody looked at, before turning it on.
     private readonly HashSet<int> _ticks = [];
     private bool _turningOn;
-    private HashSet<int> _signedInOtherwise = [];
+    private readonly HashSet<ShipStepKind> _allNames = [];
+    private ShipSignedIn _signedIn = new(new HashSet<int>(), new HashSet<int>());
     private readonly HashSet<string> _known = [];
     private ShipOnlyByCode? _onlyByCode;
     private StepUpField? _onField;
@@ -384,7 +385,7 @@
                 await LoadMeAsync();
                 _onlyByCode = await ShipMode.CanAskSecondStepAsync(ShipHttp, _issuer!, CancellationToken.None) ? null
                     : await ReadAsync(db => ShipMode.OnlyByCodeAsync(db, _issuer!, CancellationToken.None));
-                _signedInOtherwise = await ReadAsync(db => ShipSwitch.SignedInOtherwiseAsync(db, _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
+                _signedIn = await ReadAsync(db => ShipSwitch.SignedInAsync(db, _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
                 _local = await ReadAsync(db => ShipDirectoryAdmin.LocalStateAsync(db, new SettingsStore(db, Time), _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
             }
 
@@ -706,21 +707,21 @@
         </MudCardContent>
     </MudCard>;
 
-    private static RenderFragment WhoList(ShipStep step) => @<text>
+    private RenderFragment WhoList(ShipStep step) => @<text>
         @if (step.WhoTitle is not null)
         {
             <span class="mt-1">@step.WhoTitle</span>
         }
         <ul class="hp-access-links">
-            @foreach (var who in step.Who.Take(20))
+            @foreach (var who in _allNames.Contains(step.Kind) ? step.Who : step.Who.Take(20))
             {
                 <li>@who</li>
             }
-            @if (step.Who.Count > 20)
-            {
-                <li>And @(step.Who.Count - 20) more, in the list below.</li>
-            }
         </ul>
+        @if (step.Who.Count > 20 && !_allNames.Contains(step.Kind))
+        {
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Class="align-self-start my-1" OnClick="() => _allNames.Add(step.Kind)">@($"Show all {step.Who.Count}")</MudButton>
+        }
     </text>;
 
     private void Know(string key, bool on)
@@ -845,7 +846,7 @@
 
     // Whoever is signed in another way than with this SHIP.
     private string? SignedOutText =>
-        _plan is { } plan && ShipSwitch.SignedOut(plan, _ticks, _signedInOtherwise, Caller.Id) is > 0 and var people ? $"{Count(people, "person has", "people have")} to sign in again, with SHIP." : null;
+        _plan is { } plan && ShipSwitch.SignedOut(plan, _ticks, _signedIn, Caller.Id) is > 0 and var people ? $"{Count(people, "person has", "people have")} to sign in again, with SHIP." : null;
 
     private const int NamedPeople = 10;
 

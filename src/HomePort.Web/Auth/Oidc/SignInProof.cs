@@ -18,6 +18,12 @@ internal sealed record SignInProofOffer(bool Code, bool Password, IReadOnlyList<
 {
     public static SignInProofOffer None { get; } = new(false, false, [], false, false);
 
+    /// <summary>HomePort follows SHIP for this person, so only SHIP counts.</summary>
+    public bool Following { get; init; }
+
+    /// <summary>What to do when there's nothing to ask for.</summary>
+    public string Missing => Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
+
     /// <summary>There's nothing to ask for, so only a sign-in just now counts.</summary>
     public bool SignInAgain => !Code && !Password && Providers.Count == 0 && !Confirmed;
 }
@@ -64,6 +70,9 @@ internal static class SignInProof
     public const string NothingYet =
         "There's nothing to confirm it's you with yet. Sign out and in again; if you use single sign-on, that can be enough. " +
         "Otherwise set up two-factor sign-in under Account > Security within 10 minutes. The admin command on the server works too.";
+
+    /// <summary>As <see cref="NothingYet"/>, while HomePort follows SHIP: a password or a new code doesn't help then.</summary>
+    public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here.";
 
     // The provider a remembered password has.
     private const string ByPassword = "password";
@@ -214,7 +223,7 @@ internal static class SignInProof
         return new AdminError(StatusCodes.Status403Forbidden,
             ways.Count > 0 ? $"Confirm it's you before {what}: {string.Join(", or ", ways)}."
             : justNow ? $"Confirm it's you before {what}: sign out and in again, then send this again within {Minutes(JustNow)} minutes."
-            : NothingYet,
+            : offer.Missing,
             Code: "stepup.confirm");
     }
 
@@ -248,7 +257,7 @@ internal static class SignInProof
 
         var offer = await OfferAsync(call.Services, call.Caller, user, justNow, cancellationToken);
         return offer.Confirmed ? null
-            : new AdminError(StatusCodes.Status409Conflict, offer.SignInAgain ? NothingYet : "Confirm it's you first.", Code: "stepup.needs-2fa");
+            : new AdminError(StatusCodes.Status409Conflict, offer.SignInAgain ? offer.Missing : "Confirm it's you first.", Code: "stepup.needs-2fa");
     }
 
     /// <summary>
@@ -294,7 +303,7 @@ internal static class SignInProof
         var password = !following && await HasPasswordAsync(services, user, cancellationToken);
         var linked = await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken);
         return new(false, password, linked, false,
-            Confirmed: justNow && !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken));
+            Confirmed: justNow && !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken)) { Following = following };
     }
 
     // Sign-in set to the directory only makes every account look like a directory one, also those that never used it.

@@ -658,9 +658,10 @@ public sealed class ShipFollowerTests : IDisposable
         var users = new Dictionary<string, User>();
         var sam = Family("sam");
         var robin = Family("robin");
-        foreach (var name in new[] { "alex", "kim", "sam", "robin", "taylor" })
+        var casey = Family("casey");
+        foreach (var name in new[] { "alex", "kim", "sam", "robin", "taylor", "casey" })
         {
-            users[name] = await AccountAsync(name, GroupLevels.User, name == "alex" ? alex : name == "sam" ? sam : name == "robin" ? robin : Family(name));
+            users[name] = await AccountAsync(name, GroupLevels.User, name == "alex" ? alex : name == "sam" ? sam : name == "robin" ? robin : name == "casey" ? casey : Family(name));
         }
 
         await ReadyAsync(boss);
@@ -675,6 +676,8 @@ public sealed class ShipFollowerTests : IDisposable
         await _test.WithDbAsync(async db =>
         {
             db.ExternalLogins.Add(Link(OidcPresets.Ship, FakeIdp.Issuer, alex, users["alex"].Id));
+            db.ExternalLogins.Add(Link(OidcPresets.Ship, FakeIdp.Issuer, casey, users["casey"].Id));
+            Add(db, users["casey"], "casey-ship", "oidc:ship", Now.AddMinutes(5));
             db.ExternalLogins.Add(Link(OidcPresets.Ship, "https://old.example.com", Guid.NewGuid(), users["kim"].Id));
             Add(db, users["alex"], "alex-ship", "oidc:ship", Now.AddMinutes(5));
             Add(db, users["alex"], "alex-password", "local", Now);
@@ -689,15 +692,15 @@ public sealed class ShipFollowerTests : IDisposable
         });
         caller = caller with { SessionId = "boss-here" };
 
-        // robin becomes an Admin, which ends their session by itself. sam loses access and taylor is locked: neither can sign in again.
-        Members(_adminGroup, [_bossId, robin]);
+        // robin and casey become Admins, which ends their sessions by itself, casey's from SHIP too. sam loses access and taylor is locked: neither can sign in again.
+        Members(_adminGroup, [_bossId, robin, casey]);
         Members(_familyGroup, _family.Where(f => f != sam));
         await _test.WithDbAsync(db => db.Users.Where(u => u.Id == users["taylor"].Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Locked, true), Ct));
 
         var plan = await PlanAsync();
-        Assert.Equal(3, ShipSwitch.SignedOut(plan, new HashSet<int>(), await _test.WithDbAsync(db => ShipSwitch.SignedInOtherwiseAsync(db, FakeIdp.Issuer, Now, Ct)), caller.Id));
+        Assert.Equal(4, ShipSwitch.SignedOut(plan, new HashSet<int>(), await _test.WithDbAsync(db => ShipSwitch.SignedInAsync(db, FakeIdp.Issuer, Now, Ct)), caller.Id));
         Assert.Null(await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(), new HashSet<string>(), null, Ct));
-        Assert.Contains("3 people have to sign in again", Assert.Single(await AuditAsync(ShipSwitch.OnAction)).Detail, StringComparison.Ordinal);
+        Assert.Contains("4 people have to sign in again", Assert.Single(await AuditAsync(ShipSwitch.OnAction)).Detail, StringComparison.Ordinal);
 
         var left = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().Where(s => !s.Revoked).ToDictionaryAsync(s => s.Id, s => s.Expires, Ct));
         Assert.Equal(["alex-ship", "boss-here", "local"], left.Keys.Where(k => k.Contains('-', StringComparison.Ordinal) || k == "local").Order(StringComparer.Ordinal));
@@ -850,8 +853,8 @@ public sealed class ShipFollowerTests : IDisposable
         var only = await _test.WithDbAsync(db => ShipMode.OnlyByCodeAsync(db, FakeIdp.Issuer, Ct));
         var step = ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, plan, new HashSet<int>(), boss.Id, false) { OnlyByCode = only }).Single(s => s.Kind == ShipStepKind.SecondStep);
 
-        // The most powerful first, then by name.
-        Assert.Equal(names.Split(", ").Order(StringComparer.Ordinal), step.Who.Order(StringComparer.Ordinal));
+        // The most powerful first. Within a level, whoever can set up a code now, because they have an account.
+        Assert.Equal(names.Split(", "), step.Who);
         Assert.Contains("People who need a second step", (await TurnOnAsync(boss, ready: true))!.Message, StringComparison.Ordinal);
         // Said about somebody else, so it doesn't count.
         Assert.NotNull(await TurnOnAsync(boss, ready: true, known: [(step with { Who = ["somebody"] }).Key]));
@@ -1097,6 +1100,28 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Equal(0, await _test.WithDbAsync(db => db.ShipPeople.CountAsync(Ct)));
         // Only who stays blocked because of SHIP is remembered, and who was nobody's there.
         Assert.Equal([null, ShipReasons.Disabled, ShipReasons.TurnedOff], (await _test.WithDbAsync(db => db.ShipAccounts.Select(a => a.BlockedReason).ToListAsync(Ct))).Order());
+    }
+
+    [Fact]
+    public async Task An_admin_still_in_with_a_password_is_told_to_sign_in_with_SHIP_to_confirm()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await _test.WithDbAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = "boss-password", UserId = boss.Id, Created = Now, LastSeen = Now, Expires = Now.AddHours(1), Method = "local" });
+            return await db.SaveChangesAsync(Ct);
+        });
+        var caller = new CurrentUser(boss.Id, boss.Username, boss.GroupId, "boss-password");
+        Assert.NotEqual(SignInProof.NeedsShip, await RefusedAsync());
+
+        Assert.Null(await TurnOnAsync(boss));
+        Assert.Equal(SignInProof.NeedsShip, await RefusedAsync());
+
+        async Task<string?> RefusedAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return (await SignInProof.RequireForSettingsAsync(AdminCall.ForPage(scope.ServiceProvider, caller), null, "test", Ct))?.Message;
+        }
     }
 
     [Fact]

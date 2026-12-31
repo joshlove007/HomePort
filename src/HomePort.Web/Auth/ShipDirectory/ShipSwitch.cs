@@ -47,6 +47,9 @@ internal sealed record ShipStep(ShipStepKind Kind, string Title, string? Todo)
 /// <summary>Who needs a second step (<paramref name="Rule"/>, the provider's setting), and the accounts that have a HomePort code.</summary>
 internal sealed record ShipOnlyByCode(string Rule, IReadOnlySet<int> Codes);
 
+/// <summary>The accounts somebody is signed in to at all, and those where that's in another way than with this SHIP.</summary>
+internal sealed record ShipSignedIn(IReadOnlySet<int> Any, IReadOnlySet<int> Otherwise);
+
 /// <summary>What the steps are judged on: the page's own state, or the one read again when turning it on.</summary>
 internal sealed record ShipReadiness(string? SetupProblem, string? ReadProblem, ShipSnapshot? Snapshot, bool LevelsSaved, bool HasLocalAccount, ShipPlan? Plan, IReadOnlySet<int> Ticks, int? CallerId, bool CallerIsLocal)
 {
@@ -98,7 +101,7 @@ internal static partial class ShipSwitch
         var blocked = plan?.Rows.Where(r => r.IsOldAccount || r.IsBlockedNow).ToList() ?? [];
         var leaving = plan?.Rows.Where(r => r.IsLoss && r.Before == GroupLevels.Admin).ToList() ?? [];
         var you = plan?.Rows.FirstOrDefault(r => r.AccountId == ready.CallerId);
-        var keptOut = plan?.Rows.Where(ready.IsKeptOut).OrderBy(r => r.After).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        var keptOut = plan?.Rows.Where(ready.IsKeptOut).OrderBy(r => r.After).ThenBy(r => r.AccountId is null).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList() ?? [];
 
         ShipStep Known(ShipStep step, string todo) => step.Todo is not null || step.Warning is null || ready.Known.Contains(step.Key) ? step : step with { Todo = todo };
         var youLocked = !ready.CallerIsLocal && you is { IsAdmin: true, Locked: true };
@@ -299,7 +302,7 @@ internal static partial class ShipSwitch
 
             await db.SaveChangesAsync(cancellationToken);
             // Before anybody's level changes: a new Admin's sessions end by that already.
-            var signedOut = SignedOut(agreed!, allowed, await SignedInOtherwiseAsync(db, issuer!, now, cancellationToken), caller.Id);
+            var signedOut = SignedOut(agreed!, allowed, await SignedInAsync(db, issuer!, now, cancellationToken), caller.Id);
             await ShipCopy.ClearAsync(db, cancellationToken);
             var copy = await ShipCopy.CompareAsync(db, snapshot, now, cancellationToken);
             await ShipCopy.WriteAsync(db, copy, cancellationToken);
@@ -598,9 +601,10 @@ internal static partial class ShipSwitch
             (s.Method == null || !methods.Contains(s.Method) || !db.ExternalLogins.Any(l => l.UserId == s.UserId && l.Issuer == issuer && l.Linked.AddMinutes(-1) <= s.Created)));
     }
 
-    /// <summary>The accounts somebody is signed in to in another way than with this SHIP, for <see cref="SignedOut"/>.</summary>
-    public static async Task<HashSet<int>> SignedInOtherwiseAsync(HomePortDb db, string issuer, DateTime now, CancellationToken cancellationToken) =>
-        await (await NotFromShipAsync(db, issuer, cancellationToken)).Where(s => s.Expires > now).Select(s => s.UserId).Distinct().ToHashSetAsync(cancellationToken);
+    /// <summary>The accounts somebody is signed in to, for <see cref="SignedOut"/>.</summary>
+    public static async Task<ShipSignedIn> SignedInAsync(HomePortDb db, string issuer, DateTime now, CancellationToken cancellationToken) => new(
+        await db.Sessions.Where(s => !s.Revoked && s.Expires > now).Select(s => s.UserId).Distinct().ToHashSetAsync(cancellationToken),
+        await (await NotFromShipAsync(db, issuer, cancellationToken)).Where(s => s.Expires > now).Select(s => s.UserId).Distinct().ToHashSetAsync(cancellationToken));
 
     /// <summary>Whether <see cref="TurnOnAsync"/> cuts this session of whoever turns it on to <see cref="CallerKeeps"/>.</summary>
     public static async Task<bool> IsCutAsync(HomePortDb db, string issuer, string? sessionId, CancellationToken cancellationToken) =>
@@ -610,8 +614,9 @@ internal static partial class ShipSwitch
     /// How many people have to sign in again, with SHIP, once it's on. Not whoever turns it on, and not who can't: they lose
     /// access or are locked, and the page says that by itself.
     /// </summary>
-    public static int SignedOut(ShipPlan plan, IReadOnlySet<int> ticks, IReadOnlySet<int> signedIn, int? callerId) =>
-        plan.Rows.Count(r => r is { Before: not null, After: not null, Locked: false, AccountId: { } id } && id != callerId && (!r.IsOldAccount || ticks.Contains(id)) && signedIn.Contains(id));
+    public static int SignedOut(ShipPlan plan, IReadOnlySet<int> ticks, ShipSignedIn signedIn, int? callerId) =>
+        plan.Rows.Count(r => r is { Before: { } before, After: { } after, Locked: false, AccountId: { } id } && id != callerId && (!r.IsOldAccount || ticks.Contains(id)) &&
+            (signedIn.Otherwise.Contains(id) || (signedIn.Any.Contains(id) && ShipFollower.EndsSessions(before, after))));
 
     // Any other way in could go on for as long as a session lasts, which can be a year.
     private static async Task EndOtherSignInsAsync(HomePortDb db, string issuer, string? keep, DateTime now, CancellationToken cancellationToken)
