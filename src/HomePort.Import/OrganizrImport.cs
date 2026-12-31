@@ -57,6 +57,7 @@ public sealed partial class OrganizrImport(
             run.SsoBefore = await ReadSsoAsync(cancellationToken);
             run.ModeBefore = (await ReadDirectoryAsync(cancellationToken)).Mode;
             var adminsBefore = await AdminsWhoCanSignInAsync(run, await ReadDirectoryAsync(cancellationToken), cancellationToken);
+            run.Made = await ReadMadeAsync(run, cancellationToken);
             await ImportGroupsAsync(run, cancellationToken);
             await ImportUsersAsync(run, cancellationToken);
             await ImportSessionsAsync(run, cancellationToken);
@@ -70,8 +71,11 @@ public sealed partial class OrganizrImport(
             await LinkDirectoryAccountsAsync(run, cancellationToken);
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
+            ReportReplaced(run);
+            await SaveMadeAsync(run, cancellationToken);
             images.ReportBundledImages();
             await CheckAnAdminRemainsAsync(run, apply, adminsBefore, cancellationToken);
+            await ReportJoiningAsync(run, apply, cancellationToken);
 
             if (apply)
             {
@@ -234,6 +238,25 @@ public sealed partial class OrganizrImport(
         /// this run and the Admin running it, whose account isn't rewritten.
         /// </summary>
         public Dictionary<int, int> People { get; } = [];
+
+        /// <summary>What earlier imports from this install made; this run adds its own.</summary>
+        public Made Made { get; set; } = new([], beforeRecord: false);
+
+        /// <summary>Groups made or renamed in HomePort, by level, with Organizr's name for that level (null: it has none).</summary>
+        public Dictionary<int, (string Name, string? InOrganizr)> OwnGroups { get; } = [];
+
+        /// <summary>Who this run puts in which of <see cref="OwnGroups"/>, by level.</summary>
+        public SortedDictionary<int, List<string>> Joining { get; } = [];
+
+        /// <summary>Organizr category id to HomePort's <see cref="Category.CategoryId"/>.</summary>
+        public Dictionary<int, int> Categories { get; } = [];
+
+        /// <summary>Saved settings, homepage cards and secrets this run replaced with something else, by name only.</summary>
+        public List<string> ReplacedSettings { get; } = [];
+
+        public List<string> ReplacedCards { get; } = [];
+
+        public List<string> ReplacedSecrets { get; } = [];
 
         /// <summary>HomePort's single sign-on providers and how passwords were checked, as they were before this run.</summary>
         public Dictionary<string, SsoProvider> SsoBefore { get; set; } = [];

@@ -57,11 +57,12 @@ internal static class GroupRules
     }
 
     /// <summary>
-    /// Takes a deleted group out of every app's "Also allow these groups": a group's id is its level, so a later group of
-    /// that level would otherwise get in.
+    /// Takes a deleted group out of every app's "Also allow these groups" and out of the import's record: a group's id is
+    /// its level, so a later group of that level would otherwise get in, or be taken for the imported one.
     /// </summary>
-    public static async Task ForgetInAppsAsync(HomePortDb db, TimeProvider time, int groupId, CancellationToken cancellationToken)
+    public static async Task ForgetAsync(HomePortDb db, TimeProvider time, int groupId, CancellationToken cancellationToken)
     {
+        await HomePort.Import.OrganizrImport.ForgetGroupAsync(db, groupId, cancellationToken);
         var apps = (await db.GatedApps.ToListAsync(cancellationToken)).Where(a => a.AllowedGroupIds.Contains(groupId)).ToList();
         if (apps.Count == 0)
         {

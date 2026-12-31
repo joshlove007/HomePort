@@ -6,7 +6,7 @@ namespace HomePort.Web.Import;
 
 /// <summary>
 /// The <c>import</c> command: <c>dotnet HomePort.Web.dll import --db organizr.db --config config.php [--apply]
-/// [--include-sessions] [--skip-secrets] [--webroot &lt;dir&gt;]</c>. A dry run unless <c>--apply</c> is given. Uses the same data
+/// [--include-sessions] [--skip-secrets] [--webroot &lt;dir&gt;] [--let-people-join &lt;group&gt;]</c>. A dry run unless <c>--apply</c> is given. Uses the same data
 /// folder and keys as the web app (<c>HomePort__DataPath</c>), so imported secrets are readable by it.
 /// </summary>
 internal static class ImportCli
@@ -18,6 +18,10 @@ internal static class ImportCli
           --include-sessions   Keep Organizr's unexpired sessions (not recommended after a compromise)
           --skip-secrets       Don't import passwords, tokens and API keys; enter them again in HomePort
           --webroot <dir>      Organizr's web root, to copy uploaded tab images and avatars
+          --let-people-join <group>
+                               Let people from Organizr into this group, which was set up in HomePort and has the level of
+                               theirs. Once for each group. Without it, an import that would do that stops. The dry run
+                               lists the groups, the people and what they could open.
 
         HomePort's data folder comes from HomePort__DataPath, as for the web app.
         """;
@@ -83,9 +87,9 @@ internal static class ImportCli
     {
         var (report, error) = await ImportRunner.RunAsync(
             services.GetRequiredService<IServiceScopeFactory>(), command.Apply, command.Database, command.Config, dataPath, command.Options);
-        if (report is null)
+        if (error is not null || report is null)
         {
-            await output.WriteLineAsync("Import failed: " + error);
+            await output.WriteLineAsync("Import failed: " + error + report?.JoiningText().ReplaceLineEndings(output.NewLine));
             return 1;
         }
 
@@ -98,6 +102,7 @@ internal static class ImportCli
     internal static Command? Parse(string[] args)
     {
         string? database = null, config = null, webRoot = null;
+        var join = new List<string>();
         bool apply = false, sessions = false, skipSecrets = false;
         for (var i = 0; i < args.Length; i++)
         {
@@ -111,6 +116,9 @@ internal static class ImportCli
                     break;
                 case "--webroot" when i + 1 < args.Length:
                     webRoot = args[++i];
+                    break;
+                case "--let-people-join" when i + 1 < args.Length:
+                    join.Add(args[++i]);
                     break;
                 case "--apply":
                     apply = true;
@@ -128,6 +136,6 @@ internal static class ImportCli
 
         return database is null || config is null
             ? null
-            : new Command(database, config, apply, new ImportOptions { IncludeSessions = sessions, SkipSecrets = skipSecrets, WebRoot = webRoot, ActorUsername = "command line" });
+            : new Command(database, config, apply, new ImportOptions { IncludeSessions = sessions, SkipSecrets = skipSecrets, WebRoot = webRoot, LetPeopleJoin = join, ActorUsername = "command line" });
     }
 }

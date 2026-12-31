@@ -39,10 +39,36 @@ public sealed partial class OrganizrImport
     private async Task ImportGroupsAsync(Run run, CancellationToken cancellationToken)
     {
         var count = run.Report.Count("Groups");
-        run.Report.Mappings.Add(new("groups", "Groups (group_id kept as the id)"));
+        run.Report.Mappings.Add(new("groups", "Groups (group_id kept as the id; HomePort's own keep their names)"));
         var groups = await db.Groups.ToDictionaryAsync(g => g.Id, cancellationToken);
         var importedDefaults = new List<Group>();
-        foreach (var row in run.Snapshot.Read("groups"))
+        var rows = run.Snapshot.Read("groups");
+        // A group's id is its level, so it can't get another one: one made or renamed in HomePort keeps its name and image.
+        // The groups every install starts with take Organizr's until someone changes them.
+        var touched = await TouchedInHomePortAsync(run, ["group.create", "group.delete"], cancellationToken);
+        var madeLevels = run.Made.Of(MadeGroups);
+        foreach (var level in madeLevels.Keys.ToList())
+        {
+            if (touched.Contains(level) || !groups.TryGetValue(level, out var there) || !run.Made.GroupNames.TryGetValue(level, out var given) || !SameName(there.Name, given))
+            {
+                run.Made.ForgetGroup(level);
+            }
+        }
+
+        var made = run.Made.Match(MadeGroups, rows, "group_id", groups, groups.GetValueOrDefault,
+            (row, g) => !touched.Contains(g.Id) && NameIn(row, "group") is { } n && SameName(n, g.Name));
+        var own = groups.Values.Where(g => !made.ContainsKey(g.Id) && !madeLevels.ContainsKey(g.Id) &&
+            !HomePortDb.DefaultGroups.Any(d => d.Id == g.Id && d.Name == g.Name && g.Image is null)).ToHashSet();
+        count.Kept = own.Count;
+        foreach (var group in own)
+        {
+            run.OwnGroups[group.Id] = (group.Name, null);
+        }
+
+        var ownDefault = groups.Values.FirstOrDefault(g => g.IsDefault && !HomePortDb.DefaultGroups.Any(d => d.IsDefault && d.Id == g.Id) &&
+            run.Made.Of(MadeDefaultGroup).GetValueOrDefault(0, -1) != g.Id);
+        var keptNames = new List<string>();
+        foreach (var row in rows)
         {
             count.Read++;
             var id = Int(row, "group_id");
@@ -51,6 +77,23 @@ public sealed partial class OrganizrImport
             {
                 count.Skipped++;
                 run.Report.Warn($"Skipped a group without a usable name or level (row {Text(row, "id")}).");
+                continue;
+            }
+
+            if (groups.TryGetValue(groupId, out var held) && own.Contains(held))
+            {
+                count.Skipped++;
+                run.OwnGroups[groupId] = (held.Name, name);
+                if (!SameName(held.Name, name))
+                {
+                    keptNames.Add($"'{held.Name}' (level {groupId.ToString(CultureInfo.InvariantCulture)}, '{name}' in Organizr)");
+                }
+
+                if (Flag(row, "default"))
+                {
+                    importedDefaults.Add(held);
+                }
+
                 continue;
             }
 
@@ -74,6 +117,8 @@ public sealed partial class OrganizrImport
                 count.Updated++;
             }
 
+            madeLevels[groupId] = groupId;
+            run.Made.GroupNames[groupId] = name;
             group.Name = name;
             group.Image = run.Images.Map(Text(row, "image"), $"group '{name}'");
             if (Flag(row, "default"))
@@ -94,6 +139,21 @@ public sealed partial class OrganizrImport
             run.Report.Warn($"Organizr had no default group; new accounts get '{chosen?.Name}'.");
         }
 
+        WarnList(run, "Groups set up in HomePort keep their name: ", keptNames, ". People and tabs Organizr has at that level belong to them now.");
+        if (ownDefault is not null)
+        {
+            if (chosen is not null && chosen != ownDefault)
+            {
+                run.Report.Info($"New accounts still get the group '{ownDefault.Name}', as chosen in HomePort ('{chosen.Name}' in Organizr).");
+            }
+
+            chosen = ownDefault;
+        }
+        else if (chosen is not null)
+        {
+            run.Made.Of(MadeDefaultGroup)[0] = chosen.Id;
+        }
+
         if (chosen is not null)
         {
             foreach (var group in groups.Values)
@@ -103,6 +163,54 @@ public sealed partial class OrganizrImport
         }
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    // First in the report, so it's read before anyone confirms: this is about access, not names.
+    private static void WarnJoining(Run run)
+    {
+        const int Shown = 10;
+        foreach (var (level, names) in run.Joining.Reverse())
+        {
+            var (name, inOrganizr) = run.OwnGroups[level];
+            var people = names.Count == 1 ? "1 person from Organizr gets" : $"{names.Count.ToString(CultureInfo.InvariantCulture)} people from Organizr get";
+            var why = inOrganizr is null ? "their level in Organizr, where no group has it" : $"the level of their Organizr group '{inOrganizr}'";
+            var more = names.Count > Shown ? $" and {(names.Count - Shown).ToString(CultureInfo.InvariantCulture)} more" : string.Empty;
+            run.Report.Warnings.Insert(0, new(ImportSeverity.Warning,
+                $"{people} HomePort's group '{name}' and can open everything that group can, because it has level {level.ToString(CultureInfo.InvariantCulture)}, {why}: " +
+                $"{string.Join(", ", names.Take(Shown).Select(n => $"'{n}'"))}{more}.{(run.Report.Applied ? string.Empty : " If they shouldn't, move them to another group in Organizr before you import.")}"));
+        }
+    }
+
+    /// <summary>
+    /// Fills <see cref="ImportReport.Joining"/>, and stops an import the Admin didn't agree to: checked here, in the import
+    /// itself, so people added in Organizr since the check count too.
+    /// </summary>
+    private async Task ReportJoiningAsync(Run run, bool apply, CancellationToken cancellationToken)
+    {
+        if (run.Joining.Count == 0)
+        {
+            return;
+        }
+
+        var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ThenBy(a => a.PathPrefix).ToListAsync(cancellationToken);
+        var tabs = await db.Tabs.AsNoTracking().Where(t => t.Enabled).OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(cancellationToken);
+        foreach (var (level, people) in run.Joining)
+        {
+            var (name, inOrganizr) = run.OwnGroups[level];
+            run.Report.Joining.Add(new(level, name, inOrganizr, people,
+                // As the gate decides (GateRules.IsAllowed), path rules included.
+                [.. apps.Where(a => GroupLevels.Allows(level, a.MinGroupId) || a.AllowedGroupIds.Contains(level) ||
+                    a.PathRules.Any(r => r.MinGroupId is { } min && GroupLevels.Allows(level, min))).Select(a => a.Host + a.PathPrefix)],
+                // As the menu does (TabVisibility.IsVisible).
+                [.. tabs.Where(t => (t.GroupIdMax <= level && level <= t.GroupId) || (t.AddToAdmin && level <= GroupLevels.CoAdmin)).Select(t => t.Name)]));
+        }
+
+        var named = run.Options.LetPeopleJoin;
+        if (apply && run.Options.JoiningAgreed != run.Report.JoiningKey && !run.Report.Joining.TrueForAll(j => named.Any(n => SameName(n, j.Group))))
+        {
+            run.Report.Applied = false;
+            throw new ImportException("People from Organizr would get into groups set up in HomePort, and nobody agreed to that yet, or it's different now than in the check. Nothing was written.") { Report = run.Report };
+        }
     }
 
     // Apps may still allow a group that was deleted; one that comes in at its level isn't that group.
@@ -146,6 +254,7 @@ public sealed partial class OrganizrImport
             .Where(l => l.Provider == ImportProvenanceProvider && l.Issuer == run.SourceUuid)
             .ToDictionaryAsync(l => l.Subject, l => l.UserId, StringComparer.Ordinal, cancellationToken);
         var knownIds = known.Values.ToHashSet();
+        count.Kept = users.Keys.Count(id => !knownIds.Contains(id) || id == run.Options.ActorUserId);
         // Every other account is someone else's and is never written to. Nor may an imported one take the names it signs
         // in with: an address two accounts share signs in neither.
         var keptIdentifiers = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -165,13 +274,15 @@ public sealed partial class OrganizrImport
             }
         }
 
+        // People who land in a group HomePort's Admin set up for others, because it has the level of their Organizr group.
+        var joining = run.Joining;
         var bcryptCount = 0;
         var lockScreenCount = 0;
         var rows = run.Snapshot.Read("users");
         // HomePort never uses an account's id twice, so nothing that still names a deleted one (an app's allow list, the
         // audit log) can come to mean someone else.
-        var firstUnused = await FirstUnusedUserIdAsync(users.Keys, cancellationToken);
-        var nextId = await FirstUnusedUserIdAsync(users.Keys.Concat(rows.Select(row => Int(row, "id") ?? 0)), cancellationToken);
+        var firstUnused = await FirstUnusedIdAsync("Users", users.Keys, cancellationToken);
+        var nextId = await FirstUnusedIdAsync("Users", users.Keys.Concat(rows.Select(row => Int(row, "id") ?? 0)), cancellationToken);
         var ownTwoFactor = new HashSet<int>();
 
         foreach (var row in rows)
@@ -266,6 +377,17 @@ public sealed partial class OrganizrImport
 
             idsByName[FoldAscii(username)] = userId;
             run.ImportedUserIds.Add(userId);
+            // Also when Organizr's has the same name; not when they're in it already.
+            if (run.OwnGroups.ContainsKey(groupId.Value) && Int(row, "group_id") == groupId && !(samePerson && user.GroupId == groupId))
+            {
+                if (!joining.TryGetValue(groupId.Value, out var names))
+                {
+                    joining[groupId.Value] = names = [];
+                }
+
+                names.Add(username);
+            }
+
             run.People[id.Value] = userId;
             var email = Text(row, "email");
             if (email is not null && keptIdentifiers.TryGetValue(UserIdentifier.KeyOf(email), out var emailHolder))
@@ -340,6 +462,7 @@ public sealed partial class OrganizrImport
 
         await db.SaveChangesAsync(cancellationToken);
 
+        WarnJoining(run);
         if (lockScreenCount > 0)
         {
             run.Report.Info($"{lockScreenCount} user(s) had Organizr's lock screen on (an idle tab). That isn't carried over: HomePort's lock is an admin's block, so they can sign in as usual.");
@@ -398,19 +521,6 @@ public sealed partial class OrganizrImport
         }
 
         return (password, twoFactor);
-    }
-
-    /// <summary>
-    /// The first id no account has or ever had (SQLite remembers the highest one used), beyond <paramref name="taken"/>:
-    /// HomePort's accounts and everyone in Organizr, who keep theirs.
-    /// </summary>
-    private async Task<int> FirstUnusedUserIdAsync(IEnumerable<int> taken, CancellationToken cancellationToken)
-    {
-        var used = await db.Database.SqlQuery<long>($"SELECT seq AS Value FROM sqlite_sequence WHERE name = 'Users'").ToListAsync(cancellationToken);
-        var highest = used.Concat(taken.Select(id => (long)id)).DefaultIfEmpty(0).Max();
-        return highest < int.MaxValue - 1_000_000
-            ? (int)highest + 1
-            : throw new ImportException($"A user id is too high to import next to HomePort's accounts ({highest.ToString(CultureInfo.InvariantCulture)}). Fix it in Organizr first.");
     }
 
     private async Task ImportSessionsAsync(Run run, CancellationToken cancellationToken)
@@ -538,9 +648,9 @@ public sealed partial class OrganizrImport
         else if (after.Count == 0)
         {
             var how = directory.Mode == "external"
-                ? "Passwords are checked by the directory only, so an admin needs to be linked to the imported LDAP directory (or to a single sign-on provider that works in HomePort now)."
-                : "An admin needs a password HomePort can check, a link to the imported LDAP directory, or a link to a single sign-on provider that works in HomePort now.";
-            message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} A directory whose settings the import changes doesn't count, since nobody has signed in through it yet. Fix an admin in Organizr (or HomePort) first.";
+                ? "Passwords are checked by the directory only, but an Admin with a local account and a password in HomePort is enough: run 'admin create-admin <user>' and then 'admin make-local <user>' (for an existing Admin, Make local on the Users page does the same), and import again. A link to a single sign-on provider that works in HomePort now is enough too."
+                : "An admin needs a password HomePort can check (the command 'admin create-admin <user>' makes one with it), or a link to a single sign-on provider that works in HomePort now.";
+            message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} A directory whose settings the import changes doesn't count, since nobody has signed in through it yet.";
         }
         else
         {

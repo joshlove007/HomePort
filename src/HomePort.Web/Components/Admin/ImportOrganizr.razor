@@ -18,10 +18,23 @@
     <DescriptionContent>
         Upload a copy of Organizr's database and its <code>config.php</code>. HomePort reads them as data only (the PHP
         file is never run), shows what it would import, and writes nothing until you confirm. Uploaded files are deleted
-        afterwards. Run it again any time; rows are matched by their Organizr ids. Your own account, and any other made in
-        HomePort, stays as it is.
+        afterwards. Run it again any time: it updates what it imported before and adds what's new. Accounts, tabs,
+        categories, bookmarks and groups made in HomePort stay as they are.
     </DescriptionContent>
     <ChildContent>
+        <MudAlert Severity="Severity.Warning" Class="mb-4">
+            <strong>Settings are replaced.</strong> There's only one of each, so sign-in, email, app connections,
+            the portal's look and the homepage cards become what they are in Organizr, defaults included. If
+            you've already set these up in HomePort, look for "Settings replaced" in the check's report before you import,
+            and <MudLink Href="/admin/backups">make a backup</MudLink> first.
+            <ul class="mt-2 ml-4" style="list-style: disc">
+                <li><strong>Sign-in:</strong> single sign-on you use in HomePort stays as it is, and so does a directory if Organizr had none. If
+                    Organizr used a <em>different</em> directory, that one replaces HomePort's. The import is refused if no
+                    Admin could sign in afterwards.</li>
+                <li><strong>Importing again:</strong> people imported before follow Organizr again, password and two-factor
+                    sign-in included. Admins and Co-Admins keep theirs if those may have changed in HomePort.</li>
+            </ul>
+        </MudAlert>
         <MudCard Outlined="true" Class="mb-4">
             <MudCardContent>
                 <MudStack Spacing="3">
@@ -85,11 +98,11 @@
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">@(_report.Applied ? "Imported" : "Dry run: nothing written yet")</MudText>
                     <MudSimpleTable Dense="true" Class="my-3">
-                        <thead><tr><th>What</th><th>Read</th><th>New</th><th>Updated</th><th>Skipped</th></tr></thead>
+                        <thead><tr><th>What</th><th>Read</th><th>New</th><th>Updated</th><th>Skipped</th><th>HomePort's own, kept</th></tr></thead>
                         <tbody>
                             @foreach (var count in _report.Counts)
                             {
-                                <tr><td>@count.What</td><td>@count.Read</td><td>@count.Created</td><td>@count.Updated</td><td>@count.Skipped</td></tr>
+                                <tr><td>@count.What</td><td>@count.Read</td><td>@count.Created</td><td>@count.Updated</td><td>@count.Skipped</td><td>@count.Kept</td></tr>
                             }
                         </tbody>
                     </MudSimpleTable>
@@ -124,9 +137,41 @@
                 </MudCardContent>
                 @if (!_report.Applied)
                 {
-                    <MudCardActions>
+                    @if (_report.Joining.Count > 0)
+                    {
+                        <MudCardContent>
+                            <MudText Typo="Typo.subtitle1" HtmlTag="h3">People who get into your own groups</MudText>
+                            <MudText Typo="Typo.body2" Class="mb-2">
+                                These groups were set up in HomePort and have the level of a group in Organizr, so its people get in.
+                                If they shouldn't, move them to another group in Organizr first.
+                            </MudText>
+                            @foreach (var joining in _report.Joining)
+                            {
+                                <MudPaper Outlined="true" Class="pa-3 mb-2" Style="overflow-wrap: anywhere">
+                                    <MudText Typo="Typo.body1"><strong>@joining.Group</strong> gets @joining.PeopleText from Organizr@(joining.InOrganizr is null ? "" : $" (there: {joining.InOrganizr})")</MudText>
+                                    <MudText Typo="Typo.body2" Class="mt-1">@string.Join(", ", joining.People.Take(ShownPeople))</MudText>
+                                    @if (joining.People.Count > ShownPeople)
+                                    {
+                                        <details @key="joining.People">
+                                            <summary>and @(joining.People.Count - ShownPeople) more</summary>
+                                            <MudText Typo="Typo.body2">@string.Join(", ", joining.People.Skip(ShownPeople))</MudText>
+                                        </details>
+                                    }
+                                    <MudText Typo="Typo.body2" Class="mt-2">
+                                        They can open:@(joining.OpensAdmin ? " HomePort's admin pages." : "")
+                                        Apps behind the gate: @(joining.Apps.Count == 0 ? "none" : string.Join(", ", joining.Apps)).
+                                        Tabs: @(joining.Tabs.Count == 0 ? "none" : string.Join(", ", joining.Tabs)).
+                                    </MudText>
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">Homepage cards, bookmarks and what your own reverse proxy checks by group aren't listed.</MudText>
+                                    <MudCheckBox T="bool" Value="_joiningAgreed.Contains(joining.Level)" ValueChanged="on => AgreeToJoining(joining.Level, on)" Disabled="_busy"
+                                                 Label="@($"Yes, let {joining.PeopleText} into {joining.Group}.")" />
+                                </MudPaper>
+                            }
+                        </MudCardContent>
+                    }
+                    <MudCardActions Class="flex-wrap">
                         <MudCheckBox T="bool" @bind-Value="_confirmed" Disabled="_busy" Label="I've read the report; import it." />
-                        <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@(_busy || !_confirmed)" OnClick="ApplyAsync">Import</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@(_busy || !_confirmed || !AgreedToJoining)" OnClick="ApplyAsync">Import</MudButton>
                     </MudCardActions>
                 }
             </MudCard>
@@ -161,6 +206,7 @@
     private const long MaxConfigBytes = 1024 * 1024;
     private const long MaxImageBytes = 5L * 1024 * 1024;
     private const int MaxImages = 500;
+    private const int ShownPeople = 10;
 
     [CascadingParameter]
     private Task<AuthenticationState>? AuthenticationState { get; set; }
@@ -172,6 +218,7 @@
     private bool _skipSecrets;
     private bool _busy;
     private bool _confirmed;
+    private readonly HashSet<int> _joiningAgreed = [];
     private string? _error;
     private ImportReport? _report;
     private List<string> _unusedSecrets = [];
@@ -292,6 +339,20 @@
         _report = null;
     }
 
+    private bool AgreedToJoining => _report?.Joining.TrueForAll(j => _joiningAgreed.Contains(j.Level)) == true;
+
+    private void AgreeToJoining(int level, bool agreed)
+    {
+        if (agreed)
+        {
+            _joiningAgreed.Add(level);
+        }
+        else
+        {
+            _joiningAgreed.Remove(level);
+        }
+    }
+
     private Task DryRunAsync() => RunAsync(apply: false);
 
     private async Task ApplyAsync()
@@ -311,6 +372,9 @@
         _busy = true;
         _error = null;
         _confirmed = false;
+        // For exactly what the page showed: the import itself stops, and the page asks again, if that's no longer it.
+        var agreed = apply && AgreedToJoining ? _report?.JoiningKey : null;
+        _joiningAgreed.Clear();
         try
         {
             if (await CallerAsync() is not { } user)
@@ -324,6 +388,7 @@
                 IncludeSessions = _includeSessions,
                 SkipSecrets = _skipSecrets,
                 ImageFiles = [.. _uploads.Images],
+                JoiningAgreed = agreed,
                 ActorUserId = user.Id,
                 ActorUsername = user.Username,
             };
