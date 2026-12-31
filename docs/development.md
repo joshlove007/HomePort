@@ -865,6 +865,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   with native radio buttons; its `MoreChoices` slot is where other features add answers such as Docked), which also says
   whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
+- **Users and groups from SHIP** (`Auth/ShipDirectory`, preview only): `ShipFeed` reads a snapshot,
+  `ShipSnapshotBuilder` refuses anything incomplete, and `ShipPlanner` works out the changes without a database.
+  Nothing there writes an account. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
+  never takes the level away. `tests/HomePort.Tests/Oidc/FakeShipFeed.cs` is a made-up SHIP for tests.
 - **Links to apps** (tabs, app cards, the SHIP widget, the password portal's links) use `rel="noopener"` without
   `noreferrer`, so the app sees HomePort's origin (only that, by `Referrer-Policy`) and can tell the click came from it.
   Links to outside content (bookmarks, announcement text, RSS entries) keep `noreferrer`.

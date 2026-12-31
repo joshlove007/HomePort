@@ -1,0 +1,54 @@
+namespace HomePort.Web.Auth.ShipDirectory;
+
+/// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: every SHIP person it's already tied to.</summary>
+internal sealed record ShipPlanAccount(
+    int Id, string Username, string? PrincipalName, string? Email, int GroupId, bool Disabled, bool NameTrusted, bool HasOwnPassword, IReadOnlyList<Guid> ShipIds,
+    IReadOnlyList<string> Tokens);
+
+internal enum ShipOutcome
+{
+    /// <summary>HomePort can't tell who this is. Nothing happens until an Admin sorts it out.</summary>
+    Conflict,
+
+    /// <summary>A group is missing from SHIP's answer, so what they'd lose may be a mistake. They keep it.</summary>
+    CantTell,
+    LosesAccess,
+    NotInLinkedGroup,
+    LevelChange,
+    NewAccount,
+
+    /// <summary>An Admin disabled the account in HomePort before; SHIP doesn't turn it back on.</summary>
+    StaysDisabled,
+    NoChange,
+}
+
+/// <summary>What would happen to one person or account. Levels are HomePort group ids, null for no access.</summary>
+internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? AccountId, Guid? ShipId, int? Before, int? After)
+{
+    /// <summary>Matched by the user name only, not by an earlier SHIP sign-in or the directory's id.</summary>
+    public bool ByName { get; init; }
+
+    /// <summary>An Admin or Co-Admin matched by name only: somebody has to look at it and tick it before the mode starts.</summary>
+    public bool NeedsTick => ByName && Before <= HomePort.Data.GroupLevels.CoAdmin && Outcome != ShipOutcome.Conflict;
+
+    public string? Detail { get; init; }
+
+    /// <summary>The name SHIP shows for them.</summary>
+    public string? DisplayName { get; init; }
+
+    /// <summary>No email address, as with most service accounts and the built-in ones. Only a person can tell for sure.</summary>
+    public bool MaybeNotAPerson { get; init; }
+}
+
+/// <summary>A linked level whose group, or a group inside it, isn't what HomePort expects. Nobody loses that level for it.</summary>
+internal sealed record ShipLevelState(int GroupId, Guid ShipGroupId, string? Name, bool GroupMissing, IReadOnlyList<ShipNestedGroup> MissingInside, int People, IReadOnlyList<ShipNestedGroup> Nested)
+{
+    /// <summary>Whether people could seem to lose this level only because SHIP didn't list a group.</summary>
+    public bool Frozen => GroupMissing || MissingInside.Count > 0;
+}
+
+/// <summary>The whole preview. Working it out reads nothing and changes nothing.</summary>
+internal sealed record ShipPlan(IReadOnlyList<ShipPlanRow> Rows, IReadOnlyList<ShipLevelState> Levels, IReadOnlyList<(string Token, string Owner)> StoppedTokens, IReadOnlyList<string> PasswordUsers, bool HasAdmin)
+{
+    public IEnumerable<ShipPlanRow> Of(ShipOutcome outcome) => Rows.Where(r => r.Outcome == outcome);
+}
