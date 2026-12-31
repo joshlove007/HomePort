@@ -153,7 +153,7 @@ internal static class SsoAdmin
             return AdminOnly;
         }
 
-        if (await confirmation.RequireAsync(AdminCall.ForPage(services, current), "app-signon-code", cancellationToken) is { } refused)
+        if (await confirmation.RequireAsync(AdminCall.ForPage(services, current), ConfirmGroup.Apps, "app-signon-code", cancellationToken) is { } refused)
         {
             return refused.Message;
         }

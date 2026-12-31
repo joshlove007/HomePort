@@ -26,22 +26,22 @@ public sealed class StepUpTests : IDisposable
     {
         var (user, _) = await SignedInAsync("pwd", "mfa");
 
-        Assert.Equal(FreshCodeResult.Ok, await CheckAsync(user));
-        _test.Time.Offset = TimeSpan.FromMinutes(59);
-        Assert.Equal(FreshCodeResult.Ok, await CheckAsync(user));
-        _test.Time.Offset = TimeSpan.FromMinutes(61);
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
-        await SaveSettingsAsync(new StepUpSettings { SsoMinutes = StepUpSettings.WholeSession });
-        Assert.Equal(FreshCodeResult.Ok, await CheckAsync(user));
+        Assert.True(await CountsAsync(user));
+        _test.Time.Offset = new TimeSpan(7, 59, 0);
+        Assert.True(await CountsAsync(user));
+        _test.Time.Offset = new TimeSpan(8, 1, 0);
+        Assert.False(await CountsAsync(user));
+        await SaveSettingsAsync(new StepUpSettings { Hours = 9 });
+        Assert.True(await CountsAsync(user));
     }
 
     [Fact]
     public async Task The_window_counts_from_auth_time_when_the_provider_reports_it()
     {
-        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.AddHours(-2).ToUnixTimeSeconds();
+        _test.Idp.Claims["auth_time"] = DateTimeOffset.UtcNow.AddHours(-9).ToUnixTimeSeconds();
         var (user, _) = await SignedInAsync("pwd", "mfa");
 
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.False(await CountsAsync(user));
     }
 
     [Fact]
@@ -51,32 +51,31 @@ public sealed class StepUpTests : IDisposable
         var other = await _test.AddUserAsync("bob", GroupLevels.Admin);
 
         // Someone else's session, no session, a token.
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(other, sessionId: session));
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user, sessionId: "none"));
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user, via: AdminVia.Token(1, "agent")));
+        Assert.False(await CountsAsync(other, sessionId: session));
+        Assert.False(await CountsAsync(user, sessionId: "none"));
+        Assert.False(await CountsAsync(user, via: AdminVia.Token(1, "agent")));
 
         await SaveSettingsAsync(new StepUpSettings { AcceptSso = false });
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.False(await CountsAsync(user));
         await SaveSettingsAsync(new StepUpSettings());
 
         await ReconfigureAsync(p => p.TrustProviderTwoFactor = false);
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.False(await CountsAsync(user));
         await ReconfigureAsync(p => p.Enabled = false);
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.False(await CountsAsync(user));
         await ReconfigureAsync();
-        Assert.Equal(FreshCodeResult.Ok, await CheckAsync(user));
+        Assert.True(await CountsAsync(user));
 
         // Settings saved since the session began: it could have been pointed anywhere.
         await _test.ConfigureAsync();
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.False(await CountsAsync(user));
         await AgeSettingsAsync();
 
-        // An identity linked after the session began, or a session whose second step nobody checked.
+        // An identity linked after the session began.
         await UpdateAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow.AddHours(1)), Ct));
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.False(await CountsAsync(user));
         await UpdateAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow.AddDays(-1)), Ct));
-        await UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.SecondFactor, (string?)null), Ct));
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.True(await CountsAsync(user));
     }
 
     [Fact]
@@ -122,14 +121,14 @@ public sealed class StepUpTests : IDisposable
         }
 
         Assert.Equal("stepup.code", (await SaveAsync(admin, session, off, null))?.Code);
-        Assert.Equal("stepup.code", (await SaveAsync(admin, session, new StepUpSettings { SsoMinutes = 720 }, null))?.Code);
+        Assert.Equal("stepup.code", (await SaveAsync(admin, session, new StepUpSettings { Hours = 9 }, null))?.Code);
 
         // Asking for more needs nothing.
-        Assert.Null(await SaveAsync(admin, session, new StepUpSettings { AcceptSso = false, SsoMinutes = 15 }, null));
-        Assert.Equal("stepup.code", (await SaveAsync(admin, session, new StepUpSettings { SsoMinutes = 15 }, null))?.Code);
+        Assert.Null(await SaveAsync(admin, session, new StepUpSettings { AcceptSso = false, Hours = 2 }, null));
+        Assert.Equal("stepup.code", (await SaveAsync(admin, session, new StepUpSettings { Hours = 2 }, null))?.Code);
         Assert.Null(await SaveAsync(admin, session, off, Code()));
 
-        Assert.Equal(FreshCodeResult.Ok, await CheckAsync(admin, sessionId: session));
+        Assert.True(await CountsAsync(admin, sessionId: session));
         Assert.Equal([StepUpAdmin.UpdateAction, StepUpAdmin.WeakenAction], await _test.WithDbAsync(db => db.AuditLog
             .Where(a => a.Action.StartsWith("stepup.")).OrderBy(a => a.Id).Select(a => a.Action).ToListAsync(Ct)));
         Assert.Equal("stepup.forbidden", (await SaveAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin), session, new StepUpSettings(), null))?.Code);
@@ -139,7 +138,8 @@ public sealed class StepUpTests : IDisposable
     public async Task Confirming_at_the_provider_again_renews_this_session_only()
     {
         var (user, session) = await SignedInAsync("pwd", "mfa");
-        _test.Time.Offset = TimeSpan.FromHours(2);
+        _test.Time.Offset = TimeSpan.FromHours(9);
+        Assert.False(await CountsAsync(user));
         var client = _client!;
 
         var authorize = await StartConfirmAsync(client);
@@ -150,9 +150,10 @@ public sealed class StepUpTests : IDisposable
         using var back = await CallbackAsync(client, authorize);
 
         Assert.Equal("/admin/plans/pl_1", back.Headers.Location!.OriginalString);
-        Assert.Equal(FreshCodeResult.Ok, await CheckAsync(user));
+        Assert.True(await CountsAsync(user));
         var row = Assert.Single(await _test.WithDbAsync(db => db.Sessions.ToListAsync(Ct)));
-        Assert.Equal((session, "keycloak"), (row.Id, row.ConfirmedProvider));
+        Assert.Equal(session, row.Id);
+        Assert.StartsWith("mfa:keycloak#", row.ConfirmedProvider, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -162,7 +163,8 @@ public sealed class StepUpTests : IDisposable
     public async Task A_confirmation_that_proves_too_little_changes_nothing(string outcome)
     {
         var (user, _) = await SignedInAsync("pwd", "mfa");
-        _test.Time.Offset = TimeSpan.FromHours(2);
+        _test.Time.Offset = TimeSpan.FromHours(9);
+        var before = await ConfirmedAtAsync();
         _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
         switch (outcome)
         {
@@ -180,8 +182,8 @@ public sealed class StepUpTests : IDisposable
         using var back = await CallbackAsync(_client!, await StartConfirmAsync(_client!));
 
         Assert.Equal("/admin/plans/pl_1?confirm=" + outcome, back.Headers.Location!.OriginalString);
-        Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt);
-        Assert.Equal(FreshCodeResult.NoTwoFactor, await CheckAsync(user));
+        Assert.Equal(before, await ConfirmedAtAsync());
+        Assert.False(await CountsAsync(user));
     }
 
     [Fact]
@@ -302,13 +304,14 @@ public sealed class StepUpTests : IDisposable
     public async Task A_confirmation_that_took_too_long_goes_back_to_the_page_and_changes_nothing()
     {
         await SignedInAsync("pwd", "mfa");
+        var before = await ConfirmedAtAsync();
         var authorize = await StartConfirmAsync(_client!);
         _test.Time.Offset = TimeSpan.FromMinutes(11);
 
         using var back = await CallbackAsync(_client!, authorize);
 
         Assert.Equal("/admin/plans/pl_1?confirm=expired", back.Headers.Location!.OriginalString);
-        Assert.Null((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).ConfirmedAt);
+        Assert.Equal(before, await ConfirmedAtAsync());
     }
 
     [Fact]
@@ -581,13 +584,15 @@ public sealed class StepUpTests : IDisposable
 
     private static CurrentUser Caller(User user, string? session) => new(user.Id, user.Username, user.GroupId, session);
 
-    private async Task<FreshCodeResult> CheckAsync(User user, string? sessionId = null, AdminVia? via = null)
+    private Task<DateTime?> ConfirmedAtAsync() => _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedAt).SingleAsync(Ct));
+
+    // Whether a change that follows the setting and needs a second step goes on without asking.
+    private async Task<bool> CountsAsync(User user, string? sessionId = null, AdminVia? via = null)
     {
         var session = sessionId ?? await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).FirstAsync(Ct));
         await using var scope = _test.App.Services.CreateAsyncScope();
         var call = new AdminCall(scope.ServiceProvider, Caller(user, session), via ?? AdminVia.Page);
-        var fresh = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.FirstAsync(u => u.Id == user.Id, Ct);
-        return await FreshCode.CheckAsync(call, fresh, null, "test-code", Ct);
+        return await SignInProof.RequireAsync(call, ConfirmGroup.SignIn, null, "test-code", Ct, ConfirmNeed.SecondStep) is null;
     }
 
     // Saved as if before the session began, so only what the settings say is tested.

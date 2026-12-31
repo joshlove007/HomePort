@@ -132,7 +132,7 @@ public sealed partial class ShipModeTests
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
             var session = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Sessions.AsNoTracking().SingleAsync(Ct);
-            return (await StepUp.SsoAsync(scope.ServiceProvider, user.Id, session.Id, new StepUpSettings(), Ct)).Counting;
+            return (await StepUp.SecondStepProvidersAsync(scope.ServiceProvider, user.Id, session.Id, new StepUpSettings(), Ct)).SingleOrDefault();
         }
     }
 
@@ -169,7 +169,7 @@ public sealed partial class ShipModeTests
             Assert.DoesNotContain("mfa", back.Headers.Location!.OriginalString, StringComparison.Ordinal);
         }
 
-        Assert.Equal(works ? OidcPresets.Ship : null, await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+        Assert.Equal(works ? "mfa:ship" : null, (await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)))?.Split('#')[0]);
     }
 
     [Theory]
@@ -505,10 +505,10 @@ public sealed partial class ShipModeTests
         Assert.Equal(on ? [OidcPresets.Ship] : [OidcPresets.Ship, "keycloak"], offer.Providers.Select(p => p.Id).OrderDescending());
 
         // A sign-in with another provider from just before it was turned on.
-        SignInProof.Remember(scope.ServiceProvider, session, user.SecurityStamp, "keycloak", OtherShip);
+        Confirmed.WithProvider(scope.ServiceProvider, session, user.SecurityStamp, "keycloak", OtherShip);
         Assert.Equal(!on, (await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct)).Confirmed);
 
-        SignInProof.Remember(scope.ServiceProvider, session, "another stamp", OidcPresets.Ship, FakeIdp.Issuer);
+        Confirmed.WithProvider(scope.ServiceProvider, session, "another stamp", OidcPresets.Ship, FakeIdp.Issuer);
         using var body = new StringContent($$"""{"current_password":"{{Password}}"}""", System.Text.Encoding.UTF8, "application/json");
         using var posted = await client.PostAsync(new Uri("/api/v2/2fa/google", UriKind.Relative), body, Ct);
         Assert.Equal(on ? HttpStatusCode.Forbidden : HttpStatusCode.OK, posted.StatusCode);

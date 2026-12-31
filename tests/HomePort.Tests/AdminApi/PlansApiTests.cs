@@ -112,7 +112,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         await StepUpAsync(false);
         try
         {
-            Assert.True(Assert.Single(await PreviewAsync(approver, id)).NeedsProof);
+            Assert.True(Assert.Single(await PreviewAsync(approver, id)).Asks.Count > 0);
 
             var refused = await ApproveAsync(approver, id, code: null);
             Assert.False(refused.Applied);
@@ -126,7 +126,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
             // Turning it off asks for nothing.
             using var off = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { enabled = false } }));
-            Assert.False(Assert.Single(await PreviewAsync(approver, JsonElement.Parse(await off.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!)).NeedsProof);
+            Assert.False(Assert.Single(await PreviewAsync(approver, JsonElement.Parse(await off.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!)).Asks.Count > 0);
         }
         finally
         {

@@ -310,7 +310,7 @@ public sealed class DockGateTests
         Assert.Contains("https://dash.example.test", framing, StringComparison.Ordinal);
 
         var asked = await DockGate.FixAsync(AdminCall.ForPage(services, caller), App, Host, shown, Ct);
-        Assert.True(HomePort.Web.Auth.Oidc.SignInProof.Asks(asked!));
+        Assert.Equal(HomePort.Web.Auth.ConfirmGroup.Addresses, asked!.Ask?.Group);
         var unseen = await DockGate.FixAsync(AdminCall.ForPage(services, caller) with { Confirmation = Confirmed.Passed }, App, Host, shown[1..], Ct);
         Assert.Equal(StatusCodes.Status409Conflict, unseen?.Status);
         var refused = await DockGate.FixAsync(Confirmed.Page(services, helper) with { Confirmation = Confirmed.Passed }, App, Host, shown, Ct);

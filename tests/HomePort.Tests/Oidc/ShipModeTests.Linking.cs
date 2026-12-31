@@ -44,12 +44,12 @@ public sealed partial class ShipModeTests
         using var client = await _test.SignedInClientAsync(user);
         await SetAsync(on: false);
         var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
-        SignInProof.Remember(_test.App.Services, session, user.SecurityStamp, "keycloak", OtherShip);
+        Confirmed.WithProvider(_test.App.Services, session, user.SecurityStamp, "keycloak", OtherShip);
         Assert.True((await OfferAsync(user)).Confirmed);
 
         await SetAsync(on);
         Assert.Equal(!on, (await OfferAsync(user)).Confirmed);
-        SignInProof.Remember(_test.App.Services, session, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
+        Confirmed.WithProvider(_test.App.Services, session, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
         Assert.True((await OfferAsync(user)).Confirmed);
 
         // Nothing to confirm with, so it's about having just signed in, and with what.

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Tests.SelfService;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Mail;
@@ -182,7 +183,7 @@ public sealed partial class AccountLinkTests : IDisposable
         using var client = await _test.SignedInClientAsync(user);
         var token = await TokenAsync(client);
         var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
-        SignInProof.RememberPassword(_test.App.Services, session, await _test.StampAsync(user.Id));
+        Confirmed.WithPassword(_test.App.Services, session, await _test.StampAsync(user.Id));
 
         var clicks = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {
@@ -364,7 +365,7 @@ public sealed partial class AccountLinkTests : IDisposable
     }
 
     [Fact]
-    public async Task Confirming_a_link_and_confirming_a_sensitive_action_never_count_for_each_other()
+    public async Task Confirming_an_admins_change_doesnt_count_for_a_link_but_the_other_way_round_it_does()
     {
         await _test.ConfigureAsync("synology", provider: p => p.TrustProviderTwoFactor = true);
         await _test.ConfigureAsync();
@@ -372,12 +373,12 @@ public sealed partial class AccountLinkTests : IDisposable
         await LinkInDatabaseAsync(admin, "synology", "sub-ann");
         string[] twoSteps = ["pwd", "mfa"];
 
-        // To link: remembered for that, and a sensitive action still asks.
+        // To link: it was the person, so the hours begin too.
         using (var client = await _test.SignedInClientAsync(admin))
         {
             using var confirmed = await ConfirmAsync(client, "synology", "sub-ann", amr: twoSteps);
             Assert.Contains("You're confirmed.", await PageAsync(client, confirmed.Headers.Location!.OriginalString), StringComparison.Ordinal);
-            Assert.Null((await StatusAsync()).Counting);
+            Assert.True(await CountsAsync());
         }
 
         await _test.WithDbAsync(db => db.Sessions.ExecuteDeleteAsync(Ct));
@@ -387,7 +388,7 @@ public sealed partial class AccountLinkTests : IDisposable
         {
             using var confirmed = await ConfirmAsync(client, "synology", "sub-ann", amr: twoSteps, rd: OidcConfirm.DoneUrl(string.Empty, "synology", "a1"), signIns: false);
             Assert.Contains("confirm=ok", confirmed.Headers.Location!.OriginalString, StringComparison.Ordinal);
-            Assert.NotNull((await StatusAsync()).Counting);
+            Assert.True(await CountsAsync());
             Assert.DoesNotContain("You're confirmed.", await PageAsync(client, Page + "?signin=link&provider=keycloak"), StringComparison.Ordinal);
             foreach (var path in new[] { AccountLinkEndpoints.LinkPath, AccountLinkEndpoints.UnlinkPath })
             {
@@ -398,11 +399,12 @@ public sealed partial class AccountLinkTests : IDisposable
 
         Assert.Single(await LinksAsync());
 
-        async Task<StepUpStatus> StatusAsync()
+        async Task<bool> CountsAsync()
         {
             var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(Ct));
             await using var scope = _test.App.Services.CreateAsyncScope();
-            return await StepUp.StatusAsync(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, session), Ct);
+            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, session));
+            return await SignInProof.RequireAndKeepAsync(call, ConfirmGroup.SignIn, null, "test-code", Ct, ConfirmNeed.SecondStep) is null;
         }
     }
 

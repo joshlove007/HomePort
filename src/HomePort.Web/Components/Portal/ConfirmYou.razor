@@ -4,8 +4,8 @@
 @using HomePort.Web.Auth.Oidc
 @inject NavigationManager Navigation
 
-@* "Confirm with your password", which a form on an admin page opens in a new tab (StepUpField). Right, it's remembered for
-   that change (SignInProof) and the last page tells the form, as after confirming with a provider (OidcConfirm.DonePath). *@
+@* The box on the admin pages (ConfirmBox) as a page of its own, for a browser that can't show it: a code or a password that's
+   right counts for this session just the same (SignInProof). *@
 <PageTitle>Confirm it's you · HomePort</PageTitle>
 <section class="hp-card hp-signin">
     <h1>Confirm it's you</h1>
@@ -15,19 +15,28 @@
     }
     @if (_offered)
     {
-        <p class="hp-signin-intro">Give the password of <strong>@_caller.Username</strong> to go on. This tab then tells the one you came from.</p>
+        <p class="hp-signin-intro">@(_code ? "Enter the code from your authenticator app" : "Enter your password") for <strong>@_caller.Username</strong> to go on. Then go back to where you were.</p>
         <form method="post" @formname="confirm-you" @onsubmit="ConfirmAsync" class="hp-signin-form">
             <AntiforgeryToken />
             <input type="text" name="username" value="@_caller.Username" autocomplete="username" hidden />
-            <label for="confirm-password">Password</label>
-            <input id="confirm-password" name="Password" type="password" autocomplete="current-password" required autofocus
-                   maxlength="@PasswordSignIn.MaxPasswordLength" @attributes="@FormError.Attributes(_error, "confirm-password", first: true)" />
+            @if (_code)
+            {
+                <label for="confirm-code">Two-factor code</label>
+                <input id="confirm-code" name="Code" type="text" autocomplete="one-time-code" required autofocus maxlength="40"
+                       @attributes="@FormError.Attributes(_error, "confirm-code", first: true)" />
+            }
+            else
+            {
+                <label for="confirm-password">Password</label>
+                <input id="confirm-password" name="Password" type="password" autocomplete="current-password" required autofocus
+                       maxlength="@PasswordSignIn.MaxPasswordLength" @attributes="@FormError.Attributes(_error, "confirm-password", first: true)" />
+            }
             <button type="submit" class="hp-button">Confirm</button>
         </form>
     }
     else
     {
-        <p class="hp-signin-intro">Your password can't confirm this. Close this tab to go back to where you were.</p>
+        <p class="hp-signin-intro">There's nothing to enter here. Go back to where you were: it says how to confirm it's you.</p>
     }
 </section>
 
@@ -35,25 +44,29 @@
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    /// <summary>The form that opened this tab (an id it made up).</summary>
-    [SupplyParameterFromQuery(Name = "page")]
-    private string? FormId { get; set; }
-
     [SupplyParameterFromForm(FormName = "confirm-you")]
     private string? Password { get; set; }
 
+    [SupplyParameterFromForm(FormName = "confirm-you")]
+    private string? Code { get; set; }
+
     private CurrentUser _caller = default!;
     private bool _offered;
-    private bool _confirmed;
+    private bool _code;
     private FormError? _error;
 
     protected override async Task OnInitializedAsync()
     {
         HttpContext.Response.Headers.CacheControl = "no-store";
         _caller = CurrentUser.From(HttpContext);
-        var offer = await SignInProof.OfferAsync(HttpContext.RequestServices, _caller, HttpContext.RequestAborted, justNow: false);
-        _offered = offer.Password || offer.Confirmed;
-        _confirmed = offer.Confirmed;
+        var offer = await SignInProof.OfferForPageAsync(HttpContext.RequestServices, _caller, ConfirmNeed.Any, HttpContext.RequestAborted) ?? SignInProofOffer.None;
+        // Confirmed already: it was sent twice, say.
+        _offered = offer.Code || offer.Password || offer.Confirmed;
+        _code = offer.Code;
+        if (offer.Confirmed)
+        {
+            GoOn();
+        }
     }
 
     private async Task ConfirmAsync()
@@ -63,29 +76,19 @@
             return;
         }
 
-        // Confirmed already (the form was sent twice, say). Remembering it anew would make it last without the password.
-        if (_confirmed)
+        if (await SignInProof.AnswerAsync(HttpContext, _caller, _code ? Code : null, _code ? null : Password) is { } problem)
         {
-            GoOn();
-            return;
-        }
-
-        var (stamp, problem) = await SignInProof.CheckAsync(HttpContext, _caller, code: null, Password, justNow: false);
-        if (stamp is null || _caller.SessionId is not { } sessionId)
-        {
-            _error = problem switch
+            _error = new FormError("confirm-error", SignInProof.Words(problem), problem switch
             {
-                SignInProofProblem.Wait => new FormError("confirm-error", "Too many wrong passwords, or it couldn't be checked right now. Wait a few minutes and try again."),
-                SignInProofProblem.DirectoryDown => new FormError("confirm-error", SignInProof.DirectoryDownWords),
-                _ => new FormError("confirm-error", "That password isn't right.", "confirm-password"),
-            };
+                SignInProofProblem.WrongCode or SignInProofProblem.UsedCode => "confirm-code",
+                SignInProofProblem.WrongPassword => "confirm-password",
+                _ => null,
+            });
             return;
         }
 
-        SignInProof.RememberPassword(HttpContext.RequestServices, sessionId, stamp);
         GoOn();
     }
 
-    private void GoOn() =>
-        Navigation.NavigateTo($"{OidcConfirm.DonePath[1..]}?{OidcConfirm.ResultParameter}={OidcConfirm.Done}&page={Uri.EscapeDataString(FormId ?? string.Empty)}");
+    private void GoOn() => Navigation.NavigateTo($"{OidcConfirm.DonePath[1..]}?{OidcConfirm.ResultParameter}={OidcConfirm.Done}");
 }

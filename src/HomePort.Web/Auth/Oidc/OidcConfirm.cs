@@ -219,7 +219,8 @@ internal static partial class OidcConfirm
         var sid = session.Method == info.Method ? info.Sid : null;
         await db.Sessions.Where(s => s.Id == sessionId && !s.Revoked)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, x => sid ?? x.ProviderSid), cancellationToken);
-        await SignInProof.RememberAsync(services, caller, providerId, issuer, secondStep, confirmedAt, cancellationToken);
+        var done = returnUrl.Split('?')[0] == http.Request.PathBase + DonePath;
+        await SignInProof.RememberAsync(services, caller, providerId, issuer, secondStep, confirmedAt, forOwn: pending.ForSignIns && !done, cancellationToken);
         db.AuditLog.Add(new AuditEntry
         {
             Time = now.UtcDateTime,
@@ -230,7 +231,7 @@ internal static partial class OidcConfirm
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);
-        return returnUrl.Split('?')[0] == http.Request.PathBase + DonePath ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
+        return done ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
     }
 
     // Null when this provider can't confirm it; else whether it has to prove a second step.

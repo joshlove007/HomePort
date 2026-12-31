@@ -489,7 +489,7 @@ public sealed partial class ShipModeTests
 
         _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().AddSeconds(50).ToUnixTimeSeconds();
         using var done = await BackAsync(client, await StartConfirmAsync());
-        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.ConfirmedProvider == OidcPresets.Ship, Ct)));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.ConfirmedProvider!.StartsWith("mfa:ship#"), Ct)));
         Assert.Null(await TimeFaultAsync());
     }
 

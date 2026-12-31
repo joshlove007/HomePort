@@ -726,7 +726,7 @@ public sealed class OidcAdminActionsTests : IDisposable
             return await db.SaveChangesAsync(Ct);
         });
         // They just confirmed it's them, for the sign-in settings.
-        SignInProof.RememberPassword(_test.App.Services, sessionId, user.SecurityStamp);
+        Confirmed.WithPassword(_test.App.Services, sessionId, user.SecurityStamp);
         return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
     }
 

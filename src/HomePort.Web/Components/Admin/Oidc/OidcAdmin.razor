@@ -151,14 +151,7 @@ else
         </ul>
     }
 
-    @if (NeedsConfirmation)
-    {
-        <MudPaper Outlined="true" Class="pa-4 mt-4">
-            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Changing who may sign in or which group they get needs a second factor.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" OnEnter="SaveAsync" CanEnter="!_busy" />
-        </MudPaper>
-    }
-    <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(!NeedsConfirmation || _confirmReady)" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
 }
 </AdminPageShell>
 </BrowserZone>
@@ -177,8 +170,6 @@ else
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
     private OidcSettings? _stored;
-    private StepUpField? _field;
-    private bool _confirmReady;
     private OidcPreset? _ship;
     private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
@@ -349,8 +340,7 @@ else
         _busy = true;
         try
         {
-            var code = NeedsConfirmation && _field is not null ? await _field.TakeCodeAsync() : null;
-            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, new Confirmation(code), CancellationToken.None) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, confirmation, CancellationToken.None)) is { } refused)
             {
                 // Keep what was typed: a wrong code or a change made elsewhere shouldn't cost the edits. Compare with the
                 // settings as they're stored now, so the confirmation shows when the server will ask for it.

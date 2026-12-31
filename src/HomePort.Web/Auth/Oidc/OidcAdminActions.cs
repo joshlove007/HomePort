@@ -92,7 +92,7 @@ internal static class OidcAdminActions
                 }
 
                 var privileged = PrivilegeChanged(stored, submitted);
-                if (privileged && await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
+                if (privileged && await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmGroup.SignIn, ConfirmPurpose, cancellationToken) is { } refused)
                 {
                     return refused.Message;
                 }
@@ -194,7 +194,7 @@ internal static class OidcAdminActions
                 return null;
             }
 
-            if (await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
+            if (await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmGroup.SignIn, ConfirmPurpose, cancellationToken) is { } refused)
             {
                 return refused.Message;
             }

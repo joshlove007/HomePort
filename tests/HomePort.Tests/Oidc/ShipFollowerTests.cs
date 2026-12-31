@@ -1120,7 +1120,7 @@ public sealed class ShipFollowerTests : IDisposable
         async Task<string?> RefusedAsync()
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
-            return (await SignInProof.RequireForSettingsAsync(AdminCall.ForPage(scope.ServiceProvider, caller), null, "test", Ct))?.Message;
+            return (await SignInProof.RequireAsync(AdminCall.ForPage(scope.ServiceProvider, caller), ConfirmGroup.SignIn, null, "test", Ct))?.Message;
         }
     }
 
@@ -1133,9 +1133,9 @@ public sealed class ShipFollowerTests : IDisposable
         var (caller, local) = (await SessionAsync(boss), await SessionAsync(await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Ct))));
 
         // Their HomePort password from before doesn't count any more, and the way to go on is SHIP.
-        SignInProof.RememberPassword(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp);
+        Confirmed.WithPassword(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp);
         Assert.Equal(SignInProof.NeedsShip, (await ConfirmAsync(caller, null))?.Message);
-        SignInProof.Remember(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
+        Confirmed.WithProvider(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
         Assert.Null(await ConfirmAsync(caller, null));
 
         // The Local account has its code.
@@ -1147,7 +1147,7 @@ public sealed class ShipFollowerTests : IDisposable
         async Task<AdminError?> ConfirmAsync(CurrentUser who, string? code)
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
-            return await AdminCall.ForPage(scope.ServiceProvider, who).ConfirmAsync(code, Ct);
+            return await AdminCall.ForPage(scope.ServiceProvider, who).ConfirmAsync(ConfirmGroup.SignIn, Ct, code);
         }
 
         async Task<CurrentUser> SessionAsync(User user)
@@ -1334,7 +1334,7 @@ public sealed class ShipFollowerTests : IDisposable
             return await db.SaveChangesAsync(Ct);
         });
         // They just signed in at SHIP again to confirm it's them, which counts before and while HomePort follows it.
-        SignInProof.Remember(_test.App.Services, sessionId, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
+        Confirmed.WithProvider(_test.App.Services, sessionId, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
         return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
     }
 }

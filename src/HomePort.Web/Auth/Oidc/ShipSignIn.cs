@@ -135,7 +135,7 @@ internal static class ShipSignIn
     /// Sets up (or updates) the <c>ship</c> provider and turns single sign-on on, or returns why not. Admins only; SHIP
     /// must answer first. Settings this page doesn't ask about are kept.
     /// </summary>
-    public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken)
+    public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken, Confirmation? confirmation = null)
     {
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
         {
@@ -198,7 +198,7 @@ internal static class ShipSignIn
             provider.ClientSecretFile = string.Empty;
         }
 
-        var confirmation = new Confirmation(request.Code);
+        confirmation ??= new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
                 scopes, caller, OidcPresets.Ship, provider, typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken) is { } refused)
         {

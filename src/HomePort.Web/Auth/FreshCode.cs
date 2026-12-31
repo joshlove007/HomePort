@@ -100,12 +100,18 @@ internal static class FreshCode
 
 /// <summary>
 /// What someone gave to confirm a change to the settings (<see cref="Oidc.SignInProof.RequireAsync"/>). Some take several saves
-/// (setting up SHIP saves its provider and the global settings): once the first passed the later ones do too, since a code
-/// works only once and the first save itself stops single sign-on counting for this session.
+/// (setting up SHIP saves its provider and the global settings), or belong to two groups (a tab and its address): once the
+/// first passed, so does what asks no more than that, since a code works only once and the first save itself stops single
+/// sign-on counting for this session.
 /// </summary>
 internal sealed class Confirmation(string? code)
 {
-    private bool _passed;
+    private ConfirmChoice? _covers;
+    private ConfirmNeed _need;
+
+    /// <summary>What it was refused for, when that's only because the person has to confirm it's them first.</summary>
+    public ConfirmAsk? Asked { get; private set; }
+
     private Func<AdminCall, ConfirmGroup, CancellationToken, Task<AdminError?>>? _instead;
 
     /// <summary>
@@ -142,18 +148,19 @@ internal sealed class Confirmation(string? code)
     public async Task<AdminError?> RequireAsync(
         AdminCall call, ConfirmGroup group, string purpose, CancellationToken cancellationToken, ConfirmNeed need = ConfirmNeed.Any)
     {
-        if (_passed)
-        {
-            return null;
-        }
-
         if (_instead is not null)
         {
             return await _instead(call, group, cancellationToken);
         }
 
-        var refused = await Oidc.SignInProof.RequireAsync(call, group, code, purpose, cancellationToken, need);
-        _passed = refused is null;
+        if (_covers is { } covers && (need == ConfirmNeed.Any || need == _need) &&
+            (await StepUp.SettingsAsync(call.Services, cancellationToken)).ChoiceFor(group) <= covers)
+        {
+            return null;
+        }
+
+        (var refused, _covers) = await Oidc.SignInProof.PassAsync(call, group, code, purpose, need, cancellationToken);
+        (_need, Asked) = (need, refused?.Ask);
         return refused;
     }
 }

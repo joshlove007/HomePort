@@ -305,7 +305,7 @@ public sealed class StepUpGapsTests : IDisposable
         new(user.Id, user.Username, user.GroupId, await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).FirstAsync(Ct)));
 
     // They gave their password in the tab for it (AccountChangesTests), and the ten minutes went by.
-    private void GavePassword(User user, CurrentUser caller) => SignInProof.RememberPassword(_test.App.Services, caller.SessionId!, user.SecurityStamp);
+    private void GavePassword(User user, CurrentUser caller) => Confirmed.WithPassword(_test.App.Services, caller.SessionId!, user.SecurityStamp);
 
     private void Forget(CurrentUser caller) => _test.App.Services.GetRequiredService<IMemoryCache>().Remove("sign-in-proof:" + caller.SessionId);
 

@@ -157,6 +157,12 @@
         {
             if (await SsoAdmin.SaveSeerrAsync(Scopes, _caller, _settings!, _apiKey, _fallbackPassword, confirmation, CancellationToken.None) is { } refused)
             {
+                // The page asks, and saves again.
+                if (confirmation.Asked is not null)
+                {
+                    return;
+                }
+
                 Snackbar.Add(refused, Severity.Error);
                 if (refused is SsoAdmin.AdminOnly or SsoAdmin.NotAllowed)
                 {

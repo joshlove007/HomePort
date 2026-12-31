@@ -118,6 +118,14 @@ internal static class ConfirmedChanges
 
     public static ConfirmChoice DefaultFor(ConfirmGroup group) => Find(group).Default;
 
+    /// <summary>What "Don't ask" means for a group whose changes can hand out HomePort itself, or null.</summary>
+    public static string? Risk(ConfirmGroup group) => group switch
+    {
+        ConfirmGroup.People => "Anybody using a browser where an Admin is signed in can then make new Admins.",
+        ConfirmGroup.SignIn => "Anybody using a browser where an Admin is signed in can then change who gets in.",
+        _ => null,
+    };
+
     public static string Words(ConfirmChoice choice) => choice switch
     {
         ConfirmChoice.EveryTime => "Every time",

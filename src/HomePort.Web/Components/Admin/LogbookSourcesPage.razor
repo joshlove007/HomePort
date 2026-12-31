@@ -77,8 +77,8 @@ else
     }
 
     private Task SaveSilenceAsync() => ChangeConfirmedAsync("A source that stops sending is noticed later.",
-        call => LogbookSources.SetSilenceAsync(call.Services, call.Caller, _silence, call.ConfirmAsync, CancellationToken.None), "Saved");
+        call => LogbookSources.SetSilenceAsync(call.Services, call.Caller, _silence, token => call.ConfirmAsync(ConfirmGroup.Mail, token), CancellationToken.None), "Saved");
 
     private Task SaveRetentionAsync() => ChangeConfirmedAsync("Older entries are deleted for good.",
-        call => LogbookSources.SetRetentionAsync(call.Services, call.Caller, _retention, call.ConfirmAsync, CancellationToken.None), "Saved");
+        call => LogbookSources.SetRetentionAsync(call.Services, call.Caller, _retention, token => call.ConfirmAsync(ConfirmGroup.Mail, token), CancellationToken.None), "Saved");
 }

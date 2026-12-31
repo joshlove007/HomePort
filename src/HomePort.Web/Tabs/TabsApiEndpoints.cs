@@ -206,7 +206,7 @@ internal static class TabsApiEndpoints
                 ? HighRisk(call, "Frame security looser than Recommended") : null)
             ?? VariableRisk(call, before: null, tab)
             ?? await MayTakeDefaultAsync(call, tab, cancellationToken)
-            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(tab), call.ConfirmAsync, cancellationToken);
+            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(tab), token => call.ConfirmAsync(ConfirmGroup.Apps, token), cancellationToken);
         if (refused is not null)
         {
             return (null, refused, null);
@@ -449,7 +449,7 @@ internal static class TabsApiEndpoints
                 ? call.HighRisk("Switching off a tab's Dock pairing", Refusal("Switching off a tab's Dock pairing")) : null)
             ?? VariableRisk(call, before, edited)
             ?? await MayTakeDefaultAsync(call, edited, cancellationToken)
-            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(edited, before), call.ConfirmAsync, cancellationToken);
+            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(edited, before), token => call.ConfirmAsync(ConfirmGroup.Apps, token), cancellationToken);
         if (refused is not null)
         {
             return new([], false, refused);

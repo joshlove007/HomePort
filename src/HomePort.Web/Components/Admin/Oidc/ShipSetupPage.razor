@@ -5,6 +5,7 @@
 @inject OidcHttp Oidc
 @inject HomePortOptions Options
 @inject ISnackbar Snackbar
+@inject IDialogService Dialogs
 @inject NavigationManager Navigation
 
 <PageTitle>Sign in with SHIP · Admin · HomePort</PageTitle>
@@ -105,8 +106,7 @@ else
             }
         </MudCardContent>
         <MudCardActions>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" Class="mr-4" OnEnter="SaveAsync" CanEnter="!_busy" />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy || !_confirmReady">Turn on SHIP sign-in</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Turn on SHIP sign-in</MudButton>
         </MudCardActions>
     </MudCard>
 }
@@ -128,8 +128,6 @@ else
     private string _address = string.Empty;
     private string _clientId = string.Empty;
     private string? _secret;
-    private StepUpField? _field;
-    private bool _confirmReady;
     private bool _groupsScope;
     private bool _linkByUsername;
     private bool _adminsSecondStep;
@@ -225,9 +223,8 @@ else
         _busy = true;
         try
         {
-            var code = _field is null ? null : await _field.TakeCodeAsync();
-            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, code);
-            if (await ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None) is { } refused)
+            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 return;

@@ -36,7 +36,7 @@ public sealed partial class AccountChangesTests : IDisposable
     [InlineData(false)]
     public async Task On_the_users_page_a_password_is_given_in_a_tab_of_its_own(bool required)
     {
-        await SaveAsync(new StepUpSettings { Required = required });
+        await SaveAsync(Confirmed.EveryTime(required));
         var (_, caller, client) = await SignedInAsync(Password);
         using var _1 = client;
         var other = await _test.AddUserAsync("bob", GroupLevels.CoAdmin);
@@ -80,14 +80,15 @@ public sealed partial class AccountChangesTests : IDisposable
     [Fact]
     public async Task A_refused_change_keeps_the_confirmation_and_opening_the_page_again_doesnt_renew_it()
     {
+        await SaveAsync(Confirmed.EveryTime());
         var (admin, caller, client) = await SignedInAsync(Password);
         using var _1 = client;
         await _test.AddUserAsync("taken", GroupLevels.User);
         Assert.Null(await GivePasswordAsync(client, Password));
 
         Assert.Equal(409, (await EditAsync(caller, admin.Id, f => f.Username = "taken"))?.Status);
-        // Confirmed already, so this goes on without looking at the password.
-        Assert.Null(await GivePasswordAsync(client, "wrong-password"));
+        // Confirmed already, so the page goes on without asking.
+        Assert.Contains("confirm-done", await client.GetStringAsync(new Uri("/account/confirm", UriKind.Relative), Ct), StringComparison.Ordinal);
         Assert.Null(await EditAsync(caller, admin.Id, f => f.Username = "alice2"));
         Assert.Equal(Needed, (await EditAsync(caller, admin.Id, f => f.Username = "alice3"))?.Code);
 
@@ -100,14 +101,16 @@ public sealed partial class AccountChangesTests : IDisposable
     [Fact]
     public async Task Someone_with_a_code_gives_that_and_not_the_password()
     {
-        await SaveAsync(new StepUpSettings { Required = false });
+        await SaveAsync(Confirmed.EveryTime(false));
         var (admin, caller, client) = await SignedInAsync(Password);
         using var _1 = client;
         var secret = await GiveCodeAsync(admin);
         var other = await _test.AddUserAsync("bob", GroupLevels.Admin);
         var step = Totp.StepAt(DateTimeOffset.UtcNow);
 
-        Assert.Contains("Your password can't confirm this", WebUtility.HtmlDecode(await client.GetStringAsync(new Uri("/account/confirm", UriKind.Relative), Ct)), StringComparison.Ordinal);
+        var page = await client.GetStringAsync(new Uri("/account/confirm", UriKind.Relative), Ct);
+        Assert.Contains("name=\"Code\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"Password\"", page, StringComparison.Ordinal);
         Assert.Equal("stepup.code", (await SetPasswordAsync(caller, other.Id))?.Code);
         Assert.Null(await SetPasswordAsync(caller, other.Id, Totp.Code(secret, step)));
         Assert.Equal("stepup.code", (await ResetAsync(caller, other.Id, Totp.Code(secret, step)))?.Code);
@@ -129,23 +132,21 @@ public sealed partial class AccountChangesTests : IDisposable
         Assert.Equal("stepup.code", (await NewTabAsync(caller, 8001, null))?.Code);
         Assert.Null(await NewTabAsync(caller, 8001, code));
         Assert.Null(await NewTabAsync(caller, 8002, null));
-        Assert.Null(await OnPageAsync(caller, call => call.ConfirmSecondStepAsync(null, Ct)));
+        Assert.Null(await OnPageAsync(caller, call => call.ConfirmAsync(ConfirmGroup.SignIn, Ct, need: ConfirmNeed.SecondStep)));
 
-        // Another session, the API and what takes a new code each time still ask. The used code again isn't a wrong try.
+        // Another session and what asks every time still ask. The used code again isn't a wrong try.
         Assert.Equal("stepup.code", (await NewTabAsync(caller with { SessionId = "another" }, 8003, null))?.Code);
-        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => new AdminCall(call.Services, call.Caller, new AdminVia(AdminVia.Api)).ConfirmAsync(Ct)))?.Code);
         for (var i = 0; i <= FreshCode.Attempts; i++)
         {
-            var again = await OnPageAsync(caller, async call => await SignInProof.RequireSecondStepAsync(call, await call.Db.Users.SingleAsync(u => u.Id == admin.Id, Ct), code, "admin-high-code", Ct));
+            var again = await OnPageAsync(caller, call => SignInProof.RequireAsync(call, ConfirmGroup.StrongTokens, code, "admin-high-code", Ct, ConfirmNeed.SecondStep));
             Assert.Equal(("stepup.code", FreshCode.UsedMessage), (again?.Code, again?.Message));
         }
 
-        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => SignInProof.RequireForSettingsAsync(call, null, "plan-approve-code", Ct, newCode: true)))?.Code);
+        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => SignInProof.RequireAsync(call, ConfirmGroup.Plans, null, "plan-approve-code", Ct, ConfirmNeed.SecondStep)))?.Code);
         Assert.Null(await NewTabAsync(caller, 8004, null));
 
-        // One change to an account uses it up, like a password.
         Assert.Null(await SetPasswordAsync(caller, other.Id));
-        Assert.Equal("stepup.code", (await NewTabAsync(caller, 8005, null))?.Code);
+        Assert.Null(await NewTabAsync(caller, 8005, null));
     }
 
     [Fact]
@@ -162,44 +163,43 @@ public sealed partial class AccountChangesTests : IDisposable
             await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.SecurityStamp, User.NewSecurityStamp()), Ct);
         }
 
-        Assert.NotNull(await OnPageAsync(caller, call => call.ConfirmAsync(Ct)));
+        Assert.NotNull(await OnPageAsync(caller, call => call.ConfirmAsync(ConfirmGroup.Apps, Ct)));
     }
 
     // What the Tabs page does with a tab on another port of the same server.
     private Task<AdminError?> NewTabAsync(CurrentUser caller, int port, string? code) =>
         OnPageAsync(caller, call => HomePort.Web.Tabs.TabSites.CheckAsync(call.Db, call.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>(),
-            [$"http://apps.example.com:{port}/"], cancellationToken => (call with { Confirmation = new Confirmation(code) }).ConfirmAsync(cancellationToken), Ct));
+            [$"http://apps.example.com:{port}/"], cancellationToken => (call with { Confirmation = new Confirmation(code) }).ConfirmAsync(ConfirmGroup.Apps, cancellationToken), Ct));
 
     [Theory]
-    [InlineData(60, 9, true, true)]
-    [InlineData(60, 11, false, true)]
-    [InlineData(StepUpSettings.WholeSession, 300, false, true)]
-    [InlineData(15, 16, false, false)]
-    public async Task Single_sign_on_counts_ten_minutes_for_accounts_and_as_set_for_the_settings(int window, int age, bool accounts, bool settings)
+    [InlineData(8, 470, true)]
+    [InlineData(8, 490, false)]
+    [InlineData(1, 61, false)]
+    public async Task A_sign_in_with_a_second_step_counts_for_the_settings_hours_but_not_where_every_time_asks(int hours, int age, bool counts)
     {
-        await SaveAsync(new StepUpSettings { SsoMinutes = window });
+        await SaveAsync(new StepUpSettings { Hours = hours });
         var (_, caller, client) = await SignedInWithProviderAsync(true);
         using var _1 = client;
         var other = await _test.AddUserAsync("bob", GroupLevels.Admin);
         await AgeAsync(age);
 
-        Assert.Equal(accounts ? null : Needed, (await SetPasswordAsync(caller, other.Id))?.Code);
-        Assert.Equal(accounts ? null : "token.high-needs-2fa", (await TokenAsync(caller, AgentScopes.AdminHigh)).Error?.Code);
-        Assert.Equal(accounts ? null : Needed, (await TokenAsync(caller, AgentScopes.Read)).Error?.Code);
-        Assert.Equal(settings, await SaveProviderAsync(caller, "one") is null);
+        Assert.Equal(counts ? null : Needed, (await SetPasswordAsync(caller, other.Id))?.Code);
+        Assert.Equal("token.high-needs-2fa", (await TokenAsync(caller, AgentScopes.AdminHigh)).Error?.Code);
+        Assert.Equal(counts ? null : Needed, (await TokenAsync(caller, AgentScopes.Read)).Error?.Code);
+        Assert.Equal(counts, await SaveProviderAsync(caller, "one") is null);
     }
 
     [Fact]
     public async Task A_code_nobody_checked_because_single_sign_on_counted_is_not_remembered()
     {
-        await SaveAsync(new StepUpSettings { SsoMinutes = 15 });
+        await SaveAsync(new StepUpSettings { Hours = 1 });
         var (admin, caller, client) = await SignedInWithProviderAsync(true);
         using var _1 = client;
         await GiveCodeAsync(admin);
 
-        Assert.Null(await OnPageAsync(caller, call => call.ConfirmSecondStepAsync("000000", Ct)));
-        await AgeAsync(16);
-        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => call.ConfirmSecondStepAsync(null, Ct)))?.Code);
+        Assert.Null(await OnPageAsync(caller, call => call.ConfirmAsync(ConfirmGroup.SignIn, Ct, "000000", ConfirmNeed.SecondStep)));
+        await AgeAsync(61);
+        Assert.Equal("stepup.code", (await OnPageAsync(caller, call => call.ConfirmAsync(ConfirmGroup.SignIn, Ct, need: ConfirmNeed.SecondStep)))?.Code);
     }
 
     [Fact]
@@ -232,7 +232,7 @@ public sealed partial class AccountChangesTests : IDisposable
     [InlineData(false, 11, false)]
     public async Task With_nothing_to_confirm_with_it_stops_and_says_what_to_do_but_the_command_line_works(bool required, int signedInAgo, bool settings)
     {
-        await SaveAsync(new StepUpSettings { Required = required });
+        await SaveAsync(Confirmed.EveryTime(required));
         var (admin, caller, client) = await SignedInAsync(null);
         using var _1 = client;
         var kid = await _test.AddUserAsync("kid", GroupLevels.User);
@@ -266,19 +266,22 @@ public sealed partial class AccountChangesTests : IDisposable
         var elsewhere = await _test.WithDbAsync(db => db.Sessions.Where(s => s.Id != caller.SessionId).Select(s => s.Id).SingleAsync(Ct));
 
         Assert.Equal("Confirm it's you first.", await SaveProviderAsync(caller, "one"));
-        Assert.Equal(Needed, (await LoosenAsync(caller, required))?.Code);
+        Assert.Equal(Needed, (await LoosenAsync(caller))?.Code);
 
         Assert.Null(await GivePasswordAsync(client, Password));
         Assert.Null(await SaveProviderAsync(caller, "one"));
         Assert.Null(await SaveProviderAsync(caller, "two"));
         Assert.NotNull(await SaveProviderAsync(caller with { SessionId = elsewhere }, "three"));
-        Assert.Null(await LoosenAsync(caller, required));
+        // Loosening the setting asks again, once.
+        Assert.Equal(Needed, (await LoosenAsync(caller))?.Code);
+        Assert.Null(await GivePasswordAsync(client, Password));
+        Assert.Null(await LoosenAsync(caller));
     }
 
     [Fact]
     public async Task The_admin_api_takes_the_password_in_the_body_of_a_session()
     {
-        await SaveAsync(new StepUpSettings { Required = false });
+        await SaveAsync(Confirmed.EveryTime(false));
         var (_, _, client) = await SignedInAsync(Password);
         using var _1 = client;
         var other = await _test.AddUserAsync("bob", GroupLevels.Admin);
@@ -329,7 +332,7 @@ public sealed partial class AccountChangesTests : IDisposable
         var carol = new { username = "carol", password = Next, email = "carol@example.test" };
         (status, body) = await AdminApiAsync(client, HttpMethod.Post, "/users", carol);
         Assert.Equal((HttpStatusCode.Forbidden, "auth.confirm-on-page"), (status, body.GetProperty("code").GetString()));
-        await SaveAsync(new StepUpSettings { Required = false });
+        await SaveAsync(Confirmed.EveryTime(false));
         (status, body) = await AdminApiAsync(client, HttpMethod.Post, "/users", carol);
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), (status, body.GetProperty("code").GetString()));
         Assert.Equal(HttpStatusCode.Created,
@@ -353,7 +356,7 @@ public sealed partial class AccountChangesTests : IDisposable
     [Fact]
     public async Task The_other_reset_route_and_the_compatible_api_ask_too()
     {
-        await SaveAsync(new StepUpSettings { Required = false });
+        await SaveAsync(Confirmed.EveryTime(false));
         var (_, _, client) = await SignedInAsync(Password);
         using var _1 = client;
         var other = await _test.AddUserAsync("bob", GroupLevels.Admin);
@@ -391,7 +394,7 @@ public sealed partial class AccountChangesTests : IDisposable
     [InlineData(false)]
     public async Task A_token_is_made_widened_and_extended_once_you_confirm_and_narrowed_or_revoked_without(bool required)
     {
-        await SaveAsync(new StepUpSettings { Required = required });
+        await SaveAsync(Confirmed.EveryTime(required));
         var (_, caller, client) = await SignedInAsync(Password);
         using var _1 = client;
 
@@ -450,7 +453,8 @@ public sealed partial class AccountChangesTests : IDisposable
     private Task<int> AgeAsync(int minutes)
     {
         var at = DateTime.UtcNow.AddMinutes(-minutes);
-        return _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.AuthTime, x => x.AuthTime == null ? null : at).SetProperty(x => x.Created, at), Ct));
+        return _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.AuthTime, x => x.AuthTime == null ? null : at).SetProperty(x => x.Created, at)
+            .SetProperty(x => x.ConfirmedAt, x => x.ConfirmedAt == null ? null : at), Ct));
     }
 
     private async Task SaveAsync(StepUpSettings settings)
@@ -492,10 +496,9 @@ public sealed partial class AccountChangesTests : IDisposable
         }
     }
 
-    // Turning it off, or a longer time while it's off already (which asks for nothing).
-    private Task<AdminError?> LoosenAsync(CurrentUser caller, bool required) =>
-        required ? OnPageAsync(caller, call => StepUpAdmin.SaveAsync(call, new StepUpSettings { Required = false }, null, Ct))
-            : OnPageAsync(caller, call => new Confirmation(null).RequireAsync(call, "test-code", Ct));
+    // Asks also when nothing else does.
+    private Task<AdminError?> LoosenAsync(CurrentUser caller) =>
+        OnPageAsync(caller, call => StepUpAdmin.SaveAsync(call, new StepUpSettings { Ask = false, Required = false }, null, Ct));
 
     private Task<string?> SaveProviderAsync(CurrentUser caller, string clientId) =>
         OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, "keycloak",
@@ -512,14 +515,14 @@ public sealed partial class AccountChangesTests : IDisposable
     // "Confirm with your password": null once it goes on, else the page.
     private static async Task<string?> GivePasswordAsync(HttpClient client, string password)
     {
-        var page = new Uri("/account/confirm?page=aa", UriKind.Relative);
+        var page = new Uri("/account/confirm", UriKind.Relative);
         using var given = await SigninFixture.PostFormAsync(client, "203.0.113.8", page, await client.GetStringAsync(page, Ct), "confirm-you", ("Password", password));
         if (given.StatusCode != HttpStatusCode.Redirect)
         {
             return WebUtility.HtmlDecode(await given.Content.ReadAsStringAsync(Ct));
         }
 
-        Assert.EndsWith("/oidc/confirmed?confirm=ok&page=aa", given.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.EndsWith("/oidc/confirmed?confirm=ok", given.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.Contains("confirm-done", await client.GetStringAsync(given.Headers.Location, Ct), StringComparison.Ordinal);
         return null;
     }

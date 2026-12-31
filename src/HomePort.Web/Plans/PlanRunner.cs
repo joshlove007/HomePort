@@ -268,7 +268,7 @@ internal static class PlanRunner
             default:
             {
                 var options = call.Services.GetRequiredService<HomePortOptions>();
-                var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, call.ConfirmAsync, call);
+                var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, token => call.ConfirmAsync(Auth.ConfirmGroup.Addresses, token), call);
                 error ??= imported.Errors.Count > 0
                     ? new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", imported.Errors), Code: "validation")
                     : GateApiEndpoints.IsHighRisk(imported) ? GateApiEndpoints.HighRisk(call, GateApiEndpoints.ImportRisk) : null;

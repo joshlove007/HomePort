@@ -139,7 +139,7 @@ public sealed class SettingsConfirmTests : IDisposable
         Assert.Equal("stepup.needs-2fa", (await NewKeyAsync(caller)).Error?.Code);
 
         // One password does for several saves here.
-        SignInProof.RememberPassword(_test.App.Services, caller.SessionId!, admin.SecurityStamp);
+        Confirmed.WithPassword(_test.App.Services, caller.SessionId!, admin.SecurityStamp);
         foreach (var change in changes)
         {
             Assert.Null(await SavePageAsync(caller, change));

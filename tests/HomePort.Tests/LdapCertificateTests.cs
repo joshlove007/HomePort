@@ -263,7 +263,7 @@ public sealed class LdapCertificateTests
         // An Admin confirms it's them first.
         Assert.NotNull(await UploadAsync(admin));
         Assert.False(authority.IsUploaded);
-        HomePort.Web.Auth.Oidc.SignInProof.RememberPassword(factory.Services, (await WithDbAsync(factory, db => CallerAsync(db, admin))).SessionId!, admin.SecurityStamp);
+        Confirmed.WithPassword(factory.Services, (await WithDbAsync(factory, db => CallerAsync(db, admin))).SessionId!, admin.SecurityStamp);
         Assert.Null(await UploadAsync(admin));
         Assert.True(authority.IsUploaded);
         Assert.Equal(Path.Combine(factory.DataPath, "certs", "ldap-ca.pem"), authority.FilePath);

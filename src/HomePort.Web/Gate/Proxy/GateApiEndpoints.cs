@@ -541,7 +541,7 @@ internal static class GateApiEndpoints
             error = await AdminWrite.RunAsync(call, async () =>
             {
                 var saved = call.Trust is null ? [] : await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
-                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call.ConfirmAsync, call);
+                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call);
                 return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();

@@ -315,7 +315,7 @@ public sealed class CertificatesAdminTests : IDisposable
     {
         await RequireConfirmationAsync(false);
         var admin = await _factory.AddUserAsync("alex", GroupLevels.Admin);
-        SignInProof.RememberPassword(_factory.Services, "certificates-page", admin.SecurityStamp);
+        Confirmed.WithPassword(_factory.Services, "certificates-page", admin.SecurityStamp);
         Assert.Null(await RunAsync((call, _) => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", null, null, Ct), admin));
         for (var round = 0; round < 5; round++)
         {
