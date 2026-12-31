@@ -334,10 +334,17 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         using var factory = new HomePortFactory();
         var english = HomePort.Web.Components.UiText.ForLanguage("en");
         var french = HomePort.Web.Components.UiText.ForLanguage("fr");
-        foreach (var key in new[] { "SkipToContent", "GoTo", "Search", "SearchApps", "SearchAppsAndAdmin", "CloseSearch", "CloseEscape", "Cancel", "Results", "NothingMatches", "NoResults", "OneResult", "ManyResults", "ToMove", "ToOpen", "ToClose", "NewWindow" })
+        var words = UiWords("en");
+        var translated = UiWords("fr");
+        Assert.Equal(words.Keys.Order(StringComparer.Ordinal), translated.Keys.Order(StringComparer.Ordinal));
+        Assert.All(translated, entry =>
         {
-            Assert.NotEqual(english[key], french[key]);
-        }
+            Assert.False(string.IsNullOrWhiteSpace(entry.Value));
+            Assert.Equal(words[entry.Key].Contains("{0}", StringComparison.Ordinal), entry.Value.Contains("{0}", StringComparison.Ordinal));
+        });
+        Assert.NotEqual(english["SkipToContent"], french["SkipToContent"]);
+        Assert.Null(english.NameLanguageAttribute);
+        Assert.Equal("und", french.NameLanguageAttribute);
         Assert.Equal("en", english.Language);
         Assert.Equal("fr", french.Language);
         Assert.Null(english.LanguageAttribute);
@@ -354,6 +361,54 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.DoesNotMatch("<(a|button|input|select|textarea|summary|iframe)[\\s>]", body[..skip]);
         Assert.Contains("id=\"hp-admin-main\" tabindex=\"-1\"", html, StringComparison.Ordinal);
         Assert.Contains("placeholder=\"Rechercher des applications et des pages d’administration\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Menu d’administration\"", html, StringComparison.Ordinal);
+        Assert.Contains("title=\"Retour au portail\" lang=\"fr\">", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("fr", " lang=\"fr\"", " lang=\"und\"", "Applications", "Menu du compte de Header Person", "Compte", "Se déconnecter", "Sombre", "(s’ouvre dans une nouvelle fenêtre)")]
+    [InlineData("en", "", "", "Apps", "Account menu for Header Person", "Account", "Sign out", "Dark", "(opens in a new window)")]
+    public async Task The_header_and_launcher_follow_the_browser_language_but_names_dont(
+        string language, string lang, string nameLang, string apps, string accountMenu, string account, string signOut, string dark, string newWindow)
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            var media = new Category { CategoryId = 71, Name = "Media", Order = 1 };
+            var tools = new Category { CategoryId = 72, Name = "Tools", Order = 2 };
+            db.Categories.AddRange(media, tools);
+            await db.SaveChangesAsync(Ct);
+            db.Tabs.Add(new Tab { Name = "Wiki", Url = "https://wiki.example.test", Type = TabType.Iframe, CategoryId = tools.CategoryId, Enabled = true, GroupId = GroupLevels.Guest });
+            db.Tabs.Add(new Tab { Name = "Films", Url = "https://films.example.test", Type = TabType.NewWindow, CategoryId = media.CategoryId, Enabled = true, GroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync(Ct);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>()
+                .SaveAsync(PortalSettings.Section, new PortalSettings { NavigationStyle = PortalNavigation.Launcher }, Ct);
+        }
+
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("Header Person", GroupLevels.User));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
+        request.Headers.TryAddWithoutValidation("Accept-Language", language);
+        using var response = await client.SendAsync(request, Ct);
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+
+        Assert.Contains($"class=\"hp-launcher\" role=\"dialog\" aria-label=\"{apps}\"{lang} hidden>", html, StringComparison.Ordinal);
+        Assert.Contains($"aria-label=\"{accountMenu}\"{lang}", html, StringComparison.Ordinal);
+        Assert.Contains($"<p class=\"hp-usermenu-name\"{nameLang}>Header Person</p>", html, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"/account\">{account}</a>", html, StringComparison.Ordinal);
+        Assert.Contains($"<button type=\"submit\">{signOut}</button>", html, StringComparison.Ordinal);
+        Assert.Contains($">{dark}</button>", html, StringComparison.Ordinal);
+        Assert.Contains($"aria-label=\"Media\"{nameLang}", html, StringComparison.Ordinal);
+        Assert.Contains($"<ul class=\"hp-launcher-grid\"{nameLang}>", html, StringComparison.Ordinal);
+        Assert.Contains($"<span class=\"hp-visually-hidden\"{lang}>{newWindow}</span>", html, StringComparison.Ordinal);
+    }
+
+    private static Dictionary<string, string> UiWords(string language)
+    {
+        using var stream = typeof(HomePort.Web.Components.UiText).Assembly.GetManifestResourceStream($"UiText-{language}.json")!;
+        return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
     }
 
     [Fact]

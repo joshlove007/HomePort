@@ -8,20 +8,20 @@
     @Leading
     @if (Model.ShowMenuButton)
     {
-        <button type="button" class="hp-icon-button hp-menu-button" data-hp-menu-toggle aria-controls="hp-sidebar" aria-expanded="false" aria-label="Menu" title="Menu">
+        <button type="button" class="hp-icon-button hp-menu-button" data-hp-menu-toggle aria-controls="hp-sidebar" aria-expanded="false" aria-label="@Text["Menu"]" title="@Text["Menu"]" lang="@Text.LanguageAttribute">
             @Svg(Icons.Material.Filled.Menu)
         </button>
     }
     @if (Model.ShowLauncher && Model.Launcher.Count > 0)
     {
         <div class="hp-launcher-anchor">
-            <button type="button" class="hp-icon-button" data-hp-launcher-toggle aria-controls="hp-launcher" aria-expanded="false" aria-haspopup="dialog" aria-label="Apps" title="Apps">
+            <button type="button" class="hp-icon-button" data-hp-launcher-toggle aria-controls="hp-launcher" aria-expanded="false" aria-haspopup="dialog" aria-label="@Text["Apps"]" title="@Text["Apps"]" lang="@Text.LanguageAttribute">
                 @Svg(Icons.Material.Filled.Apps)
             </button>
-            <AppLauncher Groups="Model.Launcher" />
+            <AppLauncher Groups="Model.Launcher" UiLanguage="@Model.UiLanguage" />
         </div>
     }
-    <a href="/" class="hp-brand" aria-label="HomePort home">
+    <a href="/" class="hp-brand" aria-label="@Text["HomePortHome"]" lang="@Text.LanguageAttribute">
         <img src="homeport-logo.svg" alt="" width="32" height="32" />
         <span class="hp-brand-name">HomePort</span>
         @if (Model.Tag is { } tag)
@@ -39,10 +39,10 @@
     @if (Model.ShowTabActions)
     {
         <div class="hp-tab-actions" data-hp-tab-actions hidden="@(Model.FrameUrl is null)">
-            <button type="button" class="hp-icon-button hp-tab-reload" data-hp-tab-reload aria-label="Reload this tab" title="Reload this tab">
+            <button type="button" class="hp-icon-button hp-tab-reload" data-hp-tab-reload aria-label="@Text["ReloadTab"]" title="@Text["ReloadTab"]" lang="@Text.LanguageAttribute">
                 @Svg(Icons.Material.Filled.Refresh)
             </button>
-            <a class="hp-icon-button" data-hp-tab-newwindow href="@Model.FrameUrl" target="_blank" rel="noopener" aria-label="Open this tab in a new window" title="Open in a new window">
+            <a class="hp-icon-button" data-hp-tab-newwindow href="@Model.FrameUrl" target="_blank" rel="noopener" aria-label="@Text["OpenTabNewWindow"]" title="@Text["OpenNewWindow"]" lang="@Text.LanguageAttribute">
                 @Svg(Icons.Material.Filled.OpenInNew)
             </a>
         </div>
@@ -57,14 +57,14 @@
     }
     @if (Model.ShowAdmin && Model.ShowAdminButton)
     {
-        <a href="/admin" class="hp-icon-button" aria-label="Admin" title="Admin">
+        <a href="/admin" class="hp-icon-button" aria-label="@Text["Admin"]" title="@Text["Admin"]" lang="@Text.LanguageAttribute">
             @Svg(Icons.Material.Outlined.Settings)
         </a>
     }
     @if (Model.SignedIn)
     {
         <details class="hp-usermenu" data-hp-popup>
-            <summary class="hp-usermenu-button" aria-label="@($"Account menu for {Model.DisplayName}")" title="@Model.DisplayName">
+            <summary class="hp-usermenu-button" aria-label="@Text["AccountMenuFor"].Replace("{0}", Model.DisplayName, StringComparison.Ordinal)" lang="@Text.LanguageAttribute" title="@Model.DisplayName">
                 @if (Model.Avatar is { } avatar)
                 {
                     <img class="hp-avatar" src="@avatar" alt="" width="32" height="32" referrerpolicy="no-referrer" />
@@ -74,28 +74,28 @@
                     <span class="hp-avatar hp-avatar-letter" aria-hidden="true">@Initial</span>
                 }
             </summary>
-            <div class="hp-usermenu-panel">
-                <p class="hp-usermenu-name">@Model.DisplayName</p>
-                <a href="/account">Account</a>
+            <div class="hp-usermenu-panel" lang="@Text.LanguageAttribute">
+                <p class="hp-usermenu-name" lang="@Text.NameLanguageAttribute">@Model.DisplayName</p>
+                <a href="/account">@Text["Account"]</a>
                 @if (Model.ShowAdmin)
                 {
-                    <a href="/admin">Admin</a>
+                    <a href="/admin">@Text["Admin"]</a>
                 }
                 @if (Model.ShowSpeedtest)
                 {
-                    <a href="@SpeedtestPage.Path">Test server speed</a>
+                    <a href="@SpeedtestPage.Path">@Text["TestServerSpeed"]</a>
                 }
                 @if (Model.ShowChat)
                 {
-                    <a href="@HomePort.Web.Plugins.Chat.ChatPage.Path">Chat</a>
+                    <a href="@HomePort.Web.Plugins.Chat.ChatPage.Path">@Text["Chat"]</a>
                 }
                 @* Hidden until js/pwa.js offers it: when the browser can install HomePort, or once on iOS with Safari's steps. *@
-                <button type="button" class="hp-usermenu-install" data-hp-install>Install HomePort</button>
-                <p class="hp-usermenu-hint" data-hp-install-hint tabindex="-1">To install HomePort, tap Share in Safari, then Add to Home Screen.</p>
+                <button type="button" class="hp-usermenu-install" data-hp-install>@Text["InstallHomePort"]</button>
+                <p class="hp-usermenu-hint" data-hp-install-hint tabindex="-1">@Text["InstallHint"]</p>
                 @ThemeChoice
                 <form method="post" action="@SignOutEndpoints.SignOutPath">
                     <AntiforgeryToken />
-                    <button type="submit">Sign out</button>
+                    <button type="submit">@Text["SignOut"]</button>
                 </form>
             </div>
         </details>
@@ -103,14 +103,14 @@
     else
     {
         <details class="hp-usermenu" data-hp-popup>
-            <summary class="hp-icon-button" aria-label="Theme" title="Theme">@Svg(Icons.Material.Outlined.Contrast)</summary>
-            <div class="hp-usermenu-panel">
+            <summary class="hp-icon-button" aria-label="@Text["Theme"]" title="@Text["Theme"]" lang="@Text.LanguageAttribute">@Svg(Icons.Material.Outlined.Contrast)</summary>
+            <div class="hp-usermenu-panel" lang="@Text.LanguageAttribute">
                 @ThemeChoice
             </div>
         </details>
         @if (Model.ShowSignIn)
         {
-            <a href="@AuthSetup.SignInPath" class="hp-button hp-signin-button">Sign in</a>
+            <a href="@AuthSetup.SignInPath" class="hp-button hp-signin-button" lang="@Text.LanguageAttribute">@Text["SignIn"]</a>
         }
     }
 </header>
@@ -128,17 +128,17 @@
     private string Initial => Model.DisplayName.Length > 0 ? Model.DisplayName[..1].ToUpperInvariant() : "?";
 
     private RenderFragment ThemeChoice => @<div class="hp-theme-choice" role="group" aria-labelledby="hp-theme-label">
-        <span id="hp-theme-label" class="hp-usermenu-label">Theme</span>
+        <span id="hp-theme-label" class="hp-usermenu-label">@Text["Theme"]</span>
         <div class="hp-segmented">
             @foreach (var (value, label) in Themes)
             {
-                <button type="button" data-hp-theme-choice="@value" aria-pressed="@(Model.Theme == value ? "true" : "false")">@label</button>
+                <button type="button" data-hp-theme-choice="@value" aria-pressed="@(Model.Theme == value ? "true" : "false")">@Text[label]</button>
             }
         </div>
     </div>;
 
     private static readonly (string Value, string Label)[] Themes =
-        [(HeaderTheme.System, "System"), (HeaderTheme.Light, "Light"), (HeaderTheme.Dark, "Dark")];
+        [(HeaderTheme.System, "ThemeSystem"), (HeaderTheme.Light, "ThemeLight"), (HeaderTheme.Dark, "ThemeDark")];
 
     // MudBlazor's Material icons (Apache-2.0, bundled with the package), the same set the admin pages use.
     internal static RenderFragment Svg(string icon) =>

@@ -15,7 +15,7 @@
                 @Icon
                 <span class="@NameClass">@Tab.Name</span>
                 <svg class="hp-newwindow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Filled.NorthEast)</svg>
-                <span class="hp-visually-hidden">(opens in a new window)</span>
+                <span class="hp-visually-hidden" lang="@Text.LanguageAttribute">@Text["NewWindow"]</span>
             </a>
             break;
         case TabKind.AdminSettings:
@@ -44,6 +44,12 @@
     /// <summary>A large tile on the front door's start page (<see cref="FrontDoorHome"/>).</summary>
     [Parameter]
     public bool Large { get; set; }
+
+    /// <summary>The language of what's around it: the launcher's is the header's, the sidebar's is the page's.</summary>
+    [Parameter]
+    public string UiLanguage { get; set; } = "en";
+
+    private UiText Text => UiText.ForLanguage(UiLanguage);
 
     private string LinkClass => Large ? "hp-frontdoor-tile" : Tile ? "hp-launcher-tile" : "hp-tablink";
 

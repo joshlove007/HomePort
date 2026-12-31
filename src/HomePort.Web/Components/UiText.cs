@@ -17,6 +17,9 @@ internal sealed class UiText
     public string Language { get; }
     public string? LanguageAttribute => Language == "en" ? null : Language;
 
+    /// <summary>For a name somebody chose (a tab, a person) inside translated text: its language isn't known.</summary>
+    public string? NameLanguageAttribute => Language == "en" ? null : "und";
+
     public string this[string key] => (Language == "fr" && French.Value.TryGetValue(key, out var translated) ? translated : null)
         ?? English.Value[key];
 
