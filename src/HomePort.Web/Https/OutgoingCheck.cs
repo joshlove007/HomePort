@@ -187,7 +187,8 @@ internal sealed class OutgoingCheck(HostNetworks networks)
                 ShuckStopSettings.Section => "ShuckStop plugin",
                 _ => null,
             }
-            ?? (OidcPresets.All.FirstOrDefault(preset => OidcProviderSettings.SectionFor(preset.Id) == section) is { } provider ? $"Single sign-on: {provider.DefaultName}" : null)
+            ?? (OidcPresets.All.FirstOrDefault(preset => OidcProviderSettings.SectionFor(preset.Id) == section) is { } provider
+                ? provider.DefaultName == "Single sign-on" ? provider.DefaultName : $"Single sign-on: {provider.DefaultName}" : null)
             ?? (section.StartsWith("homepage.", StringComparison.Ordinal)
                 ? $"Homepage: {widgets.FirstOrDefault(widget => widget.SettingsSection == section)?.Title ?? section["homepage.".Length..]}" : null);
 

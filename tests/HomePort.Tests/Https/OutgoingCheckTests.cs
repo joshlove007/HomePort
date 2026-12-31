@@ -34,7 +34,7 @@ public sealed class OutgoingCheckTests
             await store.SaveAsync(MailSettings.Section, new MailSettings { Host = "smtp.example.com", Port = 465 }, Ct);
             await store.SaveAsync(ShipSettings.Section, new ShipSettings { Url = "ship.example.com:9000", LinkUrl = "http://link.example.com" }, Ct);
             await store.SaveAsync(SeerrSsoSettings.Section, new SeerrSsoSettings { Enabled = false, Url = "http://off.example.com" }, Ct);
-            await store.SaveAsync(OidcProviderSettings.SectionFor("custom"), new OidcProviderSettings { Enabled = true, DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration" }, Ct);
+            await store.SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings { Enabled = true, DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration" }, Ct);
             var alerts = new SecurityAlertSettings();
             alerts.Webhook.Enabled = true;
             await store.SaveAsync(SecurityAlertSettings.Section, alerts, Ct);
@@ -53,7 +53,7 @@ public sealed class OutgoingCheckTests
                 ("hook.example.com", 443, "Security alerts (webhook)"), ("id.example.com", 443, "Single sign-on"), ("nas.example.com", 443, "App files.example.com"),
                 ("ship.example.com", 9000, "Homepage: SHIP"), ("smtp.example.com", 465, "Email"),
             ],
-            found.OrderBy(address => address.Host, StringComparer.Ordinal).Select(address => (address.Host, address.Port, address.UsedBy.Split(": ") is ["Single sign-on", _] ? "Single sign-on" : address.UsedBy)));
+            found.OrderBy(address => address.Host, StringComparer.Ordinal).Select(address => (address.Host, address.Port, address.UsedBy)));
         Assert.DoesNotContain("hidden", string.Join(' ', found), StringComparison.Ordinal);
     }
 
