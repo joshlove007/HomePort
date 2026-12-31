@@ -34,7 +34,8 @@ public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, Ta
 
     /// <summary>
     /// Whether the app is up, from the gate's last check: only for a tab that asks for it (<see cref="Tab.Ping"/>) and
-    /// opens an app the gate checks and would let the caller into (<see cref="PortalMenu.HealthRouteFor"/>). Null shows no dot.
+    /// opens an app the gate checks and would let the caller into (<see cref="PortalMenu.HealthRouteFor"/>). An app in
+    /// maintenance is off on every tab. Null shows no dot.
     /// </summary>
     internal Reachability? Health { get; init; }
 }
@@ -74,7 +75,7 @@ internal sealed class PortalMenu
     /// </summary>
     public bool FrontDoor => Settings.IsFrontDoor;
 
-    /// <summary>All visible tabs in menu order.</summary>
+    /// <summary>All visible tabs in menu order, then the gated apps shown without one (<see cref="StartPageApps"/>).</summary>
     public required IReadOnlyList<MenuTab> Tabs { get; init; }
 
     /// <summary>Visible tabs with no (existing) category: shown above or below the categories.</summary>
@@ -225,18 +226,20 @@ internal sealed class PortalMenu
             visible.RemoveAll(tab => tab.Kind == TabKind.Speedtest);
         }
 
-        if (visible.Any(tab => tab.Tab.Ping) && http.RequestServices.GetService<Gate.Proxy.GateConfig>() is { } checks &&
+        Func<IReadOnlyList<MenuTab>> startPageApps = () => [];
+        if (http.RequestServices.GetService<Gate.Proxy.GateConfig>() is { } checks &&
             http.RequestServices.GetService<Gate.Proxy.GateHealth>() is { } health && Uri.TryCreate(checks.PortalOrigin, UriKind.Absolute, out var portal))
         {
             // Routes first: HealthRoutes adds the forward-auth apps, but lists an app with a host and a path only by host.
             List<Gate.Proxy.GateRoute> routes = [.. checks.Routes, .. checks.HealthRoutes];
             visible = [.. visible.Select(tab => tab with { Health = HealthOf(tab) })];
+            startPageApps = () => StartPageApps.For(http, caller, visible, checks.HealthRoutes, health, portal);
 
             // Only for someone the gate would let in there: the tab's own group may be wider than the app's.
             Reachability? HealthOf(MenuTab tab) =>
-                tab.Tab.Ping && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal) is { } route &&
-                Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
-                    ? TabReachability.FromGate(health.Status(route.Id))
+                tab.Url is not null && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal) is { } route &&
+                (tab.Tab.Ping || route.Maintenance) && Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
+                    ? TabReachability.ForMenu(route, health)
                     : null;
         }
 
@@ -248,6 +251,9 @@ internal sealed class PortalMenu
             visible.RemoveAll(tab => Dock.DockedTab.For(tab, docks) is null && !IsGated(tab, routes, gate?.PortalHost));
             navigation = PortalNavigation.Launcher;
         }
+
+        // After the front door's filter, so an app only counts as shown when its tab still is.
+        visible.AddRange(startPageApps());
 
         // Category 0 is "Unsorted"; tabs pointing at a deleted category are shown as unsorted too.
         var sorted = categories.Where(c => c.CategoryId != 0 && !settings.IsFrontDoor).OrderBy(c => c.Order).ThenBy(c => c.Id).ToList();

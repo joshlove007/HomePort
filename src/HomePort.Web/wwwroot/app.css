@@ -1370,7 +1370,8 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   height: 22px;
 }
 
-/* Up/down dot on the icon's corner (TabLink.razor): a full dot, a cross or an empty ring, so not by colour alone. The
+/* Up/down dot on the icon's corner (TabLink.razor): a full dot, a cross, an empty ring, or two bars for an app that's
+   off on purpose, so not by colour alone. The
    surface-coloured edge keeps it apart from the icon. */
 .hp-icon-tile:has(.hp-health) {
   position: relative;
@@ -1407,13 +1408,33 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   stroke-linecap: round;
 }
 
-.hp-health-unknown {
+.hp-health-unknown,
+.hp-health-off {
   stroke: var(--hp-muted);
 }
 
 [data-health="up"] .hp-health-up,
 [data-health="down"] .hp-health-down,
-[data-health="unknown"] .hp-health-unknown {
+[data-health="unknown"] .hp-health-unknown,
+[data-health="off"] .hp-health-off {
+  display: inline;
+}
+
+/* An app in maintenance: greyed, and it says so. */
+[data-health="off"] .hp-icon-tile :is(.hp-icon, .hp-icon-text) {
+  filter: grayscale(1);
+  opacity: .55;
+}
+
+.hp-off-note {
+  display: none;
+  flex-shrink: 0;
+  color: var(--hp-muted);
+  font-size: .75rem;
+  font-weight: 400;
+}
+
+[data-health="off"] .hp-off-note {
   display: inline;
 }
 

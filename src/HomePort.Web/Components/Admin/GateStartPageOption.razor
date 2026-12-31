@@ -1,0 +1,41 @@
+@* Admin > Gate > app: showing an app without a tab to the people it lets in (Tabs/StartPageApps.cs). The front door has a
+   start page, the full portal only its menu, so the help says where the app shows in the mode HomePort is in. *@
+@using HomePort.Web.Gate.Proxy
+@using HomePort.Web.Tabs
+@inject IServiceScopeFactory Scopes
+
+@if (Form.TabId is null)
+{
+    <div class="mb-4">
+        <MudSwitch T="bool" Value="Form.ShowOnStartPage" ValueChanged="SetAsync" Color="Color.Primary" Label="Show on the start page" />
+        <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10">
+            @(_frontDoor
+                ? "Signed-in people who may open it get a tile on the start page and in the app launcher."
+                : "The full portal has no start page, so signed-in people who may open it find it in the menu instead: the sidebar or the app launcher.")
+            It's named after its address. Someone who already has a tab for it only sees the tab.
+        </MudText>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public GateAppForm Form { get; set; } = default!;
+
+    /// <summary>Called after a change, so the editor can update its section summary and unsaved state.</summary>
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    private bool _frontDoor;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _frontDoor = await PortalMode.IsFrontDoorAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
+    }
+
+    private async Task SetAsync(bool show)
+    {
+        Form.ShowOnStartPage = show;
+        await Changed.InvokeAsync();
+    }
+}
