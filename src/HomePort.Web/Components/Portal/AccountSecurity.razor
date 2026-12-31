@@ -128,16 +128,14 @@
 
     @if (_surface is not null && !ManageHomePortTwoFactor)
     {
-        <p class="hp-account-small hp-muted"><a class="hp-account-link" href="/account/security?homeport-2fa=1#security-2fa">
-            @if (_following)
-            {
-                <text>Manage HomePort's own two-factor code</text>
-            }
-            else
-            {
-                <text>Manage HomePort's separate password sign-in factor</text>
-            }
-        </a></p>
+        @if (_following)
+        {
+            <p class="hp-account-small hp-muted"><a class="hp-account-link" href="/account/security?homeport-2fa=1#security-2fa">Manage HomePort's own two-factor code</a></p>
+        }
+        else
+        {
+            <p class="hp-account-small hp-muted"><a class="hp-account-link" href="/account/security?homeport-2fa=1#security-2fa">Manage HomePort's separate password sign-in factor</a></p>
+        }
     }
     else if (_surface is not null)
     {
