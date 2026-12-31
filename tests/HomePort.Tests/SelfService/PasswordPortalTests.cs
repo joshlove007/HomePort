@@ -134,7 +134,7 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
         var directoryPage = await PageAsync(directory, "/account/security");
         var localPage = await PageAsync(local, "/account/security");
 
-        Assert.Contains("<a class=\"hp-account-link\" href=\"https://ship.example.test/password\" target=\"_blank\" rel=\"noopener\">Change it in SHIP</a>", directoryPage, StringComparison.Ordinal);
+        Assert.Contains("<a class=\"hp-account-link\" href=\"https://ship.example.test/password\" target=\"_blank\" rel=\"noopener\">Change it in SHIP<span class=\"hp-visually-hidden\"> (opens in a new window)</span></a>", directoryPage, StringComparison.Ordinal);
         Assert.Contains("name=\"CurrentPassword\"", localPage, StringComparison.Ordinal);
         Assert.DoesNotContain("ship.example.test", localPage, StringComparison.Ordinal);
     }
@@ -198,9 +198,9 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
         Assert.DoesNotContain("Forgot username?", none, StringComparison.Ordinal);
         Assert.DoesNotContain("Forgot username?", unsafeLink, StringComparison.Ordinal);
         Assert.DoesNotContain("javascript:", unsafeLink, StringComparison.Ordinal);
-        Assert.Contains("<a href=\"https://ship.example.test/forgot-username\" target=\"_blank\" rel=\"noopener\">Forgot username?</a>", shown, StringComparison.Ordinal);
+        Assert.Contains("<a href=\"https://ship.example.test/forgot-username\" target=\"_blank\" rel=\"noopener\">Forgot username?<span class=\"hp-visually-hidden\"> (opens in a new window)</span></a>", shown, StringComparison.Ordinal);
         Assert.True(shown.IndexOf("Forgot password?", StringComparison.Ordinal) < shown.IndexOf("Forgot username?", StringComparison.Ordinal));
-        Assert.Contains(">What's my username?</a>", ownText, StringComparison.Ordinal);
+        Assert.Contains(">What's my username?<", ownText, StringComparison.Ordinal);
     }
 
     [Fact]

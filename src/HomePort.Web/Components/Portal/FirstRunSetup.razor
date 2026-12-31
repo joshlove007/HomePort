@@ -19,7 +19,7 @@
 
     @if (_error is not null)
     {
-        <p class="hp-signin-error" role="alert">@_error</p>
+        <p class="hp-signin-error" role="alert" id="@_error.Id">@_error.Message</p>
     }
 
     @if (_setUpMeanwhile)
@@ -69,14 +69,14 @@
                 <form method="post" @formname="setup" @onsubmit="CreateAsync" class="hp-signin-form">
                     <AntiforgeryToken />
                     <label for="firstrun-token">Setup token</label>
-                    <input id="firstrun-token" name="SetupToken" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="hps_…" />
+                    <input id="firstrun-token" name="SetupToken" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="hps_…" @attributes="@FormError.Attributes(_error, "firstrun-token", first: _error is not null)" />
                     <label for="firstrun-username">User name</label>
-                    <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="@HomePort.Web.Users.UserRules.UsernameLimit" />
+                    <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="@HomePort.Web.Users.UserRules.UsernameLimit" @attributes="@FormError.Attributes(_error, "firstrun-username")" />
                     <label for="firstrun-email">Email (optional)</label>
                     <input id="firstrun-email" name="Email" type="email" value="@Email" autocomplete="email" maxlength="@HomePort.Web.Users.UserRules.EmailLimit" />
                     <label for="firstrun-password">Password</label>
                     <div class="hp-signin-password">
-                        <input id="firstrun-password" name="Password" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@HomePort.Web.Users.UserRules.PasswordLimit" aria-describedby="firstrun-password-hint" />
+                        <input id="firstrun-password" name="Password" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@HomePort.Web.Users.UserRules.PasswordLimit" @attributes="@FormError.Attributes(_error, "firstrun-password", hint: "firstrun-password-hint")" />
                         <button type="button" class="hp-signin-reveal" data-hp-reveal="firstrun-password" aria-label="Show password" aria-pressed="false" hidden>
                             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">@((MarkupString)Icons.Material.Outlined.Visibility)</svg>
                         </button>
@@ -123,6 +123,7 @@
 </section>
 
 @code {
+    private const string ErrorId = "firstrun-error";
     private const string LogCommand = "docker logs homeport 2>&1 | grep \"Setup token\"";
     private const string CreateAdminCommand = "docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>";
 
@@ -155,7 +156,7 @@
     private bool _posting;
     private bool _setUpMeanwhile;
     private int? _minutesLeft;
-    private string? _error;
+    private FormError? _error;
 
     private string MinutesText => _minutesLeft is null ? "a moment" : _minutesLeft == 1 ? "1 minute" : $"{_minutesLeft} minutes";
 
@@ -180,13 +181,13 @@
         var account = "setup:" + ip;
         if (Throttle.IsLockedOut(ip, account))
         {
-            _error = "Too many attempts. Please wait a minute and try again.";
+            _error = new FormError(ErrorId, "Too many attempts. Please wait a minute and try again.");
             return;
         }
 
         if (Password != Confirm)
         {
-            _error = "The two passwords don't match.";
+            _error = new FormError(ErrorId, "The two passwords don't match.", "firstrun-password");
             return;
         }
 
@@ -202,7 +203,7 @@
 
             // An Admin made in another tab or on the server since this page was loaded: nothing left to set up here.
             _setUpMeanwhile = error.Code == "setup.closed" && await Db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin, aborted);
-            _error = _setUpMeanwhile ? null : Message(error);
+            _error = _setUpMeanwhile ? null : new FormError(ErrorId, Message(error), Field(error));
             _posting = false;
             Refresh();
             return;
@@ -230,6 +231,14 @@
             "From this address the password has to travel over HTTPS. Open HomePort at its https address, or from your home network.",
         "setup.name-taken" => "That user name or email is already used by another account.",
         _ => error.Message,
+    };
+
+    private static string? Field(HomePort.Web.Admin.AdminError error) => error.Code switch
+    {
+        SetupEndpoints.TokenRefused => "firstrun-token",
+        "setup.invalid-password" => "firstrun-password",
+        "setup.name-taken" or "setup.invalid-admin" or "setup.invalid-username" => "firstrun-username",
+        _ => null,
     };
 
     private static string Docs(string file) => $"{AdminOverview.RepositoryUrl}/blob/main/docs/{file}";

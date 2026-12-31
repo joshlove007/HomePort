@@ -372,6 +372,12 @@
   border-color: var(--hp-input-border);
 }
 
+/* The field a refused form is about (FormError.cs); the message above the form says why. */
+.hp-account-form input[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+.hp-account-form textarea[aria-invalid="true"] {
+  border-color: var(--hp-error);
+}
+
 .hp-account-hint {
   display: flex;
   align-items: center;

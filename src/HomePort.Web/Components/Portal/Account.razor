@@ -83,12 +83,12 @@
             }
             @if (_error is not null)
             {
-                <p class="hp-account-note hp-account-note-warn" role="alert" id="profile-error">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error</span></p>
+                <p class="hp-account-note hp-account-note-warn" role="alert" id="@_error.Id">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error.Message</span></p>
             }
             <div class="hp-account-form hp-profile-form">
                 <label for="profile-display-name">Display name</label>
                 <input id="profile-display-name" name="@PostedName(IdentityField.DisplayName, nameof(DisplayName))" value="@_displayName"
-                       readonly="@Locked(IdentityField.DisplayName)" maxlength="@IdentityValues.DisplayNameLimit" autocomplete="name" aria-describedby="profile-display-name-hint" />
+                       readonly="@Locked(IdentityField.DisplayName)" maxlength="@IdentityValues.DisplayNameLimit" autocomplete="name" @attributes="@FormError.Attributes(_error, "profile-display-name", hint: "profile-display-name-hint")" />
                 <p class="hp-account-hint" id="profile-display-name-hint">@Hint(IdentityField.DisplayName, "Shown in the header and greetings. Leave it empty to show your user name.")</p>
 
                 <label for="profile-username">User name</label>
@@ -97,7 +97,7 @@
 
                 <label for="profile-principal-name">Principal name</label>
                 <input id="profile-principal-name" name="@PostedName(IdentityField.PrincipalName, nameof(PrincipalName))" value="@_principalName"
-                       readonly="@Locked(IdentityField.PrincipalName)" maxlength="@IdentityValues.PrincipalNameLimit" autocomplete="off" spellcheck="false" aria-describedby="profile-principal-name-hint" />
+                       readonly="@Locked(IdentityField.PrincipalName)" maxlength="@IdentityValues.PrincipalNameLimit" autocomplete="off" spellcheck="false" @attributes="@FormError.Attributes(_error, "profile-principal-name", hint: "profile-principal-name-hint")" />
                 <p class="hp-account-hint" id="profile-principal-name-hint">@Hint(IdentityField.PrincipalName, "Optional: a longer name you can sign in with, such as name@example.com.")</p>
 
                 <label for="profile-email">Email</label>
@@ -106,7 +106,7 @@
 
                 <label for="profile-other-emails">Other email addresses</label>
                 <textarea id="profile-other-emails" name="@PostedName(IdentityField.OtherEmails, nameof(OtherEmails))" rows="3"
-                          readonly="@(Locked(IdentityField.OtherEmails) || !_hasPassword)" spellcheck="false" aria-describedby="profile-other-emails-hint">@_otherEmails</textarea>
+                          readonly="@(Locked(IdentityField.OtherEmails) || !_hasPassword)" spellcheck="false" @attributes="@FormError.Attributes(_error, "profile-other-emails", hint: "profile-other-emails-hint")">@_otherEmails</textarea>
                 <p class="hp-account-hint" id="profile-other-emails-hint">@Hint(IdentityField.OtherEmails, _hasPassword
                     ? "One per line. Password reset and security emails go to these too. You can't sign in with them."
                     : "Password reset and security emails go to these too. Your account has no password to confirm a change with, so ask an admin to change them.")</p>
@@ -115,7 +115,7 @@
                 {
                     <label for="profile-current-password">Current password</label>
                     <input id="profile-current-password" name="CurrentPassword" type="password" autocomplete="current-password"
-                           maxlength="@PasswordSignIn.MaxPasswordLength" aria-describedby="profile-current-password-hint" />
+                           maxlength="@PasswordSignIn.MaxPasswordLength" @attributes="@FormError.Attributes(_error, "profile-current-password", hint: "profile-current-password-hint")" />
                     <p class="hp-account-hint" id="profile-current-password-hint"><span>Only needed to change your other email addresses.</span></p>
                 }
 
@@ -190,7 +190,7 @@
     private string? _displayName;
     private string? _principalName;
     private string? _otherEmails;
-    private string? _error;
+    private FormError? _error;
 
     // A docked app's account.profile surface.
     private DockSurfaceView? _surface;
@@ -249,6 +249,8 @@
         // Reset links go to the other addresses, so changing them takes the password again. Checked before the write
         // transaction: a directory can be slow to answer.
         var (confirmed, error) = await ConfirmOtherEmailsAsync(id, typed);
+        // A refused password (403) is that field's; "too often" isn't about any of them.
+        var wrongField = error?.Status == StatusCodes.Status403Forbidden ? "profile-current-password" : null;
         error ??= await AdminWrite.RunAsync(Db, async () =>
         {
             var user = await Db.Users.FirstOrDefaultAsync(u => u.Id == id, aborted);
@@ -266,13 +268,22 @@
 
             var known = MailAddresses.Of(user);
             var changed = new List<string>();
-            var problem =
-                (managed.ContainsKey(IdentityField.DisplayName) ? null : await UserIdentityEdits.SetDisplayNameAsync(Db, user, DisplayName, changed, aborted))
-                ?? (managed.ContainsKey(IdentityField.PrincipalName) ? null : await UserIdentityEdits.SetPrincipalNameAsync(Db, user, PrincipalName, changed, aborted))
-                ?? (managed.ContainsKey(IdentityField.OtherEmails) ? null : await UserIdentityEdits.SetOtherEmailsAsync(Db, user, typed, changed, aborted));
-            if (problem is not null)
+            if (!managed.ContainsKey(IdentityField.DisplayName) && await UserIdentityEdits.SetDisplayNameAsync(Db, user, DisplayName, changed, aborted) is { } badDisplayName)
             {
-                return problem;
+                wrongField = "profile-display-name";
+                return badDisplayName;
+            }
+
+            if (!managed.ContainsKey(IdentityField.PrincipalName) && await UserIdentityEdits.SetPrincipalNameAsync(Db, user, PrincipalName, changed, aborted) is { } badPrincipalName)
+            {
+                wrongField = "profile-principal-name";
+                return badPrincipalName;
+            }
+
+            if (!managed.ContainsKey(IdentityField.OtherEmails) && await UserIdentityEdits.SetOtherEmailsAsync(Db, user, typed, changed, aborted) is { } badOtherEmails)
+            {
+                wrongField = "profile-other-emails";
+                return badOtherEmails;
             }
 
             if (othersChange)
@@ -296,7 +307,7 @@
         }
 
         // Show what was typed, with why it wasn't saved.
-        _error = error.Message;
+        _error = new FormError("profile-error", error.Message, wrongField);
         _displayName = Locked(IdentityField.DisplayName) ? _displayName : DisplayName;
         _principalName = Locked(IdentityField.PrincipalName) ? _principalName : PrincipalName;
         _otherEmails = Locked(IdentityField.OtherEmails) ? _otherEmails : OtherEmails;

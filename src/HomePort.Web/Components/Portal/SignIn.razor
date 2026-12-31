@@ -45,7 +45,7 @@ else
 
     @if (_error is not null)
     {
-        <p class="hp-signin-error" role="alert">@_error</p>
+        <p class="hp-signin-error" role="alert" id="signin-error">@_error</p>
     }
     else if (_notice is not null)
     {
@@ -62,7 +62,7 @@ else
                 <p class="hp-signin-intro">You signed in with @_singleSignOnName. HomePort also needs the code from your authenticator app.</p>
             }
             <label for="signin-code">Code from your authenticator app</label>
-            <input id="signin-code" class="hp-signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="signin-code-hint" required autofocus />
+            <input id="signin-code" class="hp-signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="@DescribedBy("signin-code-hint")" required autofocus />
             <p id="signin-code-hint" class="hp-signin-hint">Lost your phone? Enter one of your recovery codes instead.</p>
             <button type="submit" class="hp-button">Verify</button>
         </form>
@@ -106,7 +106,7 @@ else
         <p class="hp-signin-links">
             @foreach (var link in _links)
             {
-                <a href="@link.Href" target="@(link.External ? LinkTarget : null)" rel="@(link.External ? LinkRel : null)">@link.Text</a>
+                <a href="@link.Href" target="@(link.External ? LinkTarget : null)" rel="@(link.External ? LinkRel : null)">@link.Text@if (link.External && LinkTarget is not null){<span class="hp-visually-hidden"> (opens in a new window)</span>}</a>
             }
         </p>
     }
@@ -117,11 +117,11 @@ else
     private RenderFragment PasswordForm => @<form method="post" @formname="signin" @onsubmit="SignInAsync" class="hp-signin-form">
         <AntiforgeryToken />
         <label for="signin-username">User name or email</label>
-        <input id="signin-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus="@(FormShown && string.IsNullOrEmpty(Username))" />
+        <input id="signin-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="@DescribedBy()" required autofocus="@(FormShown && string.IsNullOrEmpty(Username))" />
         <label for="signin-password">Password</label>
         @* The password is never written back into the page. The show/hide button and the Caps Lock note need signin.js. *@
         <div class="hp-signin-password">
-            <input id="signin-password" name="Password" type="password" autocomplete="current-password" aria-describedby="signin-caps" required autofocus="@(FormShown && !string.IsNullOrEmpty(Username))" />
+            <input id="signin-password" name="Password" type="password" autocomplete="current-password" aria-describedby="@DescribedBy("signin-caps")" required autofocus="@(FormShown && !string.IsNullOrEmpty(Username))" />
             <button type="button" class="hp-signin-reveal" data-hp-reveal="signin-password" aria-label="Show password" aria-pressed="false" hidden>
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">@((MarkupString)Icons.Material.Outlined.Visibility)</svg>
             </button>
@@ -160,6 +160,9 @@ else
     private static RenderFragment ProviderLogo(string key) => key == "oidc:entra"
         ? @<svg viewBox="0 0 21 21" width="20" height="20"><rect x="1" y="1" width="9" height="9" fill="#f25022" /><rect x="11" y="1" width="9" height="9" fill="#7fba00" /><rect x="1" y="11" width="9" height="9" fill="#00a4ef" /><rect x="11" y="11" width="9" height="9" fill="#ffb900" /></svg>
         : @<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">@((MarkupString)Icons.Material.Outlined.Key)</svg>;
+
+    // The error doesn't say whether the name or the password was wrong, so it describes both, whichever takes focus.
+    private string? DescribedBy(string? hint = null) => _error is null ? hint : hint is null ? "signin-error" : $"signin-error {hint}";
 
     // The password form is on screen when the page loads: focus goes to it then, never to a folded-away form.
     private bool FormShown => _pendingKey is null && (_layout == SigninSettings.LayoutClassic || _showLocal);

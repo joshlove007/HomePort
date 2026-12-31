@@ -493,6 +493,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
   the next render (`AdminPage.OnAfterRenderAsync`; a page overriding it calls the base).
+- **Loading bars** (`MudProgressLinear`) are called "Loading" for screen readers without the page saying so
+  (`MudInputDefaults.cs`); give one an `aria-label` when it stands for something else ("Working").
 - **Destructive actions** look the same everywhere: a grey outline icon (`Class="hp-danger-icon"` on a
   `MudIconButton`, or `hp-menu-danger` on a kebab menu's Delete) that turns red only when pointed at or focused, and
   a confirm dialog whose button is the one red thing (`AdminPage.ConfirmAsync`, `UserConfirmDialog`: a filled
@@ -1136,6 +1138,12 @@ static Razor with `UiText.For(HttpContext.Request)`, or use `HeaderModel.UiLangu
 interactive rendering. Keep user-supplied names and unlocalized app content out of translated containers (`lang="und"`
 means unknown). Set the document language only once its main content is translated. The quick switcher keeps its combobox
 and opener in sync, traps focus, and announces result counts; the portal and admin have a keyboard skip link.
+
+A static form that comes back refused (setup, sign-up, invites, password reset, account) says what's wrong with a
+`FormError` (`Components/Portal/FormError.cs`): the message, and the id of the field to fix. Put
+`@attributes="@FormError.Attributes(_error, "field-id", hint: "hint-id")"` on each field that can be to blame, in place of
+`aria-describedby` and `autofocus`. That field takes focus when the page opens, is marked `aria-invalid`, and is
+described by the message. An error about no field ("Too many attempts") goes with the field marked `first`.
 
 ### Header
 
