@@ -13,6 +13,7 @@
 @inject ILogger<SecretStore> SecretLog
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
+@inject Microsoft.Extensions.Caching.Memory.IMemoryCache Cache
 
 <PageTitle>Trakt · Homepage · Admin · HomePort</PageTitle>
 
@@ -104,7 +105,13 @@
     private bool CanConnect => _isAdmin && _savedApp && !_saved.IsDirty(_form);
 
     // A full page load: the route sends the browser on to Trakt.
-    private void Connect() => Navigation.NavigateTo("api/v2/" + TraktOAuth.RoutePath, forceLoad: true);
+    private void Connect()
+    {
+        if (Caller.Id is { } id)
+        {
+            Navigation.NavigateTo(TraktOAuth.StartPath(Cache, id), forceLoad: true);
+        }
+    }
 
     private string AccountText => !_linked ? "No Trakt account is connected yet."
         : _expires is { } expires ? $"A Trakt account is connected. Its access token runs out on {expires} and is renewed a day before."

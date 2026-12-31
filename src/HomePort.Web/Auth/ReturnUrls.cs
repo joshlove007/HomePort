@@ -113,8 +113,8 @@ internal static class ReturnUrls
 
     /// <summary>
     /// The few addresses on HomePort that send the browser on to another host: the gate's handshakes, a tab that opens
-    /// elsewhere, and the starts of single sign-on, of linking or confirming with it, and of linking Trakt. Written
-    /// plainly only: with dot segments, backslashes or encoded slashes it isn't one.
+    /// elsewhere, and the starts of single sign-on, of confirming with it, and of linking Trakt. Written plainly only:
+    /// with dot segments, backslashes or encoded slashes it isn't one, except for a slash in a tab's name.
     /// </summary>
     public static bool LeavesHomePort(HttpRequest request, string localPath)
     {
@@ -122,6 +122,13 @@ internal static class ReturnUrls
         if (!IsLocalPath(localPath) || raw.Contains('\\', StringComparison.Ordinal))
         {
             return false;
+        }
+
+        // "AC/DC" is /tab/AC%2FDC, and still a tab's page when a proxy decodes the slash.
+        var slashes = raw.Split('/');
+        if (slashes.Length > 2 && slashes[^2].Equals("tab", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = string.Join('/', slashes[..^1]) + "/" + TabName(slashes[^1]);
         }
 
         string[] path = [.. raw.Split('/').Skip(1).Select(Uri.UnescapeDataString)];
@@ -136,11 +143,60 @@ internal static class ReturnUrls
         {
             2 when Is(path, 0, "gate") => Is(path, 1, "handshake") || Is(path, 1, "jellyfin"),
             2 => Is(path, 0, "tab"),
-            3 when Is(path, 0, "oidc") => Is(path, 2, "link") || Is(path, 2, "confirm"),
+            3 when Is(path, 0, "oidc") => Is(path, 2, "confirm"),
             4 => Is(path, 0, "api") && Is(path, 1, "v2") && Is(path, 2, "oauth") && Is(path, 3, "trakt"),
             5 => Is(path, 0, "api") && Is(path, 1, "v2") && Is(path, 2, "oidc") && Is(path, 4, "authorize"),
             _ => false,
         };
+    }
+
+    // The name with its slashes left out, or as it is when what's around them isn't plain text.
+    private static string TabName(string segment)
+    {
+        var parts = Uri.UnescapeDataString(segment).Split('/');
+        return parts.Any(part => part.Length == 0 || part.Contains('\\', StringComparison.Ordinal) || Uri.UnescapeDataString(part) is "." or ".." ||
+                                 Uri.UnescapeDataString(part).AsSpan().ContainsAny('/', '\\'))
+            ? segment
+            : string.Concat(parts.Select(Uri.EscapeDataString));
+    }
+
+    /// <summary>
+    /// Whether a browser on HomePort would take <paramref name="url"/> to HomePort's own API (<see cref="IsPage"/>): as a
+    /// path, or as a full address on this host or the public one, in any form browsers accept.
+    /// </summary>
+    public static bool OpensOwnApi(HttpRequest request, string? publicUrl, string url)
+    {
+        var end = url.IndexOfAny(['?', '#']);
+        var flat = (end < 0 ? url : url[..end]).Trim().Replace('\\', '/');
+        var scheme = flat.StartsWith("https:", StringComparison.OrdinalIgnoreCase) ? 6 : flat.StartsWith("http:", StringComparison.OrdinalIgnoreCase) ? 5 : 0;
+        var rest = flat[scheme..];
+
+        // https:/api and https:api are paths too, on a page with the same scheme.
+        if (!rest.StartsWith("//", StringComparison.Ordinal))
+        {
+            if (!IsPage(request, "/" + rest.TrimStart('/')))
+            {
+                return true;
+            }
+
+            if (scheme == 0)
+            {
+                return false;
+            }
+        }
+
+        rest = rest.TrimStart('/');
+        var slash = rest.IndexOf('/', StringComparison.Ordinal);
+        var path = slash < 0 ? "/" : rest[slash..];
+        if (IsPage(request, path))
+        {
+            return false;
+        }
+
+        // An address whose host can't be told could be anywhere.
+        return !Uri.TryCreate((scheme == 5 ? "http://" : "https://") + (slash < 0 ? rest : rest[..slash]), UriKind.Absolute, out var opened) ||
+               (IsHost(opened, request.Host.Host) && (request.Host.Port is { } port ? opened.Port == port : opened.IsDefaultPort)) ||
+               (Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) && IsHost(opened, portal.Host) && (opened.Port == portal.Port || (portal.IsDefaultPort && opened.IsDefaultPort)));
     }
 
     // Whether the path is, or on its way through dot segments ever was, in HomePort's API or its audit download.
