@@ -48,6 +48,13 @@ public sealed partial class EdgeTests
         Assert.Equal("https.not-ready", (await SaveAsync(admin, on with { OverIt = false }))?.Code);
         Assert.Equal(HttpsState.Testing, (await SavedAsync()).State);
 
+        foreach (var secondStep in new[] { true, false })
+        {
+            await AskAsync(secondStep);
+            Assert.StartsWith("stepup.", (await SaveAsync(admin, on, confirmed: false))?.Code, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(HttpsState.Testing, (await SavedAsync()).State);
         Assert.Null(await SaveAsync(admin, on));
         Assert.Equal(HttpsState.On, Listeners.Settings.State);
         await PublicTrustAsync();
@@ -56,7 +63,8 @@ public sealed partial class EdgeTests
         Assert.Equal((HttpStatusCode.TemporaryRedirect, $"https://{Portal}/a%20b?c=%2Fd"), await PlainAsync(Portal, "/a%20b?c=%2Fd"));
         Assert.False(await SendsHstsAsync(Portal));
 
-        // Through the old proxy it proves nothing; over itself it does.
+        // Through the old proxy it proves nothing; over itself it does, without asking a new session for anything more.
+        await AskAsync(secondStep: true);
         using var client = Client(out _);
         var (cookies, token) = await SignedInAsync(client, admin);
         Assert.Equal("not-own-https", await ConfirmAsync(null, cookies, token));
@@ -66,7 +74,11 @@ public sealed partial class EdgeTests
 
         // Going back is tried too, and shows nothing over the https that stops being the way in.
         var saved = await SavedAsync();
-        Assert.Null(await SaveAsync(admin, on with { State = HttpsState.Testing, Seen = saved.Version() }));
+        var back = on with { State = HttpsState.Testing, Seen = saved.Version() };
+        Assert.StartsWith("stepup.", (await SaveAsync(admin, back, confirmed: false))?.Code, StringComparison.Ordinal);
+        await AskAsync(secondStep: false);
+        Assert.Null(await SaveAsync(admin, back));
+        await AskAsync(secondStep: true);
         Assert.False(await SendsHstsAsync(Portal));
         using var again = Client(out _);
         Assert.Equal("own-https", await ConfirmAsync(again, cookies, token));
@@ -201,6 +213,8 @@ public sealed partial class EdgeTests
         var edit = new HttpsEdit(HttpsState.Testing, _https, _redirect, before.Address, before.LocalAddress, before.Version(), HasTunnel: true, Tunnels: "192.168.1.60, ::ffff:192.168.1.61");
         Assert.Equal("validation", (await SaveAsync(admin, edit with { Tunnels = "tunnel.example.com" }))?.Code);
         Assert.Equal("validation", (await SaveAsync(admin, edit with { Tunnels = string.Join(' ', Enumerable.Range(1, 21).Select(i => $"192.168.1.{i}")) }))?.Code);
+        Assert.StartsWith("stepup.", (await SaveAsync(admin, edit, confirmed: false))?.Code, StringComparison.Ordinal);
+        Assert.StartsWith("stepup.", (await SaveAsync(admin, edit with { RedirectPort = FreePort() }, confirmed: false))?.Code, StringComparison.Ordinal);
         Assert.Null(await SaveAsync(admin, edit));
         Assert.Equal(["192.168.1.60", "192.168.1.61"], (await SavedAsync()).Tunnels!);
 

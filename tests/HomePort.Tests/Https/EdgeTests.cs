@@ -264,6 +264,33 @@ public sealed partial class EdgeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_international_name_finds_its_certificate()
+    {
+        // .NET hands over the name with its accents, while HomePort's names are in ASCII.
+        const string name = "xn--bcher-kva.example.net";
+        await using var backend = await GateBackend.StartAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
+            db.GatedApps.Add(new GatedApp { Host = name, BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, MinGroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Ct);
+        });
+        await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        var own = await AddCertificateAsync("own", name);
+        await StartAsync();
+        Assert.Equal(own, await ShownAsync(name));
+
+        using var client = Client(out _);
+        using var answer = await client.SendAsync(Get(name, "/"), Ct);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => ShownAsync("xn--mnchen-3ya.example.net"));
+
+        await SetAsync(HttpsState.On);
+        await UntilAsync(status => status is { Https: true, Redirect: true });
+        Assert.Equal((HttpStatusCode.TemporaryRedirect, $"https://{name}/x"), await PlainAsync(name, "/x"));
+    }
+
+    [Fact]
     public async Task A_renewed_certificate_is_used_without_a_restart()
     {
         var first = await AddCertificateAsync("wildcard", "*.example.com");
@@ -513,6 +540,8 @@ public sealed partial class EdgeTests : IAsyncLifetime
         Assert.True(Listeners.IsClosed(http));
         Assert.Equal("address.pending", (await SaveAsync(admin, new HttpsEdit(HttpsState.Testing, _https, _redirect, null, null, (await SavedAsync()).Version())))?.Code);
 
+        // Going back never asks, whatever saving asks for.
+        await AskAsync(secondStep: true);
         var changes = _factory.Services.GetRequiredService<AddressChanges>();
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
@@ -997,12 +1026,15 @@ public sealed partial class EdgeTests : IAsyncLifetime
     private async Task<HttpsSettings> SavedAsync() =>
         HttpsSettings.Parse(await _factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleOrDefaultAsync(Ct)))!;
 
-    private async Task<AdminError?> SaveAsync(User user, HttpsEdit edit)
+    private Task AskAsync(bool secondStep) =>
+        _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = secondStep }, Ct));
+
+    private async Task<AdminError?> SaveAsync(User user, HttpsEdit edit, bool confirmed = true)
     {
         AdminError? error;
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
-            var call = AdminCall.ForPage(scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, user));
+            var call = AdminCall.ForPage(scope.ServiceProvider, confirmed ? Confirmed.Caller(scope.ServiceProvider, user) : new CurrentUser(user.Id, user.Username, user.GroupId, "not-confirmed"));
             error = await AdminWrite.RunAsync(call.Db, () => HttpsAdmin.SaveAsync(call, edit, Portal, null, Ct), Ct);
         }
 

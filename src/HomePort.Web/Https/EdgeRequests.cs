@@ -77,7 +77,7 @@ internal static class EdgeRequests
 
             http.Connection.RemoteIpAddress = client;
             (http.Items[PeerItem], http.Items[WhyItem]) = (peer, why);
-            var host = GateSettings.NormalizeHostName(http.Request.Host.Host ?? string.Empty);
+            var host = CertificateNames.Asked(http.Request.Host.Host);
             if (edge.IsRedirect)
             {
                 Note();
@@ -166,7 +166,7 @@ internal static class EdgeRequests
     /// and only once that's settled (<see cref="IsSettled"/>).
     /// </summary>
     public static bool MaySendHsts(HttpContext http) =>
-        !Is(http) || (IsSettled(http) && http.RequestServices.GetRequiredService<UnknownHosts>().IsOwnName(GateSettings.NormalizeHostName(http.Request.Host.Host)));
+        !Is(http) || (IsSettled(http) && http.RequestServices.GetRequiredService<UnknownHosts>().IsOwnName(CertificateNames.Asked(http.Request.Host.Host)));
 
     /// <summary>
     /// Whether https is here to stay for the name asked for, so a browser may be told to insist on it, by HomePort or by an app: it's
@@ -182,7 +182,7 @@ internal static class EdgeRequests
     public static bool HasCertificate(HttpContext http) =>
         http.Features.Get<EdgeConnection>() is { IsRedirect: false, Certificate.Facts: { } facts } &&
         CertificateChooser.IsValid(facts, http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime) &&
-        CertificateNames.Covers(facts.Names, GateSettings.NormalizeHostName(http.Request.Host.Host));
+        CertificateNames.Covers(facts.Names, CertificateNames.Asked(http.Request.Host.Host));
 
     /// <summary>For the audit entry of a sign-in at the server's own address: which one. It shows that this way in works (<see cref="HttpsReadiness"/>).</summary>
     public static string LocalNote(HttpContext http) =>

@@ -501,7 +501,7 @@
         {
             var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
             var edit = new HttpsEdit(_state, _port, _redirectPort, _address, LocalToSave, _saved!.Version(), _hasTunnel, _tunnels, OverIt, You?.Address, _routerAccepted);
-            var (host, wayIn) = (new Uri(Navigation.BaseUri).IdnHost, Next);
+            var (host, wayIn) = (new Uri(Navigation.BaseUri).HostName(), Next);
             if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
             {
                 await Changing.RefreshAsync();

@@ -96,7 +96,7 @@ internal sealed partial class EdgeCertificates(
     public SslServerAuthenticationOptions Answer(TlsHandshakeCallbackContext handshake, HttpsSettings settings)
     {
         var edge = handshake.Connection.Features.Get<EdgeConnection>();
-        var name = GateSettings.NormalizeHostName(handshake.ClientHelloInfo.ServerName);
+        var name = CertificateNames.Asked(handshake.ClientHelloInfo.ServerName);
         SslStreamCertificateContext context;
         if (name.Length == 0)
         {
@@ -153,7 +153,7 @@ internal sealed partial class EdgeCertificates(
 /// </summary>
 internal sealed class EdgeNames(UnknownHosts hosts, GateConfig gate, WildcardProbes probes)
 {
-    /// <param name="name">Normalized (<see cref="GateSettings.NormalizeHostName"/>).</param>
+    /// <param name="name">Normalized (<see cref="CertificateNames.Asked"/>).</param>
     public bool IsKnown(string name) => IsServed(name) || probes.IsUnderWay(name);
 
     /// <summary>HomePort's own name or an app's.</summary>

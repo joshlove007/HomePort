@@ -30,6 +30,6 @@ internal sealed class UsableCertificates(CertificateFiles files, CertificateRoot
     {
         var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
         return [.. new[] { settings.Pending?.OldPublicUrl, AddressSnapshot.From(options.Compose, settings).Snapshot.PublicUrl }
-            .Select(url => Uri.TryCreate(url, UriKind.Absolute, out var portal) ? CertificateNames.Normalize(portal.IdnHost) : null).OfType<string>().Distinct(StringComparer.Ordinal)];
+            .Select(url => Uri.TryCreate(url, UriKind.Absolute, out var portal) ? CertificateNames.Normalize(portal.HostName()) : null).OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 }
