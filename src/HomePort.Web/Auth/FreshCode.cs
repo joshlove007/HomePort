@@ -37,7 +37,8 @@ internal static class FreshCode
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
     /// <param name="purpose">Names the wrong-code limit (<c>admin-high-code</c>, <c>plan-approve-code</c>).</param>
-    public static async Task<FreshCodeResult> CheckAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken)
+    /// <param name="atMost">How old a single sign-on may be at most, whatever the setting says.</param>
+    public static async Task<FreshCodeResult> CheckAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken, TimeSpan? atMost = null)
     {
         // These confirm a person; a token never does.
         if (call.IsToken)
@@ -48,11 +49,17 @@ internal static class FreshCode
         var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
         if (!settings.Required ||
             (call.Via.Kind == AdminVia.Ui && call.Caller.Id == user.Id &&
-             (await StepUp.SsoAsync(call.Services, user.Id, call.Caller.SessionId, settings, cancellationToken)).Counting is not null))
+             (await StepUp.SsoAsync(call.Services, user.Id, call.Caller.SessionId, settings, cancellationToken, atMost)).Counting is not null))
         {
             return FreshCodeResult.Ok;
         }
 
+        return await CheckCodeAsync(call, user, code, purpose, cancellationToken);
+    }
+
+    /// <summary>Only the code: single sign-on doesn't count for it, and it's checked also when an Admin turned asking off.</summary>
+    public static async Task<FreshCodeResult> CheckCodeAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken)
+    {
         var limits = call.Services.GetRequiredService<RequestLimits>();
         var key = purpose + ":" + user.Id.ToString(CultureInfo.InvariantCulture);
         if (limits.IsLimited(key, Attempts, Window))
@@ -97,24 +104,23 @@ internal static class FreshCode
             return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
         }
 
-        return await CheckAsync(call, user, code, purpose, cancellationToken) switch
+        return Refusal(await CheckAsync(call, user, code, purpose, cancellationToken));
+    }
+
+    internal static AdminError? Refusal(FreshCodeResult result) =>
+        result switch
         {
             FreshCodeResult.Ok => null,
             FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "stepup.code-limit"),
             FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "stepup.code"),
             _ => new AdminError(StatusCodes.Status409Conflict, NothingToConfirmWith, Code: "stepup.needs-2fa"),
         };
-    }
 }
 
 /// <summary>
-/// What someone typed to confirm a change that takes several saves (setting up SHIP saves its provider and the global
-/// settings). The first save checks it with <see cref="FreshCode.RequireAsync"/>; once that passed the later ones do too,
-/// since a code works only once and the first save itself stops single sign-on counting for this session. Someone with
-/// nothing to confirm with yet (no HomePort code, no single sign-on that could count) isn't stopped: they couldn't get
-/// one first without these very changes, and whoever holds their session could set up a code anyway. Each such change
-/// is recorded and raises a security alert. Removing the last thing they could confirm with is itself confirmed
-/// (<see cref="Oidc.OidcAdminActions.RemoveLinkAsync"/>), so a stolen session can't get here by taking it away.
+/// What someone typed to confirm a change to the sign-in settings (<see cref="Oidc.SignInProof.RequireForSettingsAsync"/>).
+/// Some take several saves (setting up SHIP saves its provider and the global settings): once the first passed the later ones
+/// do too, since a code works only once and the first save itself stops single sign-on counting for this session.
 /// </summary>
 internal sealed class Confirmation(string? code)
 {
@@ -127,10 +133,7 @@ internal sealed class Confirmation(string? code)
             return null;
         }
 
-        var status = await StepUp.StatusAsync(call.Services, call.Caller, cancellationToken);
-        var refused = !status.HasCode && status.CanConfirm.Count == 0 && !call.IsToken
-            ? null
-            : await FreshCode.RequireAsync(call, code, purpose, cancellationToken);
+        var refused = await Oidc.SignInProof.RequireForSettingsAsync(call, code, purpose, cancellationToken);
         _passed = refused is null;
         return refused;
     }

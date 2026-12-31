@@ -29,7 +29,9 @@
     private bool _enabled;
     private IReadOnlyList<BookmarkSection> _sections = [];
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => PageReads.InTurnAsync(HttpContext, LoadAsync);
+
+    private async Task LoadAsync()
     {
         var services = HttpContext.RequestServices;
         var settings = await BookmarksSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), HttpContext.RequestAborted);

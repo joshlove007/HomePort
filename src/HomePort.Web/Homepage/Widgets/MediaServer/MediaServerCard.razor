@@ -84,9 +84,14 @@
     private int _streamMs;
     private int _recentMs;
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync()
     {
         App = MediaServerApps.Find(AppType);
+        return PageReads.InTurnAsync(HttpContext, ReadAsync);
+    }
+
+    private async Task ReadAsync()
+    {
         var settings = await App.ReadSettingsAsync(Settings, HttpContext.RequestAborted);
         var shared = await Settings.GetAsync<PlexSettings>(PlexSettings.Section, HttpContext.RequestAborted);
         var groupId = CurrentUser.From(HttpContext).GroupId;

@@ -118,7 +118,8 @@ public sealed class ShipPlannerTests : IDisposable
         foreach (var (id, expected) in rule.Expected)
         {
             var row = Assert.Single(plan.Rows, r => r.AccountId == id);
-            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId, row.NeedsSorting));
+            // An Admin matched by name needs one too, but those are ticked before it's turned on.
+            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId, row.NeedsSorting) { Tick = row.IsOldAccount });
             var account = rule.Accounts.Single(a => a.Id == id);
             Assert.Equal(account.GroupId == GroupLevels.Admin && expected.Level != GroupLevels.Admin, plan.StoppedTokens.Any(t => t.Owner == account.Username));
         }

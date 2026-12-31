@@ -94,7 +94,8 @@ Because reset links go there, changing them is sensitive:
   with no password (single sign-on only) can't change them itself; an admin can.
 - On the Organizr-compatible `PUT /api/v2/users/{id}`, changing your own user name, password or primary email address
   also takes your current password, as `current_password`. Otherwise a stolen session could replace one and get past
-  the check above. Accounts with no password ask an admin.
+  the check above. Accounts with no password ask an admin. For another Admin or Co-Admin, a session
+  [confirms it's you](sso.md#what-else-asks-for-it) the same way (`current_password`, or `code`).
 - Admins change their own other addresses on their profile too; *Admin > Users* refuses it, since it asks for no password.
 - For an API token, changing them is High risk.
 - Every change made in HomePort is audited, and the addresses known before it get a notice.

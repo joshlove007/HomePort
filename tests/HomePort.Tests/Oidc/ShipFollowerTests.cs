@@ -1,0 +1,1101 @@
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Mail;
+using HomePort.Web.Users;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>Turning "Users and groups from SHIP" on, what it does to the accounts, its limits, and turning it off again.</summary>
+public sealed class ShipFollowerTests : IDisposable
+{
+    private const string Password = "Correct-horse-1";
+
+    private readonly OidcTestApp _test = new();
+    private readonly Guid _bossId;
+    private readonly List<Guid> _admins = [];
+    private readonly List<Guid> _family = [];
+    private Guid _adminGroup;
+    private Guid _familyGroup;
+
+    public ShipFollowerTests()
+    {
+        _bossId = Ship.Person("boss", email: "boss@example.com");
+        _admins.Add(_bossId);
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private FakeShipFeed Ship => _test.Ship;
+
+    public void Dispose() => _test.Dispose();
+
+    public static TheoryData<string> Cases => ShipRuleCases.Names;
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task The_rules_hold_for_real_accounts(string name)
+    {
+        using var rules = ShipRuleCases.Get(name);
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        var ids = new Dictionary<int, int>();
+        foreach (var account in rules.Accounts)
+        {
+            var user = await _test.AddUserAsync(account.Username, account.GroupId, change: u => (u.IdentifiersTrusted, u.DirectoryObjectId, u.Disabled) = (account.NameTrusted, account.DirectoryId, account.Disabled));
+            ids[account.Id] = user.Id;
+            await _test.WithDbAsync(async db =>
+            {
+                // An account has one link for each provider. A second old id is who HomePort followed them as.
+                db.ExternalLogins.AddRange(account.ShipIds.Select((id, i) => Link($"other{user.Id}-{i}", FakeIdp.Issuer, id, user.Id)));
+                db.ExternalLogins.AddRange(account.OldShipIds.Take(1).Select(id => Link(OidcPresets.Ship, "https://old.example.com", id, user.Id)));
+                db.ShipAccounts.AddRange(account.OldShipIds.Skip(1).Select(id => ShipFollower.Remember(new ShipAccount { UserId = user.Id, ShipId = id }, user)));
+                if (account.BlockedByShip)
+                {
+                    db.ShipAccounts.Add(ShipFollower.Remember(new ShipAccount { UserId = user.Id, BlockedReason = ShipReasons.Unmatched }, user));
+                }
+
+                return await db.SaveChangesAsync(Ct);
+            });
+        }
+
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, _test.Time);
+            await store.SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = true, Issuer = FakeIdp.Issuer, Links = [.. rules.Links] }, Ct);
+            await store.SaveAsync(ShipDirectoryState.Section, new ShipDirectoryState { Issuer = FakeIdp.Issuer }, Ct);
+            await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, rules.Ship.Snapshot(), Now, Ct), Ct);
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        // First without a tick. Then twice: the second time must change nothing.
+        for (var i = 0; i < 3; i++)
+        {
+            int[] ticks = [.. ids.Where(id => i > 0 || rules.Expected.GetValueOrDefault(id.Key)?.Tick != true).Select(id => id.Value)];
+            await _test.WithDbAsync(async db =>
+            {
+                await AdminWrite.RunAsync(db, async () =>
+                {
+                    await ShipFollower.ApplyAsync(db, new SettingsStore(db, _test.Time), Now, new ShipApproval([], ticks) { AllLosses = true }, Ct);
+                    return null;
+                }, Ct);
+                return true;
+            });
+
+            foreach (var (number, expected) in rules.Expected)
+            {
+                var user = await UserAsync(ids[number]);
+                Assert.Equal(expected.Tick && i == 0 ? null : expected.Level, user.Disabled ? null : user.GroupId);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Turning_it_on_does_what_the_preview_said_after_a_backup()
+    {
+        var alex = Family("alexandra", "alex@example.com");
+        var kim = Family("kim");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var alexUser = await AccountAsync("alex", GroupLevels.PowerUser, alex);
+        var stranger = await _test.AddUserAsync("stranger", GroupLevels.User);
+        await _test.SignedInClientAsync(stranger);
+
+        Assert.Null(await TurnOnAsync(boss));
+
+        var after = await UserAsync(alexUser.Id);
+        Assert.Equal(("alexandra", "alex@example.com", GroupLevels.User, false), (after.Username, after.Email, after.GroupId, after.Disabled));
+        Assert.True((await UserAsync(stranger.Id)).Disabled);
+        Assert.Equal(0, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == stranger.Id && !s.Revoked, Ct)));
+        Assert.Equal((GroupLevels.Admin, false), ((await UserAsync(boss.Id)).GroupId, (await UserAsync(boss.Id)).Disabled));
+        var added = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Username == "kim", Ct));
+        Assert.Equal((GroupLevels.User, ShipFollower.AuthSource, kim, true), (added.GroupId, added.AuthSource, added.DirectoryObjectId, added.IdentifiersTrusted));
+        var on = await _test.WithDbAsync(db => db.AuditLog.AsNoTracking().SingleAsync(a => a.Action == ShipSwitch.OnAction, Ct));
+        Assert.Contains("Backup ", on.Detail, StringComparison.Ordinal);
+
+        // Turning it on isn't counted against the limit of the next hour.
+        Assert.Equal(0, await _test.WithDbAsync(db => db.ShipAccounts.CountAsync(a => a.LastLossAt != null, Ct)));
+    }
+
+    [Fact]
+    public async Task A_preview_that_is_out_of_date_turns_nothing_on()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        await ReadyAsync(boss);
+        var seen = ShipSwitch.Fingerprint(await PlanAsync());
+        Ship.Items.Single(i => (string)i["id"]! == alex.ToString())["enabled"] = false;
+
+        var error = await TurnOnAsync(boss, seen);
+
+        Assert.Equal(ShipSwitch.LooksDifferent, error?.Message);
+        Assert.False(await _test.WithDbAsync(db => ShipMode.IsOnAsync(db, Ct)));
+        Assert.False((await UserAsync(user.Id)).Disabled);
+        Assert.Equal(0, await _test.WithDbAsync(db => db.ShipAccounts.CountAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Only_an_admin_who_stays_one_and_with_a_local_account_can_turn_it_on()
+    {
+        Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var other = await _test.AddUserAsync("other", GroupLevels.Admin);
+        var co = await _test.AddUserAsync("co", GroupLevels.CoAdmin);
+        await ReadyAsync(boss, localAccount: false);
+
+        Assert.Contains("Local account", (await TurnOnAsync(boss, ready: true))!.Message, StringComparison.Ordinal);
+        await AddLocalAccountAsync();
+        Assert.Contains("You stay an Admin", (await TurnOnAsync(other, ready: true))!.Message, StringComparison.Ordinal);
+        Assert.NotNull(await TurnOnAsync(co, ready: true));
+        Assert.False(await _test.WithDbAsync(db => ShipMode.IsOnAsync(db, Ct)));
+        Assert.Null(await TurnOnAsync(boss, ready: true));
+    }
+
+    [Fact]
+    public async Task An_admin_matched_by_name_only_must_be_ticked()
+    {
+        var boss = await _test.AddUserAsync("boss", GroupLevels.Admin);
+        await ReadyAsync(boss);
+
+        Assert.Contains("Tick", (await TurnOnAsync(boss, ready: true, ticks: []))!.Message, StringComparison.Ordinal);
+        Assert.Null(await TurnOnAsync(boss, ready: true, ticks: [boss.Id]));
+    }
+
+    [Fact]
+    public async Task The_checklist_names_who_has_to_be_sorted_out_and_which_admins_go()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await AccountAsync("alex", GroupLevels.User, alex);
+        // Somebody else's link to the same person, and an Admin nobody in SHIP matches.
+        var old = await _test.AddUserAsync("alex.old", GroupLevels.User);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = OidcPresets.Ship, Issuer = FakeIdp.Issuer, Subject = alex.ToString(), UserId = old.Id, Linked = Now });
+            return await db.SaveChangesAsync(Ct);
+        });
+        await _test.AddUserAsync("other", GroupLevels.Admin);
+        await ReadyAsync(boss);
+
+        var steps = ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, await PlanAsync(), new HashSet<int>(), boss.Id, false));
+
+        var sort = steps.Single(s => s.Kind == ShipStepKind.Sort);
+        Assert.NotNull(sort.Todo);
+        Assert.Contains(sort.Who, w => w.StartsWith("alex: ", StringComparison.Ordinal));
+        Assert.Contains(sort.Who, w => w.StartsWith("alex.old: ", StringComparison.Ordinal));
+        var admins = steps.Single(s => s.Kind == ShipStepKind.Admins);
+        Assert.Null(admins.Todo);
+        Assert.StartsWith("other: loses access", Assert.Single(admins.Who), StringComparison.Ordinal);
+        Assert.Contains("sorting out", (await TurnOnAsync(boss, ready: true))!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Turning_it_on_applies_everybody_before_the_first_sign_in()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var outside = Ship.Person("outside");
+        await AccountAsync("outside", GroupLevels.Admin, outside);
+        var lower = Family("lower");
+        var second = await AccountAsync("lower", GroupLevels.CoAdmin, lower);
+
+        Assert.Null(await TurnOnAsync(boss));
+        // SHIP can't be asked, so only what turning it on did counts.
+        Ship.Instead = _ => new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+
+        Assert.Null(await SignInAsync(outside, "outside"));
+        Assert.Equal((second.Id, GroupLevels.User), await SignInAsync(lower, "lower"));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task Turning_it_on_that_stops_halfway_changes_nothing(int after)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        for (var i = 0; i < 4; i++)
+        {
+            await AccountAsync($"person{i}", GroupLevels.CoAdmin, Family($"person{i}"));
+        }
+
+        await ReadyAsync(boss);
+        var before = await UsersAsync();
+        var changed = 0;
+        _test.Saves.Before = data => data.Context!.ChangeTracker.Entries<User>().Any(e => e.Property(u => u.GroupId).IsModified) && ++changed > after
+            ? throw new InvalidOperationException("The disk is full.") : Task.CompletedTask;
+
+        var error = await TurnOnAsync(boss, ready: true);
+        _test.Saves.Before = null;
+
+        Assert.Contains("nothing changed", error!.Message, StringComparison.Ordinal);
+        Assert.True(changed > after);
+        Assert.Equal(before, await UsersAsync());
+        Assert.False(await _test.WithDbAsync(async db => await db.ShipPeople.AnyAsync(Ct) || await db.ShipAccounts.AnyAsync(Ct) ||
+            (await new SettingsStore(db, _test.Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct)).On));
+    }
+
+    [Fact]
+    public async Task Signing_in_applies_what_a_read_stored_but_couldnt_apply()
+    {
+        var (_, users) = await FamilyOfAsync(6);
+        var (gone, account) = users[0];
+        Members(_familyGroup, users.Skip(1).Select(u => u.Id));
+        // The copy is stored, then changing the account fails.
+        _test.Saves.Before = data => data.Context!.ChangeTracker.Entries<User>().Any(e => e.State == EntityState.Modified)
+            ? throw new InvalidOperationException("The disk is full.") : Task.CompletedTask;
+        Assert.False(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Null(await SignInAsync(gone, "person1"));
+        Assert.False(await _test.WithDbAsync(db => db.Users.Where(u => u.Id == account.Id).Select(u => u.Disabled).SingleAsync(Ct)));
+        _test.Saves.Before = null;
+
+        Assert.Null(await SignInAsync(gone, "person1"));
+
+        Assert.True(await _test.WithDbAsync(db => db.Users.Where(u => u.Id == account.Id).Select(u => u.Disabled).SingleAsync(Ct)));
+        Assert.Equal((users[1].User.Id, GroupLevels.User), await SignInAsync(users[1].Id, "person2"));
+    }
+
+    [Fact]
+    public async Task Whoever_waits_for_an_admin_keeps_signing_in_unless_ship_disabled_them()
+    {
+        var (_, users) = await FamilyOfAsync(6);
+        Item(users[0].Id)["enabled"] = false;
+        Members(_familyGroup, []);
+
+        Assert.True(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
+
+        var held = await _test.WithDbAsync(async db => (await new SettingsStore(db, _test.Time).GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, Ct)).Held);
+        Assert.Equal(users.Select(u => new ShipHeldLoss(u.User.Id, null)).OrderBy(h => h.UserId), held);
+        Assert.Null(await SignInAsync(users[0].Id, "person1"));
+        Assert.Equal((users[1].User.Id, GroupLevels.User), await SignInAsync(users[1].Id, "person2"));
+    }
+
+    [Fact]
+    public async Task One_or_two_losses_happen_by_themselves_and_access_comes_back()
+    {
+        var alex = Family("alex");
+        var robin = Family("robin");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var alexUser = await AccountAsync("alex", GroupLevels.User, alex);
+        var robinUser = await AccountAsync("robin", GroupLevels.User, robin);
+        Assert.Null(await TurnOnAsync(boss));
+        await _test.SignedInClientAsync(alexUser);
+
+        Item(alex)["enabled"] = false;
+        _family.Remove(robin);
+        Members(_familyGroup, _family);
+        await ReadAsync();
+
+        Assert.True((await UserAsync(alexUser.Id)).Disabled);
+        Assert.Equal(0, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == alexUser.Id && !s.Revoked, Ct)));
+        Assert.True((await UserAsync(robinUser.Id)).Disabled);
+        Assert.Equal([ShipReasons.Disabled, ShipReasons.NoGroup], await ReasonsAsync(alexUser.Id, robinUser.Id));
+
+        Item(alex)["enabled"] = true;
+        await ReadAsync();
+        Assert.False((await UserAsync(alexUser.Id)).Disabled);
+        Assert.True((await UserAsync(robinUser.Id)).Disabled);
+    }
+
+    [Fact]
+    public async Task Somebody_an_admin_disabled_here_stays_disabled()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        Assert.Null(await TurnOnAsync(boss));
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct));
+
+        await ReadAsync();
+        Item(alex)["enabled"] = false;
+        await ReadAsync();
+        Item(alex)["enabled"] = true;
+        await ReadAsync();
+
+        Assert.True((await UserAsync(user.Id)).Disabled);
+    }
+
+    [Fact]
+    public async Task Too_many_losses_all_wait_and_only_the_approved_ones_happen()
+    {
+        var (boss, users) = await FamilyOfAsync(4);
+        var kim = Family("kim");
+        Members(_familyGroup, [kim]);
+        await ReadAsync();
+
+        Assert.All(await Task.WhenAll(users.Select(u => UserAsync(u.User.Id))), u => Assert.False(u.Disabled));
+        // New people still get in.
+        Assert.True(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.DirectoryObjectId == kim, Ct)));
+        Assert.Single(await AuditAsync(ShipFollower.HeldAction));
+        await ReadAsync();
+        Assert.Single(await AuditAsync(ShipFollower.HeldAction));
+
+        // Approving one doesn't let the other three through, now or at the next look.
+        var first = users[0].User;
+        Assert.Null(await ApproveAsync(boss, [new ShipHeldLoss(first.Id, null)]));
+        await ReadAsync();
+        Assert.Equal([true, false, false, false], (await Task.WhenAll(users.Select(u => UserAsync(u.User.Id)))).Select(u => u.Disabled));
+
+        // Put right in SHIP, they leave the list.
+        Members(_familyGroup, _family.Skip(1));
+        await ReadAsync();
+        Assert.Empty((await StateAsync()).Held);
+        Assert.Equal(ShipSwitch.LooksDifferent, (await ApproveAsync(boss, [new ShipHeldLoss(users[1].User.Id, null)]))?.Message);
+    }
+
+    [Fact]
+    public async Task Losses_one_after_another_count_together_for_an_hour()
+    {
+        var (_, users) = await FamilyOfAsync(4);
+        for (var gone = 1; gone <= 3; gone++)
+        {
+            Members(_familyGroup, users.Skip(gone).Select(u => u.Id));
+            await ReadAsync();
+        }
+
+        Assert.Equal([true, true, false, false], (await Task.WhenAll(users.Select(u => UserAsync(u.User.Id)))).Select(u => u.Disabled));
+        // It keeps waiting, also when the hour is over.
+        _test.Time.Offset += TimeSpan.FromHours(2);
+        await ReadAsync();
+        Assert.False((await UserAsync(users[2].User.Id)).Disabled);
+    }
+
+    [Fact]
+    public async Task Somebody_ship_disabled_is_shut_out_at_once_while_the_change_waits()
+    {
+        var alex = Ship.Person("alex", email: "alex@example.com");
+        _admins.Add(alex);
+        var alexUser = await AccountAsync("alex", GroupLevels.Admin, alex);
+        var (_, users) = await FamilyOfAsync(6);
+        using var admin = await _test.SignedInClientAsync(alexUser);
+        using var member = await _test.SignedInClientAsync(users[0].User);
+        using var other = await _test.SignedInClientAsync(users[1].User);
+        Assert.Equal((200, 200, 200), (await GateAsync(admin, 0), await GateAsync(member, 4), await GateAsync(other, 4)));
+        // The first read is always a full one, and those only tell who is there.
+        await ReadAsync();
+
+        Item(alex)["enabled"] = false;
+        Item(users[0].Id)["enabled"] = false;
+        foreach (var (id, reason) in new[] { (users[2].Id, "deleted"), (users[3].Id, "out-of-scope") })
+        {
+            Ship.Reasons[id] = reason;
+            Ship.Items.Remove(Item(id));
+        }
+
+        Members(_familyGroup, [users[0].Id, users[5].Id]);
+        await ReadAsync();
+
+        int[] waiting = [alexUser.Id, users[0].User.Id, users[1].User.Id, users[2].User.Id, users[3].User.Id, users[4].User.Id];
+        Assert.Equal(waiting.Order(), (await StateAsync()).Held.Select(h => h.UserId));
+        Assert.NotEqual(200, await GateAsync(admin, 0));
+        Assert.NotEqual(200, await GateAsync(member, 4));
+        Assert.Equal(200, await GateAsync(other, 4));
+        // What an API token's owner is asked for as well.
+        Assert.True((await UserAsync(alexUser.Id)).Disabled);
+        Assert.True((await UserAsync(users[2].User.Id)).Disabled);
+        // Only not shared any more: that can be a slip in SHIP, so they keep what they have as well.
+        Assert.False((await UserAsync(users[3].User.Id)).Disabled);
+        await ReadAsync();
+        Assert.Equal(waiting.Order(), (await StateAsync()).Held.Select(h => h.UserId));
+        Assert.Single(await AuditAsync(ShipFollower.HeldAction));
+
+        // Enabled again, but in no group: there's nothing to give back.
+        Item(users[0].Id)["enabled"] = true;
+        Members(_familyGroup, [users[5].Id]);
+        await ReadAsync();
+        Assert.True((await UserAsync(users[0].User.Id)).Disabled);
+    }
+
+    [Fact]
+    public async Task Getting_admin_access_back_is_written_down_with_the_level()
+    {
+        var alex = Ship.Person("alex", email: "alex@example.com");
+        _admins.Add(alex);
+        var user = await AccountAsync("alex", GroupLevels.Admin, alex);
+        await FamilyOfAsync(6);
+        foreach (var enabled in new[] { false, true })
+        {
+            Item(alex)["enabled"] = enabled;
+            await ReadAsync();
+            Assert.Equal(!enabled, (await UserAsync(user.Id)).Disabled);
+        }
+
+        // The exact words the security alerts look for.
+        Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {user.Id} 'alex': enabled, from SHIP; in group 0");
+    }
+
+    [Fact]
+    public async Task What_waits_never_holds_up_what_comes_later()
+    {
+        var (_, users) = await FamilyOfAsync(6);
+        Members(_familyGroup, users.Skip(3).Select(u => u.Id));
+        await ReadAsync();
+        Assert.Equal(3, (await StateAsync()).Held.Count);
+
+        _test.Time.Offset += TimeSpan.FromHours(3);
+        Members(_familyGroup, users.Skip(4).Select(u => u.Id));
+        await ReadAsync();
+
+        Assert.True((await UserAsync(users[3].User.Id)).Disabled);
+        Assert.Equal(users.Take(3).Select(u => u.User.Id), (await StateAsync()).Held.Select(h => h.UserId));
+    }
+
+    [Fact]
+    public async Task The_last_admin_waiting_holds_only_that_admin()
+    {
+        var (boss, users) = await FamilyOfAsync(4);
+        Members(_adminGroup, []);
+        Members(_familyGroup, [.. _family, _bossId]);
+        await ReadAsync();
+        _test.Time.Offset += TimeSpan.FromDays(1);
+        Members(_familyGroup, [.. _family.Skip(1), _bossId]);
+        await ReadAsync();
+
+        Assert.True((await UserAsync(users[0].User.Id)).Disabled);
+        Assert.Equal([boss.Id], (await StateAsync()).Held.Select(h => h.UserId));
+    }
+
+    [Fact]
+    public async Task Losing_people_slowly_waits_too()
+    {
+        var (_, users) = await FamilyOfAsync(12);
+        for (var gone = 2; gone <= 12; gone += 2)
+        {
+            Members(_familyGroup, users.Skip(gone).Select(u => u.Id));
+            await ReadAsync();
+            _test.Time.Offset += TimeSpan.FromMinutes(61);
+        }
+
+        Assert.Equal(4, (await Task.WhenAll(users.Select(u => UserAsync(u.User.Id)))).Count(u => u.Disabled));
+        Assert.NotEmpty(await AuditAsync(ShipFollower.HeldAction));
+    }
+
+    [Fact]
+    public async Task An_admins_own_block_stays_however_often_it_is_turned_off_and_on()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        Assert.Null(await TurnOnAsync(boss));
+        Item(alex)["enabled"] = false;
+        await ReadAsync();
+        Assert.Null(await TurnOffAsync(boss, null));
+
+        await DisableByHandAsync(boss, user.Id, false);
+        await DisableByHandAsync(boss, user.Id, true);
+        Item(alex)["enabled"] = true;
+        Assert.Null(await TurnOnAsync(boss, ready: true));
+        await ReadAsync();
+        Assert.True((await UserAsync(user.Id)).Disabled);
+
+        // And on by hand first, then blocked by hand while it's on.
+        Assert.Null(await TurnOffAsync(boss, null));
+        await DisableByHandAsync(boss, user.Id, false);
+        Assert.Null(await TurnOnAsync(boss, ready: true));
+        await DisableByHandAsync(boss, user.Id, true);
+        await ReadAsync();
+        Assert.True((await UserAsync(user.Id)).Disabled);
+    }
+
+    [Fact]
+    public async Task Turning_it_on_again_only_brings_back_who_an_admin_ticks()
+    {
+        var robin = Family("robin");
+        var kim = Family("kim");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var robinUser = await AccountAsync("robin", GroupLevels.User, robin);
+        Assert.Null(await TurnOnAsync(boss));
+        Assert.Null(await TurnOffAsync(boss, await UndoRowsAsync()));
+        var kimId = await _test.WithDbAsync(db => db.Users.Where(u => u.DirectoryObjectId == kim).Select(u => u.Id).SingleAsync(Ct));
+        await DisableByHandAsync(boss, robinUser.Id, true);
+        Assert.True((await UserAsync(kimId)).Disabled);
+
+        // The checklist names both, and neither stops it from being turned on.
+        var plan = await PlanAsync();
+        Assert.Equal([robinUser.Id, kimId], plan.Rows.Where(r => r.NeedsTick).Select(r => r.AccountId!.Value).Order());
+        var steps = await _test.WithDbAsync(async db => ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, plan, new HashSet<int> { kimId }, boss.Id, false)));
+        var step = steps.Single(s => s.Kind == ShipStepKind.Blocked);
+        Assert.Null(step.Todo);
+        Assert.Equal(2, step.Who.Count);
+
+        Assert.Null(await TurnOnAsync(boss, ready: true, ticks: [kimId]));
+        await ReadAsync();
+        Assert.Equal((false, true), ((await UserAsync(kimId)).Disabled, (await UserAsync(robinUser.Id)).Disabled));
+
+        // Put back, both are as they were before this time.
+        Assert.Null(await TurnOffAsync(boss, await UndoRowsAsync()));
+        Assert.Equal((true, true), ((await UserAsync(kimId)).Disabled, (await UserAsync(robinUser.Id)).Disabled));
+    }
+
+    public static TheoryData<string> Orders => ShipRuleCases.OrderNames;
+
+    [Theory]
+    [MemberData(nameof(Orders))]
+    public async Task The_rules_hold_whatever_the_order(string name)
+    {
+        var order = ShipRuleCases.GetOrder(name);
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var id = Guid.NewGuid();
+        var others = Enumerable.Range(1, 8).Select(i => Family($"other{i}")).ToList();
+        if (order.Known)
+        {
+            Ship.Person("jamie", id: id);
+            (order.Level == GroupLevels.Admin ? _admins : _family).Add(id);
+        }
+
+        var user = await _test.AddUserAsync("jamie", order.Level, "old.jamie@example.com", u => u.DirectoryObjectId = order.Known ? id : null);
+        Assert.Null(await TurnOnAsync(boss));
+        Assert.Equal(!order.Known, (await UserAsync(user.Id)).Disabled);
+        var on = true;
+        foreach (var step in order.Steps)
+        {
+            switch (step.What)
+            {
+                case "new without a group" or "new and disabled":
+                    Ship.Person("jamie", id: id, enabled: step.What == "new without a group", email: "new.jamie@example.com");
+                    break;
+                case "in Family" or "in Family, not in Admins":
+                    Members(_adminGroup, [_bossId]);
+                    Members(_familyGroup, [.. others, id]);
+                    break;
+                case "in Admins":
+                    Members(_adminGroup, [_bossId, id]);
+                    break;
+                case "without a group":
+                    Members(_adminGroup, [_bossId]);
+                    Members(_familyGroup, others);
+                    break;
+                case "disabled" or "enabled":
+                    Item(id)["enabled"] = step.What == "enabled";
+                    break;
+                case "disabled with three others":
+                    foreach (var gone in others.Take(3).Append(id))
+                    {
+                        Item(gone)["enabled"] = false;
+                    }
+
+                    break;
+                case "ticked":
+                    Assert.Null(await ApproveAsync(boss, [], [user.Id]));
+                    break;
+                case "disabled by hand" or "enabled by hand":
+                    await DisableByHandAsync(boss, user.Id, step.What == "disabled by hand");
+                    break;
+                case "off, keep" or "off, put back":
+                    Assert.Null(await TurnOffAsync(boss, step.What == "off, keep" ? null : await UndoRowsAsync()));
+                    on = false;
+                    break;
+                case "on" or "on, ticked" or "on, not named":
+                    // Whoever is blocked, and could get in, is named beforehand. Without access in SHIP there's nothing to ask yet.
+                    var named = (await PlanAsync()).Rows.Single(r => r.AccountId == user.Id);
+                    Assert.Equal((step.What != "on, not named", false), (named.NeedsTick, named.MustTick));
+                    Assert.Null(await TurnOnAsync(boss, ready: true, ticks: step.What == "on, ticked" ? [user.Id] : []));
+                    on = true;
+                    break;
+                case "read again":
+                    break;
+                default:
+                    Assert.Fail(step.What);
+                    break;
+            }
+
+            if (on)
+            {
+                await ReadAsync();
+            }
+
+            var now = await UserAsync(user.Id);
+            Assert.Equal((step.What, step.Level), (step.What, now.Disabled ? null : now.GroupId));
+            var state = await StateAsync();
+            Assert.Equal((step.What, step.Asks), (step.What, state.Matches.Contains(user.Id)));
+            if (step.Asks)
+            {
+                Assert.Equal((null, "old.jamie@example.com"), (await _test.WithDbAsync(db => db.ShipAccounts.Where(a => a.UserId == user.Id).Select(a => a.ShipId).SingleAsync(Ct)), now.Email));
+                Assert.NotEmpty(await AuditAsync(ShipFollower.MatchAction));
+                // What an Admin needs to tell the two apart.
+                var asked = (await _test.WithDbAsync(db => ShipFollower.LookAsync(db, new SettingsStore(db, _test.Time), Now, ShipApproval.None, Ct))).Matches.Single();
+                Assert.Equal("The account in HomePort: old.jamie@example.com, never signed in. The person in SHIP: jamie, new.jamie@example.com.", asked.Compare);
+                Assert.Null(await SignInAsync(id, "jamie"));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Turning_it_on_ends_every_sign_in_that_isnt_with_this_ship()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var users = new Dictionary<string, User>();
+        var sam = Family("sam");
+        var robin = Family("robin");
+        foreach (var name in new[] { "alex", "kim", "sam", "robin", "taylor" })
+        {
+            users[name] = await AccountAsync(name, GroupLevels.User, name == "alex" ? alex : name == "sam" ? sam : name == "robin" ? robin : Family(name));
+        }
+
+        await ReadyAsync(boss);
+        var caller = await CallerAsync(boss);
+        var local = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Ct));
+        string Add(HomePortDb db, User user, string id, string? method, DateTime created)
+        {
+            db.Sessions.Add(new Session { Id = id, UserId = user.Id, Created = created, LastSeen = created, Expires = Now.AddDays(300), Method = method });
+            return id;
+        }
+
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(Link(OidcPresets.Ship, FakeIdp.Issuer, alex, users["alex"].Id));
+            db.ExternalLogins.Add(Link(OidcPresets.Ship, "https://old.example.com", Guid.NewGuid(), users["kim"].Id));
+            Add(db, users["alex"], "alex-ship", "oidc:ship", Now.AddMinutes(5));
+            Add(db, users["alex"], "alex-password", "local", Now);
+            Add(db, users["kim"], "kim-old-ship", "oidc:ship", Now);
+            Add(db, users["sam"], "sam-other", "oidc:keycloak", Now);
+            Add(db, users["robin"], "robin-imported", null, Now);
+            Add(db, users["taylor"], "taylor-password", "local", Now);
+            Add(db, local, "local", "local", Now);
+            Add(db, boss, "boss-elsewhere", "local", Now);
+            Add(db, boss, "boss-here", "local", Now);
+            return await db.SaveChangesAsync(Ct);
+        });
+        caller = caller with { SessionId = "boss-here" };
+
+        // robin becomes an Admin, which ends their session by itself. sam loses access and taylor is locked: neither can sign in again.
+        Members(_adminGroup, [_bossId, robin]);
+        Members(_familyGroup, _family.Where(f => f != sam));
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == users["taylor"].Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Locked, true), Ct));
+
+        var plan = await PlanAsync();
+        Assert.Equal(3, ShipSwitch.SignedOut(plan, new HashSet<int>(), await _test.WithDbAsync(db => ShipSwitch.SignedInOtherwiseAsync(db, FakeIdp.Issuer, Now, Ct)), caller.Id));
+        Assert.Null(await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(), false, null, Ct));
+        Assert.Contains("3 people have to sign in again", Assert.Single(await AuditAsync(ShipSwitch.OnAction)).Detail, StringComparison.Ordinal);
+
+        var left = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().Where(s => !s.Revoked).ToDictionaryAsync(s => s.Id, s => s.Expires, Ct));
+        Assert.Equal(["alex-ship", "boss-here", "local"], left.Keys.Where(k => k.Contains('-', StringComparison.Ordinal) || k == "local").Order(StringComparer.Ordinal));
+        Assert.InRange(left["boss-here"], Now.AddHours(23), Now.AddDays(1));
+        Assert.True(left["local"] > Now.AddDays(200));
+
+        // Turning it off ends nobody's sign-in with SHIP.
+        Assert.Null(await TurnOffAsync(boss, null));
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.Where(s => s.Id == "alex-ship").Select(s => s.Revoked).SingleAsync(Ct)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task It_cant_be_turned_on_while_sign_in_with_ship_is_off(bool everything)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await ReadyAsync(boss);
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, _test.Time);
+            if (everything)
+            {
+                var all = await store.GetAsync<OidcSettings>(OidcSettings.Section, Ct);
+                all.Enabled = false;
+                await store.SaveAsync(OidcSettings.Section, all, Ct);
+            }
+            else
+            {
+                var ship = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct);
+                ship.Enabled = false;
+                await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), ship, Ct);
+            }
+
+            return true;
+        });
+
+        Assert.Contains("switched off", (await TurnOnAsync(boss, ready: true))!.Message, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => ShipMode.IsOnAsync(db, Ct)));
+    }
+
+    [Theory]
+    [InlineData("keycloak")]
+    [InlineData("password")]
+    public async Task A_sign_in_that_is_being_saved_while_its_turned_on_ends_too(string way)
+    {
+        const string username = "sam";
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var sam = await AccountAsync(username, GroupLevels.User, Family(username));
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == sam.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, UserRules.HashPassword(sam, Password)), Ct));
+        await ReadyAsync(boss);
+        // At another address, or it would count as SHIP itself.
+        await _test.ConfigureAsync("keycloak", provider: p => p.DiscoveryUrl += "?realm=other");
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sam-there", UserId = sam.Id, Linked = Now });
+            return await db.SaveChangesAsync(Ct);
+        });
+        _test.Idp.Claims = FakeIdp.Person("sam-there", username, null);
+        var seen = ShipSwitch.Fingerprint(await PlanAsync());
+        var caller = await CallerAsync(boss);
+        AdminError? refused = null;
+        var turnedOn = false;
+        _test.Saves.Before = async e =>
+        {
+            if (!turnedOn && e.Context!.ChangeTracker.Entries<Session>().Any(s => s.State == EntityState.Added))
+            {
+                turnedOn = true;
+                refused = await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, seen, new HashSet<int>(), false, null, Ct);
+            }
+        };
+
+        _test.SignIns.Clear();
+        using var client = _test.Client();
+        using var response = way == "keycloak" ? await _test.SignInAsync(client)
+            : await client.PostAsJsonAsync(new Uri("/api/v2/login", UriKind.Relative), new { username, password = Password }, Ct);
+
+        Assert.True(turnedOn);
+        Assert.Null(refused);
+        Assert.Empty(_test.SignIns);
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == sam.Id).Select(s => s.Revoked).SingleAsync(Ct)));
+        Assert.Equal(401, await GateAsync(client, GroupLevels.User));
+    }
+
+    [Fact]
+    public async Task An_admin_locked_in_ship_is_told_and_has_to_say_they_know()
+    {
+        var alex = Ship.Person("alex");
+        _admins.Add(alex);
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await AccountAsync("alex", GroupLevels.Admin, alex);
+        await ReadyAsync(boss);
+        var caller = await CallerAsync(boss);
+        Item(_bossId)["locked"] = true;
+        var plan = await PlanAsync();
+        ShipStep You(bool knows) => ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, plan, new HashSet<int>(), boss.Id, false) { KnowsLocked = knows }).Single(s => s.Kind == ShipStepKind.You);
+
+        Assert.Equal((true, true), (You(false).Todo is not null, You(false).Warning is not null));
+        // Still yellow once they said so.
+        Assert.Equal((false, true), (You(true).Todo is not null, You(true).Warning is not null));
+
+        async Task<AdminError?> OnAsync(bool knows) => await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(), knows, null, Ct);
+        Assert.Contains("You stay an Admin", (await OnAsync(false))!.Message, StringComparison.Ordinal);
+        Assert.Null(await OnAsync(true));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_admin_who_gets_in_with_ship_cant_be_a_locked_one(bool inShip)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await ReadyAsync(boss);
+        Item(_bossId)["locked"] = inShip;
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == boss.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Locked, !inShip), Ct));
+        var local = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Ct));
+
+        Assert.Contains("boss is locked", (await TurnOnAsync(local, ready: true))!.Message, StringComparison.Ordinal);
+
+        Item(_bossId)["locked"] = false;
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == boss.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Locked, false), Ct));
+        Assert.Null(await TurnOnAsync(local, ready: true));
+    }
+
+    [Fact]
+    public async Task A_new_person_gets_an_old_blocked_account_only_when_an_admin_says_so()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var old = await _test.AddUserAsync("jamie", GroupLevels.User, "old.jamie@example.com");
+        Assert.Null(await TurnOnAsync(boss));
+        Assert.True((await UserAsync(old.Id)).Disabled);
+
+        var jamie = Family("jamie", "new.jamie@example.com");
+        Members(_familyGroup, _family);
+        await ReadAsync();
+        await ReadAsync();
+
+        var after = await UserAsync(old.Id);
+        Assert.Equal((true, "old.jamie@example.com"), (after.Disabled, after.Email));
+        Assert.Null(await SignInAsync(jamie, "jamie"));
+        Assert.Contains("'jamie'", Assert.Single(await AuditAsync(ShipFollower.MatchAction)).Detail, StringComparison.Ordinal);
+
+        Assert.Null(await ApproveAsync(boss, [], [old.Id]));
+        after = await UserAsync(old.Id);
+        Assert.Equal((false, "new.jamie@example.com"), (after.Disabled, after.Email));
+        Assert.Equal((old.Id, GroupLevels.User), await SignInAsync(jamie, "jamie"));
+    }
+
+    [Fact]
+    public async Task Names_homeport_cant_take_arent_tried_again_every_minute()
+    {
+        var one = Family("one", "same@example.com");
+        var two = Family("two", "same@example.com");
+        var three = Family("three", "not an address");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        foreach (var (name, id) in new[] { ("one", one), ("two", two), ("three", three) })
+        {
+            await AccountAsync(name, GroupLevels.User, id);
+        }
+
+        Item(three)["displayName"] = new string('x', 201);
+        Assert.Null(await TurnOnAsync(boss));
+
+        var following = await _test.WithDbAsync(db => ShipFollower.LookAsync(db, new SettingsStore(db, _test.Time), Now, ShipApproval.None, Ct));
+        Assert.Empty(following.Work);
+        Assert.False(following.HeldChanged);
+    }
+
+    [Fact]
+    public async Task The_last_admin_from_ship_never_goes_by_itself()
+    {
+        var (boss, _) = await FamilyOfAsync(3);
+        Members(_adminGroup, []);
+        _family.Add(_bossId);
+        Members(_familyGroup, _family);
+        await ReadAsync();
+
+        Assert.Equal(GroupLevels.Admin, (await UserAsync(boss.Id)).GroupId);
+        Assert.Equal([new ShipHeldLoss(boss.Id, GroupLevels.User)], (await StateAsync()).Held);
+        // Nor by the Admin's own click.
+        Assert.NotNull(await ApproveAsync(boss, [new ShipHeldLoss(boss.Id, GroupLevels.User)]));
+    }
+
+    [Fact]
+    public async Task A_new_admin_from_ship_signs_in_again_and_is_named_in_the_audit_log()
+    {
+        var (_, users) = await FamilyOfAsync(1);
+        var user = users[0].User;
+        await _test.SignedInClientAsync(user);
+        _admins.Add(users[0].Id);
+        Members(_adminGroup, _admins);
+        await ReadAsync();
+
+        Assert.Equal(GroupLevels.Admin, (await UserAsync(user.Id)).GroupId);
+        Assert.Equal(0, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));
+        Assert.Contains(await AuditAsync("user.update"), a => a.Detail!.Contains("group 4 to 0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_name_that_is_taken_here_stays_and_nothing_goes_to_the_wrong_account()
+    {
+        var (_, users) = await FamilyOfAsync(2);
+        Item(users[0].Id)["username"] = users[1].User.Username;
+        Item(users[1].Id)["username"] = "someone.new";
+        await ReadAsync();
+        await ReadAsync();
+
+        // The second gives the name up, then the first gets it.
+        Assert.Equal("someone.new", (await UserAsync(users[1].User.Id)).Username);
+        Assert.Equal(users[1].User.Username, (await UserAsync(users[0].User.Id)).Username);
+    }
+
+    [Fact]
+    public async Task The_local_account_is_never_touched()
+    {
+        var (_, _) = await FamilyOfAsync(1);
+        Ship.Person("rescue", enabled: false);
+        await ReadAsync();
+
+        var local = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Ct));
+        Assert.Equal((GroupLevels.Admin, false), (local.GroupId, local.Disabled));
+        Assert.False(await _test.WithDbAsync(db => db.ShipAccounts.AnyAsync(a => a.UserId == local.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task Put_back_as_before_does_that_and_leaves_who_ship_blocked_disabled()
+    {
+        var alex = Family("alexandra", "new@example.com");
+        var robin = Family("robin");
+        var kim = Family("kim");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var alexUser = await AccountAsync("alex", GroupLevels.PowerUser, alex, "old@example.com");
+        var robinUser = await AccountAsync("robin", GroupLevels.User, robin);
+        var stranger = await _test.AddUserAsync("stranger", GroupLevels.User);
+        Assert.Null(await TurnOnAsync(boss));
+        Item(robin)["enabled"] = false;
+        await ReadAsync();
+        Assert.True((await UserAsync(robinUser.Id)).Disabled);
+
+        var rows = await UndoRowsAsync();
+        Assert.Equal([robinUser.Id], rows.Where(r => r.Choice).Select(r => r.UserId));
+        Assert.Null(await TurnOffAsync(boss, rows));
+
+        var back = await UserAsync(alexUser.Id);
+        Assert.Equal(("alex", "old@example.com", GroupLevels.PowerUser), (back.Username, back.Email, back.GroupId));
+        Assert.False((await UserAsync(stranger.Id)).Disabled);
+        Assert.True((await UserAsync(robinUser.Id)).Disabled);
+        Assert.True(await _test.WithDbAsync(db => db.Users.Where(u => u.DirectoryObjectId == kim).Select(u => u.Disabled).SingleAsync(Ct)));
+        Assert.Equal(0, await _test.WithDbAsync(db => db.ShipPeople.CountAsync(Ct)));
+        // Only who stays blocked because of SHIP is remembered, and who was nobody's there.
+        Assert.Equal([null, ShipReasons.Disabled, ShipReasons.TurnedOff], (await _test.WithDbAsync(db => db.ShipAccounts.Select(a => a.BlockedReason).ToListAsync(Ct))).Order());
+    }
+
+    [Fact]
+    public async Task Keep_everyone_changes_nobody_and_drops_an_admins_copied_password()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, "a copy").SetProperty(u => u.PasswordFromDirectory, true), Ct));
+        _admins.Add(alex);
+        Assert.Null(await TurnOnAsync(boss));
+
+        Assert.Null(await TurnOffAsync(boss, null));
+
+        var after = await UserAsync(user.Id);
+        Assert.Equal((GroupLevels.Admin, false, null), (after.GroupId, after.Disabled, after.PasswordHash));
+        Assert.False(await _test.WithDbAsync(db => ShipMode.IsOnAsync(db, Ct)));
+        Assert.False(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
+    }
+
+    [Fact]
+    public void Only_clear_names_are_suggested_and_never_the_admins()
+    {
+        Ship.Group("HomePort Admins", []);
+        var co = Ship.Group("HomePort Co-Admins", []);
+        var users = Ship.Group("homeport-users", []);
+        Ship.Group("HomePort Guests", []);
+        Ship.Group("HomePort Guest", []);
+
+        var found = ShipDirectoryAdmin.Suggest(Ship.Snapshot(), [GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.User, GroupLevels.Guest], []);
+
+        Assert.Equal([new ShipLinkChoice(GroupLevels.CoAdmin, co), new ShipLinkChoice(GroupLevels.User, users)], found);
+    }
+
+    private DateTime Now => _test.Time.GetUtcNow().UtcDateTime;
+
+    private static ExternalLogin Link(string provider, string issuer, Guid id, int userId) =>
+        new() { Provider = provider, Issuer = issuer, Subject = id.ToString(), UserId = userId, Linked = DateTime.UtcNow };
+
+    private Guid Family(string name, string? email = null)
+    {
+        var id = Ship.Person(name, email: email);
+        _family.Add(id);
+        return id;
+    }
+
+    private async Task<(int, int)?> SignInAsync(Guid id, string username)
+    {
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), username, null);
+        _test.SignIns.Clear();
+        using var client = _test.Client();
+        using var response = await _test.SignInAsync(client, OidcPresets.Ship);
+        return _test.SignIns.SingleOrDefault() is { } signIn ? (signIn.User.Id, signIn.User.GroupId) : null;
+    }
+
+    private Task<List<string>> UsersAsync() => _test.WithDbAsync(db =>
+        db.Users.AsNoTracking().OrderBy(u => u.Id).Select(u => $"{u.Id} {u.Username} {u.GroupId} {u.Disabled} {u.Email} {u.DisplayName}").ToListAsync(Ct));
+
+    private Task<User> AccountAsync(string name, int level, Guid shipId, string? email = null) => _test.AddUserAsync(name, level, email, u => u.DirectoryObjectId = shipId);
+
+    private async Task<(User Boss, List<(Guid Id, User User)> Users)> FamilyOfAsync(int count)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var users = new List<(Guid, User)>();
+        for (var i = 1; i <= count; i++)
+        {
+            var id = Family($"person{i}");
+            users.Add((id, await AccountAsync($"person{i}", GroupLevels.User, id)));
+        }
+
+        Assert.Null(await TurnOnAsync(boss));
+        return (boss, users);
+    }
+
+    private Dictionary<string, object?> Item(Guid id) => Ship.Items.Single(i => (string)i["id"]! == id.ToString());
+
+    private void Members(Guid group, IEnumerable<Guid> members) => Item(group)["members"] = members.ToArray();
+
+    private async Task ReadyAsync(User admin, bool localAccount = true)
+    {
+        await _test.NoSecondFactorAsync();
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        _adminGroup = Ship.Group("Admins", [.. _admins]);
+        _familyGroup = Ship.Group("Family", [.. _family]);
+        if (localAccount)
+        {
+            await AddLocalAccountAsync();
+        }
+
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => ShipDirectoryAdmin.SaveAsync(
+            scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, admin), _test.Time, Ship.Snapshot(), FakeIdp.Issuer,
+            [new(GroupLevels.Admin, _adminGroup), new(GroupLevels.User, _familyGroup)], null, Ct), Ct));
+    }
+
+    private async Task AddLocalAccountAsync()
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), async () => (await HomePort.Web.Auth.LocalAccount.SaveAsync(
+            AdminCall.ForCommandLine(scope.ServiceProvider), "rescue", Password, HomePort.Web.Auth.Totp.NewSecret(), null, null, Ct)).Error, Ct));
+    }
+
+    private Task<ShipPlan> PlanAsync() => _test.WithDbAsync(async db =>
+    {
+        var store = new SettingsStore(db, _test.Time);
+        var links = (await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct)).Links;
+        return ShipPlanner.Plan(Ship.Snapshot(), links, (await ShipDirectoryAdmin.LocalStateAsync(db, store, FakeIdp.Issuer, Now, Ct)).Accounts);
+    });
+
+    private async Task<AdminError?> TurnOnAsync(User user, string? seen = null, bool ready = false, int[]? ticks = null)
+    {
+        if (seen is null && !ready)
+        {
+            await ReadyAsync(user);
+        }
+
+        seen ??= ShipSwitch.Fingerprint(await PlanAsync());
+        return await ShipSwitch.TurnOnAsync(_test.Scopes, await CallerAsync(user), _test.Time, seen, (ticks ?? []).ToHashSet(), false, null, Ct);
+    }
+
+    private static async Task<int> GateAsync(HttpClient client, int level)
+    {
+        using var response = await client.GetAsync(new Uri($"/api/v2/auth/{level}", UriKind.Relative), Ct);
+        return (int)response.StatusCode;
+    }
+
+    private async Task DisableByHandAsync(User admin, int id, bool disabled)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var form = UserForm.From(await db.Users.AsNoTracking().SingleAsync(u => u.Id == id, Ct));
+        form.Disabled = disabled;
+        Assert.Null(await AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, scope.ServiceProvider.GetRequiredService<MailOutbox>(), new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, form, _test.Time, Ct), Ct));
+    }
+
+    private async Task<AdminError?> ApproveAsync(User user, ShipHeldLoss[] losses, int[]? matches = null)
+    {
+        var caller = await CallerAsync(user);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+            () => ShipSwitch.ApproveAsync(scope.ServiceProvider, caller, _test.Time, new ShipApproval(losses, matches ?? []), null, Ct), Ct);
+    }
+
+    private Task<List<ShipUndoRow>> UndoRowsAsync() => _test.WithDbAsync(async db =>
+        await ShipSwitch.UndoAsync(db, await db.Groups.AsNoTracking().ToListAsync(Ct), new HashSet<int>(), Now, false, Ct));
+
+    private async Task<AdminError?> TurnOffAsync(User user, List<ShipUndoRow>? rows)
+    {
+        var caller = await CallerAsync(user);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+            () => ShipSwitch.TurnOffAsync(scope.ServiceProvider, caller, _test.Time, rows, new HashSet<int>(), null, Ct), Ct);
+    }
+
+    private async Task ReadAsync() => Assert.True(await _test.App.Services.GetRequiredService<ShipSync>().ReadAsync(TimeSpan.Zero, Ct));
+
+    private Task<User> UserAsync(int id) => _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == id, Ct));
+
+    private Task<List<AuditEntry>> AuditAsync(string action) => _test.WithDbAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Action == action).ToListAsync(Ct));
+
+    private Task<ShipDirectoryState> StateAsync() => _test.WithDbAsync(db => new SettingsStore(db, _test.Time).GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, Ct));
+
+    private Task<List<string?>> ReasonsAsync(params int[] ids) => _test.WithDbAsync(async db =>
+        (await db.ShipAccounts.AsNoTracking().ToListAsync(Ct)).Where(a => ids.Contains(a.UserId)).OrderBy(a => a.UserId).Select(a => a.BlockedReason).ToList());
+
+    private async Task<CurrentUser> CallerAsync(User user)
+    {
+        var sessionId = Guid.NewGuid().ToString("N");
+        await _test.WithDbAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = Now, LastSeen = Now, Expires = Now.AddHours(1) });
+            return await db.SaveChangesAsync(Ct);
+        });
+        // They just signed in at SHIP again to confirm it's them, which counts before and while HomePort follows it.
+        SignInProof.Remember(_test.App.Services, sessionId, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
+        return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
+    }
+}

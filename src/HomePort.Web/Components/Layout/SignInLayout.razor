@@ -5,6 +5,11 @@
 @* Sign-in and its follow-up steps: no header or menu, just the brand and the card in the middle of the page, on the
    background photo an admin uploaded (Admin > Sign-in) or a quiet brand gradient. Light or dark follows the same
    homeport_theme cookie as the portal, read here so the page never flashes the wrong colors. *@
+@* The page reads the same request's database context, so it starts once this has read what it needs. *@
+@if (!_ready)
+{
+    return;
+}
 @* Blocking and first, as in the portal: on the way to Plex the token must be in place before Plex loads. *@
 <script src="@Assets["js/plex-sso.js"]" data-plex-sso="@_plexSso"></script>
 <HeadContent>
@@ -25,6 +30,7 @@
 <script src="@Assets["signin.js"]"></script>
 
 @code {
+    private bool _ready;
     private string? _theme;
     private string? _plexSso;
     private string? _backgroundUrl;
@@ -36,6 +42,7 @@
         // While showing an error, don't touch the database again: it may be what failed.
         if (HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null)
         {
+            _ready = true;
             return;
         }
 
@@ -43,5 +50,6 @@
         var background = await Background.GetSettingsAsync(HttpContext.RequestAborted);
         _backgroundUrl = Background.UrlFor(background);
         _dim = (background.EffectiveDim / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        _ready = true;
     }
 }

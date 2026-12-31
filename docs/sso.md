@@ -273,7 +273,10 @@ again, up to three times.
 - Only the SHIP at the saved address counts, compared exactly. A provider that's called SHIP but has another address
   signs nobody in, and neither does its second step count. Somebody signed in through another provider is signed out
   when HomePort would next ask that provider about them.
-- A second step done at SHIP is enough, so HomePort's own code isn't asked as well.
+- A second step done at SHIP is enough, so HomePort's own code isn't asked as well, whatever **Trust the provider's
+  two-factor** says. When somebody needs one and SHIP didn't ask for it, HomePort goes back to SHIP for it (if an acr
+  value is set). With that switch off, whoever has a HomePort code is asked for that instead.
+- When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
 - The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
   account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.
 - User name, display name, email address and level are read-only in HomePort, on its pages and in its APIs. Other email
@@ -284,6 +287,42 @@ again, up to three times.
 
 The page also lists what would stop working, such as signing in with a HomePort password and API tokens whose owner
 would no longer be an Admin. Saving the levels writes each level and its group, before and after, to the audit log.
+
+### SHIP's pages and cards in HomePort
+
+While HomePort takes its people from SHIP, **Admin > Users** and **Admin > Groups** stay the place to look, and what you
+do there happens in SHIP:
+
+- Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
+  card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
+- **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
+  a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
+- People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
+  HomePort's own.
+- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
+  SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
+
+When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
+for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
+of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
+lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
+
+Who sees what:
+
+| | People without an account, SHIP's groups and members | SHIP's buttons |
+| --- | --- | --- |
+| HomePort Admin | Yes | When SHIP calls them an admin |
+| Co-Admin whom SHIP calls an admin | Yes | Yes |
+| Any other Co-Admin | No, only HomePort's own accounts and groups | No |
+
+SHIP says who its admins are when they sign in, and only the SHIP that HomePort follows counts. If you just became one, or
+HomePort was just switched to SHIP, sign in with SHIP again. Somebody who stops being one in SHIP keeps this view until
+HomePort checks their sign-in again or they sign in again. They can't change anything with it: SHIP checks everybody
+itself.
+
+When SHIP is docked, its buttons are only for people who can open its tab. When it isn't, the buttons can take a moment to
+appear after HomePort has started, because the page doesn't wait for SHIP. An older SHIP says less about its pages, and HomePort then leaves those buttons out. If SHIP was docked before it had
+these pages, open its tab in **Admin > Tabs** and press **Check for updates**.
 
 ### The Local account
 
@@ -405,8 +444,9 @@ Some actions ask a signed-in Admin to confirm it's them, however old their sessi
 loosening these settings, and the sign-in changes [below](#what-else-asks-for-it). **Admin > Sign-in > Confirming
 sensitive actions** (Admins only) sets how:
 
-- **Ask for a second factor** (on by default). Off: those actions only ask you to tick a box, so one stray click does
-  nothing.
+- **Ask for a second factor** (on by default). Off: approving a plan, HomePort's certificates and its address only ask you
+  to tick a box, so one stray click does nothing. What changes who can sign in still asks who you are, without a second
+  step: see [below](#what-else-asks-for-it).
 - **Accept single sign-on MFA instead of a HomePort code** (on by default), and how long it **counts for**: 15 minutes,
   1 hour (default), 12 hours or the whole session.
 
@@ -441,26 +481,53 @@ them. On the server, `admin approve-plan` can't use single sign-on: it takes a c
 
 ### What else asks for it
 
-Anything that could later stand in for a HomePort code asks for the same check:
+What changes who can sign in asks for this whether **Ask for a second factor** is on or off. You confirm with:
+
+- a HomePort code if you have one, or single sign-on with a second step that counts;
+- else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session.
+  **Confirm with your password** and **Confirm with {provider}** open a new tab, so what you filled in stays. It counts for
+  10 minutes, in that session only;
+- with none of these (you only ever signed in with Plex, say) you can't go on. Sign out and in again, then set up a
+  HomePort code at Account › Security within 10 minutes, or use the [`admin` command](admin-cli.md) on the server. While
+  **Ask for a second factor** is off, a sign-in of the last 10 minutes is enough for the sign-in settings.
+
+While HomePort follows SHIP, only SHIP counts, not a password.
+
+**The sign-in settings.** Single sign-on counts for as long as you set above, and one confirmation covers every save within
+its 10 minutes:
 
 - **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
-  asks for nothing. One confirmation covers SHIP setup's two saves (the provider and turning single sign-on on).
+  asks for nothing. HomePort tries an enabled provider right after saving and says so when it can't be used: if that's how
+  you sign in, correct it while your confirmation still counts. After that, `admin set-password` on the server lets you in.
 - **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
   the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
   so a page opened before someone else's change doesn't undo it.
+- **Loosening these settings**, SHIP's groups for HomePort's levels, and starting or stopping to follow SHIP.
 - **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
 - **Linking a sign-in to an Admin or Co-Admin account.** The page checks it. Every link carries a one-time ticket for this
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
-  on the error page repeats the link. Someone with nothing to confirm with yet (no code, no single sign-on that could
-  count) links without one.
-- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). A session through
-  the admin API or the Organizr-compatible API is refused for this and told to use the Users page; tokens still need
-  [`admin:high`](admin-api.md#adminhigh).
-- **Setting up a HomePort two-factor code** as an Admin or Co-Admin while single sign-on could confirm for you: you
-  confirm with it first (**Confirm with {provider}** on Account › Security). With nothing to confirm with, you set one
-  up as before.
+  on the error page repeats the link.
 
-These are recorded in the audit log. All but `oidc.global` also raise a security alert:
+**Accounts and tokens.** Single sign-on counts for 10 minutes at most, or as long as you set if that's shorter, and a
+password or a fresh sign-in covers one change:
+
+- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). While **Ask for a
+  second factor** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use
+  the Users page; tokens still need [`admin:high`](admin-api.md#adminhigh).
+- **An Admin's or Co-Admin's user name, email addresses or principal name**, your own included, and **setting another
+  one's password or resetting their two-factor sign-in**. Helping anyone else asks for nothing more. In the
+  [admin API](admin-api.md#people-and-groups) and the Organizr-compatible one, a session sends its password or code along.
+- **The [Local account](#the-local-account)**: making, changing or deleting it.
+- **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
+  `certificates:write`, never expiring and Apply without approval take a second step while one is asked for.
+  Revoking a token or taking something away never asks.
+- **Setting up a HomePort two-factor code**, for everyone: you confirm it's you first on Account › Security, whatever
+  **Confirm sensitive actions** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider
+  that was linked before this session (**Confirm with {provider}**). An Admin or Co-Admin whose single sign-on confirms
+  sensitive actions needs that, with its second step. Someone with neither a password nor a linked provider signs out and
+  in again and has 10 minutes. While HomePort follows SHIP, only SHIP counts here.
+
+The sign-in settings are recorded in the audit log like this. All but `oidc.global` also raise a security alert:
 
 | Audit action | When |
 |---|---|

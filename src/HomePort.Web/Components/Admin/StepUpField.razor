@@ -6,12 +6,44 @@
 @inject IJSRuntime JS
 
 @* How the signed-in person confirms a sensitive action: their single sign-on, a HomePort code, or (asking turned off)
-   just a tick. It only shows and collects; FreshCode.CheckAsync decides on the server. Confirming with
-   single sign-on opens a new tab, so what's filled in here stays (js/confirm.js). *@
+   just a tick. With SignIn, someone without a second step gives their password or signs in again. It only shows and
+   collects; FreshCode.CheckAsync and SignInProof decide on the server. Confirming opens a new tab, so what's filled in
+   here stays (js/confirm.js). *@
 <div class="hp-stepup @Class" @ref="_root">
-    @if (_status is { } status)
+    @if (_proof is { } proof)
     {
-        if (!status.Required || status.Counting is not null)
+        @if (_failure is not null && !proof.Confirmed)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@_failure</MudAlert>
+        }
+        @if (proof.Confirmed)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">You're confirmed.</MudText>
+            <MudCheckBox T="bool" Value="_confirmed" ValueChanged="ConfirmedChangedAsync" Color="Color.Primary" Label="@ConfirmLabel" />
+        }
+        else if (proof.SignInAgain)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">@SignInProof.NothingYet</MudAlert>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Confirm it's you first.</MudText>
+            @if (proof.Password)
+            {
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Password" Class="mr-2 mt-1"
+                           Href="@(SignInProof.PagePath[1..] + "?page=" + _page)" Target="_blank" Rel="noopener">Confirm with your password</MudButton>
+            }
+            @foreach (var provider in proof.Providers)
+            {
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.VerifiedUser" Class="mr-2 mt-1"
+                           Href="@OidcConfirm.SignInsUrl(provider.Id, OidcConfirm.DoneUrl(PathBase, provider.Id, _page))" Target="_blank" Rel="noopener">Confirm with @provider.Name</MudButton>
+            }
+            <MudText Typo="Typo.caption" Class="d-block mud-text-secondary mt-1">Opens in a new tab. What you filled in here stays.</MudText>
+        }
+    }
+    else if (_status is { } status)
+    {
+        if ((!status.Required && !AsksAll) || status.Counting is not null)
         {
             if (status.Required)
             {
@@ -40,14 +72,7 @@
             {
                 <MudText Typo="Typo.caption" Class="d-block mud-text-secondary mt-1">Opens in a new tab. What you filled in here stays.</MudText>
             }
-            if (!status.HasCode && status.CanConfirm.Count == 0 && AllowWithoutFactor)
-            {
-                <MudAlert Severity="Severity.Info" Dense="true">
-                    You don't have a second factor yet, so this goes ahead and raises a security alert. Turn on two-factor sign-in at
-                    <MudLink Href="account/security">Account › Security</MudLink> to protect changes like this.
-                </MudAlert>
-            }
-            else if (!status.HasCode && status.CanConfirm.Count == 0)
+            if (!status.HasCode && status.CanConfirm.Count == 0)
             {
                 <MudAlert Severity="Severity.Warning" Dense="true">
                     Confirm it's you first: turn on two-factor sign-in at <MudLink Href="account/security">Account › Security</MudLink>,
@@ -76,12 +101,23 @@
     [Parameter]
     public string ConfirmLabel { get; set; } = "Yes, go ahead";
 
+    /// <summary>As <see cref="SignIn"/>, for the sign-in settings (<see cref="Confirmation"/>).</summary>
+    [Parameter]
+    public bool ForSettings { get; set; }
+
     /// <summary>
-    /// The action lets someone with nothing to confirm with through (<see cref="Confirmation"/>), so the field is ready
-    /// then and says so.
+    /// The change asks everybody (<see cref="SignInProof.RequireAsync"/>): someone without a second step confirms with their
+    /// password or by signing in again.
     /// </summary>
     [Parameter]
-    public bool AllowWithoutFactor { get; set; }
+    public bool SignIn { get; set; }
+
+    /// <summary>
+    /// As <see cref="SignIn"/>, but a password alone doesn't do while sensitive actions are confirmed
+    /// (<see cref="SignInProof.RequireSecondStepAsync"/>).
+    /// </summary>
+    [Parameter]
+    public bool SecondStep { get; set; }
 
     [Parameter]
     public string? Class { get; set; }
@@ -90,6 +126,8 @@
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
     private StepUpStatus? _status;
+    private SignInProofOffer? _proof;
+    private bool AsksAll => SignIn || SecondStep || ForSettings;
     private bool _confirmed;
     private string? _failure;
     private DotNetObjectReference<StepUpField>? _self;
@@ -140,7 +178,13 @@
     {
         var caller = CurrentUser.From((await AuthenticationState).User);
         await using var scope = Scopes.CreateAsyncScope();
-        _status = await StepUp.StatusAsync(scope.ServiceProvider, caller, CancellationToken.None);
+        var (atMost, justNow) = SignInProof.Rule(await StepUp.SettingsAsync(scope.ServiceProvider, CancellationToken.None), ForSettings);
+        var status = await StepUp.StatusAsync(scope.ServiceProvider, caller, CancellationToken.None, AsksAll ? atMost : null);
+        // With a code, or a single sign-on that counts for sensitive actions, it's as for those.
+        _proof = AsksAll && !status.HasCode && status.Counting is null && !(status.Required && (SecondStep || status.CanConfirm.Count > 0))
+            ? await SignInProof.OfferAsync(scope.ServiceProvider, caller, CancellationToken.None, justNow)
+            : null;
+        _status = status;
         await TellReadyAsync();
     }
 
@@ -158,12 +202,12 @@
 
     private Task TellReadyAsync()
     {
-        var ready = _status switch
+        var ready = _proof is { } proof ? proof.Confirmed && _confirmed : _status switch
         {
             null => false,
-            { Required: false } or { Counting: not null } => _confirmed,
+            { Counting: not null } => _confirmed,
+            { Required: false } when !AsksAll => _confirmed,
             { HasCode: true } => !string.IsNullOrWhiteSpace(Code),
-            { CanConfirm.Count: 0 } => AllowWithoutFactor,
             _ => false,
         };
         if (ready == Ready)
@@ -177,7 +221,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_self is not null || _status is not { Required: true, CanConfirm.Count: > 0 })
+        if (_self is not null || !(_proof is { Password: true } or { Providers.Count: > 0 } || (_proof is null && _status is { CanConfirm.Count: > 0 } status && (status.Required || AsksAll))))
         {
             return;
         }
@@ -207,7 +251,7 @@
     [JSInvokable]
     public async Task ConfirmedElsewhereAsync(string? result)
     {
-        if (_disposed || _status is not { Counting: null })
+        if (_disposed || _status is null || (_proof is null && _status.Counting is not null))
         {
             return;
         }

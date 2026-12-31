@@ -2,6 +2,7 @@
 @using HomePort.Web.SelfService
 @using HomePort.Web.Tabs
 @inject TimeProvider Time
+@inject IServiceScopeFactory Scopes
 
 @* Announcements (Admin > Portal > Announcements). In the portal (the "bar") they sit at the top of the content column,
    above the open app: the most severe (then the newest) on one line, the others behind an "N more" chip that opens the
@@ -169,7 +170,9 @@
             return;
         }
 
-        var db = HttpContext.RequestServices.GetRequiredService<HomePortDb>();
+        // The page reads at the same time, and a database context does one thing at a time: this has one of its own.
+        await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = Time.GetUtcNow().UtcDateTime;
         var caller = CurrentUser.From(HttpContext);
         // Announcements belong to the full portal: front door only keeps them, unseen, until it's back.
@@ -178,7 +181,7 @@
             : SignInPage
             ? await AnnouncementRules.PublicAsync(db, now, HttpContext.RequestAborted)
             : await AnnouncementRules.ForCallerAsync(db, caller, now, HttpContext.RequestAborted);
-        _reminder = Bar ? await PasswordExpiry.ReminderAsync(HttpContext, now) : null;
+        _reminder = Bar ? await PasswordExpiry.ReminderAsync(HttpContext, scope.ServiceProvider, now) : null;
         _canDismiss = !SignInPage && caller.IsSignedIn;
         _return = HttpContext.Request.Path + HttpContext.Request.QueryString;
     }

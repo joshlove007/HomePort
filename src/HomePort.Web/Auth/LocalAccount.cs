@@ -98,7 +98,7 @@ internal static class LocalAccount
         }
 
         // Last, because it uses up the Admin's own code.
-        if (!commandLine && await new Confirmation(confirm).RequireAsync(call, "local-account-code", cancellationToken) is { } refused)
+        if (!commandLine && await Oidc.SignInProof.RequireAsync(call, confirm, "local-account-code", cancellationToken) is { } refused)
         {
             return (null, refused);
         }
@@ -157,7 +157,7 @@ internal static class LocalAccount
             return refused;
         }
 
-        if (await new Confirmation(confirm).RequireAsync(call, "local-account-code", cancellationToken) is { } unconfirmed)
+        if (await Oidc.SignInProof.RequireAsync(call, confirm, "local-account-code", cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;
         }

@@ -115,6 +115,7 @@ app.MapAdminApiEndpoints();
 app.MapHomePortMcp();
 app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
+app.MapDockChanged();
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapSigninBackgroundEndpoints();

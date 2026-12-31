@@ -9,6 +9,9 @@ internal sealed record ShipPerson(Guid Id, string Username, string? DisplayName,
 
     /// <summary>SHIP said they were deleted, or aren't shared with HomePort any more. They count as disabled, and their user name is free.</summary>
     public bool Removed { get; init; }
+
+    /// <summary>They're <see cref="Removed"/> only because SHIP doesn't share them with HomePort any more. That can be a slip in what SHIP shares.</summary>
+    public bool OutOfScope { get; init; }
 }
 
 /// <summary>A SHIP group. Helper groups that only connect others are <paramref name="Hidden"/> and have no name.</summary>

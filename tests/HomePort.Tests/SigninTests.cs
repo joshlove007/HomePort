@@ -967,7 +967,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         var url = new Uri("/account/security", UriKind.Relative);
 
         var page = await client.GetStringAsync(url, Cancel);
-        using var started = await SigninFixture.PostFormAsync(client, ip, url, page, "totp-start");
+        using var started = await SigninFixture.PostFormAsync(client, ip, url, page, "totp-start", ("StartPassword", "Correct-horse-1"));
         var enrollHtml = await started.Content.ReadAsStringAsync(Cancel);
         var secret = EnrollKey().Match(enrollHtml).Groups[1].Value;
         var token = EnrollToken().Match(enrollHtml).Groups[1].Value;
@@ -1185,7 +1185,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         async Task<Func<Task<string>>> StartAsync(HttpClient client)
         {
             var ip = SigninFixture.NewIp();
-            using var started = await SigninFixture.PostFormAsync(client, ip, url, await client.GetStringAsync(url, Cancel), "totp-start");
+            using var started = await SigninFixture.PostFormAsync(client, ip, url, await client.GetStringAsync(url, Cancel), "totp-start", ("StartPassword", "Correct-horse-1"));
             var html = await started.Content.ReadAsStringAsync(Cancel);
             var secret = EnrollKey().Match(html).Groups[1].Value;
             var token = WebUtility.HtmlDecode(EnrollToken().Match(html).Groups[1].Value);

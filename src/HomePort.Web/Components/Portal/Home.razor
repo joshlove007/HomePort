@@ -12,6 +12,11 @@
    loaded, so switching back doesn't reload an app. Only the selected iframe gets a src here; the rest load when first
    opened (or at start-up when marked preload). Deep links: /tab/<name> and /#<name>. *@
 
+@* The views below read the database too, so they start once this page has read what it needs. *@
+@if (!_ready)
+{
+    return;
+}
 <PageTitle>@(_selected is null ? "HomePort" : $"{_selected.Name} · HomePort")</PageTitle>
 
 @if (_guestRedirect)
@@ -73,6 +78,10 @@ else
                         var frame = _menu.FrameFor(tab);
                         var loadNow = isSelected && !refuses && dock?.Pause is null;
                         var start = dock is not null && isSelected ? dock.Start(tab.Url!, At) : tab.Url;
+                        @if (isSelected && dock is not null && BackTo is { } back)
+                        {
+                            <a class="hp-pane-back" href="@back.Path">@Layout.HomePortHeader.Svg(MudBlazor.Icons.Material.Filled.ArrowBack) Back to @back.Label</a>
+                        }
                         <iframe class="hp-frame" title="@tab.Name" data-src="@start" src="@(loadNow ? start : null)" name="@(dock is null ? null : "dock-v1")"
                                 data-loaded="@(loadNow ? "true" : null)" sandbox="@frame.Sandbox" allow="@frame.AllowAttribute" referrerpolicy="@frame.ReferrerPolicy"></iframe>
                         @if (dock?.Pause is { } pause)
@@ -123,8 +132,15 @@ else
     [SupplyParameterFromQuery(Name = "hash")]
     public string? Hash { get; set; }
 
+    /// <summary>The admin list that opened this page (<see cref="Dock.ShipDock.Lists"/>), to go back to.</summary>
+    [SupplyParameterFromQuery(Name = "back")]
+    public string? Back { get; set; }
+
     [SupplyParameterFromQuery(Name = GateDockSignin.SignalParameter)]
     public string? DockSignedIn { get; set; }
+
+    private (string Path, string Label)? BackTo =>
+        Back is not null && _menu.Caller.Meets(GroupLevels.CoAdmin) && Dock.ShipDock.Lists.TryGetValue(Back, out var list) ? list : null;
 
     private bool FromHash => Hash == "1";
 
@@ -146,7 +162,15 @@ else
     private TabFrameHints _hints = new();
     private Uri _portal = default!;
 
+    private bool _ready;
+
     protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _ready = true;
+    }
+
+    private async Task LoadAsync()
     {
         // Apps in the panes may sign in through popups (SecurityHeaders.FramingPageOpenerPolicy).
         HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;
@@ -225,7 +249,7 @@ else
     }
 
     // Kept through sign-in; checked against the app's origin only once the tab is known.
-    private string AtQuery => string.IsNullOrEmpty(At) || At.Length > Dock.DockRules.PathLimit ? string.Empty : "?at=" + Uri.EscapeDataString(At) + (FromHash ? "&hash=1" : null);
+    private string AtQuery => string.IsNullOrEmpty(At) || At.Length > Dock.DockRules.PathLimit ? string.Empty : "?at=" + Uri.EscapeDataString(At) + (FromHash ? "&hash=1" : null) + (Back is not null && Dock.ShipDock.Lists.ContainsKey(Back) ? $"&back={Back}" : null);
 
     // Timeouts only apply to iframes; under a second is ignored rather than reloading constantly.
     private static string? TimeoutMode(MenuTab tab) =>
