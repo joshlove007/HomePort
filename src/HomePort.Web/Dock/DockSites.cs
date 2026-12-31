@@ -16,7 +16,7 @@ internal sealed record ReachingCookie(string Name, string What, bool SignIn);
 /// <summary>Where an app may be docked from, and what it shares with HomePort's site (protocol §12.1, §13.1, §13.5).</summary>
 internal static class DockSites
 {
-    // Suffixes under which a registrable domain has three labels (the heuristic in protocol §13.1, not the full list).
+    // Only for LookedLikeOneSite.
     private static readonly HashSet<string> TwoLevelSuffixes =
     [
         "co.uk", "org.uk", "me.uk", "ac.uk", "gov.uk", "ltd.uk", "plc.uk", "net.uk",
@@ -44,31 +44,29 @@ internal static class DockSites
         return Task.FromResult<string?>(null);
     }
 
+    /// <summary>Whether browsers take the two hosts for one site, by the public suffix list. An IP address is only the same site as itself.</summary>
+    public static bool SameSite(string a, string b) => PublicSuffixList.Default.SameSite(a, b);
+
+    /// <summary>Schemeful same-site: HTTP and HTTPS never share a browser site, even on sibling hosts. The port doesn't matter.</summary>
+    public static bool SameSite(Uri a, Uri b) => a.Scheme == b.Scheme && SameSite(a.HostName(), b.HostName());
+
     /// <summary>
-    /// Whether <paramref name="a"/> and <paramref name="b"/> look like the same site: the same last two DNS labels, or
-    /// three under a well-known two-level suffix (<c>co.uk</c>). An IP address is only the same site as itself.
+    /// What HomePort took for one site before it had the public suffix list: the same last two labels, or three under a
+    /// well-known two-level suffix. Only so that what an Admin set up then goes on (gated docking, the cookie domain);
+    /// never for anything new.
     /// </summary>
-    public static bool SameSite(string a, string b)
+    internal static bool LookedLikeOneSite(string a, string b)
     {
         a = a.Trim('[', ']').TrimEnd('.').ToLowerInvariant();
         b = b.Trim('[', ']').TrimEnd('.').ToLowerInvariant();
-        if (IPAddress.TryParse(a, out _) || IPAddress.TryParse(b, out _))
+        return IPAddress.TryParse(a, out _) || IPAddress.TryParse(b, out _) ? a == b : Site(a) == Site(b);
+
+        static string Site(string host)
         {
-            return a == b;
+            var labels = host.Split('.');
+            var take = labels.Length >= 3 && TwoLevelSuffixes.Contains(string.Join('.', labels[^2..])) ? 3 : 2;
+            return string.Join('.', labels.Length <= take ? labels : labels[^take..]);
         }
-
-        return Site(a) == Site(b);
-    }
-
-    /// <summary>Schemeful same-site: HTTP and HTTPS never share a browser site, even on sibling hosts.</summary>
-    public static bool SameSite(Uri a, Uri b) => a.Scheme == b.Scheme && SameSite(a.HostName(), b.HostName());
-
-    /// <summary>The registrable domain the heuristic picks for <paramref name="host"/>.</summary>
-    internal static string Site(string host)
-    {
-        var labels = host.Split('.');
-        var take = labels.Length >= 3 && TwoLevelSuffixes.Contains(string.Join('.', labels[^2..])) ? 3 : 2;
-        return string.Join('.', labels.Length <= take ? labels : labels[^take..]);
     }
 
     /// <summary>

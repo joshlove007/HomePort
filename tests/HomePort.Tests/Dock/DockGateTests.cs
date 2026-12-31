@@ -68,6 +68,34 @@ public sealed class DockGateTests
         Assert.Contains("trailing dot", (await DockGate.ReadAsync(services, new Uri("https://ship.example.test./"), Host, Ct)).Problem, StringComparison.Ordinal);
     }
 
+    /// <summary>HomePort used to take any two names under duckdns.org for one site: a pairing from then goes on, a new one is refused.</summary>
+    [Fact]
+    public async Task Only_a_gated_pairing_from_before_goes_on_across_two_sites()
+    {
+        var (host, app) = (new Uri("https://example-portal.duckdns.org/"), new Uri("https://example-ship.duckdns.org/"));
+        await using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", host.ToString())] };
+        await factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
+            await settings.SaveAsync(SigninSettings.Section, new SigninSettings { OrganizrCookieForwardAuthOnly = true, RetireLegacySessionCookie = true }, Ct);
+            db.GatedApps.Add(new GatedApp { Host = app.Host, BackendUrl = "http://10.0.0.9", HostOnlyCookie = true });
+            await db.SaveChangesAsync(Ct);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        Assert.Contains("same site", (await DockGate.ReadAsync(services, app, host, Ct)).Problem, StringComparison.Ordinal);
+
+        var dock = new DockApp { Origin = DockRules.Origin(app), Gated = true };
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, new DockApps { Apps = new() { [1] = dock } }, Ct));
+
+        Assert.Null((await DockGate.ReadAsync(services, app, host, Ct)).Problem);
+        Assert.Null(await DockGate.CurrentAsync(services, dock, Ct));
+        Assert.Empty(await DockGate.CurrentManyAsync(services, [new(1, dock)], Ct));
+        Assert.Contains("same site", (await DockGate.ReadAsync(services, app, new Uri("https://portal.example.com/"), Ct)).Problem, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_public_proof_is_host_bound_single_use_and_never_an_echo()
     {

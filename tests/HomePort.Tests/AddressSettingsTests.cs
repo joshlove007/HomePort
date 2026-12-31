@@ -629,6 +629,23 @@ public sealed class AddressSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("duckdns.org", true, false)]
+    [InlineData("duckdns.org", false, true)]
+    [InlineData("example.duckdns.org", false, false)]
+    [InlineData("co.uk", true, true)]
+    public void A_shared_cookie_domain_already_in_use_does_not_break_the_other_settings(string domain, bool inUse, bool refused) =>
+        Assert.Equal(refused, AddressRules.CookieDomain(domain, inUse).Error is not null);
+
+    [Fact]
+    public void A_saved_shared_cookie_domain_stays_as_it_was()
+    {
+        var (snapshot, unusable) = AddressSnapshot.From(new AddressValues(), new AddressSettings { Saved = new AddressValues { CookieDomain = ".duckdns.org" } });
+
+        Assert.Empty(unusable);
+        Assert.Equal(".duckdns.org", snapshot.CookieDomain);
+    }
+
+    [Theory]
     [InlineData("publicUrl", "new.example.com")]
     [InlineData("publicUrl", "https://new.example.com/?a=1")]
     [InlineData("publicUrl", "https://old.example.com/typo")]
@@ -651,6 +668,7 @@ public sealed class AddressSettingsTests : IDisposable
     [InlineData("cookieDomain", "10.0.0.1")]
     [InlineData("cookieDomain", "ddns.net")]
     [InlineData("cookieDomain", "co.uk")]
+    [InlineData("cookieDomain", "duckdns.org")]
     [InlineData("cookieDomain", ".other.com")]
     [InlineData("additionalHosts", "*.example.com")]
     [InlineData("additionalHosts", "https://a.example.com")]

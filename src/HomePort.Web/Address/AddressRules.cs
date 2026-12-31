@@ -113,8 +113,12 @@ internal static class AddressRules
         return values.Count > MaxEntries ? (values, $"At most {MaxEntries} entries.") : (values, null);
     }
 
-    /// <summary>A parent domain of at least two labels that people can't share with strangers, with its leading dot.</summary>
-    public static (string Value, string? Error) CookieDomain(string value)
+    /// <summary>
+    /// A parent domain of at least two labels that people can't share with strangers, with its leading dot. One that's
+    /// <paramref name="inUse"/> already isn't held against the public suffix list, which HomePort didn't always have:
+    /// browsers refuse cookies for a shared domain themselves.
+    /// </summary>
+    public static (string Value, string? Error) CookieDomain(string value, bool inUse = false)
     {
         var domain = GateSettings.NormalizeHostName(value).TrimStart('.');
         if (domain.Length == 0)
@@ -128,7 +132,7 @@ internal static class AddressRules
         }
 
         // co.uk, ddns.net: other people have names there too, and would get these cookies.
-        return CompatCookies.IsSharedSuffix(domain) || DockSites.Site("a." + domain) != DockSites.Site("b." + domain)
+        return CompatCookies.IsSharedSuffix(domain) || !DockSites.LookedLikeOneSite("a." + domain, "b." + domain) || (!inUse && PublicSuffixList.Default.IsSuffix(domain))
             ? (value, $"{domain} is shared with other people, who would get the sign-in cookies. Use your own name under it.")
             : ("." + domain, null);
     }
@@ -168,8 +172,13 @@ internal static class AddressRules
 
         if (next.CookieDomain is { } typedDomain)
         {
-            (next.CookieDomain, var error) = CookieDomain(typedDomain);
+            var inUse = AddressSnapshot.SameDomain(typedDomain, now.CookieDomain);
+            (next.CookieDomain, var error) = CookieDomain(typedDomain, inUse);
             Note(errors, CookieDomainField, error);
+            if (inUse && error is null && PublicSuffixList.Default.IsSuffix(typedDomain.Trim().Trim('.')))
+            {
+                warnings.Add($"The cookie domain {next.CookieDomain} is shared with other people, so browsers refuse its cookies. Use your own name under it, or leave it empty.");
+            }
         }
 
         if (next.AdditionalHosts is { } typedHosts)
