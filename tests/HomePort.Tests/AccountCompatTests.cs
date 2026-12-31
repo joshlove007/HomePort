@@ -243,6 +243,20 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     }
 
     [Fact]
+    public async Task The_local_account_cant_remove_its_own_two_factor()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("tfa-local"));
+        await Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsLocalAccount, true)));
+        using var client = await Factory.SignedInClientAsync(user);
+        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret, code = CodeNow(secret) })).AssertSuccess("2FA enabled");
+
+        (await SendAsync(client, HttpMethod.Delete, "/api/v2/2fa", new { code = CodeNow(secret) })).AssertError(HttpStatusCode.Conflict, HomePort.Web.Auth.LocalAccount.KeepsTwoFactor);
+
+        Assert.True(await HasTwoFactorAsync(user.Id));
+    }
+
+    [Fact]
     public async Task Removing_two_factor_needs_a_current_or_recovery_code_and_counts_towards_the_lockout()
     {
         var user = await AddUserAsync(CompatCalls.Unique("tfa-off"));

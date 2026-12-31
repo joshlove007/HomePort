@@ -64,6 +64,26 @@ public sealed class AdminCliTests : IDisposable
         Assert.Equal(System.Net.HttpStatusCode.OK, signIn.StatusCode);
     }
 
+    [Fact]
+    public async Task Local_account_is_made_and_set_up_again_and_keeps_its_second_step()
+    {
+        var (code, output) = await RunAsync("New-pass-word-1\n", "local-account", "rescue");
+
+        Assert.Equal(0, code);
+        Assert.DoesNotContain("New-pass-word-1", output, StringComparison.Ordinal);
+        Assert.Contains("/signin/local", output, StringComparison.Ordinal);
+        var made = await _factory.Services.CreateScope().ServiceProvider.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Ct);
+        Assert.Equal(("rescue", GroupLevels.Admin), (made.Username, made.GroupId));
+        Assert.NotNull(made.TotpRecoveryCodes);
+
+        Assert.Equal(1, (await RunAsync(string.Empty, "reset-2fa", "rescue")).Code);
+        Assert.Equal(1, (await RunAsync("New-pass-word-1\n", "local-account", "second")).Code);
+        Assert.Equal(1, (await RunAsync("short\n", "local-account", "rescue")).Code);
+        Assert.Equal(0, (await RunAsync("Newer-pass-word-2\n", "local-account", "rescue")).Code);
+        Assert.True(LocalPasswords.Verify(await UserAsync(made.Id), "Newer-pass-word-2", out _));
+        Assert.Contains("only at /signin/local", (await RunAsync(string.Empty, "list-admins")).Output, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("short\n")]
@@ -308,7 +328,7 @@ public sealed class AdminCliTests : IDisposable
         Assert.False(File.Exists(tokenFile));
         Assert.Contains("Created the Admin account root", output, StringComparison.Ordinal);
         Assert.Contains("Next steps:", output, StringComparison.Ordinal);
-        Assert.Contains("Moving from Organizr? Its import keeps Organizr's user ids", output, StringComparison.Ordinal);
+        Assert.Contains("Moving from Organizr? Its import leaves this account as it is", output, StringComparison.Ordinal);
         // The password form, even with single sign-on set to redirect automatically.
         Assert.Contains("/signin?local=1", output, StringComparison.Ordinal);
         Assert.DoesNotContain("already", output, StringComparison.Ordinal);

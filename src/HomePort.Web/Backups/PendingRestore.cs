@@ -204,11 +204,12 @@ internal static partial class PendingRestore
                         var safetyCopy = replacesDatabase
                             ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeFailedRestore, CancellationToken.None)).Name
                             : null;
+                        var addressNote = KeepAddress(staged, liveExisted ? live : null);
                         var tokens = RestoredTokens.Plan.Make(staged, replacesDatabase ? live : null, dataPath, Path.Combine(files, "keys"));
 
                         // The warnings are kept before the tokens change: after a crash in between, the next start finds
                         // nothing left to revoke, and nobody would hear of it.
-                        string?[] found = [codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, tokens.Warning];
+                        string?[] found = [codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, addressNote, tokens.Warning];
                         marker = marker with { Warnings = [.. (marker.Warnings ?? []).Union(found.OfType<string>(), StringComparer.Ordinal)] };
                         Write(folder, marker);
                         tokens.Apply(staged, time.GetUtcNow().UtcDateTime);
@@ -462,6 +463,72 @@ internal static partial class PendingRestore
         ClearTokenTrust(connection, objects);
         EndEndlessTokens(connection, objects);
         return ClearRecoveryCodes(connection, objects);
+    }
+
+    /// <summary>
+    /// This install keeps its own address settings, or the Compose values when it has none saved: the archive's may be
+    /// another server's, and would lock everyone out. A change still waiting to be confirmed isn't kept, on either side.
+    /// Returns which of the archive's address settings aren't restored, in words, or null when it has no others.
+    /// </summary>
+    internal static string? KeepAddress(string stagedPath, string? livePath)
+    {
+        string? json = null;
+        if (livePath is not null && new FileInfo(livePath).Length > 0)
+        {
+            using var live = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = livePath, Pooling = false }.ToString());
+            live.Open();
+            using var read = live.CreateCommand();
+            read.CommandText = "SELECT Json FROM Settings WHERE Name = $name";
+            read.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+            try
+            {
+                json = read.ExecuteScalar() as string;
+            }
+            catch (SqliteException)
+            {
+                // A damaged database is what a restore is for: the Compose values then.
+            }
+        }
+
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = stagedPath, Pooling = false }.ToString());
+        connection.Open();
+        if (!SchemaObjects(connection).Any(o => o.Type == "table" && string.Equals(o.Name, "Settings", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        using var archived = connection.CreateCommand();
+        archived.CommandText = "SELECT Json FROM Settings WHERE Name = $name COLLATE NOCASE";
+        archived.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+        var (dropped, _) = Address.AddressSettings.Parse(archived.ExecuteScalar() as string);
+        // What the archive had on trial in other sections goes back too: nothing would undo it any more.
+        foreach (var before in dropped.Pending?.Sections ?? [])
+        {
+            using var back = connection.CreateCommand();
+            back.CommandText = before.Json is null ? "DELETE FROM Settings WHERE Name = $name" : "UPDATE Settings SET Json = $json WHERE Name = $name";
+            back.Parameters.AddWithValue("$name", before.Section);
+            back.Parameters.AddWithValue("$json", (object?)before.Json ?? DBNull.Value);
+            back.ExecuteNonQuery();
+        }
+
+        dropped.Undo();
+        var (settings, readable) = Address.AddressSettings.Parse(json);
+        settings.Undo();
+        var note = Address.AddressChanges.NotRestored(dropped.Saved, settings.Saved);
+        using var write = connection.CreateCommand();
+        write.CommandText = "DELETE FROM Settings WHERE Name = $name COLLATE NOCASE";
+        write.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+        write.ExecuteNonQuery();
+        if (json is null || !readable)
+        {
+            return note;
+        }
+
+        write.CommandText = "INSERT INTO Settings (Name, Json, Updated) VALUES ($name, $json, $updated)";
+        write.Parameters.AddWithValue("$json", JsonSerializer.Serialize(settings, Json));
+        write.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture));
+        write.ExecuteNonQuery();
+        return note;
     }
 
     /// <summary>

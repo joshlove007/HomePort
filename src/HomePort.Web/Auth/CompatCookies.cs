@@ -23,10 +23,17 @@ internal static class CompatCookies
 
     /// <summary>
     /// Sets <paramref name="name"/> (on the cookie domain and the host when one is configured, or only host-only with
-    /// <paramref name="hostOnly"/>). HttpOnly unless <paramref name="scriptReadable"/>.
+    /// <paramref name="hostOnly"/>). HttpOnly unless <paramref name="scriptReadable"/>. Not at an address on trial
+    /// (<see cref="Address.AddressSnapshot.IsOnTrial"/>): the apps keep the old address's cookies until it's confirmed.
     /// </summary>
     public static void Append(HttpContext http, string name, string value, DateTimeOffset expires, bool scriptReadable = false, bool hostOnly = false)
     {
+        if (http.RequestServices.GetRequiredService<HomePortOptions>().Address.IsOnTrial(http))
+        {
+            return;
+        }
+
+        ExpireFormer(http, name);
         foreach (var domain in hostOnly ? [null] : Domains(http))
         {
             http.Response.Cookies.Append(name, value, Options(http, domain, expires, scriptReadable));
@@ -39,6 +46,7 @@ internal static class CompatCookies
     /// </summary>
     public static void Delete(HttpContext http, string name, bool alsoHostOnly = false)
     {
+        ExpireFormer(http, name);
         var past = DateTimeOffset.UnixEpoch;
         var domains = Domains(http);
         foreach (var domain in alsoHostOnly && !domains.Contains(null) ? [.. domains, null] : domains)
@@ -46,6 +54,21 @@ internal static class CompatCookies
             http.Response.Cookies.Append(name, string.Empty, Options(http, domain, past, scriptReadable: false));
         }
     }
+
+    // Copies on a cookie domain used before (Admin > Address and network), where the browser takes one from this host.
+    private static void ExpireFormer(HttpContext http, string name)
+    {
+        foreach (var domain in http.RequestServices.GetRequiredService<HomePortOptions>().Address.FormerCookieDomains)
+        {
+            if (Gate.Proxy.AppAddresses.CookieReaches(domain, http.Request.Host.Host.ToLowerInvariant()))
+            {
+                http.Response.Cookies.Append(name, string.Empty, Options(http, domain, DateTimeOffset.UnixEpoch, scriptReadable: false));
+            }
+        }
+    }
+
+    /// <summary>A dynamic DNS provider's domain, where strangers have names too.</summary>
+    internal static bool IsSharedSuffix(string domain) => DynamicDnsSuffixes.Contains(domain);
 
     /// <summary>
     /// The parent domain Organizr would use for <paramref name="host"/> (docs/spec/auth-and-sso.md §4.1, with a leading

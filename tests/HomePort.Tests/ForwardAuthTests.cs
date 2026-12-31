@@ -1251,6 +1251,50 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task An_app_whose_whole_allow_list_was_deleted_lets_in_nobody_new()
+    {
+        const int Friends = 77;
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = Friends, Name = "Check friends" });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        });
+        var listed = await AddUserAsync("last-listed", GroupLevels.User);
+        var listedCookie = await SessionCookieAsync(listed);
+        var other = await SessionCookieAsync(await AddUserAsync("never-listed", GroupLevels.User));
+        var boss = await AddUserAsync("list-admin", GroupLevels.Admin);
+        var bossCookie = await SessionCookieAsync(boss);
+        // The strictest app: Admins, plus one person and one group.
+        var host = await AddAppAsync("lastentry", app => (app.MinGroupId, app.AllowedUserIds, app.AllowedGroupIds) = (GroupLevels.Admin, [listed.Id], [Friends]));
+        async Task<HttpStatusCode> CheckAsync(string? cookie)
+        {
+            using var response = await SendAsync("/auth/check?app=auto", cookie, headers: App(host, "203.0.113.6"));
+            return response.StatusCode;
+        }
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.Forbidden), (await CheckAsync(listedCookie), await CheckAsync(other)));
+
+        using (var admin = await Factory.SignedInClientAsync(boss))
+        {
+            using var user = await admin.DeleteAsync(new Uri($"/api/v2/users/{listed.Id}", UriKind.Relative), TestContext.Current.CancellationToken);
+            using var group = await admin.DeleteAsync(new Uri($"/api/v2/groups/{Friends}", UriKind.Relative), TestContext.Current.CancellationToken);
+            Assert.Equal((HttpStatusCode.NoContent, HttpStatusCode.NoContent), (user.StatusCode, group.StatusCode));
+        }
+
+        await Factory.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>().ReloadAsync(TestContext.Current.CancellationToken);
+        await Factory.UpdateAsync(async db =>
+        {
+            var app = await db.GatedApps.SingleAsync(a => a.Host == host, TestContext.Current.CancellationToken);
+            Assert.Empty(app.AllowedUserIds);
+            Assert.Empty(app.AllowedGroupIds);
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(null));
+        Assert.Equal(HttpStatusCode.Unauthorized, await CheckAsync(listedCookie));
+        Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync(other));
+        Assert.Equal(HttpStatusCode.OK, await CheckAsync(bossCookie));
+    }
+
+    [Fact]
     public async Task The_simulator_decides_like_the_check()
     {
         var host = await AddAppAsync("try", app => (app.Mode, app.MinGroupId, app.LanCidrs, app.PathRules) =

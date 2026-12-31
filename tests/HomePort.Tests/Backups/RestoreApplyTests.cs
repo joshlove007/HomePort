@@ -4,6 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Xml.Linq;
 using HomePort.Data;
+using HomePort.Web.Address;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Backups;
@@ -383,7 +384,11 @@ public sealed class RestoreApplyTests
         {
             var admin = await AdminAsync(before, "crash-tokens");
             await AddTokensAsync(before, admin.Id!.Value, "revoked", "kept");
+            // An address only the archive has: its note and the one about the token both have to survive the crash.
+            await before.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(
+                AddressSettings.Section, new AddressSettings { Saved = new AddressValues { PublicUrl = "https://archive.example.net" } }, Ct));
             var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            await before.UpdateAsync(db => db.Settings.Where(s => s.Name == AddressSettings.Section).ExecuteDeleteAsync(Ct));
             await before.UpdateAsync(db => db.ApiTokens.Where(t => t.Name == "revoked").ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Ct));
             await StageAsync(before, admin, archive);
         }
@@ -417,6 +422,7 @@ public sealed class RestoreApplyTests
         Assert.NotNull(tokens["revoked"].Revoked);
         Assert.Null(tokens["kept"].Revoked);
         Assert.Contains("\"revoked\"", Assert.Single(outcome.Warnings, warning => warning.StartsWith("1 API token was revoked", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains("https://archive.example.net", Assert.Single(outcome.Warnings, warning => warning.StartsWith("Address settings aren't restored", StringComparison.Ordinal)), StringComparison.Ordinal);
         Assert.False(Directory.Exists(PendingRestore.Folder(data.Path)));
     }
 

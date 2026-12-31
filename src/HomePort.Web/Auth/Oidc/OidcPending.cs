@@ -58,7 +58,7 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
         Provider == providerId && state.Length > 0 && FixedTimeEquals(State, state);
 
     public void Save(HttpContext http) =>
-        http.Response.Cookies.Append(Cookie, Protector(http).Protect(JsonSerializer.Serialize(this)), Options(http, KeepFor));
+        FlowCookies.Append(http, Cookie, Protector(http).Protect(JsonSerializer.Serialize(this)), Options(http, KeepFor));
 
     /// <summary>Marks this sign-in as finished server-side, unless it already was or too many are remembered right now.</summary>
     public StateUse TryConsume(HttpContext http) =>
@@ -67,8 +67,8 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>The pending sign-in this browser started, or null; either way the cookie is deleted.</summary>
     public static OidcPending? Take(HttpContext http)
     {
-        var cookie = http.Request.Cookies[Cookie];
-        http.Response.Cookies.Delete(Cookie, Options(http, null));
+        var cookie = FlowCookies.Read(http, Cookie);
+        FlowCookies.Delete(http, Cookie, Options(http, null));
         if (string.IsNullOrEmpty(cookie))
         {
             return null;

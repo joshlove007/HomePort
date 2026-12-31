@@ -1,0 +1,140 @@
+using HomePort.Data;
+using HomePort.Web.Auth.ShipDirectory;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>What must come out for one account: the level it ends up with (null: no access), who it belongs to if anybody, and whether an Admin must sort something out.</summary>
+internal sealed record ShipRuleExpected(int? Level, Guid? Person, bool Conflict = false);
+
+internal sealed record ShipRuleCase(ShipLevelLink[] Links, ShipPlanAccount[] Accounts, Dictionary<int, ShipRuleExpected> Expected) : IDisposable
+{
+    public required FakeShipFeed Ship { get; init; }
+
+    public void Dispose() => Ship.Dispose();
+}
+
+/// <summary>
+/// Rules that hold for the preview and for everything that later applies it: losing access or a level wins over any
+/// conflict, a SHIP id decides who somebody is whatever SHIP's address, and a doubtful user name alone never takes access
+/// away. Each case is a feed, the accounts and what must become of them, so a test of the applying code can run the same.
+/// </summary>
+internal static class ShipRuleCases
+{
+    public static TheoryData<string> Names => [.. All.Keys];
+
+    public static ShipRuleCase Get(string name) => All[name](new FakeShipFeed());
+
+    private static readonly Dictionary<string, Func<FakeShipFeed, ShipRuleCase>> All = new(Mixes(), StringComparer.Ordinal)
+    {
+        ["disabled, and the new user name is taken"] = ship =>
+        {
+            var alex = ship.Person("robin", enabled: false);
+            return Case(ship, [alex], [Account(1, "alex", GroupLevels.Admin, alex), Account(2, "robin", GroupLevels.User)], new ShipRuleExpected(null, alex));
+        },
+        ["in no linked group, and the new user name is taken"] = ship =>
+        {
+            var alex = ship.Person("robin");
+            return Case(ship, [], [Account(1, "alex", GroupLevels.Admin, alex), Account(2, "robin", GroupLevels.User)], new ShipRuleExpected(null, alex));
+        },
+        ["a lower level, and the new user name is taken"] = ship =>
+        {
+            var alex = ship.Person("robin");
+            return Case(ship, [alex], [Account(1, "alex", GroupLevels.Admin, alex), Account(2, "robin", GroupLevels.User)], new ShipRuleExpected(GroupLevels.User, alex, Conflict: true));
+        },
+        ["disabled, and tied to two accounts"] = ship =>
+        {
+            var alex = ship.Person("alex", enabled: false);
+            return Case(ship, [alex], [Account(1, "alex", GroupLevels.Admin, alex), Account(2, "alex2", GroupLevels.User, alex)], new ShipRuleExpected(null, alex), new ShipRuleExpected(null, alex));
+        },
+        ["renamed after SHIP's address changed"] = ship =>
+        {
+            var alex = ship.Person("alexandra");
+            return Case(ship, [alex], [Account(1, "alex", GroupLevels.User) with { OldShipIds = [alex] }], new ShipRuleExpected(GroupLevels.User, alex));
+        },
+        ["the name went to somebody else after SHIP's address changed"] = ship =>
+        {
+            var other = ship.Person("alex");
+            return Case(ship, [other], [Account(1, "alex", GroupLevels.Admin) with { OldShipIds = [Guid.NewGuid()] }], new ShipRuleExpected(null, null));
+        },
+        ["signed in again after moving to another directory"] = ship =>
+        {
+            var alex = ship.Person("alex");
+            return Case(ship, [alex], [Account(1, "alex", GroupLevels.User, alex) with { OldShipIds = [Guid.NewGuid()] }], new ShipRuleExpected(GroupLevels.User, alex));
+        },
+    };
+
+    /// <summary>
+    /// One account, "alex", an Admin, in every mix of how it's tied to a person, what SHIP says about that person, and a
+    /// second id that disagrees. The second person, "zed", is a User in SHIP.
+    /// </summary>
+    private static Dictionary<string, Func<FakeShipFeed, ShipRuleCase>> Mixes()
+    {
+        const string link = "sign-in link", directory = "directory id", old = "link at an old address", name = "trusted name", doubtful = "doubtful name";
+        const string none = "no other id", noLink = "a link to nobody listed", noDirectory = "a directory id nobody has", noOld = "an old link to nobody listed",
+            otherLink = "a link to somebody else", otherDirectory = "somebody else's directory id";
+        var mixes = new Dictionary<string, Func<FakeShipFeed, ShipRuleCase>>();
+        foreach (var by in new[] { link, directory, old, name, doubtful })
+        {
+            foreach (var other in new[] { none, noLink, noDirectory, noOld, otherLink, otherDirectory })
+            {
+                // An account has one directory id.
+                if (by == directory && (other is noDirectory or otherDirectory))
+                {
+                    continue;
+                }
+
+                foreach (var state in new[] { "Admin in SHIP", "User in SHIP", "disabled in SHIP", "in no linked group" })
+                {
+                    mixes[$"{by}, {other}, {state}"] = ship =>
+                    {
+                        var alex = ship.Person("alex", enabled: state != "disabled in SHIP");
+                        var zed = ship.Person("zed");
+                        var stranger = Guid.NewGuid();
+                        int? own = state switch { "Admin in SHIP" => GroupLevels.Admin, "User in SHIP" => GroupLevels.User, _ => null };
+                        Guid[] links = [.. by == link ? [alex] : Array.Empty<Guid>(), .. other == noLink ? [stranger] : other == otherLink ? [zed] : Array.Empty<Guid>()];
+                        Guid[] olds = [.. by == old ? [alex] : Array.Empty<Guid>(), .. other == noOld ? [stranger] : Array.Empty<Guid>()];
+                        var account = Account(1, "alex", GroupLevels.Admin, links) with
+                        {
+                            NameTrusted = by != doubtful,
+                            OldShipIds = olds,
+                            DirectoryId = by == directory ? alex : other == noDirectory ? stranger : other == otherDirectory ? zed : null,
+                        };
+                        var expected = (by is name or doubtful, other) switch
+                        {
+                            // Tied by nothing but the name.
+                            (true, none) => by == name ? new ShipRuleExpected(own, alex) : new ShipRuleExpected(GroupLevels.Admin, alex, Conflict: true),
+                            // Its id says it's somebody else, so the name doesn't count.
+                            (true, otherLink or otherDirectory) => new ShipRuleExpected(GroupLevels.User, zed),
+                            (true, _) => new ShipRuleExpected(null, null),
+                            // Either of the two: never more than the better one has.
+                            (false, otherLink or otherDirectory) => new ShipRuleExpected(own ?? GroupLevels.User, alex, Conflict: true),
+                            // SHIP itself gave that link, so it's in doubt, but alex losing access still counts.
+                            (false, noLink) => new ShipRuleExpected(own, alex, Conflict: own is not null),
+                            // Those ids say nothing about today's directory.
+                            _ => new ShipRuleExpected(own, alex),
+                        };
+                        return Case(ship, own == GroupLevels.User ? [alex, zed] : [zed], [account], own == GroupLevels.Admin ? [alex] : [], expected);
+                    };
+                }
+            }
+        }
+
+        return mixes;
+    }
+
+    private static ShipRuleCase Case(FakeShipFeed ship, Guid[] members, ShipPlanAccount[] accounts, params ShipRuleExpected[] expected) => Case(ship, members, accounts, [], expected);
+
+    // Everyone in members is in the group for the User level. The Admin level has somebody else, so it's never empty.
+    private static ShipRuleCase Case(FakeShipFeed ship, Guid[] members, ShipPlanAccount[] accounts, Guid[] admins, params ShipRuleExpected[] expected)
+    {
+        ShipLevelLink[] links =
+        [
+            new() { GroupId = GroupLevels.Admin, ShipGroupId = ship.Group("Admins", [ship.Person("keeper", email: "keeper@example.com"), .. admins]) },
+            new() { GroupId = GroupLevels.User, ShipGroupId = ship.Group("Family", members) },
+        ];
+        return new ShipRuleCase(links, accounts, expected.Select((e, i) => (e, i)).ToDictionary(x => x.i + 1, x => x.e)) { Ship = ship };
+    }
+
+    private static ShipPlanAccount Account(int id, string username, int level, params Guid[] shipIds) =>
+        new(id, username, null, null, level, false, true, false, shipIds, [$"token of {username}"]);
+}

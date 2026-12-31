@@ -57,6 +57,10 @@ internal static partial class AuditText
     {
         ["signin.ok"] = "Signed in",
         ["signin.failed"] = "Sign-in failed",
+        [Auth.LocalAccount.UsedAction] = "Signed in with the Local account",
+        [Auth.LocalAccount.WrongCodeAction] = "Right Local account password, wrong code",
+        [Auth.LocalAccount.DeletedAction] = "Deleted the Local account",
+        [Auth.LocalAccount.RenewedAction] = "Set up the Local account again",
         ["signin.blocked"] = "Sign-in locked out after failures",
         ["signin.oidc"] = "Signed in with single sign-on",
         ["signin.recovery-code"] = "Signed in with a recovery code",
@@ -92,6 +96,7 @@ internal static partial class AuditText
         ["oidc.link-admins"] = "Let single sign-on link admin accounts",
         ["oidc.provider"] = "Changed a single sign-on provider",
         ["oidc.global"] = "Changed who may sign in with single sign-on",
+        ["oidc.ship-levels"] = "Changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "Let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "Confirmed linking a single sign-on account to an admin",
         ["oidc.lastAdminKept"] = "Kept the last admin",
@@ -215,6 +220,10 @@ internal static partial class AuditText
         ["stepup.update"] = "Changed how sensitive actions are confirmed",
         ["stepup.weaken"] = "Loosened how sensitive actions are confirmed",
         ["stepup.confirm"] = "Confirmed it's them with single sign-on",
+        ["address.update"] = "Changed address and network settings",
+        ["address.confirm"] = "Confirmed the new address and network settings",
+        ["address.undo"] = "Address and network change undone",
+        ["address.reset"] = "Address and network settings back to Compose",
         ["api.refused"] = "Admin API call refused",
         ["api.reads"] = "Read through the admin API",
         ["setup.complete"] = "Set up HomePort with the setup token",
@@ -417,6 +426,7 @@ internal static partial class AuditText
     private static string Method(string method) => method switch
     {
         Auth.PasswordSignIn.LocalMethod => "Password",
+        Auth.LocalAccount.Method => "Local account",
         Auth.PasswordSignIn.LdapMethod => "Directory password",
         _ when method.StartsWith("oidc:", StringComparison.Ordinal) => $"{ProviderName(method["oidc:".Length..])}",
         _ => Capitalise(method),

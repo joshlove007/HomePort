@@ -34,7 +34,7 @@ internal static class OwnerConfirmation
         }
 
         var signIn = services.GetRequiredService<PasswordSignIn>();
-        var check = await signIn.CheckPasswordAsync(http, await signIn.GetSettingsAsync(cancellationToken), user.Username, password, cancellationToken);
+        var check = await signIn.CheckPasswordAsync(http, await signIn.GetSettingsAsync(cancellationToken), user.Username, password, cancellationToken, signedInAs: user.Id);
         if (check.Status == SignInStatus.LockedOut)
         {
             return Refused("Too many wrong passwords. Please wait a minute and try again.");

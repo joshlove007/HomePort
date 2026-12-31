@@ -60,6 +60,13 @@ public sealed class User
     public bool DirectorySignInDisabled { get; set; }
 
     /// <summary>
+    /// The emergency Admin account for when people sign in with SHIP: signs in only at <c>/signin/local</c>, always with a
+    /// password and an authenticator code, never through a directory or single sign-on. At most one account has it, and
+    /// nothing that follows a directory may change that account.
+    /// </summary>
+    public bool IsLocalAccount { get; set; }
+
+    /// <summary>
     /// The most characters <see cref="OtherEmails"/> holds: thousands of addresses. There's no limit on their number; this
     /// only stops a runaway value.
     /// </summary>
