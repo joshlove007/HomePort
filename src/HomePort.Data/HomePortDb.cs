@@ -212,6 +212,7 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             user.HasIndex(u => u.Username).IsUnique();
             user.Property(u => u.Email).UseCollation("NOCASE");
             user.HasIndex(u => u.Email);
+            user.Property(u => u.IsLocalAccount).HasDefaultValue(false);
             // Unique when set (SQLite allows any number of NULLs in a unique index).
             user.Property(u => u.PrincipalName).UseCollation("NOCASE");
             user.HasIndex(u => u.PrincipalName).IsUnique();
@@ -383,13 +384,22 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
     /// <summary>What following SHIP keeps (<see cref="ShipPersonRow"/> and the rest). On its own, apart from how the accounts are mapped.</summary>
     private static void MapShipDirectory(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<ShipPersonRow>();
-        modelBuilder.Entity<ShipGroupRow>();
-        modelBuilder.Entity<ShipGroupMember>().HasKey(m => new { m.GroupId, m.MemberId });
+        modelBuilder.Entity<ShipPersonRow>(person =>
+        {
+            person.Property(p => p.Enabled).HasDefaultValue(false);
+            person.Property(p => p.Locked).HasDefaultValue(false);
+        });
+        modelBuilder.Entity<ShipGroupRow>().Property(g => g.Hidden).HasDefaultValue(false);
+        modelBuilder.Entity<ShipGroupMember>(member =>
+        {
+            member.HasKey(m => new { m.GroupId, m.MemberId });
+            member.Property(m => m.IsGroup).HasDefaultValue(false);
+        });
         modelBuilder.Entity<ShipAccount>(account =>
         {
             // Unique when set (SQLite allows any number of NULLs in a unique index).
             account.HasIndex(a => a.ShipId).IsUnique();
+            account.Property(a => a.Added).HasDefaultValue(false);
             account.HasOne<User>().WithOne().HasForeignKey<ShipAccount>(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }
