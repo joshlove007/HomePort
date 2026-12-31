@@ -1,3 +1,4 @@
+using HomePort.Web.Auth.ShipDirectory;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
@@ -201,6 +202,11 @@ internal static partial class OidcFlow
                 throw new OidcSignInException("Your HomePort session ended before the link was finished. Sign in and try again.");
             }
 
+            if (await ShipMode.IsOnAsync(db, cancellationToken))
+            {
+                await ShipAccountSignIn.CheckLinkAsync(services, db, providerId, identity, linkUserId, cancellationToken);
+            }
+
             await OidcAccounts.LinkToAsync(db, providerId, name, identity, linkUserId, now, cancellationToken);
             await AuditAsync(db, now, linkUserId, CurrentUser.From(http).Username, "oidc.link", $"Linked {providerId}", cancellationToken);
             return Results.Redirect(pending.ReturnUrl ?? "/admin/oidc");
@@ -228,7 +234,12 @@ internal static partial class OidcFlow
         var updateGroups = provider.ShouldUpdateGroups(settings);
         var accountsLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts));
         var accountIdentity = avatars.Sync ? forAccount with { Picture = null } : forAccount;
-        var user = await OidcAccounts.FindOrLinkAsync(
+        // While HomePort follows SHIP, SHIP's directory says who has an account, their names and their level, not this token.
+        var following = await ShipMode.IsOnAsync(db, cancellationToken);
+        updateGroups &= !following;
+        var user = following
+            ? await ShipAccountSignIn.FindAsync(services, db, providerId, identity, now, cancellationToken)
+            : await OidcAccounts.FindOrLinkAsync(
             db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken);
         var stamp = user?.SecurityStamp;
         // A first sign-in makes its account only once it has passed its second step; until then this is what it would make.
@@ -237,7 +248,7 @@ internal static partial class OidcFlow
             ? newAccount!.GroupId
             : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
-            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), attributes);
+            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
         // An account found but not linked yet is an admin the provider may link, once the second step passes.
         var linkingAdmin = user is not null && !await db.ExternalLogins.AnyAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -272,7 +283,8 @@ internal static partial class OidcFlow
         }
 
         // Only names the provider vouches for, for SSO into apps that match people by name (Jellyfin Quick Connect).
-        if (identity.TrustedUsername is { } trustedUsername)
+        // Following SHIP, somebody may have to keep another name here: the new one is still somebody else's.
+        if (identity.TrustedUsername is { } trustedUsername && (!following || Users.UserRules.SameIdentifier(user!.Username, trustedUsername)))
         {
             providerTokens["trustedUsername"] = trustedUsername;
         }

@@ -107,7 +107,8 @@ internal sealed partial class PasswordSignIn(
             return PasswordCheck.LockedOut;
         }
 
-        if (name.Length == 0 || string.IsNullOrEmpty(password))
+        // While HomePort follows SHIP only the Local account has a password here, the directory's included.
+        if (name.Length == 0 || string.IsNullOrEmpty(password) || (local?.IsLocalAccount != true && await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken)))
         {
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }

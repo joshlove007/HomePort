@@ -1,0 +1,150 @@
+using System.Data;
+using HomePort.Data;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Auth.ShipDirectory;
+
+/// <summary>
+/// Signing in with SHIP while HomePort follows it. The objectGUID in SHIP's token decides which account it is, never a
+/// name, an address or a group in the token. SHIP is read first, so a new person gets in at once.
+/// </summary>
+internal static class ShipAccountSignIn
+{
+    public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(5);
+
+    // Longer than SHIP needs. When it takes longer still, the last good copy decides.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    /// <summary>The account of the person SHIP signed in, linked to this identity. Throws when they can't sign in.</summary>
+    public static async Task<User> FindAsync(
+        IServiceProvider services, HomePortDb db, string providerId, OidcIdentity identity, DateTime now, CancellationToken cancellationToken)
+    {
+        await CheckProviderAsync(services, db, providerId, cancellationToken);
+        var id = IdOf(identity);
+        try
+        {
+            // Not cancelled with the request: others may be waiting for the same answer.
+            await services.GetRequiredService<ShipSync>().ReadAsync(Fresh, CancellationToken.None).WaitAsync(Patience, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var person = await db.ShipPeople.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
+            ?? throw new OidcSignInException("SHIP hasn't told HomePort about you yet. Try again in a minute, or ask an admin.");
+        if (person.RemovedReason is not null || !person.Enabled)
+        {
+            throw new OidcSignInException("SHIP gives you no access to HomePort. Ask an admin.");
+        }
+
+        if (person.Locked)
+        {
+            throw new OidcSignInException("Your account is locked in SHIP. Try again when that has ended, or ask an admin.");
+        }
+
+        var link = await db.ExternalLogins.FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
+        var user = link is not null
+            ? await db.Users.FirstAsync(u => u.Id == link.UserId, cancellationToken)
+            : await FindByIdAsync(db, providerId, identity.Subject, id, cancellationToken)
+              ?? throw new OidcSignInException("You have no HomePort account. Ask an admin to put you in one of the groups in SHIP that HomePort uses.");
+        await db.Entry(user).ReloadAsync(cancellationToken);
+        if (user.IsLocalAccount)
+        {
+            throw new OidcSignInException(LocalAccount.NoOtherSignIn);
+        }
+
+        if (user.Disabled)
+        {
+            throw new OidcSignInException("This account is disabled.");
+        }
+
+        if (user.Locked)
+        {
+            throw new OidcSignInException("This account is locked. Ask an admin to unlock it.");
+        }
+
+        if (link is null)
+        {
+            await LinkAsync(db, user, providerId, identity, id, now, cancellationToken);
+        }
+        else
+        {
+            link.IdentifiersVouched = identity.IdentifiersVouched;
+        }
+
+        user.LastLogin = now;
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return user;
+    }
+
+    /// <summary>
+    /// Before a signed-in person links their account by hand: only to SHIP, and never to somebody whose account is another
+    /// one, or an account that is somebody else's.
+    /// </summary>
+    public static async Task CheckLinkAsync(
+        IServiceProvider services, HomePortDb db, string providerId, OidcIdentity identity, int userId, CancellationToken cancellationToken)
+    {
+        await CheckProviderAsync(services, db, providerId, cancellationToken);
+        var id = IdOf(identity);
+        if (await db.ShipAccounts.AnyAsync(a => (a.ShipId == id && a.UserId != userId) || (a.UserId == userId && a.ShipId != null && a.ShipId != id), cancellationToken))
+        {
+            throw new OidcSignInException("Following SHIP, HomePort knows this account and this SHIP sign-in as two different people, so it doesn't link them.");
+        }
+    }
+
+    private static async Task CheckProviderAsync(IServiceProvider services, HomePortDb db, string providerId, CancellationToken cancellationToken)
+    {
+        if (await ShipMode.ProviderIdAsync(db, services.GetRequiredService<SettingsStore>(), cancellationToken) != providerId)
+        {
+            throw new OidcSignInException("HomePort takes its people from SHIP, so sign in with SHIP.");
+        }
+    }
+
+    private static Guid IdOf(OidcIdentity identity) => Guid.TryParse(identity.Subject, out var id)
+        ? id
+        : throw new OidcSignInException("SHIP didn't say who you are in a way HomePort understands. Update SHIP.");
+
+    // A link from an old address of SHIP counts: the id is the directory's, not the address's.
+    private static async Task<User?> FindByIdAsync(HomePortDb db, string providerId, string subject, Guid id, CancellationToken cancellationToken)
+    {
+        var text = id.ToString("D");
+        var users = await db.Users
+            .Where(u => !u.IsLocalAccount && (u.DirectoryObjectId == id || db.ShipAccounts.Any(a => a.UserId == u.Id && a.ShipId == id) ||
+                db.ExternalLogins.Any(l => l.UserId == u.Id && (l.Provider == providerId || l.Provider == OidcPresets.Ship) && (l.Subject == subject || l.Subject == text))))
+            .Take(2)
+            .ToListAsync(cancellationToken);
+        return users.Count > 1
+            ? throw new OidcSignInException("More than one HomePort account is tied to you in SHIP. Ask an admin to sort that out.")
+            : users.SingleOrDefault();
+    }
+
+    private static async Task LinkAsync(HomePortDb db, User user, string providerId, OidcIdentity identity, Guid id, DateTime now, CancellationToken cancellationToken)
+    {
+        // One link for each provider.
+        if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == user.Id && l.Provider == providerId, cancellationToken) is { } old)
+        {
+            var same = Guid.TryParse(old.Subject, out var before) && before == id;
+            if (!same && (old.Issuer == identity.Issuer || await db.ShipPeople.AnyAsync(p => p.Id == before, cancellationToken)))
+            {
+                throw new OidcSignInException("This HomePort account already signs in as somebody else in SHIP. Ask an admin to sort that out.");
+            }
+
+            db.ExternalLogins.Remove(old);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        db.ExternalLogins.Add(new ExternalLogin
+        {
+            Provider = providerId,
+            Issuer = identity.Issuer,
+            Subject = identity.Subject,
+            UserId = user.Id,
+            Linked = now,
+            IdentifiersVouched = identity.IdentifiersVouched,
+        });
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "oidc.link", Detail = $"Linked {providerId} by the id SHIP has for them" });
+    }
+}

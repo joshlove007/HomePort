@@ -5,6 +5,7 @@ using System.Text;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -39,8 +40,13 @@ internal static class UserRules
 
     /// <summary>Checks the fields of a new account (the POST /api/v2/users rules) and builds it in the default group.</summary>
     public static async Task<(User? User, AdminError? Error)> CreateAsync(
-        HomePortDb db, string? username, string? password, string? email, bool emailRequired, TimeProvider time, CancellationToken cancellationToken)
+        HomePortDb db, string? username, string? password, string? email, bool emailRequired, TimeProvider time, CancellationToken cancellationToken, bool localAccount = false)
     {
+        if (!localAccount && await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return (null, ShipMode.AddInShip);
+        }
+
         username = username?.Trim();
         email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
         var conflict = StatusCodes.Status409Conflict;
@@ -222,6 +228,11 @@ internal static class UserRules
             return new AdminError(StatusCodes.Status409Conflict, "The Local account is always an Admin. Delete it if you don't want it any more.");
         }
 
+        if (await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return ShipMode.LevelFromShip;
+        }
+
         var unauthorized = StatusCodes.Status401Unauthorized;
         if (!caller.Meets(GroupLevels.CoAdmin))
         {
@@ -307,7 +318,7 @@ internal static class UserRules
 
         return await IsLastAdminAsync(db, target, cancellationToken)
             ? new AdminError(StatusCodes.Status409Conflict, "Cannot delete the last admin")
-            : null;
+            : await ShipMode.CheckDeleteAsync(db, target, cancellationToken);
     }
 
     /// <summary>

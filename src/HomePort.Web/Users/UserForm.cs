@@ -213,6 +213,11 @@ internal static class UserFormSave
             user.RotateSecurityStamp();
         }
 
+        if (user.Disabled && !form.Disabled && await Auth.ShipDirectory.ShipMode.IsBlockedAsync(db, user.Id, cancellationToken))
+        {
+            return Auth.ShipDirectory.ShipMode.BlockedInShip;
+        }
+
         if (form.Locked != user.Locked)
         {
             user.Locked = form.Locked;
@@ -252,6 +257,11 @@ internal static class UserFormSave
         if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
         {
             return error;
+        }
+
+        if (await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken))
+        {
+            return Auth.ShipDirectory.ShipMode.PasswordInShip;
         }
 
         user.PasswordHash = UserRules.HashPassword(user, password);

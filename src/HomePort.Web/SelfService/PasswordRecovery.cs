@@ -80,6 +80,7 @@ internal static class PasswordRecovery
     /// <summary>Recovery is switched on and email can carry links.</summary>
     public static async Task<bool> IsAvailableAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         (await services.GetRequiredService<SettingsStore>().GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken)).RecoveryEnabled &&
+        !await Auth.ShipDirectory.ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken) &&
         await services.GetRequiredService<Mailer>().CanSendLinksAsync(cancellationToken);
 
     /// <summary>

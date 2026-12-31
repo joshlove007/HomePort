@@ -22,6 +22,11 @@ internal static partial class ImportRunner
         await using var scope = scopes.CreateAsyncScope();
         try
         {
+            if (await Auth.ShipDirectory.ShipMode.IsOnAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), cancellationToken))
+            {
+                return (null, Auth.ShipDirectory.ShipMode.NoImport);
+            }
+
             var importer = Create(scope.ServiceProvider);
             var report = apply
                 ? await importer.ApplyAsync(databasePath, configPath, dataPath, options, cancellationToken)

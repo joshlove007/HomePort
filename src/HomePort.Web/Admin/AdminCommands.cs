@@ -299,6 +299,11 @@ internal static class AdminCommands
             return Outcome.Refused(problem);
         }
 
+        if (await Auth.ShipDirectory.ShipMode.IsOnAsync(db, CancellationToken.None))
+        {
+            return Outcome.Refused("HomePort takes its people from SHIP, so an Admin made here couldn't sign in. Use admin local-account to get in without SHIP.");
+        }
+
         var time = scope.GetRequiredService<TimeProvider>();
         var (user, error) = await UserRules.CreateAsync(db, username, password, email, emailRequired: false, time, CancellationToken.None);
         if (error is not null)
@@ -475,7 +480,11 @@ internal static class AdminCommands
 
         var message = $"Password set for {user.Username}; {ended.ToString(CultureInfo.InvariantCulture)} session(s) signed out.";
         var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
-        if (ldap.Mode == LdapSettings.External)
+        if (await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, CancellationToken.None))
+        {
+            message += Environment.NewLine + "Note: HomePort takes its people from SHIP, so this password only works once that's turned off. To get in without SHIP, use admin local-account.";
+        }
+        else if (ldap.Mode == LdapSettings.External)
         {
             message += Environment.NewLine + "Note: sign-in is set to the directory only (external), so this password works once the mode is both or internal.";
         }

@@ -37,7 +37,7 @@ internal static partial class IdentitySync
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
             var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).ToListAsync(cancellationToken);
-            if (user is null || !links.Any(l => l.Provider == link.Provider && l.Issuer == link.Issuer && l.Subject == link.Subject))
+            if (user is null || await Auth.ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) || !links.Any(l => l.Provider == link.Provider && l.Issuer == link.Issuer && l.Subject == link.Subject))
             {
                 return null;
             }

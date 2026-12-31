@@ -243,6 +243,11 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
+            if (await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken))
+            {
+                return Auth.ShipDirectory.ShipMode.PasswordInShip;
+            }
+
             user.PasswordHash = UserRules.HashPassword(user, password!);
             user.PasswordFromDirectory = false;
             user.RotateSecurityStamp();

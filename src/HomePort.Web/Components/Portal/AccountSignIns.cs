@@ -17,18 +17,20 @@ internal static class AccountSignIns
         var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == user.Id).Select(l => l.Provider).ToListAsync(cancellationToken);
         var methods = new List<AccountSignIn>();
         var directoryLinked = links.Contains(ExternalLoginKinds.Directory);
-        if (PasswordChange.Offer(user, ldap, directoryLinked) == PasswordChangeOffer.Available)
+        var following = await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken);
+        if (!following && PasswordChange.Offer(user, ldap, directoryLinked) == PasswordChangeOffer.Available)
         {
             methods.Add(new("Password", MudBlazor.Icons.Material.Outlined.Password));
         }
 
-        if (ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked))
+        if (!following && ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked))
         {
             methods.Add(new("Directory", MudBlazor.Icons.Material.Outlined.Domain));
         }
 
         var oidc = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
-        foreach (var provider in links.Where(ExternalLoginKinds.IsSso).Distinct(StringComparer.Ordinal))
+        var ship = following ? await Auth.ShipDirectory.ShipMode.ProviderIdAsync(db, services.GetRequiredService<SettingsStore>(), cancellationToken) : null;
+        foreach (var provider in links.Where(l => ExternalLoginKinds.IsSso(l) && (!following || l == ship)).Distinct(StringComparer.Ordinal))
         {
             if (oidc.IsUsable(provider) && OidcPresets.Find(provider) is { } preset)
             {
