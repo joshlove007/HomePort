@@ -123,10 +123,6 @@ internal static class UsersCompatEndpoints
             confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), "changing who can act as an Admin or Co-Admin", passwordField: "current_password");
             db.ChangeTracker.Clear();
         }
-        else if (caller.SessionId is null && target.GroupId <= GroupLevels.CoAdmin && !string.IsNullOrEmpty(body.Text("password")))
-        {
-            return OrganizrResponse.Error("A token or API key can't set the password of an Admin or Co-Admin.", StatusCodes.Status403Forbidden);
-        }
 
         string? previousImage = null, newImage = null;
         var error = await AdminWrite.RunAsync(db, async () =>
@@ -139,6 +135,12 @@ internal static class UsersCompatEndpoints
             }
 
             previousImage = user.Image;
+            // A token or the API key has nobody to ask.
+            if (caller.SessionId is null && user.GroupId <= GroupLevels.CoAdmin && ChangesCredential(user, body))
+            {
+                return new AdminError(StatusCodes.Status403Forbidden, "A token or API key can't change the user name, password or email address of an Admin or Co-Admin. Use Admin > Users.");
+            }
+
             var changed = new List<string>();
             var needsProof = caller.SessionId is not null && NeedsProof(caller, user, body);
             var unconfirmed = caller.Id == id && ChangesCredential(user, body) && user.SecurityStamp != confirmation.Stamp;

@@ -74,7 +74,7 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
   `username`, `password` or `email`; missing or wrong -> **403**, nothing saved (deliberate divergence, security).
 * HomePort MUST ask a session to confirm it's them (`current_password` or `code`) when it changes another Admin's or
   Co-Admin's `username`, `password` or `email`, or makes someone one; else **403**, nothing saved. A token or API key
-  can't set an Admin's or Co-Admin's `password` -> **403** (deliberate divergence, security).
+  can't change any of the three for an Admin or Co-Admin -> **403** (deliberate divergence, security).
 * **200** `"User info updated"`.
 
 ## DELETE /api/v2/users/{id}

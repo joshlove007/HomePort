@@ -393,6 +393,39 @@ public sealed partial class AccountChangesTests : IDisposable
         await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, settings, Ct);
     }
 
+    [Theory]
+    [InlineData(GroupLevels.Admin, false)]
+    [InlineData(GroupLevels.CoAdmin, false)]
+    [InlineData(GroupLevels.User, true)]
+    public async Task The_organizr_api_key_only_changes_an_ordinary_users_sign_in_details(int group, bool allowed)
+    {
+        await _test.AddUserAsync("alice", GroupLevels.Admin);
+        var target = await _test.AddUserAsync("bob", group);
+        string key;
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            key = await scope.ServiceProvider.GetRequiredService<HomePort.Web.Auth.CompatKeys>().GenerateApiKeyAsync(Ct);
+        }
+
+        using var client = _test.App.CreateClient();
+        async Task<HttpStatusCode> PutAsync(object body)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v2/users/{target.Id}", UriKind.Relative)) { Content = JsonContent.Create(body) };
+            request.Headers.Add("Token", key);
+            using var response = await client.SendAsync(request, Ct);
+            return response.StatusCode;
+        }
+
+        // The same values again, and anything else, go through for everybody.
+        Assert.Equal(HttpStatusCode.OK, await PutAsync(new { username = target.Username, image = "plugins/images/tabs/new.png" }));
+        foreach (var body in new object[] { new { username = "bobby" }, new { email = "bob2@example.test" }, new { password = Next }, new { username = "robert", group_id = GroupLevels.User } })
+        {
+            var before = await StateAsync();
+            Assert.Equal(allowed ? HttpStatusCode.OK : HttpStatusCode.Forbidden, await PutAsync(body));
+            Assert.Equal(allowed, before != await StateAsync());
+        }
+    }
+
     // Turning it off, or a longer time while it's off already (which asks for nothing).
     private Task<AdminError?> LoosenAsync(CurrentUser caller, bool required) =>
         required ? OnPageAsync(caller, call => StepUpAdmin.SaveAsync(call, new StepUpSettings { Required = false }, null, Ct))

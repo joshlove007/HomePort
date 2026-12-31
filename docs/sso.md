@@ -461,7 +461,8 @@ While HomePort follows SHIP, only SHIP counts, not a password.
 its 10 minutes:
 
 - **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
-  asks for nothing.
+  asks for nothing. HomePort tries an enabled provider right after saving and says so when it can't be used: if that's how
+  you sign in, correct it while your confirmation still counts. After that, `admin set-password` on the server lets you in.
 - **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
   the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
   so a page opened before someone else's change doesn't undo it.

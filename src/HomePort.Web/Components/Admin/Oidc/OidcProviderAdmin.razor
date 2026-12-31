@@ -118,6 +118,15 @@ else if (_provider is not null)
         </MudCardActions>
     </MudCard>
 
+    @if (_brokenSave is { } broken)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-6" id="hp-provider-broken">
+            Saved, but HomePort can't use this provider: @broken If it's how you sign in, correct it now, because your
+            confirmation may only count for 10 minutes. After that, run <code>admin set-password</code> on the server and
+            sign in with that password.
+        </MudAlert>
+    }
+
     @if (_testResult is { } result)
     {
         <MudAlert Severity="@(result.Status == 200 ? Severity.Success : Severity.Error)" Class="mb-6">@result.Message</MudAlert>
@@ -235,6 +244,7 @@ else if (_provider is not null)
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
     private (int Status, string Message)? _testResult;
+    private string? _brokenSave;
     private bool _busy;
     private OidcProviderSettings? _stored;
     private bool _hasStoredSecret;
@@ -335,6 +345,7 @@ else if (_provider is not null)
         }
 
         _busy = true;
+        (_brokenSave, _testResult) = (null, null);
         try
         {
             _provider.ClientSecretFile = fileReference;
@@ -365,6 +376,12 @@ else if (_provider is not null)
             }
 
             await LoadAsync();
+            if (_isAdmin && _provider.Enabled && _ssoEnabled &&
+                await OidcEndpoints.TestDiscoveryAsync(Oidc, _preset!, _provider, CancellationToken.None) is { Status: not StatusCodes.Status200OK } failed)
+            {
+                _brokenSave = failed.Message.TrimEnd('.') + ".";
+                Snackbar.Add("HomePort can't use this provider: see the note on this page.", Severity.Warning);
+            }
         }
         finally
         {
