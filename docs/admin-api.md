@@ -14,7 +14,7 @@ This page covers the foundation (authentication, scopes, errors, concurrency, th
 diagnostics), [tabs, categories and groups](#tabs-categories-and-groups), [people](#people-and-groups), the
 [homepage](#homepage), [announcements](#announcements), the [gate](#gate), and [plans](#plans), which an Admin
 [approves](#approving-an-agents-plan). [Items by your own id, and Rigging's status
-token](#items-by-your-own-id-and-riggings-status-token) and [certificates](#certificates) are agreed but not built yet.
+token](#items-by-your-own-id-and-riggings-status-token) are agreed but not built yet.
 More (settings, ...) are listed in the OpenAPI document as they're added.
 
 ## Agents
@@ -74,6 +74,8 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `gate:read`, `gate:write` | The built-in gate: its apps, health, settings and import ([below](#gate)). Changing who gets in is High risk. |
 | `secrets:write` | Set secret values directly. They can never be read back. |
 | `backups` | Backups and exports. |
+| `certificates:read` | HomePort's [certificates](#certificates): names, dates, issuer and state, never a private key. `read` doesn't include it. |
+| `certificates:write` | Get certificates for HomePort and remove its own. Only for Rigging's service token, and only an Admin on the API tokens page gives it, confirming it's them. |
 | `logbook:write` | Sending [Logbook events](logbook-events.md): only Rigging's or SHIP's service token, on its own, and only on the Logbook routes (a year at most). |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
@@ -203,7 +205,9 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `auth.required` | 401 | No token and no session. |
-| `auth.token-refused` | 401 | The token is unknown, ended, revoked, not allowed from this address, or its Admin can't sign in. |
+| `auth.token-revoked` | 401 | The token is genuine, but was revoked (also when it has expired since). |
+| `auth.token-expired` | 401 | The token is genuine, but has expired. |
+| `auth.token-refused` | 401 | Any other refused token: unknown, not allowed from this address, its Admin can't sign in, or too many refused tokens from this address. The [Logbook routes](logbook-events.md) answer this for the two above as well. |
 | `auth.scope` | 403 | The token lacks the endpoint's scope. |
 | `auth.high-risk` | 403 | A High-risk endpoint or change needs `admin:high`. |
 | `auth.level` | 403 | The session's group is too low (some endpoints are Admins only). |
@@ -516,7 +520,7 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | `DELETE /users/{id}` | `users`, High | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |
 | `DELETE /users/{id}/sessions` | `users` (High for an Admin or Co-Admin) | Sign the account out everywhere. `204`. |
-| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. Takes `Idempotency-Key`. |
+| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. The body is optional. Takes `Idempotency-Key`; a refusal isn't kept under it. |
 | `POST /groups` | `users`, High | `{ "name", "image", "default" }`: a group at the next free level. Takes `Idempotency-Key`. |
 | `PATCH /groups/{id}` | `users` (High to rename) | Rename it, change its image, or `"default": true` to make it the group new accounts start in. Takes `If-Match`. |
 | `DELETE /groups/{id}` | `users` | Delete a custom group nobody is in. Takes `If-Match`. `204`. |
@@ -536,6 +540,17 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   someone else to claim), setting a password, resetting two-factor sign-in, adding or renaming a group (forward auth
   sends the group's name), and making Co-Admin the group new accounts start in. Locking, disabling, changing someone's
   group below Co-Admin, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
+- **Passwords and two-factor sign-in**: a token can't set the password or reset the two-factor sign-in of its own owner,
+  or of any Admin or Co-Admin, whatever its scopes (`403`, `auth.not-for-tokens`): whoever holds it could sign in as
+  them. A signed-in person can't do either to their own account here (`409`): Account > Security asks for the current
+  password or a code first.
+- **Confirming it's you** ([what asks for it](sso.md#what-else-asks-for-it)): a session sends `currentPassword`, or `code`
+  from the authenticator app for someone who has one, in the body of `PATCH /users/{id}` when it changes an Admin's or
+  Co-Admin's user name, email addresses or principal name, of `PUT /users/{id}/password` and `POST /users/{id}/reset-2fa`
+  for another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **Ask for a second factor** is on,
+  that's done on the Users page: `403` `auth.confirm-on-page`). Without it: `403` `stepup.confirm`, with what to send, or
+  the address where someone who only uses single sign-on signs in again first. Not right: `403` `stepup.password` or
+  `stepup.code`; too many wrong ones: `429` `stepup.limit`. A token never sends these.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 
@@ -706,6 +721,7 @@ plans*.
 
 > **Agreed, not built yet.** None of the calls, fields, scopes and codes in this section work in this version. It's the
 > contract Rigging builds against, from [#276](https://github.com/joshlove007/HomePort/issues/276) section 8.
+> Only [`GET /gate/capabilities`](#what-this-homeport-can-do) works already, with just the `certificates` family.
 > Everything else on this page stays as it is, except where
 > [What changes for today's calls](#what-changes-for-todays-calls) says so.
 
@@ -957,23 +973,28 @@ Such a record has no `removedAt`, so it holds the last `connectedAt` Rigging saw
 needs an older `connectedAt` to come back with an older backup. If Rigging has no record of a removal, it may hand over a
 new token by itself. The restore page says so.
 
-**What a restore does to API tokens** ([backup.md](backup.md#restore)). They come back as they were in the backup, so
-one that was revoked since works again, and one that lost a scope since has it again. Three things don't come back: a
-restore turns [Apply without approval](#apply-without-approval) off on every token, deletes tokens with `admin:high`, and
+**What a restore does to API tokens** ([backup.md](backup.md#api-tokens-after-a-restore)). Over an existing install, a
+token from the backup works only if it still worked just before, and it gets back no scope it had lost. Every other token
+comes back revoked, also when its Admin had lost access or HomePort's database was damaged, and Rigging gets
+`auth.token-revoked` if its own is one of them. On a new server HomePort can't know what was revoked, so there tokens come
+back as they were in the backup. Either way a restore turns [Apply without approval](#apply-without-approval) off on every token, deletes tokens with `admin:high`, and
 gives a token that never expires an end, 90 days after the restore. Rigging's High-risk changes are then refused until an
 Admin turns **Apply without approval** on again. That isn't a removal.
 
 **So one window stays open.** If an Admin revokes Rigging's service token, or takes `integrations:credential` away from it,
-while Rigging is down, and HomePort is restored before Rigging calls again, Rigging never sees the refusal and may hand
-over a token without an Admin. The same goes for a token whose row was deleted before Rigging called (see
-`auth.token-refused` below). After such a restore, revoke the token or take the scope away again.
+while Rigging is down, and an older backup then goes onto a new server before Rigging calls again, Rigging never sees the
+refusal and may hand over a token without an Admin. The same goes for undoing a restore by copying the old database
+back by hand. After either, revoke the token or take the scope away again.
+
+A token whose row was deleted before Rigging called gets `auth.token-refused` (see below), which records nothing. Its
+Admin may have revoked it first, but Rigging can't tell. It can't hand anything over with that token either.
 
 **In HomePort** the token is stored encrypted, left out of exports, and never shown, logged or audited.
 
 ### What changes for today's calls
 
 - **Two new codes for a refused token,** on every call of this API except the [Logbook routes](logbook-events.md), which
-  keep answering `auth.token-refused` for all of these, as they do now. Today every call does.
+  keep answering `auth.token-refused` for all of these. HomePort answers them now.
   When several reasons apply, the first in this order wins:
   1. `401` `auth.token-revoked`: a genuine token that was revoked, also when it has expired since. Disconnecting Rigging
      revokes its tokens, so that counts.
@@ -995,10 +1016,9 @@ Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in
 
 ## Certificates
 
-> **Agreed, not built yet.** None of the calls, scopes and codes in this section work in this version. It's contract C26,
-> which Rigging builds against, from [#261](https://github.com/joshlove007/HomePort/issues/261). Rigging
-> [agreed](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247189696) and the Suite
-> [signed it off](https://github.com/joshlove007/HomePort/issues/261#issuecomment-8247216025).
+This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). They're
+for [HomePort's own HTTPS](https.md), which is off by default. The alerts
+`certificate.unusable` and `certificate.expiring` come before HTTPS can be more than tested.
 
 For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
 The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
@@ -1072,6 +1092,10 @@ request's key and exactly its names, that it's valid now, that each certificate 
 nothing in the chain is unrelated or there twice, and that it leads to an authority HomePort trusts. If a check fails,
 nothing changes.
 
+"Exactly its names" covers everything the certificate is for: with an IP or email address in it as well, it's
+`certificates.names-mismatch`. A root at the end of the chain is fine, but HomePort leaves it out of what it stores and
+compares, because devices use their own copy.
+
 `200`, with the certificate's `ETag` in the header:
 
 ```json
@@ -1086,7 +1110,7 @@ nothing changes.
 | Sent again | Answer |
 | --- | --- |
 | Exactly the stored chain | `200`, and nothing changes. No checks run again, so a late retry also gets `200` after the certificate has expired. |
-| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent, longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
+| The same certificate with another chain, while it's the current one | Every check of the first `PUT`. Passed: `200`, stored as sent (without a root at the end), longer or shorter, and the `ETag` changes. Failed: its `422`, and nothing changes. |
 | The same certificate with another chain, once it's the previous one | `409` `certificates.request-used` |
 | Another certificate, also for the same CSR | `409` `certificates.request-used` |
 
@@ -1113,8 +1137,9 @@ nothing changes.
 - `fingerprint` is the SHA-256 of the certificate's DER.
 - `previous`, `pending` and `lastRefusal` are `null` when there is none. When there is a `previous`, all its fields are
   there, its `fingerprint` always.
-- `inUse` means HTTPS is listening and at least one address uses it. While HomePort doesn't listen on HTTPS itself, it's
-  always `false`.
+- `lastRefusal` is about the request in `pending`: why its latest chain was refused. It's `null` again once that request
+  is answered, replaced or gone.
+- `inUse` means HTTPS is listening and at least one address uses it. While HTTPS is off, it's `false`.
 
 **`state`.** An id that has had a certificate is in the first of these that applies, with `pending` filled in under any of
 them:
@@ -1152,7 +1177,9 @@ good for a `DELETE` until one of the first four changes.
   `precondition-failed`, with the current `ETag`.
 - **For a compromised key:** ask with `"newKey": true`, send the chain, then delete `previous` with the `ETag` from that
   `PUT`. After a `412`, read it again and delete only if `previous.fingerprint` is still the compromised one.
-- The last certificate can't be deleted while HomePort's HTTPS is on: `409` `certificates.last-one`.
+- The last certificate can't be deleted while HomePort's HTTPS is on or being tested: `409` `certificates.last-one`. That's
+  the last one HomePort has the key of, valid or not, and it goes for `previous` too when that's the last. One whose key is
+  gone can always be deleted.
 
 ### Codes for certificates
 
@@ -1168,7 +1195,7 @@ These come on top of the [common ones](#errors).
 | `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
 | `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
 | `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
-| `certificates.last-one` | 409 | The last certificate, while HTTPS is on. |
+| `certificates.last-one` | 409 | The last certificate, while HTTPS is on or being tested. |
 | `request.too-large` | 413 | The chain is over 64 KiB. |
 | `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
 | `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |
@@ -1186,8 +1213,9 @@ Admin's choice stays stored, so it wins again by itself once its certificate is 
 
 ### Alerts for certificates
 
-They come from the audit log: `certificate.install` (a new id or new names, always an alert), `certificate.renew` (a
-routine renewal, which an Admin can quiet), `certificate.unusable` and `certificate.expiring`.
+They come from the audit log: `certificate.install` (a new id or new names, always an alert) and `certificate.renew` (a
+routine renewal, which an Admin can switch off on *Security alerts*). `certificate.unusable` and `certificate.expiring` come
+before HTTPS can be more than tested.
 
 ### What this HomePort can do with certificates
 
@@ -1202,6 +1230,15 @@ In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `g
 - `kinds`: which certificates HomePort accepts through them. `public` is one from an authority that the system HomePort
   runs on trusts. Others may follow, such as one from your own authority.
 - The family is left out when HomePort can't keep certificates, for example because it can't write to its key folder.
+
+## HTTPS
+
+[HomePort's own HTTPS](https.md) is changed on its page only. The API reads it:
+
+| Call | Scope | Answer |
+| --- | --- | --- |
+| `GET /https` | `read` | `state` (`off`, `testing`), `port`, `redirectPort`, `address`, `localUrl`, `listening`, `redirectListening`, `problem`, and `you`: who HomePort takes this call to be from |
+| `GET /https/visitors` | `audit:read` | `visitors`: the latest 30 addresses HomePort saw, and why one is unknown (`why`: `TrustedProxy`, `ThisServer`, `Gateway`, `ContainerNetwork`, `UnlistedProxy`, `CannotTell` or `None`). Kept in memory only, and empty while HTTPS is off. |
 
 ## Overview and diagnostics
 

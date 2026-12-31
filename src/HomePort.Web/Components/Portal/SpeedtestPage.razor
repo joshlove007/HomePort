@@ -4,7 +4,11 @@
 
 <PageTitle>Speed test · HomePort</PageTitle>
 
-<SpeedtestView Access="_access" />
+@* Not before it's known whether they may use it. *@
+@if (_access is { } access)
+{
+    <SpeedtestView Access="access" />
+}
 
 @code {
     public const string Path = "/plugins/speedtest";
@@ -12,7 +16,7 @@
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    private SpeedtestAccessResult _access;
+    private SpeedtestAccessResult? _access;
 
     protected override async Task OnInitializedAsync()
     {

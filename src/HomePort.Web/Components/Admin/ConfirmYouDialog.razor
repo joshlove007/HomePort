@@ -1,0 +1,68 @@
+@* Asks before something that also needs the person to confirm it's them (SignInProof). Stays open when it didn't work. *@
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudText>@Message</MudText>
+            <StepUpField SignIn="@(!ForSettings)" ForSettings="ForSettings" @ref="_field" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="_saving">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="SaveAsync" Disabled="@(_saving || !_ready)">@(_saving ? "Working…" : Yes)</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Message { get; set; } = string.Empty;
+
+    /// <summary>The confirming button's label.</summary>
+    [Parameter, EditorRequired]
+    public string Yes { get; set; } = string.Empty;
+
+    /// <summary>For the sign-in settings (<see cref="Confirmation"/>) instead of an account or a token.</summary>
+    [Parameter]
+    public bool ForSettings { get; set; }
+
+    /// <summary>Makes the change with the code typed, if any; true when it worked.</summary>
+    [Parameter, EditorRequired]
+    public Func<string?, Task<bool>> Save { get; set; } = default!;
+
+    /// <summary>Asks <paramref name="message"/> and runs <paramref name="save"/> with the code typed, if any; true once it worked.</summary>
+    public static async Task<bool> AskAsync(IDialogService dialogs, string title, string message, string yes, Func<string?, Task<bool>> save, bool forSettings = false)
+    {
+        var parameters = new DialogParameters<ConfirmYouDialog> { { d => d.Message, message }, { d => d.Yes, yes }, { d => d.Save, save }, { d => d.ForSettings, forSettings } };
+        var dialog = await dialogs.ShowAsync<ConfirmYouDialog>(title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, BackdropClick = false });
+        return await dialog.Result is { Canceled: false };
+    }
+
+    private StepUpField? _field;
+    private bool _ready;
+    private bool _saving;
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        // Some of it takes a while (an import): closing the dialog mustn't look like it stopped.
+        await Dialog.SetOptionsAsync(Dialog.Options with { CloseOnEscapeKey = false });
+        try
+        {
+            if (await Save(_field is null ? null : await _field.TakeCodeAsync()))
+            {
+                Dialog.Close(DialogResult.Ok(true));
+            }
+            else
+            {
+                await Dialog.SetOptionsAsync(Dialog.Options with { CloseOnEscapeKey = null });
+                await (_field?.RefreshAsync() ?? Task.CompletedTask);
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

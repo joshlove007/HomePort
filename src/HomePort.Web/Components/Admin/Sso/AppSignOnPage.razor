@@ -18,7 +18,15 @@
             <SeerrSsoCard @ref="_seerr" DirtyChanged="StateHasChanged" />
         </div>
 
-        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        @if (Asks)
+        {
+            <MudPaper Outlined="true" Class="pa-4 mt-4" id="hp-signon-confirm">
+                <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">These settings decide where people's passwords are sent when they sign in.</MudText>
+                <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" />
+            </MudPaper>
+        }
+        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" CanSave="@(!Asks || _confirmReady)" Waiting="Confirm it's you first" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 
@@ -27,8 +35,13 @@
     private JellyfinSsoCard? _jellyfin;
     private SeerrSsoCard? _seerr;
     private bool _busy;
+    private StepUpField? _field;
+    private bool _confirmReady;
 
     private bool Dirty => _plex?.IsDirty == true || _jellyfin?.IsDirty == true || _seerr?.IsDirty == true;
+
+    // Plex only signs people in with the account they linked themselves, so it doesn't ask.
+    private bool Asks => _jellyfin?.IsDirty == true || _seerr?.IsDirty == true;
 
     // Each card saves itself (and says so); one that's refused stays changed, so the bar stays.
     private async Task SaveAsync()
@@ -36,6 +49,7 @@
         _busy = true;
         try
         {
+            var confirmation = new HomePort.Web.Auth.Confirmation(Asks && _field is not null ? await _field.TakeCodeAsync() : null);
             if (_plex?.IsDirty == true)
             {
                 await _plex.SaveAsync();
@@ -43,12 +57,12 @@
 
             if (_jellyfin?.IsDirty == true)
             {
-                await _jellyfin.SaveAsync();
+                await _jellyfin.SaveAsync(confirmation);
             }
 
             if (_seerr?.IsDirty == true)
             {
-                await _seerr.SaveAsync();
+                await _seerr.SaveAsync(confirmation);
             }
         }
         finally

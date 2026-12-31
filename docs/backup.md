@@ -38,7 +38,8 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
 - **Back up now** makes a copy of the live database with SQLite's online backup (consistent, nothing stops). The page
   lists every copy, newest first, with its size, why it was made (by hand, scheduled, before an update, before a
   restore) and the HomePort version, plus the database version (the date of its newest migration, like
-  `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one.
+  `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one. A download asks you to
+  confirm it's you first; then the row's **Download** button works once, only for you, for 15 minutes.
 - **Schedule and keep**: back up every day or every week (counted from the last scheduled run, which is kept in the
   `backups.schedule` settings section, so deleting backups doesn't bring the next one forward; checked every 15
   minutes), and keep only the newest *N* backups of any kind (0 keeps all; the safety copy below is kept on top). The
@@ -60,14 +61,16 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
   gets `-2`, `-3`, ... after the highest number that second already has (never a gap a deleted one left) and never
   replaces it (a restore's safety copy and the copy before the restored database's migrations, say).
 - The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups);
-  a backup made there is audited and pruned like one from the page.
+  a backup made there is audited and pruned like one from the page. They list, make and delete backups but don't hand
+  them out.
 
 A backup on the server is a plain SQLite file: its secrets are encrypted, but password hashes and user data are not.
 Treat downloads like the data folder.
 
 ## Encrypted export
 
-Type a passphrase (at least 12 characters) twice, decide about the key ring and choose **Create export**. HomePort
+Type a passphrase (at least 12 characters) twice, decide about the key ring and choose **Create export**. Confirm it's
+you, as before a change to an Admin's account. HomePort
 copies the database (online backup, into an owner-only work folder that is deleted right after), packs it with the
 files and encrypts the lot. The download link works **once**, only for you, for 15 minutes; the encrypted file is
 deleted after the download or when the link expires. Nothing unencrypted is ever written into the archive: the only
@@ -105,7 +108,8 @@ Restoring takes three steps on the page and a restart:
    the restore; notes (the names of secrets that will need entering again, no enabled Admin account, how many
    accounts' recovery codes will be cleared) are shown.
    An archive whose manifest says it was made more than 5 minutes in the future is refused when it's opened.
-3. **Restore at the next start.** Only after a rehearsal passed. The checked files are moved to `<data>/restore-pending/`
+3. **Restore at the next start.** Only after a rehearsal passed, and after you confirmed it's you: the archive's accounts
+   and passwords count from then on. The checked files are moved to `<data>/restore-pending/`
    and a marker is written last. Nothing changes yet; the page says "Restart HomePort to finish the restore" and can
    cancel it.
 
@@ -118,8 +122,8 @@ At the next start, before anything opens the database:
   removed, so everyone signs in again and nothing revoked since the export comes back. Its config plans and the
   admin API's stored idempotent answers go too: an old plan could otherwise be approved or applied again against a
   setup it wasn't made for. So do its `admin:high` API tokens, and "apply without approval" is turned off on every
-  token. One that never expires ends 90 days after the restore, so it can't come back for good. Other API tokens come back as they were at the export:
-  one revoked since then works again until it ends, so revoke it again on the API tokens page after a restore. HomePort's schema has no
+  token. One that never expires ends 90 days after the restore. What happens to the other tokens is
+  [below](#api-tokens-after-a-restore). HomePort's schema has no
   triggers and no views, so any trigger in the archive's database is dropped first (one could quietly skip those
   deletes) and any view refuses the archive (a `Sessions` view would be read in place of the table). Table names are
   matched without case, as SQLite resolves them, and the cleared tables are checked to be empty; if a trigger stays, a
@@ -171,9 +175,43 @@ isn't tried again later without a fresh safety copy). If even putting it back fa
 `restore-previous/<time>/`, HomePort stops instead of starting with an empty or incomplete database, and says which
 files are still there. Starting again retries the restore.
 
+### API tokens after a restore
+
+**On a server that was already in use,** a token from the archive keeps working only if it still worked here just before
+the restore. It then has at most the access it had just before: no scope it had lost, no wider networks and no later end
+date. Every other token from the archive comes back revoked:
+
+- one that was revoked since the export, or cleared from the list;
+- one whose person was deleted, locked or turned off, or isn't an Admin any more, also when the restore makes that
+  person an Admin again.
+
+Tokens made after the export aren't in the archive, so they're gone, and what uses them needs a new one. The page, the
+log and the audit entry name the tokens that came back revoked. HomePort compares tokens by their stored hash, never by
+their number, which can be used again.
+
+**When this server's database is damaged** and HomePort can't read what it needs to compare, the restore goes ahead and
+every token from the archive comes back revoked, with a warning that says so.
+
+**On a new server** HomePort can't know what was revoked after the export, so every token in the archive works again until
+it ends. After such a restore, look through the API tokens page and revoke what shouldn't work. A server counts as new
+only when all of this is true:
+
+- its database never had an API token, has no account in common with the archive and isn't damaged;
+- its `keys/` folder has none of the keys the archive's secrets were protected with;
+- the databases in `backups/` and `restore-previous/` don't show an earlier life either, and can be read.
+
+So moving a damaged `homeport.db` away and starting over doesn't bring revoked tokens back, as long as the rest of the
+data folder is still there. (An archive without the key ring and without a single stored secret can only be recognised by
+the databases in `backups/` and `restore-previous/`.) If you empty the whole folder first, nothing tells HomePort that the server isn't new, and
+**the archive's tokens work again**, revoked ones included.
+
+### Undoing a restore
+
 To undo a restore (the safety copy is a database, not an export, so the page can't stage it): stop HomePort, copy
 `backups/homeport-<time>.db` (the *before a restore* one) over `homeport.db` (removing any `homeport.db-wal` and
-`homeport.db-shm`), copy `images/` and `certs/` back from `restore-previous/<time>/` and start it.
+`homeport.db-shm`), copy `images/` and `certs/` back from `restore-previous/<time>/` and start it. HomePort doesn't
+check anything when you copy a database by hand, so then open the API tokens page and revoke again every token that was
+revoked since the restore: the old database doesn't know about it.
 
 ## Audit
 

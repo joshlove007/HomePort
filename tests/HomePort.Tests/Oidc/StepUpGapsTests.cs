@@ -36,9 +36,12 @@ public sealed class StepUpGapsTests : IDisposable
 
         // Saving it unchanged asks for nothing.
         Assert.Null(await SaveProviderAsync(caller, stored, null));
-        // With nothing to confirm with yet it goes through (recorded, so it raises an alert); with a code it's asked for.
+        // With nothing to confirm with yet it stops; with a password they confirm first; with a code that's asked for.
         stored.Name = "Before a code";
+        Assert.Equal(SignInProof.NothingYet, await SaveProviderAsync(caller, stored, null));
+        GavePassword(admin, caller);
         Assert.Null(await SaveProviderAsync(caller, stored, null));
+        Forget(caller);
         stored.ClientId = "someone-elses-client";
         await GiveCodeAsync(admin);
         Assert.StartsWith("That code didn't work", await SaveProviderAsync(caller, stored, null), StringComparison.Ordinal);
@@ -87,7 +90,8 @@ public sealed class StepUpGapsTests : IDisposable
             Assert.NotEqual(HttpStatusCode.Redirect, bare.StatusCode);
         }
 
-        // Nothing to confirm with yet: the ticket comes without a code (and is recorded, which raises an alert).
+        Assert.Equal((null, SignInProof.NothingYet), await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct));
+        GavePassword(admin, caller);
         var (url, refused) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct);
         Assert.Null(refused);
         using (var linked = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct))
@@ -104,6 +108,7 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.Contains(OidcLinkTickets.AuditAction, await ActionsAsync());
 
         // With a code set up, it's asked for.
+        Forget(caller);
         await GiveCodeAsync(admin);
         Assert.NotNull((await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct)).Refused);
         Assert.Null((await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", Code(), "/admin/oidc", Ct)).Refused);
@@ -129,10 +134,34 @@ public sealed class StepUpGapsTests : IDisposable
             Assert.False(bare.Headers.Contains("Set-Cookie"));
         }
 
+        // An Admin confirms it, also while no second step is asked for: here with a sign-in just now.
         var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, await CallerAsync(person), "keycloak", null, "/", Ct);
         using var linked = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct);
         Assert.StartsWith(FakeIdp.Issuer, linked.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
-        Assert.DoesNotContain(OidcLinkTickets.AuditAction, await ActionsAsync());
+        Assert.Equal(group == GroupLevels.Admin, (await ActionsAsync()).Contains(OidcLinkTickets.AuditAction));
+    }
+
+    [Fact]
+    public async Task Links_started_in_two_tabs_both_finish()
+    {
+        await _test.ConfigureAsync();
+        var person = await _test.AddUserAsync("sam", GroupLevels.User);
+        using var client = await _test.SignedInClientAsync(person);
+        var caller = await CallerAsync(person);
+        var started = new List<Uri>();
+        for (var i = 0; i < 2; i++)
+        {
+            var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/account", Ct);
+            using var start = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct);
+            started.Add(start.Headers.Location!);
+        }
+
+        foreach (var authorizeUrl in started)
+        {
+            var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"];
+            using var back = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
+            Assert.Equal("/account", back.Headers.Location?.OriginalString);
+        }
     }
 
     [Fact]
@@ -162,7 +191,9 @@ public sealed class StepUpGapsTests : IDisposable
         await _test.ConfigureAsync();
         var admin = await _test.AddUserAsync("alex", GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(admin);
-        var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, await CallerAsync(admin), "keycloak", null, "/admin/oidc", Ct);
+        var caller = await CallerAsync(admin);
+        GavePassword(admin, caller);
+        var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct);
         var link = new Uri(url!.TrimStart('/'), UriKind.Relative);
 
         _test.Idp.PlainHttpTokenEndpoint = true;
@@ -188,7 +219,8 @@ public sealed class StepUpGapsTests : IDisposable
     public async Task A_page_opened_earlier_that_changes_only_the_auto_redirect_leaves_access_as_saved_now()
     {
         await _test.ConfigureAsync();
-        var (_, caller) = await AdminAsync();
+        var (admin, caller) = await AdminAsync();
+        GavePassword(admin, caller);
         var loaded = await GlobalAsync();
         var form = await GlobalAsync();
 
@@ -261,43 +293,21 @@ public sealed class StepUpGapsTests : IDisposable
 
         await using var scope = _test.App.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        Assert.Null(await UserFormSave.ConfirmPromotionAsync(services, caller, user.Id, new UserForm { GroupId = GroupLevels.PowerUser }, Ct));
-        Assert.Equal("stepup.code", (await UserFormSave.ConfirmPromotionAsync(services, caller, user.Id, new UserForm { GroupId = GroupLevels.CoAdmin }, Ct))?.Code);
-        Assert.Equal("stepup.code", (await UserFormSave.ConfirmPromotionAsync(services, caller, null, new UserForm { GroupId = GroupLevels.Admin }, Ct))?.Code);
-        Assert.Null(await UserFormSave.ConfirmPromotionAsync(services, caller, user.Id, new UserForm { GroupId = GroupLevels.Admin, ConfirmCode = Code() }, Ct));
+        Assert.Null(await ConfirmAsync(user.Id, new UserForm { GroupId = GroupLevels.PowerUser }));
+        Assert.Equal("stepup.code", (await ConfirmAsync(user.Id, new UserForm { GroupId = GroupLevels.CoAdmin }))?.Code);
+        Assert.Equal("stepup.code", (await ConfirmAsync(null, new UserForm { GroupId = GroupLevels.Admin }))?.Code);
+        Assert.Null(await ConfirmAsync(user.Id, new UserForm { GroupId = GroupLevels.Admin, ConfirmCode = Code() }));
+
+        Task<AdminError?> ConfirmAsync(int? id, UserForm form)
+        {
+            (form.Username, form.Email) = (user.Username, user.Email);
+            return UserFormSave.GuardAsync(services, caller, id, form, () => Task.FromResult<AdminError?>(null), Ct);
+        }
 
         // Outside the page a person has nowhere to confirm, so it's refused there.
         Assert.True(await UserFormSave.PromotionNeedsPageAsync(services, GroupLevels.User, GroupLevels.CoAdmin, Ct));
         Assert.False(await UserFormSave.PromotionNeedsPageAsync(services, GroupLevels.CoAdmin, GroupLevels.CoAdmin, Ct));
         Assert.False(await UserFormSave.PromotionNeedsPageAsync(services, GroupLevels.User, GroupLevels.PowerUser, Ct));
-    }
-
-    [Fact]
-    public async Task An_admin_who_could_confirm_with_single_sign_on_does_so_before_setting_up_a_code()
-    {
-        await _test.ConfigureAsync();
-        var admin = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
-        await _test.WithDbAsync(async db =>
-        {
-            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = admin.Id, Linked = DateTime.UtcNow.AddDays(-1) });
-            return await db.SaveChangesAsync(Ct);
-        });
-        await _test.WithDbAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct));
-        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
-        using var client = _test.Client();
-        using (var signedIn = await _test.SignInAsync(client))
-        {
-            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
-        }
-
-        var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
-        await using var scope = _test.App.Services.CreateAsyncScope();
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, session, Ct));
-
-        _test.Time.Offset = TimeSpan.FromHours(2);
-        Assert.Equal("keycloak", (await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, session, Ct))?.Id);
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.User, session, Ct));
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, null, Ct));
     }
 
     [Fact]
@@ -334,6 +344,11 @@ public sealed class StepUpGapsTests : IDisposable
 
     private async Task<CurrentUser> CallerAsync(User user) =>
         new(user.Id, user.Username, user.GroupId, await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).FirstAsync(Ct)));
+
+    // They gave their password in the tab for it (AccountChangesTests), and the ten minutes went by.
+    private void GavePassword(User user, CurrentUser caller) => SignInProof.RememberPassword(_test.App.Services, caller.SessionId!, user.SecurityStamp);
+
+    private void Forget(CurrentUser caller) => _test.App.Services.GetRequiredService<IMemoryCache>().Remove("sign-in-proof:" + caller.SessionId);
 
     private async Task GiveCodeAsync(User user)
     {

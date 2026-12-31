@@ -4,11 +4,27 @@ using HomePort.Web.Auth.ShipDirectory;
 namespace HomePort.Tests.Oidc;
 
 /// <summary>What must come out for one account: the level it ends up with (null: no access), who it belongs to if anybody, and whether an Admin must sort something out.</summary>
-internal sealed record ShipRuleExpected(int? Level, Guid? Person, bool Conflict = false);
+internal sealed record ShipRuleExpected(int? Level, Guid? Person, bool Conflict = false)
+{
+    /// <summary>Only once an Admin says it's the same person. Until then the account stays as it is.</summary>
+    public bool Tick { get; init; }
+}
+
+/// <summary>
+/// One thing that happens to "jamie", in SHIP or here, and what the account must be after HomePort read SHIP again: its
+/// level, or null when nobody gets in. <paramref name="Asks"/>: an Admin is asked whether it's the same person.
+/// </summary>
+internal sealed record ShipOrderStep(string What, int? Level, bool Asks = false);
+
+/// <summary>What happens one after the other. <paramref name="Known"/>: HomePort knows by id that the account is theirs. Otherwise SHIP doesn't have them yet.</summary>
+internal sealed record ShipOrder(bool Known, int Level, ShipOrderStep[] Steps);
 
 internal sealed record ShipRuleCase(ShipLevelLink[] Links, ShipPlanAccount[] Accounts, Dictionary<int, ShipRuleExpected> Expected) : IDisposable
 {
     public required FakeShipFeed Ship { get; init; }
+
+    /// <summary>What happens in SHIP once HomePort has read it.</summary>
+    public Action? Then { get; init; }
 
     public void Dispose() => Ship.Dispose();
 }
@@ -23,6 +39,121 @@ internal static class ShipRuleCases
     public static TheoryData<string> Names => [.. All.Keys];
 
     public static ShipRuleCase Get(string name) => All[name](new FakeShipFeed());
+
+    /// <summary>The cases where it matters what HomePort knew before: <see cref="ShipRuleCase.Then"/> happens in SHIP after the first read.</summary>
+    public static TheoryData<string> LaterNames => [.. Later.Keys];
+
+    public static ShipRuleCase GetLater(string name, FakeShipFeed ship) => Later[name](ship);
+
+    public static TheoryData<string> OrderNames => [.. Orders.Keys];
+
+    public static ShipOrder GetOrder(string name) => Orders[name];
+
+    // HomePort follows SHIP from the start, unless the first step says otherwise.
+    private static readonly Dictionary<string, ShipOrder> Orders = new(StringComparer.Ordinal)
+    {
+        // Only an Admin's yes gives an old account to somebody new, whatever SHIP says about them in the meantime.
+        ["new in SHIP, and the group comes later"] = new(false, GroupLevels.Admin,
+            [new("new without a group", null, true), new("read again", null, true), new("in Family", null, true), new("ticked", GroupLevels.User)]),
+        ["new in SHIP, but disabled at first"] = new(false, GroupLevels.User,
+            [new("new and disabled", null, true), new("enabled", null, true), new("in Family", null, true), new("ticked", GroupLevels.User)]),
+        ["ticked before there's a group"] = new(false, GroupLevels.User,
+            [new("new without a group", null, true), new("ticked", null), new("in Family", GroupLevels.User)]),
+        ["out of the group for one read while it waits, then an Admin"] = new(false, GroupLevels.Admin,
+            [new("new without a group", null, true), new("in Family", null, true), new("without a group", null, true), new("in Admins", null, true)]),
+        ["turned off and on while it waits"] = new(false, GroupLevels.User,
+            [new("new without a group", null, true), new("off, keep", null), new("in Family", null), new("on", null, true), new("read again", null, true), new("ticked", GroupLevels.User)]),
+        ["put back and on again while it waits"] = new(false, GroupLevels.Admin,
+            [new("new without a group", null, true), new("off, put back", GroupLevels.Admin), new("in Family", GroupLevels.Admin), new("on", null, true), new("without a group", null, true), new("in Admins", null, true)]),
+        ["disabled by hand before, and enabled by hand while nobody said whose it is"] = new(false, GroupLevels.User,
+            [new("off, put back", GroupLevels.User), new("disabled by hand", null), new("new without a group", null), new("on, not named", null), new("in Family", null), new("enabled by hand", null, true), new("ticked", GroupLevels.User)]),
+
+        // Whoever was shut out gets what SHIP gives now, and never what they had.
+        ["an Admin shut out with others comes back as a User"] = new(true, GroupLevels.Admin,
+            [new("disabled with three others", null), new("in Family, not in Admins", null), new("enabled", GroupLevels.User)]),
+        ["an Admin shut out with others comes back without a group"] = new(true, GroupLevels.Admin,
+            [new("disabled with three others", null), new("without a group", null), new("enabled", null), new("in Family", GroupLevels.User)]),
+
+        // Whoever is blocked when it's turned on stays blocked, until an Admin says yes.
+        ["blocked by hand before, enabled by hand while it was on, and put back"] = new(true, GroupLevels.User,
+            [new("off, put back", GroupLevels.User), new("disabled by hand", null), new("on", null), new("enabled by hand", GroupLevels.User), new("off, put back", null), new("on", null), new("read again", null)]),
+        ["blocked by hand before, and ticked"] = new(true, GroupLevels.User,
+            [new("off, keep", GroupLevels.User), new("disabled by hand", null), new("on, ticked", GroupLevels.User), new("read again", GroupLevels.User)]),
+        ["disabled in SHIP, kept, and enabled there before it's on again"] = new(true, GroupLevels.User,
+            [new("disabled", null), new("off, keep", null), new("enabled", null), new("on", null), new("read again", null), new("enabled by hand", GroupLevels.User)]),
+        ["disabled in SHIP, and enabled there after it's on again"] = new(true, GroupLevels.User,
+            [new("disabled", null), new("off, keep", null), new("on, not named", null), new("enabled", null), new("enabled by hand", GroupLevels.User)]),
+    };
+
+    // "Admins" has "Night" inside. Alex is an Admin only through Night, Robin and Sam directly.
+    private static readonly Dictionary<string, Func<FakeShipFeed, ShipRuleCase>> Later = new(StringComparer.Ordinal)
+    {
+        ["a group inside was taken out"] = ship => Nested(ship, (night, _) => ship.Drop(night), alex: null, sam: GroupLevels.Admin),
+        ["a group inside is no longer shared"] = ship => Nested(ship, (night, _) =>
+        {
+            ship.Reasons[night] = "out-of-scope";
+            ship.Drop(night);
+        }, alex: null, sam: GroupLevels.Admin),
+        ["a group inside is just missing"] = ship => Nested(ship, (night, _) => Vanish(ship, night), alex: GroupLevels.Admin, sam: GroupLevels.Admin),
+        ["a group inside is just missing, and somebody was taken out of the group itself"] = ship => Nested(ship, (night, sam) =>
+        {
+            Vanish(ship, night);
+            ship.Leave("Admins", sam);
+        }, alex: GroupLevels.Admin, sam: null),
+        ["a group inside was taken out, and somebody left the group itself"] = ship => Nested(ship, (night, sam) =>
+        {
+            ship.Drop(night);
+            ship.Leave("Admins", sam);
+        }, alex: null, sam: null),
+        ["the level's own group is just missing"] = ship =>
+        {
+            var rule = Nested(ship, (_, _) => { }, alex: GroupLevels.Admin, sam: GroupLevels.Admin);
+            return rule with
+            {
+                Then = () =>
+                {
+                    rule.Then!();
+                    Vanish(ship, rule.Links[0].ShipGroupId);
+                },
+            };
+        },
+    };
+
+    // Without a word: only a full answer shows it, and nobody says why.
+    private static void Vanish(FakeShipFeed ship, Guid group)
+    {
+        ship.Drop(group);
+        ship.ForgetCursors();
+    }
+
+    private static ShipRuleCase Nested(FakeShipFeed ship, Action<Guid, Guid> then, int? alex, int? sam)
+    {
+        Guid[] people = [ship.Person("alex"), ship.Person("sam"), ship.Person("robin"), ship.Person("off")];
+        var night = ship.Group("Night", [people[0], people[3]]);
+        var admins = ship.Group("Admins", [people[1], people[2]], [night]);
+        return new ShipRuleCase(
+            [new() { GroupId = GroupLevels.Admin, ShipGroupId = admins }],
+            [
+                Account(1, "alex", GroupLevels.Admin, people[0]), Account(2, "sam", GroupLevels.Admin, people[1]), Account(3, "robin", GroupLevels.Admin, people[2]),
+                Account(4, "off", GroupLevels.Admin, people[3]),
+            ],
+            new Dictionary<int, ShipRuleExpected>
+            {
+                [1] = new(alex, people[0]),
+                [2] = new(sam, people[1]),
+                [3] = new(GroupLevels.Admin, people[2]),
+                // Disabled in SHIP at the same moment: that counts, whatever is missing.
+                [4] = new(null, people[3]),
+            })
+        {
+            Ship = ship,
+            Then = () =>
+            {
+                ship.Items.Single(i => (string)i["id"]! == people[3].ToString())["enabled"] = false;
+                then(night, people[1]);
+            },
+        };
+    }
 
     private static readonly Dictionary<string, Func<FakeShipFeed, ShipRuleCase>> All = new(Mixes(), StringComparer.Ordinal)
     {
@@ -55,6 +186,26 @@ internal static class ShipRuleCases
         {
             var other = ship.Person("alex");
             return Case(ship, [other], [Account(1, "alex", GroupLevels.Admin) with { OldShipIds = [Guid.NewGuid()] }], new ShipRuleExpected(null, null));
+        },
+        ["blocked by SHIP before, and the name is all that ties it to somebody"] = ship =>
+        {
+            var jamie = ship.Person("jamie", email: "someone.new@example.com");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User) with { Disabled = true, BlockedByShip = true }], new ShipRuleExpected(GroupLevels.User, jamie) { Tick = true });
+        },
+        ["blocked by SHIP before, and it's them by their id"] = ship =>
+        {
+            var jamie = ship.Person("jamie");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User, jamie) with { Disabled = true, BlockedByShip = true }], new ShipRuleExpected(GroupLevels.User, jamie));
+        },
+        ["disabled by an Admin's hand, and it's them by their id"] = ship =>
+        {
+            var jamie = ship.Person("jamie");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User, jamie) with { Disabled = true }], new ShipRuleExpected(null, jamie));
+        },
+        ["disabled by an Admin's hand, with the same user name"] = ship =>
+        {
+            var jamie = ship.Person("jamie");
+            return Case(ship, [jamie], [Account(1, "jamie", GroupLevels.User) with { Disabled = true }], new ShipRuleExpected(null, jamie));
         },
         ["signed in again after moving to another directory"] = ship =>
         {

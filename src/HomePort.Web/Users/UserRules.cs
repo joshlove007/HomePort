@@ -5,6 +5,7 @@ using System.Text;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -39,8 +40,13 @@ internal static class UserRules
 
     /// <summary>Checks the fields of a new account (the POST /api/v2/users rules) and builds it in the default group.</summary>
     public static async Task<(User? User, AdminError? Error)> CreateAsync(
-        HomePortDb db, string? username, string? password, string? email, bool emailRequired, TimeProvider time, CancellationToken cancellationToken)
+        HomePortDb db, string? username, string? password, string? email, bool emailRequired, TimeProvider time, CancellationToken cancellationToken, bool localAccount = false)
     {
+        if (!localAccount && await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return (null, ShipMode.AddInShip);
+        }
+
         username = username?.Trim();
         email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
         var conflict = StatusCodes.Status409Conflict;
@@ -125,6 +131,12 @@ internal static class UserRules
         if (username.Length > UsernameLimit)
         {
             return AdminError.OverLimit(UsernameLimit);
+        }
+
+        // Under another name nobody would find the way in when they need it.
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken) is { } local && local.Username != username)
+        {
+            return LocalAccount.OnItsPage;
         }
 
         if (await ManagedChangeAsync(db, userId, IdentityField.Username, username, u => u.Username, cancellationToken) is { } readOnly)
@@ -217,6 +229,16 @@ internal static class UserRules
             return null;
         }
 
+        if (target.IsLocalAccount)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "The Local account is always an Admin. Delete it on Admin > Single sign-on > Local account if you don't want it any more.");
+        }
+
+        if (await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return ShipMode.LevelFromShip;
+        }
+
         var unauthorized = StatusCodes.Status401Unauthorized;
         if (!caller.Meets(GroupLevels.CoAdmin))
         {
@@ -279,12 +301,22 @@ internal static class UserRules
             return new AdminError(StatusCodes.Status409Conflict, "Cannot disable or lock your own user");
         }
 
+        if (target.IsLocalAccount)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "The Local account is for emergencies, so it can't be disabled or locked. Delete it on Admin > Single sign-on > Local account if you don't want it any more.");
+        }
+
         return CheckCanManage(caller, target)
             ?? (await IsLastAdminAsync(db, target, cancellationToken) ? new AdminError(StatusCodes.Status409Conflict, "Cannot disable or lock the last admin") : null);
     }
 
-    public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken)
+    public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken, bool onItsPage = false)
     {
+        if (target.IsLocalAccount && !onItsPage)
+        {
+            return LocalAccount.OnItsPage;
+        }
+
         if (caller.Id == target.Id)
         {
             return new AdminError(StatusCodes.Status409Conflict, "Cannot delete your own user");
@@ -297,7 +329,7 @@ internal static class UserRules
 
         return await IsLastAdminAsync(db, target, cancellationToken)
             ? new AdminError(StatusCodes.Status409Conflict, "Cannot delete the last admin")
-            : null;
+            : await ShipMode.CheckDeleteAsync(db, target, cancellationToken);
     }
 
     /// <summary>
@@ -365,10 +397,10 @@ internal static class UserRules
     /// people change their own, or a Co-Admin changes anyone's, single sign-on no longer links to the account by them
     /// automatically (docs/spec/auth-and-sso.md §9 item 7). <see cref="User.AuthSource"/> stays the account's origin.
     /// <paramref name="caller"/> must carry the group as it is now, as the compat routes and admin pages have it. An API
-    /// token acts for an Admin but is never one here: what it changes isn't trusted.
+    /// token acts for an Admin but is never one here: what it changes isn't trusted. The Local account's never is.
     /// </summary>
     public static void NoteIdentifierChange(CurrentUser caller, User user) =>
-        user.IdentifiersTrusted = caller.Id != user.Id && caller.GroupId == GroupLevels.Admin && !caller.IsScopedToken;
+        user.IdentifiersTrusted = !user.IsLocalAccount && caller.Id != user.Id && caller.GroupId == GroupLevels.Admin && !caller.IsScopedToken;
 
     /// <summary>
     /// Whether two usernames or emails are the same the way the database compares them (SQLite NOCASE folds ASCII A-Z

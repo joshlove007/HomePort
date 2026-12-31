@@ -20,6 +20,7 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _loop;
+    private int _hung;
 
     // Completed (and replaced) whenever a message arrives.
     private TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -43,6 +44,12 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
 
     /// <summary>Never answer QUIT (and keep the connection open), as a stuck server would after taking the message.</summary>
     public bool SilentQuit { get; set; }
+
+    /// <summary>While set, new connections get no answer until it completes, as from a server that hangs.</summary>
+    public Task? Hang { get; set; }
+
+    /// <summary>How many connections have waited for <see cref="Hang"/>.</summary>
+    public int Hung => Volatile.Read(ref _hung);
 
     /// <summary>Only offer AUTH LOGIN (as some providers do).</summary>
     public bool LoginOnly { get; set; }
@@ -143,6 +150,12 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
         {
             try
             {
+                if (Hang is { } hang)
+                {
+                    Interlocked.Increment(ref _hung);
+                    await hang.WaitAsync(_stop.Token);
+                }
+
                 Stream stream = client.GetStream();
                 if (ImplicitTls)
                 {

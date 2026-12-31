@@ -37,12 +37,20 @@ internal static class Idempotency
     internal sealed class Marker
     {
         public static Marker Instance { get; } = new();
+
+        /// <summary>
+        /// For a body that can hold a password: only the path is hashed, which says what changes. A refusal isn't kept, since
+        /// the same key may come again with the password.
+        /// </summary>
+        public static Marker WithoutBody { get; } = new() { SkipsBody = true };
+
+        public bool SkipsBody { get; private init; }
     }
 
-    public static TBuilder WithIdempotency<TBuilder>(this TBuilder builder)
+    public static TBuilder WithIdempotency<TBuilder>(this TBuilder builder, bool hashBody = true)
         where TBuilder : IEndpointConventionBuilder
     {
-        builder.WithMetadata(Marker.Instance);
+        builder.WithMetadata(hashBody ? Marker.Instance : Marker.WithoutBody);
         builder.AddEndpointFilter(RunAsync);
         return builder;
     }
@@ -104,7 +112,7 @@ internal static class Idempotency
             Running.Value = null;
 
             var (status, body) = await RenderAsync(http, result as IResult ?? TypedResults.Json(result));
-            if (status < StatusCodes.Status500InternalServerError)
+            if (status < (SkipsBody(http) ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError))
             {
                 await using var scope = services.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
@@ -177,13 +185,19 @@ internal static class Idempotency
     private static IResult InProgress() => AdminProblem.Result(StatusCodes.Status409Conflict, "idempotency.in-progress",
         "The first request with this Idempotency-Key is still running. Try again in a moment.");
 
+    private static bool SkipsBody(HttpContext http) => http.GetEndpoint()?.Metadata.GetMetadata<Marker>()?.SkipsBody == true;
+
     // The method, the matched path and the body: a retry sends exactly the same.
     private static async Task<string> HashAsync(HttpContext http)
     {
         var body = http.Request.Body;
         body.Position = 0;
         using var copy = new MemoryStream();
-        await body.CopyToAsync(copy, http.RequestAborted);
+        if (!SkipsBody(http))
+        {
+            await body.CopyToAsync(copy, http.RequestAborted);
+        }
+
         body.Position = 0;
         var head = Encoding.UTF8.GetBytes($"{http.Request.Method}\n{http.Request.Path}{http.Request.QueryString}\n");
         return Convert.ToHexStringLower(SHA256.HashData([.. head, .. copy.ToArray()]));

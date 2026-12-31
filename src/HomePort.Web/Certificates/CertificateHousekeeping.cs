@@ -27,6 +27,9 @@ internal sealed partial class CertificateHousekeeping(
     /// <summary>A change's clean-up runs right after it. A mark older than this may have come with a restored backup.</summary>
     private static readonly TimeSpan FreshFor = TimeSpan.FromDays(1);
 
+    /// <summary>After every change to the certificates and every round, whether or not it worked.</summary>
+    public event Action? Ran;
+
     /// <summary>One round. A failure is logged and tried again within the hour, never thrown: the change before it is saved.</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -57,6 +60,10 @@ internal sealed partial class CertificateHousekeeping(
         {
             LogFailed(logger, exception.GetType().Name);
         }
+        finally
+        {
+            Ran?.Invoke();
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -83,7 +90,7 @@ internal sealed partial class CertificateHousekeeping(
             if (item.Pending is { } pending && pending.Expires <= now)
             {
                 settings.LetRequest(pending, files, now);
-                item.Pending = null;
+                (item.Pending, item.LastRefusal) = (null, null);
                 if (item.Current is null && item.Previous is null)
                 {
                     settings.Items.Remove(item);

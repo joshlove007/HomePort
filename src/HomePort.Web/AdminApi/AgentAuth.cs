@@ -179,11 +179,15 @@ internal static class AgentAuth
         protected override Task HandleChallengeAsync(AuthenticationProperties properties)
         {
             Response.Headers.WWWAuthenticate = "Bearer";
-            return Context.Items.ContainsKey(RefusedItem)
-                ? AdminProblem.WriteAsync(Context, StatusCodes.Status401Unauthorized, "auth.token-refused",
-                    "The token was refused: it's unknown, ended, revoked, not allowed from this address, or its Admin can't sign in any more.")
-                : AdminProblem.WriteAsync(Context, StatusCodes.Status401Unauthorized, "auth.required",
-                    "Send an API token as Authorization: Bearer hp_..., or sign in as an Admin.");
+            var (code, message) = !Context.Items.ContainsKey(RefusedItem)
+                ? ("auth.required", "Send an API token as Authorization: Bearer hp_..., or sign in as an Admin.")
+                : ApiTokenAuth.EndedAs(Context) switch
+                {
+                    ApiTokenAuth.Ended.Revoked => ("auth.token-revoked", "The token was revoked."),
+                    ApiTokenAuth.Ended.Expired => ("auth.token-expired", "The token has expired."),
+                    _ => ("auth.token-refused", "The token was refused: it's unknown, not allowed from this address, its Admin can't sign in any more, or this address sent too many refused tokens."),
+                };
+            return AdminProblem.WriteAsync(Context, StatusCodes.Status401Unauthorized, code, message);
         }
 
         protected override async Task HandleForbiddenAsync(AuthenticationProperties properties)
@@ -211,7 +215,11 @@ internal static class AgentAuth
 /// <see cref="OwnItems"/>: it changes owned items, so a trusted token needs no <c>config:apply</c> for it
 /// (<see cref="ApiTokenTrust"/>).
 /// </summary>
-internal sealed record AdminApiAccess(string Scope, int Level, AdminRisk Risk, bool OwnItems = false) : IAuthorizationRequirement;
+internal sealed record AdminApiAccess(string Scope, int Level, AdminRisk Risk, bool OwnItems = false) : IAuthorizationRequirement
+{
+    /// <summary>Other scopes that do as well as <see cref="Scope"/>.</summary>
+    public IReadOnlyList<string> Or { get; init; } = [];
+}
 
 /// <summary>Decides <see cref="AdminApiAccess"/> for the authenticated caller.</summary>
 internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAccess>
@@ -228,7 +236,7 @@ internal sealed class AdminApiAccessHandler : AuthorizationHandler<AdminApiAcces
         if (caller.IsToken)
         {
             var trustedInstead = requirement.OwnItems && caller.Trusted && requirement.Scope == AgentScopes.ConfigApply;
-            if (requirement.Scope != AgentScopes.AnyToken && !trustedInstead && !caller.Scopes!.Contains(requirement.Scope))
+            if (requirement.Scope != AgentScopes.AnyToken && !trustedInstead && !caller.Scopes!.Contains(requirement.Scope) && !requirement.Or.Any(caller.Scopes.Contains))
             {
                 Forbidden(context, "auth.scope", $"This token doesn't have the {requirement.Scope} scope.");
             }
@@ -276,10 +284,10 @@ internal static class AdminApiAccessExtensions
     /// document as <c>x-homeport-scope</c> and <c>x-homeport-risk</c>.
     /// </summary>
     public static TBuilder RequireAdminApi<TBuilder>(this TBuilder builder, string scope, int level = GroupLevels.CoAdmin, AdminRisk risk = AdminRisk.Normal,
-        bool ownItems = false)
+        bool ownItems = false, params IReadOnlyList<string> or)
         where TBuilder : IEndpointConventionBuilder
     {
-        var access = new AdminApiAccess(scope, level, risk, ownItems);
+        var access = new AdminApiAccess(scope, level, risk, ownItems) { Or = or };
         builder.WithMetadata(access);
         builder.RequireAuthorization(policy => policy.AddAuthenticationSchemes(AgentAuth.Scheme).AddRequirements(access));
         builder.RequireRateLimiting(AdminApiRateLimits.Policy);

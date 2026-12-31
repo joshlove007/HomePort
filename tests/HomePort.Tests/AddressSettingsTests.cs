@@ -10,6 +10,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Backups;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using HomePort.Web.Https;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -824,6 +825,30 @@ public sealed class AddressSettingsTests : IDisposable
         Assert.Null(PendingRestore.KeepAddress(staged, live));
         PendingRestore.KeepAddress(staged, null);
         Assert.Equal((null, true), await ReadAsync(staged));
+
+        // HomePort's own https goes with the server too: what it had, without a change nobody confirmed, or nothing.
+        await WriteHttpsAsync(staged, "10.0.0.5");
+        await WriteHttpsAsync(live, "192.168.1.10");
+        PendingRestore.KeepAddress(staged, live);
+        Assert.Equal("192.168.1.10", await HttpsAddressAsync(staged));
+        await WriteAsync(live, new AddressSettings { Pending = new PendingAddress { Id = "p", Previous = new AddressValues(), Sections = [new SectionBefore { Section = HttpsSettings.Section, Json = "{}" }] } });
+        PendingRestore.KeepAddress(staged, live);
+        Assert.Null(await HttpsAddressAsync(staged));
+        await WriteHttpsAsync(staged, "10.0.0.5");
+        PendingRestore.KeepAddress(staged, null);
+        Assert.Null(await HttpsAddressAsync(staged));
+
+        static async Task WriteHttpsAsync(string path, string address)
+        {
+            await using var db = Open(path);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = HttpsState.Testing, Address = address }, Ct);
+        }
+
+        static async Task<string?> HttpsAddressAsync(string path)
+        {
+            await using var db = Open(path);
+            return HttpsSettings.Parse((await db.Settings.FindAsync([HttpsSettings.Section], Ct))?.Json)!.Address;
+        }
 
         static HomePortDb Open(string path) => new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options);
         static async Task WriteAsync(string path, AddressSettings settings)

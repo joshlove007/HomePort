@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Users.Identity;
 
@@ -27,20 +28,25 @@ internal static class ShipPlanner
         }
 
         levels.Reverse();
-        int[] frozen = [.. levels.Where(l => l.Frozen).Select(l => l.GroupId)];
         var directory = new Accounts(accounts, snapshot);
-        var sameName = snapshot.People.Values.GroupBy(p => UserIdentity.Key(p.Username)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        var sameName = snapshot.People.Values.Where(p => !p.Removed).GroupBy(p => UserIdentity.Key(p.Username)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
 
         var rows = new List<ShipPlanRow>();
         var handled = new HashSet<int>();
         foreach (var person in snapshot.People.Values.OrderBy(p => p.Username, StringComparer.OrdinalIgnoreCase))
         {
+            // Somebody SHIP removed only counts for the account that's theirs. Their name may be somebody else's by now.
+            if (person.Removed && !directory.Knows(person.Id))
+            {
+                continue;
+            }
+
             var target = Target(person);
             var nameUsedTwice = sameName.Contains(UserIdentity.Key(person.Username));
             var match = directory.Match(person, nameUsedTwice);
             if (match is { ById: true, Problem: { } unclear })
             {
-                rows.AddRange(match.Accounts.Where(a => handled.Add(a.Id)).Select(a => Unclear(person, a, directory, Target, unclear, frozen)));
+                rows.AddRange(match.Accounts.Where(a => handled.Add(a.Id)).Select(a => Unclear(person, a, directory, Target, unclear, Frozen(Accounts.Ids(a)))));
                 continue;
             }
 
@@ -56,20 +62,23 @@ internal static class ShipPlanner
             }
             else if (match.Accounts.Count == 0)
             {
-                rows.AddRange(NewPerson(person, target, frozen, directory));
+                rows.AddRange(NewPerson(person, target, Frozen([person.Id]), directory));
             }
             else
             {
-                rows.Add(Known(person, match, target, frozen));
+                rows.Add(Known(person, match, target, Frozen([.. Accounts.Ids(match.Accounts[0]).Append(person.Id)])));
             }
         }
 
+        // The levels a person could seem to lose only because SHIP didn't list a group they were in.
+        int[] Frozen(IReadOnlyCollection<Guid> ids) => [.. levels.Where(l => l.FrozenFor(ids)).Select(l => l.GroupId)];
+
         int? Target(ShipPerson person) => person.Enabled && levelOf.TryGetValue(person.Id, out var level) ? level : null;
 
-        foreach (var account in accounts.Where(a => !a.Disabled && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
+        foreach (var account in accounts.Where(a => !a.Disabled && !a.IsLocal && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
             var row = new ShipPlanRow(ShipOutcome.LosesAccess, account.Username, account.Id, null, account.GroupId, null) { Detail = "No one in SHIP matches this account. It would be disabled, not deleted." };
-            rows.Add(Keep(row, frozen));
+            rows.Add(Keep(row, Frozen(Accounts.Ids(account))));
         }
 
         return Finish(rows, levels, accounts) with { UnknownIds = directory.UnknownIds };
@@ -115,8 +124,8 @@ internal static class ShipPlanner
         }
 
         // SHIP leaves a group it stops listing out of its parent as well, so only what was saved tells. A group that's
-        // still listed but no longer inside was taken out on purpose.
-        foreach (var gone in known.Values.Where(n => !snapshot.Groups.ContainsKey(n.Id)))
+        // still listed but no longer inside was taken out on purpose, and so was one SHIP says is gone.
+        foreach (var gone in known.Values.Where(n => !snapshot.Groups.ContainsKey(n.Id) && snapshot.Missing.GetValueOrDefault(n.Id) is not { TakenOut: true }))
         {
             missing.TryAdd(gone.Id, gone);
         }
@@ -126,7 +135,36 @@ internal static class ShipPlanner
             people.Count(id => snapshot.People[id].Enabled), nested)
         {
             Everyone = snapshot.People.Values.Count(p => p.Enabled),
+            HadItThroughMissing = Behind(snapshot, found is null ? [link.ShipGroupId] : missing.Keys),
         }, people);
+    }
+
+    /// <summary>Everybody who was in these missing groups, also through groups inside them. Null when one of them was never seen from the inside.</summary>
+    private static HashSet<Guid>? Behind(ShipSnapshot snapshot, IEnumerable<Guid> missing)
+    {
+        var people = new HashSet<Guid>();
+        var seen = new HashSet<Guid>();
+        var open = new Stack<Guid>(missing);
+        while (open.TryPop(out var id))
+        {
+            if (!seen.Add(id))
+            {
+                continue;
+            }
+
+            if ((snapshot.Missing.GetValueOrDefault(id)?.Group ?? snapshot.Groups.GetValueOrDefault(id)) is not { } group)
+            {
+                return null;
+            }
+
+            people.UnionWith(group.Members);
+            foreach (var inside in group.MemberGroups)
+            {
+                open.Push(inside);
+            }
+        }
+
+        return people;
     }
 
     private static IEnumerable<ShipPlanRow> NewPerson(ShipPerson person, int? target, int[] frozen, Accounts directory)
@@ -144,6 +182,7 @@ internal static class ShipPlanner
             {
                 Detail = Join(hint, person.Locked ? LockedNote : null),
                 DisplayName = person.DisplayName,
+                Locked = person.Locked,
                 MaybeNotAPerson = string.IsNullOrWhiteSpace(person.Email),
             }
             : new ShipPlanRow(ShipOutcome.NotInLinkedGroup, person.Username, null, person.Id, null, null)
@@ -173,11 +212,11 @@ internal static class ShipPlanner
 
         if (people.All(p => !p.Enabled) && !directory.HasUnlistedLink(account))
         {
-            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = $"Disabled in SHIP. {problem}" };
+            return row with { Outcome = ShipOutcome.LosesAccess, After = null, IsShutByShip = people.All(p => !p.OutOfScope), Detail = $"{Gone(people[0])} {problem}" };
         }
 
         var best = people.Min(targetOf);
-        return best is null ? Keep(row with { Outcome = people.All(p => !p.Enabled) ? ShipOutcome.LosesAccess : ShipOutcome.NotInLinkedGroup, After = null }, frozen)
+        return best is null ? Keep(row with { Outcome = people.All(p => !p.Enabled) ? ShipOutcome.LosesAccess : ShipOutcome.NotInLinkedGroup, After = null, IsShutByShip = people.All(p => p is { Enabled: false, OutOfScope: false }) }, frozen)
             : best > account.GroupId ? Keep(row with { Outcome = ShipOutcome.LevelChange, After = best }, frozen)
             : row;
     }
@@ -190,21 +229,51 @@ internal static class ShipPlanner
         {
             ByName = !match.ById,
             NameTaken = match.NameTaken is not null,
+            Locked = person.Locked || account.Locked,
             DisplayName = person.DisplayName,
             ShipName = person.Username,
+            IsOldAccount = !match.ById && (account.BlockedByShip || (account.WasUnmatched && !account.Disabled) || (account.AsksBack && target is not null)),
+            IsBlockedNow = account.AsksBack && target is not null,
+            Compare = Compare(account, person),
+        };
+        row = row with
+        {
+            IsNobodys = !match.ById && account.Disabled && !row.IsOldAccount,
+            OnlyPutBack = account.OnlyPutBack && match.ById && row.IsBlockedNow,
         };
         var rename = match.NameTaken ?? (account.Username == person.Username ? null : $"The user name becomes \"{person.Username}\". Apps that know people by user name may see a new person.");
-        var moved = match.ById && !account.ShipIds.Contains(person.Id) && account.DirectoryId != person.Id ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
-        var note = Join(Join(rename, moved), person.Locked ? LockedNote : null);
+        var moved = match.ById && !account.ShipIds.Contains(person.Id) && account.DirectoryId != person.Id && account.FollowedAs != person.Id ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
+        var noEmail = !string.IsNullOrWhiteSpace(account.Email) && string.IsNullOrWhiteSpace(person.Email)
+            ? $"SHIP has no email address for them, so {account.Email} goes away here."
+            : null;
+        var note = Join(Join(Join(rename, moved), noEmail), person.Locked ? LockedNote : account.Locked ? LockedHereNote : null);
+        if (row.IsOldAccount)
+        {
+            note = Join(OldAccount, note);
+        }
+        else if (row.IsBlockedNow)
+        {
+            note = Join(row.OnlyPutBack ? "Blocked only by \"Put back as before\". It stays that way unless you tick it." : "Blocked in HomePort now. It stays that way unless you tick it.", note);
+        }
+
         if (account.Disabled)
         {
-            return row with { Outcome = ShipOutcome.StaysDisabled, Before = null, After = null, Detail = "Disabled in HomePort, and it stays that way." };
+            row = row with { BlockedLevel = account.GroupId };
+            return (account.BlockedByShip || account.AsksBack) && target is not null
+                ? row with { Outcome = ShipOutcome.GetsAccessBack, Before = null, Detail = note }
+                : row with
+                {
+                    Outcome = ShipOutcome.StaysDisabled,
+                    Before = null,
+                    After = null,
+                    Detail = account.BlockedByShip ? Join("SHIP gives them no access.", row.IsOldAccount ? OldAccount : null) : "Disabled in HomePort, and it stays that way.",
+                };
         }
 
         // Disabled is SHIP's own word about this person, so a missing group doesn't matter.
         if (!person.Enabled)
         {
-            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = Join("Disabled in SHIP.", Join(match.NameTaken, moved)) };
+            return row with { Outcome = ShipOutcome.LosesAccess, After = null, IsShutByShip = !person.OutOfScope, Detail = Join(Join(Gone(person), row.IsOldAccount ? OldAccount : null), Join(match.NameTaken, moved)) };
         }
 
         return target is null ? Keep(row with { Outcome = ShipOutcome.NotInLinkedGroup, Detail = note }, frozen)
@@ -229,7 +298,7 @@ internal static class ShipPlanner
         var after = rows.Where(r => r.AccountId is not null).GroupBy(r => r.AccountId!.Value).ToDictionary(g => g.Key, g => g.First());
         var stopped = new List<(string, string)>();
         var passwords = new List<string>();
-        foreach (var account in accounts.Where(a => !a.Disabled).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
+        foreach (var account in accounts.Where(a => !a.Disabled && !a.IsLocal).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
             var row = after.GetValueOrDefault(account.Id);
             // A token works only while its owner is an active Admin.
@@ -248,6 +317,22 @@ internal static class ShipPlanner
             r is { ShipId: not null, After: GroupLevels.Admin } && (r.Outcome is not (ShipOutcome.Conflict or ShipOutcome.CantTell) || r is { Outcome: ShipOutcome.Conflict, NameTaken: true })));
     }
 
+    private static readonly string TooLong = $"The user name is longer than the {IdentityValues.UsernameLimit} characters HomePort allows. Shorten it in SHIP.";
+
+    private static string Compare(ShipPlanAccount account, ShipPerson person)
+    {
+        var last = account.LastSignIn is { } at ? $"last signed in on {at.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}" : "never signed in";
+        return $"The account in HomePort: {Email(account.Email)}, {last}. The person in SHIP: {(string.IsNullOrWhiteSpace(person.DisplayName) ? person.Username : person.DisplayName)}, {Email(person.Email)}.";
+
+        static string Email(string? value) => string.IsNullOrWhiteSpace(value) ? "no email address" : value.Trim();
+    }
+
+    private const string LockedHereNote = "Locked in HomePort: they can't sign in until an Admin unlocks the account.";
+
+    private const string OldAccount = "Nobody in SHIP had this account before, and only its user name says it's theirs. Nobody gets in with it until an Admin ticks it. If it was somebody else's, delete it, and they get a new one.";
+
+    private static string Gone(ShipPerson person) => person.OutOfScope ? "SHIP no longer shares them with HomePort." : person.Removed ? "Removed in SHIP." : "Disabled in SHIP.";
+
     private const string LockedNote = "Locked in SHIP: they can't sign in until that ends.";
 
     private static int? Level(ShipPlanAccount? account) => account is null or { Disabled: true } ? null : account.GroupId;
@@ -255,7 +340,7 @@ internal static class ShipPlanner
     private static string? Join(string? first, string? second) =>
         first is null ? second : second is null ? first : $"{first} {second}";
 
-    /// <summary>Who a SHIP person is. <paramref name="Problem"/>: why HomePort can't say. <paramref name="NameTaken"/>: it can, but their new user name isn't free.</summary>
+    /// <summary>Who a SHIP person is. <paramref name="Problem"/>: why HomePort can't say. <paramref name="NameTaken"/>: it can, but they can't have their new user name.</summary>
     private sealed record ShipMatch(IReadOnlyList<ShipPlanAccount> Accounts, bool ById, string? Problem = null, string? NameTaken = null);
 
     /// <summary>Finds the account a SHIP person is, or why HomePort can't say.</summary>
@@ -270,7 +355,7 @@ internal static class ShipPlanner
         public Accounts(IReadOnlyList<ShipPlanAccount> accounts, ShipSnapshot snapshot)
         {
             _snapshot = snapshot;
-            _byShipId = accounts.SelectMany(a => AllIds(a).Select(id => (id, a))).ToLookup(x => x.id, x => x.a);
+            _byShipId = accounts.Where(a => !a.IsLocal).SelectMany(a => AllIds(a).Select(id => (id, a))).ToLookup(x => x.id, x => x.a);
             UnknownIds = _byShipId.Any(known => snapshot.People.ContainsKey(known.Key)) ? 0 : accounts.Count(a => !a.Disabled && AllIds(a).Any());
             _byAnyName = accounts
                 .SelectMany(a => new[] { a.Username, a.PrincipalName, a.Email }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => UserIdentity.Key(n!)).Distinct().Select(key => (key, a)))
@@ -279,6 +364,8 @@ internal static class ShipPlanner
         }
 
         public int UnknownIds { get; }
+
+        public bool Knows(Guid shipId) => _byShipId.Contains(shipId);
 
         /// <summary>
         /// Everybody in SHIP's answer this account is tied to by an id. An id nobody has there says nothing, once another
@@ -289,6 +376,9 @@ internal static class ShipPlanner
 
         /// <summary>Whether it signs in at today's SHIP as somebody who isn't in the answer. Unlike the other ids, that one was SHIP's own.</summary>
         public bool HasUnlistedLink(ShipPlanAccount account) => !account.ShipIds.All(_snapshot.People.ContainsKey);
+
+        /// <summary>Every SHIP id the account is tied to, whether SHIP lists that person or not.</summary>
+        public static IReadOnlyCollection<Guid> Ids(ShipPlanAccount account) => [.. AllIds(account)];
 
         private static IEnumerable<Guid> AllIds(ShipPlanAccount account) =>
             account.ShipIds.Concat(account.OldShipIds).Concat(account.DirectoryId is { } id ? [id] : []).Distinct();
@@ -312,9 +402,16 @@ internal static class ShipPlanner
                     ? new(known, true, $"\"{account.Username}\" is tied to different people in SHIP: {string.Join(", ", people.Select(p => $"\"{p.Username}\""))}. Unlink SHIP from it and let them sign in again.")
                     : HasUnlistedLink(account)
                     ? new(known, true, $"\"{account.Username}\" is \"{person.Username}\" by one id, but it also signs in as somebody SHIP doesn't list. Unlink SHIP from it and let them sign in again.")
+                    : person.Username.Length > IdentityValues.UsernameLimit ? new(known, true, NameTaken: $"{TooLong} They keep the old one until then.")
                     : UserIdentity.Key(account.Username) != key && (nameUsedTwice || _byAnyName[key].Any(a => a.Id != account.Id))
                         ? new(known, true, NameTaken: $"Their new user name \"{person.Username}\" already belongs to somebody else in HomePort, so they keep the old one. Change one of the two.")
                         : new(known, true);
+            }
+
+            // Never shortened: two long names could end up the same.
+            if (person.Username.Length > IdentityValues.UsernameLimit)
+            {
+                return new([], false, TooLong);
             }
 
             // From here only the user name could tie them to an account.
@@ -327,13 +424,14 @@ internal static class ShipPlanner
             var same = named.FirstOrDefault(a => UserIdentity.Key(a.Username) == key);
             var problem =
                 nameUsedTwice ? "Two people in SHIP have this user name."
+                : named.Any(a => a.IsLocal) ? "This is the name of HomePort's Local account, which nobody in SHIP may take. Rename one of the two."
                 : same is null ? $"The user name is already the email or sign-in name of \"{named[0].Username}\"."
                 : named.Count > 1 ? "More than one HomePort account uses this name."
                 : AllIds(same).Any() ? "The account with this user name is tied to a different person's SHIP id. SHIP may have given the name to somebody new, who must not get the old account."
                 : !same.NameTrusted ? "HomePort can't be sure this account is theirs, because nobody vouched for its user name. Check who it is, then link it to SHIP."
                 : null;
             // An account that already belongs to another person isn't this one's to report on.
-            return new(same is null || AllIds(same).Any() ? [] : [same], false, problem);
+            return new(same is null || same.IsLocal || AllIds(same).Any() ? [] : [same], false, problem);
         }
     }
 }

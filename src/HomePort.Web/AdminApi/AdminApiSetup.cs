@@ -153,10 +153,13 @@ internal static class AdminApiEndpoints
         api.MapSetupEndpoint();
         api.MapOverviewEndpoints();
         api.MapTokensEndpoints();
+        api.MapCapabilities();
+        Certificates.CertificatesApiEndpoints.MapCertificatesAdminApi(api);
         Gate.Proxy.GateApiEndpoints.MapGateAdminApi(api);
         Tabs.TabsApiEndpoints.MapTabsAdminApi(api);
         Tabs.PortalModeApiEndpoints.MapPortalModeAdminApi(api);
         Address.AddressEndpoints.MapAddressAdminApi(api);
+        Https.HttpsSetup.MapHttpsAdminApi(api);
         Tabs.CategoriesApiEndpoints.MapCategoriesAdminApi(api);
         Users.GroupsApiEndpoints.MapGroupsAdminApi(api);
         Users.UsersApiEndpoints.MapUsersAdminApi(api);

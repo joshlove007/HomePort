@@ -367,7 +367,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         : string.Empty;
 
     // Successful sign-ins, folded per person and day.
-    private static readonly HashSet<string> SignInActions = new(StringComparer.OrdinalIgnoreCase) { "signin.ok", "signin.oidc" };
+    private static readonly HashSet<string> SignInActions = new(StringComparer.OrdinalIgnoreCase) { "signin.ok", "signin.oidc", Auth.LocalAccount.UsedAction };
 
     // Checks and previews: they're in the audit log, but they change nothing.
     private static readonly HashSet<string> QuietActions = new(StringComparer.OrdinalIgnoreCase) { "tab.framecheck", "signin.attributes-preview", "mail.test" };

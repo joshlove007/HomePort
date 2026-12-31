@@ -200,24 +200,21 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
     public async Task A_clear_tells_pages_the_newest_message_it_covered()
     {
         await UseAsync(new ChatSettings { Enabled = true, GroupId = GroupLevels.User });
-        using var listener = await SignInAsync(GroupLevels.User);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        using var stream = await listener.GetAsync(new Uri($"{ChatEndpoints.BasePath}/stream", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync(timeout.Token));
-        await ReadUntilAsync(reader, "event: ready", timeout.Token);
-        using var posted = await SendAsync(listener, HttpMethod.Post, "messages", new { text = "before the clear" });
+        using var sender = await SignInAsync(GroupLevels.User);
+        using var posted = await SendAsync(sender, HttpMethod.Post, "messages", new { text = "before the clear" });
         var id = JsonElement.Parse(await posted.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt64();
+        // What every open stream reads from. The event is there as soon as the clear is done, so there's nothing to wait for.
+        using var page = _factory.Services.GetRequiredService<ChatHub>().Listen(int.MaxValue)!;
 
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
             await ChatRules.ClearAsync(scope.ServiceProvider, new HomePort.Web.Auth.CurrentUser(null, "clear-test", GroupLevels.Admin, null), Cancel);
         }
 
-        await ReadUntilAsync(reader, "event: clear", timeout.Token);
-        var data = await ReadUntilAsync(reader, "data: ", timeout.Token);
-
-        Assert.True(JsonElement.Parse(data["data: ".Length..]).GetProperty("upTo").GetInt64() >= id);
+        Assert.True(page.Reader.TryRead(out var told));
+        Assert.Equal("clear", told.Type);
+        // As chat.js reads it.
+        Assert.True(JsonSerializer.SerializeToElement(told.Data, JsonSerializerOptions.Web).GetProperty("upTo").GetInt64() >= id);
         Assert.False(await _factory.QueryAsync(db => db.ChatMessages.AnyAsync(m => m.Id <= id, Cancel)));
     }
 

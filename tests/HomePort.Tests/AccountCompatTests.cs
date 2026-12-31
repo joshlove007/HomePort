@@ -104,7 +104,7 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         using var client = await Factory.SignedInClientAsync(user);
 
         (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/sms")).AssertError(HttpStatusCode.UnprocessableEntity, "Only google (TOTP) 2FA is supported");
-        var created = await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google");
+        var created = await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password });
         created.AssertSuccess(null);
         var secret = created.Data.GetProperty("secret").GetString()!;
         Assert.True(Totp.IsUsableSecret(secret));
@@ -132,7 +132,7 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         Assert.Contains(await Factory.AuditAsync("user.2fa.on"), a => a.UserId == user.Id);
 
         // Once it's on, a new set-up is refused rather than handing out anything.
-        var again = await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google");
+        var again = await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password });
         again.AssertError(HttpStatusCode.Conflict, "2FA is already enabled");
         Assert.Equal(System.Text.Json.JsonValueKind.Null, again.Data.ValueKind);
         (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret, code = CodeNow(secret) })).AssertError(HttpStatusCode.Conflict, "2FA is already enabled");
@@ -148,7 +148,7 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         var user = await AddUserAsync(CompatCalls.Unique("tfa-step"));
         using var client = await Factory.SignedInClientAsync(user);
-        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
 
         // The server's clock stands still mid-step, so "the previous step" stays inside the window whatever the real time does.
         var frozen = DateTimeOffset.FromUnixTimeSeconds((Totp.StepAt(DateTimeOffset.UtcNow) * Totp.StepSeconds) + 10);
@@ -176,11 +176,11 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         {
             var user = await AddUserAsync(CompatCalls.Unique("tfa-race"));
             using var client = await Factory.SignedInClientAsync(user);
-            var first = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+            var first = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
             (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret = first, code = CodeNow(first) })).AssertSuccess("2FA code verified");
 
             var save = SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret = first });
-            var replace = SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google");
+            var replace = SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password });
             var (saved, replaced) = (await save, await replace);
 
             // Either the save won (and the new set-up was refused), or the new set-up won (and the save found it replaced).
@@ -204,8 +204,8 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         var user = await AddUserAsync(CompatCalls.Unique("tfa-replaced"));
         using var client = await Factory.SignedInClientAsync(user);
-        var first = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
-        var second = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        var first = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
+        var second = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
 
         (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret = first, code = CodeNow(first) }))
             .AssertError(HttpStatusCode.UnprocessableEntity, "No 2FA set-up for this secret, or it expired. Start again.");
@@ -218,7 +218,7 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         var user = await AddUserAsync(CompatCalls.Unique("tfa-put"));
         using var client = await Factory.SignedInClientAsync(user);
-        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
 
         (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret = secret.ToLowerInvariant(), code = CodeNow(secret) })).AssertSuccess("2FA enabled");
 
@@ -230,7 +230,7 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         var user = await AddUserAsync(CompatCalls.Unique("tfa-brute"));
         using var client = await Factory.SignedInClientAsync(user);
-        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
 
         for (var i = 0; i < TwoFactorCompatEndpoints.CodesPerWindow; i++)
         {
@@ -240,6 +240,20 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret, code = CodeNow(secret) })).AssertError(HttpStatusCode.TooManyRequests, "Too many requests. Try again later.");
         (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret, code = CodeNow(secret) })).AssertError(HttpStatusCode.TooManyRequests, "Too many requests. Try again later.");
         Assert.False(await HasTwoFactorAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task The_local_account_cant_remove_its_own_two_factor()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("tfa-local"));
+        await Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsLocalAccount, true)));
+        using var client = await Factory.SignedInClientAsync(user);
+        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
+        (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret, code = CodeNow(secret) })).AssertSuccess("2FA enabled");
+
+        (await SendAsync(client, HttpMethod.Delete, "/api/v2/2fa", new { code = CodeNow(secret) })).AssertError(HttpStatusCode.Conflict, HomePort.Web.Auth.LocalAccount.KeepsTwoFactor);
+
+        Assert.True(await HasTwoFactorAsync(user.Id));
     }
 
     [Fact]
@@ -831,7 +845,7 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
 
     private static async Task<(string Secret, List<string> RecoveryCodes)> EnableAsync(HttpClient client)
     {
-        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google", new { current_password = Password })).Data.GetProperty("secret").GetString()!;
         var saved = await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret, code = CodeNow(secret) });
         saved.AssertSuccess("2FA enabled");
         return (secret, [.. saved.Data.GetProperty("recoveryCodes").EnumerateArray().Select(c => c.GetString()!)]);

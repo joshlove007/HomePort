@@ -118,7 +118,8 @@ public sealed class ShipPlannerTests : IDisposable
         foreach (var (id, expected) in rule.Expected)
         {
             var row = Assert.Single(plan.Rows, r => r.AccountId == id);
-            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId, row.NeedsSorting));
+            // An Admin matched by name needs one too, but those are ticked before it's turned on.
+            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId, row.NeedsSorting) { Tick = row.IsOldAccount });
             var account = rule.Accounts.Single(a => a.Id == id);
             Assert.Equal(account.GroupId == GroupLevels.Admin && expected.Level != GroupLevels.Admin, plan.StoppedTokens.Any(t => t.Owner == account.Username));
         }
@@ -172,6 +173,60 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal([1, 1, 1, 1, 300], sections.Select(s => s.Rows.Count));
         Assert.Equal(plan.Rows.Count, sections.Sum(s => s.Rows.Count));
         Assert.Equal("new299", Assert.Single(ShipPreview.Search(sections[^1].Rows, " NEW299 ")).Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_turning_it_on_does_is_said_with_names(bool ticked)
+    {
+        var boss = _ship.Person("boss", email: "boss@example.com");
+        var casey = _ship.Person("casey");
+        var back = _ship.Person("robin");
+        var admins = _ship.Group("Admins", [boss, _ship.Person("yara")]);
+        var family = _ship.Group("Family", [casey, back, _ship.Person("morgan")]);
+
+        var plan = Plan([Link(GroupLevels.Admin, admins), Link(GroupLevels.User, family)],
+            Account(1, "boss", GroupLevels.Admin, boss), Account(2, "gone", GroupLevels.User), Account(3, "casey", GroupLevels.PowerUser, casey), Account(4, "robin", GroupLevels.User, back) with { Disabled = true, AsksBack = true });
+        var changes = ShipPreview.Changes(plan, ticked ? new HashSet<int> { 4 } : []);
+
+        // The new Admin before the others.
+        List<string> expected = ["account loses access: gone", "account gets a lower level: casey", "new account is made: yara, morgan"];
+        if (ticked)
+        {
+            expected.Insert(2, "account gets access back: robin");
+        }
+
+        Assert.Equal(expected, changes.Select(c => $"{c.One}: {string.Join(", ", c.Rows.Select(r => r.Name))}"));
+    }
+
+    [Fact]
+    public void A_user_name_that_is_too_long_is_a_conflict_and_never_shortened()
+    {
+        var known = _ship.Person(new string('a', 101));
+        var added = _ship.Person(new string('b', 101));
+        var fits = _ship.Person(new string('c', 100));
+        var family = _ship.Group("Family", [known, added, fits]);
+
+        var plan = Plan([Link(GroupLevels.User, family)], Account(1, "alex", GroupLevels.User, known));
+
+        var kept = Assert.Single(plan.Rows, r => r.ShipId == known);
+        Assert.Equal((ShipOutcome.Conflict, GroupLevels.User), (kept.Outcome, kept.After!.Value));
+        Assert.Equal(ShipOutcome.Conflict, Assert.Single(plan.Rows, r => r.ShipId == added).Outcome);
+        Assert.Equal(ShipOutcome.NewAccount, Assert.Single(plan.Rows, r => r.ShipId == fits).Outcome);
+    }
+
+    [Fact]
+    public void The_local_account_is_left_alone_and_nobody_gets_its_name()
+    {
+        var family = _ship.Group("Family", [_ship.Person("rescue")]);
+
+        var plan = Plan([Link(GroupLevels.User, family)], Account(1, "Rescue", GroupLevels.Admin) with { IsLocal = true, HasOwnPassword = true, Tokens = ["Backup script"] });
+
+        var row = Assert.Single(plan.Rows);
+        Assert.Equal((ShipOutcome.Conflict, (int?)null), (row.Outcome, row.AccountId));
+        Assert.Empty(plan.PasswordUsers);
+        Assert.Empty(plan.StoppedTokens);
     }
 
     [Fact]

@@ -140,7 +140,7 @@ internal static partial class PendingRestore
     /// journal) can't even be put back, startup stops rather than run on an empty or incomplete one.
     /// </summary>
     /// <param name="protection">The app's Data Protection, which re-protects what the archive's keys protected.</param>
-    /// <param name="stopAfter">Tests only: return right after recording this step, as a crash would.</param>
+    /// <param name="stopAfter">Tests only: return right after recording this step, as a crash would (<see cref="RestoreStep.Staged"/>: just before the next one is recorded).</param>
     public static async Task<RestoreOutcome?> ApplyAsync(
         string dataPath, TimeProvider time, ILogger logger, IDataProtectionProvider? protection, RestoreStep? stopAfter = null)
     {
@@ -200,22 +200,30 @@ internal static partial class PendingRestore
                         // Noted as the one to keep only once the swap is done: until then it's an ordinary backup, and it
                         // stays one if the restore isn't applied.
                         var codesCleared = ClearSignIns(staged);
-                        var addressNote = KeepAddress(staged, liveExisted ? live : null);
-                        var safetyCopy = liveExisted && new FileInfo(live).Length > 0
+                        var replacesDatabase = liveExisted && new FileInfo(live).Length > 0;
+                        var safetyCopy = replacesDatabase
                             ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeFailedRestore, CancellationToken.None)).Name
                             : null;
-                        marker = marker with
-                        {
-                            Step = RestoreStep.Copied,
-                            SafetyBackup = safetyCopy,
-                            Previous = Path.GetFileName(previous),
-                            Warnings =
-                            [
-                                .. marker.Warnings ?? [],
-                                .. new[] { codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, addressNote }.OfType<string>(),
-                            ],
-                        };
+                        var addressNote = KeepAddress(staged, liveExisted ? live : null);
+                        var tokens = RestoredTokens.Plan.Make(staged, replacesDatabase ? live : null, dataPath, Path.Combine(files, "keys"));
+
+                        // The warnings are kept before the tokens change: after a crash in between, the next start finds
+                        // nothing left to revoke, and nobody would hear of it.
+                        string?[] found = [codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, addressNote, tokens.Warning];
+                        marker = marker with { Warnings = [.. (marker.Warnings ?? []).Union(found.OfType<string>(), StringComparer.Ordinal)] };
                         Write(folder, marker);
+                        tokens.Apply(staged, time.GetUtcNow().UtcDateTime);
+                        if (stopAfter == RestoreStep.Staged)
+                        {
+                            return null;
+                        }
+
+                        marker = marker with { Step = RestoreStep.Copied, SafetyBackup = safetyCopy, Previous = Path.GetFileName(previous) };
+                        Write(folder, marker);
+                        if (stopAfter == RestoreStep.Copied)
+                        {
+                            return null;
+                        }
                     }
 
                     SwapDatabase(live, staged, previous);
@@ -465,6 +473,7 @@ internal static partial class PendingRestore
     internal static string? KeepAddress(string stagedPath, string? livePath)
     {
         string? json = null;
+        string? https = null;
         if (livePath is not null && new FileInfo(livePath).Length > 0)
         {
             using var live = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = livePath, Pooling = false }.ToString());
@@ -475,6 +484,8 @@ internal static partial class PendingRestore
             try
             {
                 json = read.ExecuteScalar() as string;
+                read.Parameters["$name"].Value = Https.HttpsSettings.Section;
+                https = read.ExecuteScalar() as string;
             }
             catch (SqliteException)
             {
@@ -505,22 +516,31 @@ internal static partial class PendingRestore
 
         dropped.Undo();
         var (settings, readable) = Address.AddressSettings.Parse(json);
+        // HomePort's own https goes with this server too: its ports, its address and the certificates in its tls folder.
+        https = settings.Pending?.Sections.Find(section => section.Section == Https.HttpsSettings.Section) is { } tried ? tried.Json : https;
+        KeepSection(connection, Https.HttpsSettings.Section, https);
         settings.Undo();
         var note = Address.AddressChanges.NotRestored(dropped.Saved, settings.Saved);
+        KeepSection(connection, Address.AddressSettings.Section, json is null || !readable ? null : JsonSerializer.Serialize(settings, Json));
+        return note;
+    }
+
+    // The archive's section gives way to this one, or to none.
+    private static void KeepSection(SqliteConnection connection, string name, string? json)
+    {
         using var write = connection.CreateCommand();
         write.CommandText = "DELETE FROM Settings WHERE Name = $name COLLATE NOCASE";
-        write.Parameters.AddWithValue("$name", Address.AddressSettings.Section);
+        write.Parameters.AddWithValue("$name", name);
         write.ExecuteNonQuery();
-        if (json is null || !readable)
+        if (json is null)
         {
-            return note;
+            return;
         }
 
         write.CommandText = "INSERT INTO Settings (Name, Json, Updated) VALUES ($name, $json, $updated)";
-        write.Parameters.AddWithValue("$json", JsonSerializer.Serialize(settings, Json));
+        write.Parameters.AddWithValue("$json", json);
         write.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture));
         write.ExecuteNonQuery();
-        return note;
     }
 
     /// <summary>
@@ -547,8 +567,9 @@ internal static partial class PendingRestore
     }
 
     /// <summary>
-    /// Gives the archive's API tokens that never expire an end date: one revoked after the export would otherwise work
-    /// again for good. What still uses one has as long as a new service token gets, with the usual reminder before.
+    /// Gives the archive's API tokens that never expire an end date: on a new server, which can't know what was revoked
+    /// after the export (<see cref="RestoredTokens"/>), one would otherwise work again for good. What still uses
+    /// one has as long as a new service token gets, with the usual reminder before.
     /// </summary>
     private static void EndEndlessTokens(SqliteConnection connection, List<(string Type, string Name)> objects)
     {

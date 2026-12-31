@@ -4,6 +4,7 @@
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Invites", Icon = Icons.Material.Filled.PersonAdd, Group = "Plugins", Parent = PluginsPage.Path, Order = 52)]
 @inherits AdminPage
+@using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Mail
 @using Microsoft.JSInterop
 @using HomePort.Web.Plugins.Invites
@@ -18,7 +19,7 @@
 </DescriptionContent>
 <Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenForm"
-               Disabled="@(_savedSettings is not { Enabled: true } || _showForm)">New invite</MudButton>
+               Disabled="@(_savedSettings is not { Enabled: true } || _showForm || _shipAddress is not null)">New invite</MudButton>
 </Actions>
 <ChildContent>
 
@@ -27,6 +28,8 @@
     <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
     return;
 }
+
+<InShip Address="@_shipAddress">People come from SHIP, so add them there. Invites made earlier are kept, but nobody can use them.</InShip>
 
 <BrowserZone>
 <MudStack Spacing="4">
@@ -193,6 +196,7 @@
     private DateTime _now;
     private bool _canEmail;
     private bool _isAdmin;
+    private string? _shipAddress;
     private bool _busy;
     private bool _showForm;
     private InviteForm _form = new();
@@ -212,6 +216,7 @@
         _invites = await InviteRules.Visible(db, Caller).AsNoTracking().OrderByDescending(i => i.Id).Take(500).ToListAsync();
         _canEmail = await services.GetRequiredService<Mailer>().CanSendLinksAsync(CancellationToken.None);
         _isAdmin = InvitesAdmin.IsAdmin(Caller);
+        _shipAddress = await ShipMode.AddressAsync(db, CancellationToken.None);
         _now = Time.GetUtcNow().UtcDateTime;
         _form.GroupId = await InviteRules.DefaultGroupAsync(db, settings, CancellationToken.None) ?? _choices.FirstOrDefault()?.Id ?? GroupLevels.User;
         _form.Days = settings.ExpiryDays;

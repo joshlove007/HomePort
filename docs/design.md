@@ -197,7 +197,7 @@ off by default. The user guide is the wiki page
   status widget (reading SHIP's `/metrics`) are next.
 - **Never:** SHIP behind HomePort's gate or with the HomePort button, shared keys, cookies or app registrations, or
   SHIP's broker port through any proxy.
-- Shared look: [branding/tokens.md](branding/tokens.md), to be copied unchanged into SHIP.
+- Shared look: [branding/tokens.md](branding/tokens.md), which links to the shared page in OwnWaters.
 
 ## Build order
 

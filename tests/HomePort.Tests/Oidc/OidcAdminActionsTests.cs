@@ -688,6 +688,8 @@ public sealed class OidcAdminActionsTests : IDisposable
             db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = now, LastSeen = now, Expires = now.AddHours(1) });
             return await db.SaveChangesAsync(Ct);
         });
+        // They just confirmed it's them, for the sign-in settings.
+        SignInProof.RememberPassword(_test.App.Services, sessionId, user.SecurityStamp);
         return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
     }
 

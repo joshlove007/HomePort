@@ -1,11 +1,10 @@
 # Certificates
 
-*Admin › Access › Gate › Certificates* (`/admin/gate/certificates`, Admins only) keeps the certificates HomePort will
-serve itself, and decides which address uses which.
+*Admin › Access › Gate › Certificates* (`/admin/gate/certificates`, Admins only) keeps the certificates HomePort serves
+itself, and decides which address uses which.
 
-> **Not in use yet.** This version of HomePort can't answer on HTTPS, so nothing on this page changes how people reach it.
-> The reverse proxy in front of HomePort keeps serving its own certificate. The page is there so the certificates are
-> ready when HTTPS can be turned on ([#261](https://github.com/joshlove007/HomePort/issues/261)).
+> They're only used by [HomePort's own HTTPS](https.md), which is off by default. A reverse proxy in front of HomePort keeps
+> serving its own certificate.
 
 These aren't the CA certificates HomePort uses to check *other* servers. Those are on the Homepage and Sign-in pages.
 
@@ -57,13 +56,28 @@ HTTP too.
   the previous one hasn't.
 - **Delete the previous one** drops that way back and deletes its key. Do this when a key may have leaked.
 - **Remove** deletes the certificate and all its keys. HomePort can't bring a key back.
+- **The last certificate** HomePort can use stays while its own [HTTPS](https.md) is on or being tested. Add another one first,
+  or turn HTTPS off.
 
 If someone changed a certificate after you opened the page, HomePort refuses your change and shows how it is now, so an
 old page can't delete a newer key.
 
-Every change needs an Admin who [confirms it's them](sso.md#confirming-sensitive-actions). API tokens, the command line and
-agents can't change certificates. The audit log (*Certificates*) has each change with its names, issuer, end date and
+Every change on the page needs an Admin who [confirms it's them](sso.md#confirming-sensitive-actions). The command line and
+agents can't change certificates. The only API token that can is Rigging's, and only [its own](#certificates-from-rigging).
+The audit log (*Certificates*) has each change with its names, issuer, end date and
 fingerprint, never a key or password.
+
+## Certificates from Rigging
+
+Rigging can get certificates for HomePort and renew them by itself. HomePort makes the key and gives Rigging a signing
+request. Rigging has it signed and sends back the certificate, so it never has the key.
+
+To allow it, tick **Get certificates for HomePort** (`certificates:write`) on Rigging's service token under *Admin › Access ›
+API tokens*, and confirm it's you. Rigging can then only change the certificates it added. They're on the page with a note
+that they're Rigging's, and HomePort doesn't renew or replace them itself. An alert goes out for every certificate with a
+new name. The one for a renewal can be switched off under *Security alerts*.
+
+The calls are in [the admin API](admin-api.md#certificates).
 
 ## Which certificate a name uses
 

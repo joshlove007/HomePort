@@ -372,6 +372,11 @@ h1:focus {
   background: var(--hp-hover);
 }
 
+/* The strip clips what's outside a link, so the focus ring goes inside. */
+.hp-header .hp-dock-link:focus-visible {
+  outline-offset: -2px;
+}
+
 .hp-dock-link[aria-current="page"],
 .hp-dock-summary[aria-current] {
   background: var(--hp-selected-bg);
@@ -1594,6 +1599,31 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   position: relative;
 }
 
+/* The way back to the admin list that opened a docked app's page. Its own row, so nothing covers the app. */
+.hp-pane-back {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hp-border);
+  background: var(--hp-bg);
+  color: var(--hp-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hp-pane-back:hover {
+  text-decoration: underline;
+}
+
+.hp-pane-back svg {
+  width: 20px;
+  height: 20px;
+}
+
 .hp-pane-loading,
 .hp-pane-failed {
   display: none;
@@ -2590,8 +2620,19 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 
 .hp-reconnect[data-state="lost"] [data-hp-when="lost"],
 .hp-reconnect[data-state="stuck"] [data-hp-when="stuck"],
+.hp-reconnect[data-state="moved"] [data-hp-when="moved"]:not([hidden]),
 .hp-reconnect[data-state="paused"] [data-hp-when="paused"] {
   display: inline;
+}
+
+/* It can't work: this address is closed. */
+.hp-reconnect[data-state="moved"] [data-hp-reload] {
+  display: none;
+}
+
+.hp-reconnect a {
+  color: inherit;
+  font-weight: 600;
 }
 
 .hp-reconnect button {

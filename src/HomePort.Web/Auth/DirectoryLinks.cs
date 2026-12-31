@@ -51,6 +51,16 @@ internal static class DirectoryLinks
     /// </summary>
     public static async Task<string?> LinkAsync(HomePortDb db, LdapSettings ldap, User user, DateTime now, CancellationToken cancellationToken)
     {
+        if (user.IsLocalAccount)
+        {
+            return LocalAccount.NoOtherSignIn;
+        }
+
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return ShipDirectory.ShipMode.OnlyShip;
+        }
+
         if (!ldap.IsConfigured)
         {
             return "Directory sign-in isn't set up: add the LDAP servers in the sign-in settings first.";

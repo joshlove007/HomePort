@@ -109,8 +109,16 @@
                                             }@Describe(row)</div>
                                         </div>
                                         <div class="hp-list-actions">
-                                            <MudIconButton Icon="@Icons.Material.Filled.Download" Href="@($"/api/backups/files/{Uri.EscapeDataString(row.Name)}")"
-                                                           download="@row.Name" aria-label="@($"Download {row.Name}")" title="Download" Size="Size.Medium" />
+                                            @if (_download is { } download && download.Name == row.Name)
+                                            {
+                                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Size="Size.Small" Class="hp-primary-action"
+                                                           Href="@($"/api/backups/exports/{download.Ticket}")" download="@row.Name" aria-label="@($"Download {row.Name} now")" OnClick="() => _download = null">Download</MudButton>
+                                            }
+                                            else
+                                            {
+                                                <MudIconButton Icon="@Icons.Material.Filled.Download" OnClick="() => DownloadAsync(row)" Disabled="_busy"
+                                                               aria-label="@($"Download {row.Name}…")" title="Download…" Size="Size.Medium" />
+                                            }
                                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {row.Name}")" Dense="true"
                                                      AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                                                 <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Class="hp-menu-danger" OnClick="() => DeleteAsync(row)">Delete…</MudMenuItem>
@@ -287,6 +295,12 @@
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary">
                                     HomePort never swaps a database that's in use: the files are staged now and swapped in when HomePort next starts.
                                 </MudText>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+                                    <strong>API tokens:</strong> one in the archive keeps working only if it still works here now, and then with no more access than it
+                                    has now. The others come back revoked, and tokens made after the export are gone. If this server's database is damaged, all of
+                                    them come back revoked. A new server can't
+                                    know what was revoked, so there they all work again: check the <a href="/admin/api-tokens">API tokens</a> page afterwards.
+                                </MudText>
                                 <div class="hp-backup-actions">
                                     <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" OnClick="StageAsync"
                                                Disabled="@(_busy || _upload?.Rehearsal is not { Passed: true })">Restore…</MudButton>
@@ -327,6 +341,7 @@
     private string? _exportConfirmation;
     private string? _exportProblem;
     private ExportReady? _export;
+    private (string Name, string Ticket)? _download;
     private RestoreUpload? _upload;
     private string? _uploadName;
     private string? _restorePassphrase;
@@ -388,6 +403,20 @@
         await RefreshAsync();
     });
 
+    private Task DownloadAsync(BackupRow row) => RunAsync(async () =>
+    {
+        _download = null;
+        await ConfirmYouDialog.AskAsync(Dialogs, "Download this backup?",
+            $"{row.Name} holds everyone's password hashes and HomePort's data; only the stored secrets in it are encrypted. After this, the row has a Download button that works once, for {(int)BackupExports.Lifetime.TotalMinutes} minutes.",
+            "Get the download", async code =>
+            {
+                var (ticket, error) = await InScopeAsync(services => BackupsAdmin.DownloadBackupAsync(services, Caller, row.Name, code, CancellationToken.None));
+                await ReportAsync(error, null);
+                _download = ticket is null ? null : (row.Name, ticket);
+                return ticket is not null;
+            });
+    });
+
     private Task DeleteAsync(BackupRow row) => RunAsync(async () =>
     {
         var what = row.KeptSafetyCopy
@@ -418,28 +447,41 @@
 
     private Task ExportAsync() => RunAsync(async () =>
     {
-        _exportProblem = null;
         _export = null;
+        _exportProblem = BackupExport.CheckPassphrase(_exportPassphrase, _exportConfirmation);
+        if (_exportProblem is not null)
+        {
+            return;
+        }
+
+        await ConfirmYouDialog.AskAsync(Dialogs, "Create an export?",
+            _includeKeyRing ? "It holds HomePort's whole database and the key ring: with the passphrase, every stored secret can be read." : "It holds HomePort's whole database, encrypted with your passphrase.",
+            "Create export", CreateExportAsync);
+    });
+
+    private async Task<bool> CreateExportAsync(string? code)
+    {
         _exporting = true;
         try
         {
             var (export, error) = await InScopeAsync(services =>
-                BackupsAdmin.ExportAsync(services, Caller, _exportPassphrase, _exportConfirmation, _includeKeyRing, CancellationToken.None));
+                BackupsAdmin.ExportAsync(services, Caller, _exportPassphrase, _exportConfirmation, _includeKeyRing, code, CancellationToken.None));
+            await ReportAsync(error, null);
             if (error is not null)
             {
-                _exportProblem = error.Message;
-                return;
+                return false;
             }
 
             _export = export;
             _exportPassphrase = null;
             _exportConfirmation = null;
+            return true;
         }
         finally
         {
             _exporting = false;
         }
-    });
+    }
 
     // The ticket works once, so the button goes once it's used (the browser has started the download by then).
     private void ExportTaken() => _export = null;
@@ -496,16 +538,14 @@
 
     private Task StageAsync() => RunAsync(async () =>
     {
-        if (!await ConfirmAsync("Restore this archive?",
-            "At the next start HomePort replaces its database, uploaded images and certificates with the archive's. A copy of the current database is kept first, and everyone has to sign in again.",
-            "Restore at next start"))
-        {
-            return;
-        }
-
-        var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, _upload!, CancellationToken.None));
-        await ReportAsync(error, "Restore staged: restart HomePort to finish");
-        if (error is null)
+        if (await ConfirmYouDialog.AskAsync(Dialogs, "Restore this archive?",
+            "At the next start HomePort replaces its database, uploaded images and certificates with the archive's: its accounts and passwords count from then on. A copy of the current database is kept first, and everyone has to sign in again.",
+            "Restore at next start", async code =>
+            {
+                var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, _upload!, code, CancellationToken.None));
+                await ReportAsync(error, "Restore staged: restart HomePort to finish");
+                return error is null;
+            }))
         {
             _upload?.Dispose();
             _upload = null;

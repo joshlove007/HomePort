@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.WebUtilities;
@@ -9,13 +10,20 @@ namespace HomePort.Web.Auth.Oidc;
 /// "Confirm with &lt;provider&gt;" for a sensitive action: the signed-in person signs in at the provider again
 /// (<c>prompt=login</c>, <c>max_age=0</c>), and only if it comes back as an identity already theirs, with a second
 /// step, is this session's proof updated (<see cref="Session.ConfirmedAt"/>). It never signs anyone in, links anything or
-/// changes groups. The outcome travels back to the page in <c>?confirm=</c>.
+/// changes groups. The outcome travels back to the page in <c>?confirm=</c>. Admin pages open it in a new tab that ends on
+/// <see cref="DonePath"/>, so what's half filled in stays; that page tells them it's done (js/confirm-done.js).
 /// </summary>
 internal static partial class OidcConfirm
 {
     public const string Path = "/oidc/{provider}/confirm";
 
     public const string ResultParameter = "confirm";
+
+    /// <summary>Where a confirmation opened in a new tab ends.</summary>
+    public const string DonePath = "/oidc/confirmed";
+
+    /// <summary>The result <see cref="DonePath"/> gets when it worked; other pages come back without one then.</summary>
+    public const string Done = "ok";
 
     public const string AuditAction = "stepup.confirm";
 
@@ -25,11 +33,74 @@ internal static partial class OidcConfirm
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
 
-    public static async Task<IResult> StartAsync(HttpContext http, string providerId, string? rd)
+    /// <summary>To confirm a change to how they sign in (<see cref="SignInProof"/>): any provider that's already linked will do.</summary>
+    public static string SignInsUrl(string providerId, string returnUrl) =>
+        QueryHelpers.AddQueryString(Url(providerId, returnUrl), SignInsParameter, "1");
+
+    public const string SignInsParameter = "signins";
+
+    /// <summary>Where two-factor sign-in is set up on the account page.</summary>
+    public const string SignInsPage = "/account/security?homeport-2fa=1#security-2fa";
+
+    /// <summary>
+    /// <see cref="DonePath"/> for the form <paramref name="page"/> (an id it made up), which hears how it went there, with
+    /// what "Try again" needs. Starts with the path base.
+    /// </summary>
+    public static string DoneUrl(string pathBase, string providerId, string? page) =>
+        QueryHelpers.AddQueryString(pathBase + DonePath, new Dictionary<string, string?> { ["provider"] = providerId, ["page"] = page });
+
+    /// <summary>What to tell the person when it didn't work.</summary>
+    public static string Words(string result) => result switch
+    {
+        "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
+        "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
+        "stale" => "Your provider didn't ask you to sign in again. Try once more.",
+        "cancelled" => "Confirming was cancelled.",
+        "unavailable" => "That sign-in can't confirm this.",
+        "expired" => "Confirming took longer than 10 minutes. Try again.",
+        _ => "Confirming didn't work. Try again.",
+    };
+
+    /// <summary>The last page of a confirmation in a new tab.</summary>
+    /// <remarks>Everything here comes from the address: it only picks HomePort's own words, and which form is told to look again.</remarks>
+    public static IResult DonePage(HttpContext http, string? result, string? page, string? providerId)
+    {
+        page = page is not null && PageId().IsMatch(page) ? page : null;
+        if (result == Done)
+        {
+            return OidcErrors.ConfirmedPage("Confirmed", "It's you", "Close this tab and carry on where you were.", retry: null, failed: false, Done, page);
+        }
+
+        // Asking again wouldn't help where this sign-in can't confirm at all.
+        var retry = result != "unavailable" && providerId is not null && OidcPresets.Find(providerId) is { } preset
+            ? "/" + Url(preset.Id, DoneUrl(http.Request.PathBase, preset.Id, page))
+            : null;
+        return OidcErrors.ConfirmedPage("Not confirmed", "That didn't work", $"{Words(result ?? string.Empty)} Or close this tab to go back to where you were.",
+            retry, failed: true, result ?? "failed", page);
+    }
+
+    /// <summary>
+    /// An answer this browser no longer remembers starting: nothing is confirmed, and no form can be named. One for how they
+    /// sign in (<paramref name="signIns"/>) started on the account page, in the same tab, so it goes back there.
+    /// </summary>
+    public static IResult Lost(HttpContext http, string providerId, bool signIns) =>
+        Back(signIns ? http.Request.PathBase + SignInsPage : DoneUrl(http.Request.PathBase, providerId, null), "failed");
+
+    /// <summary>An answer that came too late or was already used: back to the page, in the session that asked, with nothing changed.</summary>
+    public static IResult Unfinished(HttpContext http, OidcPending pending, bool expired)
+    {
+        var returnUrl = pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString();
+        return CurrentUser.From(http).SessionId is { } sessionId && SessionConsole.Handle(sessionId) == pending.Confirm
+            ? Back(returnUrl, expired ? "expired" : "failed")
+            : Results.Redirect(returnUrl);
+    }
+
+    public static async Task<IResult> StartAsync(HttpContext http, string providerId, string? rd, bool signIns = false)
     {
         var returnUrl = OidcFlow.IsLocalPath(rd) && ReturnUrls.IsPage(http.Request, rd!) ? rd! : (http.Request.PathBase + "/").ToString();
         var caller = CurrentUser.From(http);
-        if (caller.Id is not { } userId || caller.SessionId is not { } sessionId || !await MayUseAsync(http, providerId, userId, sessionId))
+        if (caller.Id is not { } userId || caller.SessionId is not { } sessionId ||
+            await MayUseAsync(http, providerId, caller, userId, sessionId, signIns) is not { } secondStep)
         {
             return Back(returnUrl, "unavailable");
         }
@@ -39,11 +110,12 @@ internal static partial class OidcConfirm
         var preset = OidcPresets.Find(providerId)!;
         try
         {
+            await ShipDirectory.ShipMode.UseSecondStepAcrAsync(http.RequestServices.GetRequiredService<HomePortDb>(), providerId, provider, http.RequestAborted);
             var discovery = await http.RequestServices.GetRequiredService<OidcHttp>()
                 .GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, http.RequestAborted);
             return Results.Redirect(await OidcFlow.StartAsync(http, preset, provider, returnUrl, linkUserId: null,
-                new OidcStartOptions(Prompt: "login", AcrValues: OidcAssurance.RetryAcr(provider, discovery),
-                    Confirm: SessionConsole.Handle(sessionId), MaxAge: 0)));
+                new OidcStartOptions(Prompt: "login", AcrValues: secondStep ? OidcAssurance.RetryAcr(provider, discovery) : null,
+                    Confirm: SessionConsole.Handle(sessionId), MaxAge: 0, ForSignIns: signIns)));
         }
         catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or UriFormatException or OidcSignInException
             or OidcConfigurationException or TaskCanceledException && !http.RequestAborted.IsCancellationRequested)
@@ -67,9 +139,16 @@ internal static partial class OidcConfirm
             return Results.Redirect(returnUrl);
         }
 
-        if (!await MayUseAsync(http, providerId, userId, sessionId))
+        if (await MayUseAsync(http, providerId, caller, userId, sessionId, pending.ForSignIns) is not { } secondStep)
         {
             return Back(returnUrl, "unavailable");
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        // SHIP says why: this person has no second step there. Without a reason they just went back.
+        if (secondStep && query["error"] == "access_denied" && !string.IsNullOrWhiteSpace(query["error_description"]) && (await ShipDirectory.ShipMode.ProviderIdsAsync(db, cancellationToken)).Contains(providerId))
+        {
+            return Back(returnUrl, "mfa");
         }
 
         if (query["error"].ToString().Length > 0 || query["code"].ToString() is not { Length: > 0 } code)
@@ -90,13 +169,20 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
-        if (!provider.TrustProviderTwoFactor ||
-            !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr))
+        await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
+        var tokenIssuer = redeemed.Identity.Issuer;
+        if (secondStep && (!await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, tokenIssuer, provider, cancellationToken) ||
+            !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr)))
         {
             return Back(returnUrl, "mfa");
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
+        // While HomePort follows SHIP, nobody else says who somebody is, also where a second step isn't asked for.
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
+        {
+            return Back(returnUrl, "unavailable");
+        }
+
         var session = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.Created, s.Method }).FirstAsync(cancellationToken);
         var (issuer, subject) = (redeemed.Identity.Issuer, redeemed.Identity.Subject);
         if (!await db.ExternalLogins.AnyAsync(
@@ -120,12 +206,20 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
+        if (pending.ForSignIns && await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) is { } stamp)
+        {
+            SignInProof.Remember(services, sessionId, stamp, providerId, issuer);
+        }
+
         var confirmedAt = info.AuthTime is { } at && at < now.UtcDateTime ? at : now.UtcDateTime;
         // A session that signed in there now belongs to the provider session just used, so its logout ends this one too.
         var sid = session.Method == info.Method ? info.Sid : null;
+        // Confirming a change to how they sign in is only remembered for that (SignInProof): a sensitive action asks for its own, also
+        // when this one proved a second step.
+        var sensitive = !pending.ForSignIns;
         await db.Sessions.Where(s => s.Id == sessionId && !s.Revoked).ExecuteUpdateAsync(s => s
-            .SetProperty(x => x.ConfirmedProvider, providerId)
-            .SetProperty(x => x.ConfirmedAt, confirmedAt)
+            .SetProperty(x => x.ConfirmedProvider, x => sensitive ? providerId : x.ConfirmedProvider)
+            .SetProperty(x => x.ConfirmedAt, x => sensitive ? confirmedAt : x.ConfirmedAt)
             .SetProperty(x => x.ProviderSid, x => sid ?? x.ProviderSid), cancellationToken);
         db.AuditLog.Add(new AuditEntry
         {
@@ -133,23 +227,33 @@ internal static partial class OidcConfirm
             UserId = userId,
             Username = caller.Username,
             Action = AuditAction,
-            Detail = $"Confirmed it's them with {providerId}",
+            Detail = $"Confirmed it's them with {providerId}{(sensitive ? null : " to change how they sign in")}{(info.AuthTime is null ? " (it didn't say when they signed in there)" : null)}",
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);
-        return Results.Redirect(returnUrl);
+        return returnUrl.Split('?')[0] == http.Request.PathBase + DonePath ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
     }
 
-    private static async Task<bool> MayUseAsync(HttpContext http, string providerId, int userId, string sessionId)
+    // Null when this provider can't confirm it; else whether it has to prove a second step.
+    private static async Task<bool?> MayUseAsync(HttpContext http, string providerId, CurrentUser caller, int userId, string sessionId, bool signIns)
     {
         var services = http.RequestServices;
+        if (signIns)
+        {
+            var offer = await SignInProof.OfferAsync(services, caller, http.RequestAborted);
+            return offer.Providers.Any(p => p.Id == providerId) ? offer.SecondStep : null;
+        }
+
         var settings = await StepUp.SettingsAsync(services, http.RequestAborted);
         var (_, canConfirm) = await StepUp.SsoAsync(services, userId, sessionId, settings, http.RequestAborted);
-        return canConfirm.Any(p => p.Id == providerId);
+        return canConfirm.Any(p => p.Id == providerId) ? true : null;
     }
 
     private static IResult Back(string returnUrl, string result) =>
         Results.Redirect(QueryHelpers.AddQueryString(returnUrl, ResultParameter, result));
+
+    [GeneratedRegex("^[0-9a-f]{1,32}$")]
+    private static partial Regex PageId();
 
     private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcConfirm));
 

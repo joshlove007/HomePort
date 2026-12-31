@@ -18,7 +18,10 @@ internal static class UserSignIns
     public const string AdminOnly = "Only Admins can change how someone signs in.";
 
     /// <summary>The links <see cref="RemoveLinksAsync"/> removed, and whether the account can still sign in another way.</summary>
-    internal sealed record Removal(int Removed, bool CanStillSignIn);
+    /// <param name="Removed">How many links went.</param>
+    /// <param name="CanStillSignIn">Whether there is another way in.</param>
+    /// <param name="ComesBack">A link to the SHIP that HomePort follows was removed, and HomePort knows the person another way, so their next sign-in links it again.</param>
+    internal sealed record Removal(int Removed, bool CanStillSignIn, bool ComesBack = false);
 
     /// <summary>Turns off the user's two-factor sign-in (<see cref="TwoFactorReset"/>), for a lost phone.</summary>
     public static async Task<AdminError?> ResetTwoFactorAsync(IServiceProvider services, CurrentUser caller, int userId, CancellationToken cancellationToken)
@@ -29,6 +32,16 @@ internal static class UserSignIns
         }
 
         var db = services.GetRequiredService<HomePortDb>();
+        if (await db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, LocalAccount.KeepsTwoFactor);
+        }
+
+        if (TwoFactorReset.IsOwn(caller, userId))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, TwoFactorReset.OwnNeedsCode);
+        }
+
         return await TwoFactorReset.ResetAsync(db, services.GetRequiredService<SecretStore>(), services.GetRequiredService<TimeProvider>(), userId, caller, cancellationToken)
             ? null
             : NotFound;
@@ -73,6 +86,13 @@ internal static class UserSignIns
         {
             return NotFound;
         }
+
+        // It would forget the directory id, which may be what ties the account to its person in SHIP.
+        if (await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, Auth.ShipDirectory.ShipMode.OnlyShip, Code: Auth.ShipDirectory.ShipMode.Code);
+        }
+
         if (user.DirectorySignInDisabled && user.AuthSource == UserRules.LocalSource &&
             !await db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == DirectoryIdentity.Provider, cancellationToken))
         {
@@ -126,7 +146,8 @@ internal static class UserSignIns
         var links = (await db.ExternalLogins.Where(l => l.UserId == userId).ToListAsync(cancellationToken))
             .Where(l => provider is null ? ExternalLoginKinds.IsSso(l.Provider) : l.Provider == provider)
             .ToList();
-        var canStillSignIn = await SignInMethods.HasAnyAsync(services, user, [.. links.Select(l => l.Id)], files, cancellationToken);
+        var canStillSignIn = await SignInMethods.HasAnyAsync(
+            services, user, [.. links.Select(l => l.Id)], withoutDirectoryId: links.Count > 0 && provider == DirectoryIdentity.Provider, files, cancellationToken);
         if (links.Count > 0 && caller.Id == userId && !canStillSignIn)
         {
             return (null, new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.LastSignInMethod));
@@ -153,7 +174,8 @@ internal static class UserSignIns
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return (new Removal(links.Count, canStillSignIn), null);
+        var comesBack = canStillSignIn && !user.IsLocalAccount && await Auth.ShipDirectory.ShipMode.HasShipLinkAsync(db, links, cancellationToken);
+        return (new Removal(links.Count, canStillSignIn, comesBack), null);
     }
 
     private static AdminError NotAdmin => new(StatusCodes.Status403Forbidden, AdminOnly);

@@ -11,6 +11,9 @@
   }
 
   const live = new WeakMap();
+  // Lists kept from an app's last page until its next one sends its own: the timer that ends the wait.
+  const kept = new WeakMap();
+  const keepFor = 4000;
   const badges = new WeakMap();
   const fetched = new WeakMap();
   const attempts = new Map();
@@ -56,6 +59,7 @@
     a.className = className;
     a.href = tabHref(pane, item.path);
     a.dataset.hpDockPath = item.path;
+    a.dataset.hpDockSection = item.id;
     const label = document.createElement('span');
     label.textContent = item.label;
     const icon = iconOf(pane, item.id);
@@ -94,14 +98,34 @@
     });
   };
 
+  // An app sends its sections again after every page, mostly the same ones: then only the mark moves, and the links (and
+  // the keyboard's place on them, and an open menu) stay. Other sections of the same app are drawn anew, and the place
+  // is found again by the section's id, or else its address. A section that's gone leaves the place on the bar itself,
+  // never on another section: Enter would open that one.
+  let drawn = { pane: null, items: '' };
   const renderSections = () => {
     renderCrumb();
     if (!nav) {
       return;
     }
     const pane = shownPane();
-    nav.replaceChildren();
     const { items, current } = pane && has(pane, 'sections') ? sectionsOf(pane) : { items: [], current: null };
+    const now = { pane, items: JSON.stringify(items.map(item => [item.id, item.label, item.path])) };
+    if (items.length > 0 && now.pane === drawn.pane && now.items === drawn.items) {
+      ['.hp-dock-link', '.hp-dock-menu-link'].forEach(links => nav.querySelectorAll(links).forEach((a, i) => {
+        if (items[i].id === current) {
+          a.setAttribute('aria-current', 'page');
+        } else {
+          a.removeAttribute('aria-current');
+        }
+      }));
+      fit();
+      return;
+    }
+    const focused = now.pane === drawn.pane && nav.contains(document.activeElement) ? document.activeElement : null;
+    const opened = Boolean(focused && nav.querySelector('.hp-dock-more')?.open);
+    drawn = now;
+    nav.replaceChildren();
     nav.hidden = items.length === 0;
     if (items.length === 0) {
       return;
@@ -134,7 +158,16 @@
     items.forEach(item => panel.append(link(pane, item, current, 'hp-dock-menu-link hp-dock-inline-too')));
     more.append(summary, panel);
     nav.append(more);
+    more.open = opened;
     fit();
+    if (focused) {
+      // Only what shows can take the focus: the same link, or More when the link is under it or More had it.
+      const { hpDockSection: id, hpDockPath: path } = focused.dataset;
+      const links = [...nav.querySelectorAll(focused.classList.contains('hp-dock-menu-link') ? '.hp-dock-menu-link' : '.hp-dock-link')];
+      const again = id === undefined ? summary : links.find(a => a.dataset.hpDockSection === id) || links.find(a => a.dataset.hpDockPath === path);
+      nav.setAttribute('tabindex', '-1');
+      ([again, again || opened ? summary : null].find(place => place?.getClientRects().length) || nav).focus();
+    }
     sizes?.disconnect();
     nav.querySelectorAll('.hp-dock-link').forEach(a => sizes?.observe(a));
   };
@@ -189,7 +222,12 @@
       return;
     }
     event.preventDefault();
-    target.closest('details')?.removeAttribute('open');
+    const menu = target.closest('details');
+    if (menu) {
+      // The link goes out of sight with its menu, and the keyboard's place with it.
+      menu.querySelector('.hp-dock-summary').focus();
+      menu.removeAttribute('open');
+    }
     dock.navigate(pane, target.dataset.hpDockPath);
   });
 
@@ -289,16 +327,39 @@
   setInterval(readBadges, 60000);
   readBadges();
 
+  const stopKeeping = pane => {
+    clearTimeout(kept.get(pane));
+    kept.delete(pane);
+  };
+  // A new page of the same app says hello first and sends its sections a moment later. Until then its last list stays:
+  // the manifest's leaves out every section with "requires", so the bar would lose them, and the keyboard's place, on
+  // each page. Not for long, counted from the first page that didn't answer, and not without a hello.
+  const keepSections = pane => {
+    if (!live.has(pane) || !dock.state(pane).welcomed) {
+      stopKeeping(pane);
+      live.delete(pane);
+    } else if (!kept.has(pane)) {
+      kept.set(pane, setTimeout(() => {
+        stopKeeping(pane);
+        live.delete(pane);
+        if (pane === shownPane()) {
+          renderSections();
+        }
+      }, keepFor));
+    }
+  };
+
   document.addEventListener('hp:dock', event => {
     const { pane, kind } = event.detail;
     if (kind === 'sections') {
+      stopKeeping(pane);
       live.set(pane, { items: event.detail.items, current: event.detail.current });
     } else if (kind === 'badge') {
       badges.set(pane, event.detail.badge);
       fetched.delete(pane);
       renderBadge(pane);
     } else if (kind === 'reset') {
-      live.delete(pane);
+      keepSections(pane);
       badges.delete(pane);
       if (dock.state(pane).welcomed) {
         fetched.delete(pane);

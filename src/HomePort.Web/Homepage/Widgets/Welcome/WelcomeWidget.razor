@@ -33,7 +33,7 @@
     protected override async Task OnInitializedAsync()
     {
         _caller = CurrentUser.From(HttpContext);
-        _name = await DisplayNameAsync(HttpContext.RequestServices, _caller, HttpContext.RequestAborted);
+        await PageReads.InTurnAsync(HttpContext, async () => _name = await DisplayNameAsync(HttpContext.RequestServices, _caller, HttpContext.RequestAborted));
     }
 
     private static async Task<string?> DisplayNameAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)

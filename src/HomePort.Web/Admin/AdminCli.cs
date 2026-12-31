@@ -20,6 +20,9 @@ internal static class AdminCli
           create-admin <user> [--email <email>]
                                              Create a local Admin account (for a fresh install); the password
                                              is read from standard input
+          local-account <user>               Create the Local account, the emergency Admin that signs in at
+                                             /signin/local, or give it a new password, authenticator key and
+                                             recovery codes; the password is read from standard input
           set-password <user>                Set the account's HomePort password, read from standard input
           reset-2fa <user>                   Turn off the account's two-factor sign-in
           link-ldap <user>                   Make it a directory account, linked to the configured directory
@@ -35,6 +38,8 @@ internal static class AdminCli
           setup-token                        Print a fresh install's setup token (from <data>/setup-token)
           reset-address                      Go back to the Compose values for HomePort's address, trusted proxies,
                                              frame sites, cookie domain and names, when a saved one locks you out
+          reset-https                        Turn HomePort's own HTTPS off and open its http port on every address
+                                             again, when those settings lock you out
           approve-plan <id> [--for <user>] [--code <code>]
                                              Show and confirm a plan; High risk needs an Admin's current
                                              two-factor code (prompted when --code is omitted)

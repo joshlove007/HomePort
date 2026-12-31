@@ -113,7 +113,7 @@ public sealed class CertificatesAdminTests : IDisposable
         using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("alex", GroupLevels.Admin));
         var page = await admin.GetStringAsync(new Uri("/admin/gate/certificates", UriKind.Relative), Ct);
         Assert.Contains("app-example-com", page, StringComparison.Ordinal);
-        Assert.Contains("Not in use yet", page, StringComparison.Ordinal);
+        Assert.Contains("Not in use now", page, StringComparison.Ordinal);
         var traces = MadeCertificates.Traces(keyPem);
         var key = Convert.FromBase64String(string.Concat(keyPem.Split('\n').Where(line => !line.StartsWith('-')).Select(line => line.Trim())));
         AssertNoTrace(page);
@@ -705,7 +705,7 @@ public sealed class CertificatesAdminTests : IDisposable
             var (report, error) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
             Assert.Null(error);
             Assert.True(report!.Passed, string.Join(' ', report.Problems));
-            Assert.Null((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Ct)).Error);
+            Assert.Null((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Confirmed.Again(scope.ServiceProvider, admin), Ct)).Error);
         }
 
         await _factory.DisposeAsync();

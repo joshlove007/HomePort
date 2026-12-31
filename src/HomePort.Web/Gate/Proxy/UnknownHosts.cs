@@ -86,13 +86,16 @@ internal sealed partial class UnknownHosts
         return name.Length > 0 && (name == portalHost || names.Additional.Contains(name) || IsLoopback(name));
     }
 
+    /// <summary>Whether <paramref name="name"/> (normalized) is one HomePort was given: not loopback, and not "any name" either.</summary>
+    public bool IsOwnName(string name) => Current is var names && (name == names.Address.PortalHost || names.Additional.Contains(name));
+
     /// <summary>
     /// Answers a request for an unknown host and returns true, or returns false when HomePort may serve it: its host is
     /// known, or it is one of the requests that work on any host.
     /// </summary>
     public async Task<bool> RefuseAsync(HttpContext http)
     {
-        if (IsKnown(http.Request.Host) || WorksOnAnyHost(http))
+        if (Https.EdgeRequests.IsLocal(http) || IsKnown(http.Request.Host) || WorksOnAnyHost(http))
         {
             return false;
         }

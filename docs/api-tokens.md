@@ -29,6 +29,9 @@ token for a **service integration** such as Rigging: choose *A service integrati
 (Rigging's, or another service's); it's named "Rigging on nas for <you>", may only touch tabs and gated apps that
 owner has, and lasts 90 days by default ([admin-api.md](admin-api.md#owners)).
 
+Making a token, of any kind, asks you to [confirm it's you](sso.md#what-else-asks-for-it): it keeps working when your
+session ends or your password changes.
+
 HomePort shows the token **once**, right after it's made (`hp_` and 43 more characters). Copy it then: HomePort keeps
 only a SHA-256 fingerprint of it and its first 6 characters (`hp_` and three of the random ones, far too few to
 matter), and can't show it again. **In use** lists every token that still works (never cut off). Each compact row
@@ -40,7 +43,8 @@ token in use already has the name you type.
 
 On a token's page, only the Admin it acts for can edit it. **Permissions** uses the same scopes and rules as making
 it: agent and service tokens get only admin API scopes; service tokens never get `admin:high`; `logbook:write` goes
-alone on Rigging's or SHIP's service token. `admin:high` can't be added here: make a new token. Any added permission
+alone on Rigging's or SHIP's service token; `certificates:write` only goes on Rigging's, and only on these pages.
+`admin:high` can't be added here: make a new token. Any added permission
 asks you to [confirm it's you](sso.md#confirming-sensitive-actions); removing permissions doesn't. **Allowed
 networks** accepts up to 10 CIDRs, or single addresses; removing or widening the restriction also asks you to confirm.
 Narrowing to fewer addresses doesn't.
@@ -50,8 +54,8 @@ Widening raises a security alert, and narrowing away from `config:plan` and `con
 `apitoken.revoke`, `apitoken.clear`), without the token.
 
 **Expiry** (on your own tokens) pushes a token's end date out to up to its kind's longest life from today (30 days
-for an agent's, a year otherwise), so whatever uses it needs no new token; an `admin:high` one gets another 24 hours
-after you confirm it's you. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
+for an agent's, a year otherwise), so whatever uses it needs no new token; an `admin:high` one gets another 24 hours.
+It asks you to confirm it's you. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
 
 ## Tokens that never expire
 
@@ -79,7 +83,7 @@ expiring, and there's no reminder for it. Making one is audited (`apitoken.never
 `apitoken.extend`) and raises a security alert.
 
 **Revoke** on its page works at once, without asking again. To give it an end date instead, use **Set end date** under
-*Expiry*. After a [backup restore](backup.md) it ends in 90 days, in case it was revoked after the backup was made; turn
+*Expiry*; that doesn't ask either. After a [backup restore](backup.md#api-tokens-after-a-restore) it ends in 90 days, in case it was revoked after the backup was made; turn
 **Never expire** on again if you still want it.
 
 On the server, `admin create-token --service ... --owns ... --from <networks> --never-expires` makes one
@@ -103,7 +107,7 @@ and a backup restore turns it off again. What it covers and what still needs you
 | `config:write` | `PUT /api/v2/config`, for the keys listed under [What `config:write` may change](#what-configwrite-may-change). Doesn't include reading; add `config:read` when the script reads too. |
 | `homepage:read` | `GET` on the homepage widget routes, `/api/v2/homepage/...`, except the donation routes (they start a payment). |
 | `forward-auth` | The Organizr-compatible forward-auth check, `/api/v2/auth/{group}` and its aliases, passes as an admin. |
-| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. |
+| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. Neither can add, change or delete an Admin or Co-Admin, or move anyone into or out of those groups (403): use *Admin > Users*, or the [admin API](admin-api.md#adminhigh) with an `admin:high` token. That differs from Organizr on purpose. |
 | `metrics:read` | `GET /metrics`, HomePort's own Prometheus metrics (counts only, see [deploy.md](deploy.md#12-monitoring-and-reminders)). Nothing on `/api/v2` or the admin API, and `admin` doesn't include it. Listed under *HomePort itself* on the token form. |
 
 Where a scope applies, the token is level 0 with no account of its own, like the API key without a session.

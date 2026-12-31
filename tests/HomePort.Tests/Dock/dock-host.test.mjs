@@ -77,6 +77,11 @@ const pageWith = ({ accent = '' }, ...panes) => {
     (selector === '.hp-pane[data-dock-origin]' && pane.kind === 'hp-pane') || (selector === '.hp-dock-surface[data-dock-origin]' && pane.kind === 'hp-dock-surface'));
   document.querySelector = selector => (selector.includes('.hp-portal') ? { dataset: { theme: 'dark' } } : null);
   const assigned = [];
+  const posts = [];
+  const fetch = (url, options) => {
+    posts.push({ url, method: options.method, credentials: options.credentials, body: options.body });
+    return Promise.resolve();
+  };
   window.location = { assign: url => assigned.push(url) };
   document.documentElement = { dataset: {} };
   document.activeElement = null;
@@ -89,7 +94,7 @@ const pageWith = ({ accent = '' }, ...panes) => {
   };
   const getComputedStyle = () => ({ getPropertyValue: name => (name === '--hp-blue' ? accent : '') });
   const context = vm.createContext({
-    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle,
+    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch,
     setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
   });
   context.window.HomePortDock = undefined;
@@ -108,7 +113,7 @@ const pageWith = ({ accent = '' }, ...panes) => {
     document.dispatchEvent(event);
   };
   const runTimers = () => timers.splice(0).forEach(callback => callback?.());
-  return { window, document, events, dock, receive, load, runTimers, assigned, of: kind => events.filter(e => e.kind === kind) };
+  return { window, document, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -627,6 +632,60 @@ test('open goes to the docked tab at a checked path, and a surface sends nothing
 
   same(host.assigned, ['/tab/SHIP?at=%2Fme%2Fsecurity%3Ftab%3Dmfa']);
   assert.equal(host.of('location').length, 0);
+});
+
+test('a page a card opens leads back to the list the card was on', () => {
+  const surface = new FakeSurface('admin.user', 'theme surfaces', GUID);
+  surface.dataset.dockBack = 'users';
+  const host = page(surface);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+
+  host.receive({ dock: 1, type: 'dock:open', path: `/admin/users/${GUID}` }, { source: surface.frame.contentWindow });
+
+  same(host.assigned, [`/tab/SHIP?at=${encodeURIComponent(`/admin/users/${GUID}`)}&back=users`]);
+  same(host.of('open').length, 1);
+});
+
+const changed = (extra = {}) => ({ dock: 1, type: 'dock:changed', kind: 'user', id: GUID, ...extra });
+
+test('news of a change from a tab or a card only says which app it was', () => {
+  const pane = new FakePane('SHIP', APP, ALL + ' changes');
+  const surface = new FakeSurface('admin.user', 'theme surfaces changes', GUID);
+  const host = page(pane, surface);
+  host.receive(changed());
+  host.receive(hello({ capabilities: ['changes'] }));
+  host.receive(hello({ capabilities: ['surfaces', 'changes'] }), { source: surface.frame.contentWindow });
+  same(sent(surface)[0].message.granted, ['surfaces', 'changes']);
+  assert.equal(host.posts.length, 0);
+
+  host.receive(changed());
+  host.receive(changed({ kind: 'group' }), { source: surface.frame.contentWindow });
+
+  const post = { url: '/api/dock/changed', method: 'POST', credentials: 'same-origin', body: JSON.stringify({ app: APP }) };
+  same(host.posts, [post, post]);
+});
+
+test('news of a change is dropped unless it is exactly right, granted and at most two a second', () => {
+  const pane = new FakePane('SHIP', APP, ALL + ' changes');
+  const host = page(pane);
+  host.receive(hello({ capabilities: ['changes'] }));
+
+  for (const extra of [{ kind: 'computer' }, { kind: ['user'] }, { id: GUID.toUpperCase().replace('0', 'A') }, { id: `{${GUID}}` }, { id: 7 }, { why: 'renamed' }, { id: undefined }]) {
+    host.receive(changed(extra));
+  }
+  host.receive(changed(), { origin: 'https://evil.example.test' });
+  assert.equal(host.posts.length, 0);
+
+  for (let i = 0; i < 10; i += 1) {
+    host.receive(changed());
+  }
+  assert.equal(host.posts.length, 2);
+
+  const without = new FakePane('SHIP', APP, ALL);
+  const other = page(without);
+  other.receive(hello({ capabilities: ['theme', 'changes'] }));
+  other.receive(changed());
+  assert.equal(other.posts.length, 0);
 });
 
 test('a surface that never says hello gives way to its link', () => {

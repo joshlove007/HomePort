@@ -4,6 +4,7 @@ using System.Text;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
 using QRCoder;
@@ -12,7 +13,8 @@ namespace HomePort.Web.Compat;
 
 /// <summary>
 /// Organizr's two-factor routes (docs/spec/api/index.md "2fa", docs/spec/auth-and-sso.md §2.8) on HomePort's own 2FA,
-/// with the rules of <c>/account/security</c>: <c>POST /2fa/google</c> starts a set-up with a new secret,
+/// with the rules of <c>/account/security</c>: <c>POST /2fa/google</c> starts a set-up with a new secret once the person
+/// confirmed it's them (<see cref="SignInProof"/>; <c>current_password</c> in the body, or as the answer says),
 /// <c>POST /2fa</c> checks a code from the app against it, <c>PUT /2fa</c> turns 2FA on (after a checked code) and
 /// answers the recovery codes once, <c>DELETE /2fa</c> turns it off with a current code or a recovery code. Unlike
 /// Organizr, only a secret HomePort made for this account's set-up is accepted, a stored secret is never returned, and
@@ -40,7 +42,7 @@ internal static class TwoFactorCompatEndpoints
         return api;
     }
 
-    /// <summary>Where a set-up in progress waits (encrypted, removed with the account): expiry, checked step, secret.</summary>
+    /// <summary>Where a set-up in progress waits (encrypted, removed with the account).</summary>
     public static string PendingSecretName(int userId) => $"users.{userId.ToString(CultureInfo.InvariantCulture)}.totpPending";
 
     private static async Task<IResult> CreateAsync(
@@ -56,7 +58,26 @@ internal static class TwoFactorCompatEndpoints
             return OrganizrResponse.NotAuthorized();
         }
 
-        if (!limits.TryHit($"2fa-setup:{user.Id.ToString(CultureInfo.InvariantCulture)}", SetupsPerHour, TimeSpan.FromHours(1)))
+        // Only a confirmed set-up counts; wrong passwords have the sign-in's own limit.
+        var limit = $"2fa-setup:{user.Id.ToString(CultureInfo.InvariantCulture)}";
+        if (limits.IsLimited(limit, SetupsPerHour, TimeSpan.FromHours(1)))
+        {
+            return TooMany();
+        }
+
+        if (await signIn.HasTwoFactorAsync(user, cancellationToken))
+        {
+            return AlreadyOn();
+        }
+
+        var caller = CompatCaller.From(http);
+        var (stamp, problem) = await SignInProof.CheckAsync(http, caller, code: null, (await CompatBody.ReadAsync(http.Request)).Text("current_password"));
+        if (stamp is null)
+        {
+            return (await SignInProof.RefusalAsync(http, caller, problem, "setting up 2FA", "code", "current_password", justNow: true)).ToCompatResult();
+        }
+
+        if (!limits.TryHit(limit, SetupsPerHour, TimeSpan.FromHours(1)))
         {
             return TooMany();
         }
@@ -70,7 +91,7 @@ internal static class TwoFactorCompatEndpoints
             }
 
             // Replaces any set-up in progress; a save or check of the old one waiting for this write then finds it gone.
-            await secrets.SetAsync(PendingSecretName(user.Id), new PendingSetup(time.GetUtcNow() + SetupLifetime, null, secret).ToText(), cancellationToken);
+            await secrets.SetAsync(PendingSecretName(user.Id), new PendingSetup(time.GetUtcNow() + SetupLifetime, null, secret, Users.SessionConsole.Handle(caller.SessionId!), stamp).ToText(), cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
 
@@ -100,7 +121,8 @@ internal static class TwoFactorCompatEndpoints
 
         // Read, check and write the set-up as one serialized write, so a set-up replaced meanwhile is never written back.
         await using var transaction = await BeginAsync(db, cancellationToken);
-        var (pending, problem) = await CheckCodeAsync(secrets, limits, time, user, body.Text("secret"), body.Text("code"), cancellationToken);
+        await db.Entry(user).ReloadAsync(cancellationToken);
+        var (pending, problem) = await CheckCodeAsync(http, secrets, limits, time, user, body.Text("secret"), body.Text("code"), cancellationToken);
         if (problem is not null)
         {
             return problem;
@@ -130,18 +152,13 @@ internal static class TwoFactorCompatEndpoints
             return missing;
         }
 
-        var caller = CurrentUser.From(http);
-        if (await StepUp.ConfirmBeforeCodeAsync(http.RequestServices, user.Id, user.GroupId, caller.Id == user.Id ? caller.SessionId : null, cancellationToken) is { } provider)
-        {
-            return OrganizrResponse.Error($"Confirm it's you with {provider.Name} first, on Account > Security", StatusCodes.Status409Conflict);
-        }
-
         // One serialized write (SQLite BEGIN IMMEDIATE), as on the account page: the set-up is read, checked and used up in
         // it, so of two racing saves (or a save racing a new set-up) only one acts, on the set-up that is current; the
         // secret, recovery codes, last used step and new security stamp are saved together.
         var codes = Totp.NewRecoveryCodes();
         await using (var transaction = await BeginAsync(db, cancellationToken))
         {
+            await db.Entry(user).ReloadAsync(cancellationToken);
             if (await signIn.HasTwoFactorAsync(user, cancellationToken))
             {
                 return AlreadyOn();
@@ -152,7 +169,7 @@ internal static class TwoFactorCompatEndpoints
             var code = body.Text("code") ?? body.Text("tfaCode");
             if (!string.IsNullOrEmpty(code))
             {
-                (pending, var problem) = await CheckCodeAsync(secrets, limits, time, user, body.Text("secret"), code, cancellationToken);
+                (pending, var problem) = await CheckCodeAsync(http, secrets, limits, time, user, body.Text("secret"), code, cancellationToken);
                 if (problem is not null)
                 {
                     return problem;
@@ -160,7 +177,7 @@ internal static class TwoFactorCompatEndpoints
             }
             else
             {
-                pending = await PendingAsync(secrets, time, user.Id, body.Text("secret"), cancellationToken);
+                pending = await PendingAsync(http, secrets, time, user, body.Text("secret"), cancellationToken);
                 if (pending is null)
                 {
                     return SetupMissing();
@@ -190,6 +207,11 @@ internal static class TwoFactorCompatEndpoints
         if (await CallerAsync(http, db, cancellationToken) is not { } user)
         {
             return OrganizrResponse.NotAuthorized();
+        }
+
+        if (user.IsLocalAccount)
+        {
+            return OrganizrResponse.Error(LocalAccount.KeepsTwoFactor, StatusCodes.Status409Conflict);
         }
 
         // As on the account page: a current code or a recovery code, counted towards the sign-in lockout.
@@ -238,14 +260,14 @@ internal static class TwoFactorCompatEndpoints
     /// Returns the set-up with the code's step noted, or the answer to send.
     /// </summary>
     private static async Task<(PendingSetup? Pending, IResult? Problem)> CheckCodeAsync(
-        SecretStore secrets, RequestLimits limits, TimeProvider time, User user, string? secret, string? code, CancellationToken cancellationToken)
+        HttpContext http, SecretStore secrets, RequestLimits limits, TimeProvider time, User user, string? secret, string? code, CancellationToken cancellationToken)
     {
         if (!limits.TryHit($"2fa-code:{user.Id.ToString(CultureInfo.InvariantCulture)}", CodesPerWindow, CodeWindow))
         {
             return (null, TooMany());
         }
 
-        if (await PendingAsync(secrets, time, user.Id, secret, cancellationToken) is not { } pending)
+        if (await PendingAsync(http, secrets, time, user, secret, cancellationToken) is not { } pending)
         {
             return (null, SetupMissing());
         }
@@ -260,9 +282,12 @@ internal static class TwoFactorCompatEndpoints
     private static Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginAsync(HomePortDb db, CancellationToken cancellationToken) =>
         db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
-    private static async Task<PendingSetup?> PendingAsync(SecretStore secrets, TimeProvider time, int userId, string? secret, CancellationToken cancellationToken) =>
-        PendingSetup.Parse(await secrets.GetAsync(PendingSecretName(userId), cancellationToken)) is { } pending &&
+    // Only for the session that confirmed it, while the account is as it was then.
+    private static async Task<PendingSetup?> PendingAsync(HttpContext http, SecretStore secrets, TimeProvider time, User user, string? secret, CancellationToken cancellationToken) =>
+        PendingSetup.Parse(await secrets.GetAsync(PendingSecretName(user.Id), cancellationToken)) is { } pending &&
         pending.Expires > time.GetUtcNow() &&
+        CompatCaller.From(http).SessionId is { } sessionId && Users.SessionConsole.Handle(sessionId) == pending.Session &&
+        pending.Stamp == user.SecurityStamp &&
         secret is not null &&
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(pending.Secret), Encoding.UTF8.GetBytes(secret.Trim().ToUpperInvariant()))
             ? pending
@@ -294,18 +319,23 @@ internal static class TwoFactorCompatEndpoints
         return "data:image/png;base64," + Convert.ToBase64String(new PngByteQRCode(data).GetGraphic(6));
     }
 
-    private sealed record PendingSetup(DateTimeOffset Expires, long? CheckedStep, string Secret)
+    /// <param name="Session">The handle of the session that confirmed it's them.</param>
+    /// <param name="Stamp">The security stamp they confirmed it under.</param>
+    private sealed record PendingSetup(DateTimeOffset Expires, long? CheckedStep, string Secret, string Session, string Stamp)
     {
-        public string ToText() => string.Create(CultureInfo.InvariantCulture, $"{Expires.ToUnixTimeSeconds()}|{CheckedStep}|{Secret}");
+        public string ToText() => string.Create(CultureInfo.InvariantCulture, $"{Expires.ToUnixTimeSeconds()}|{CheckedStep}|{Secret}|{Session}|{Stamp}");
 
+        // One without a session and stamp isn't confirmed, so it doesn't count.
         public static PendingSetup? Parse(string? text) =>
-            text?.Split('|', 3) is [var expires, var step, var secret] &&
+            text?.Split('|') is [var expires, var step, var secret, { Length: > 0 } session, { Length: > 0 } stamp] &&
             long.TryParse(expires, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) &&
             Totp.IsUsableSecret(secret)
                 ? new PendingSetup(
                     DateTimeOffset.FromUnixTimeSeconds(seconds),
                     long.TryParse(step, NumberStyles.None, CultureInfo.InvariantCulture, out var checkedStep) ? checkedStep : null,
-                    secret)
+                    secret,
+                    session,
+                    stamp)
                 : null;
     }
 }

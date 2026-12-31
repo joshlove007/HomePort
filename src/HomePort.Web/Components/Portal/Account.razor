@@ -2,6 +2,7 @@
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @attribute [AccountLink("Profile", "Your name, picture and how you sign in", Order = 0, Icon = Icons.Material.Outlined.AccountCircle)]
 @using HomePort.Web.Admin
+@using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Components.Layout
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
@@ -66,6 +67,21 @@
                     <span class="hp-pill">From @surface.TabName</span>
                 </div>
                 <DockSurfaceFrame View="surface" Title="@($"{surface.TabName}: your details")" />
+                @if (_ship is not null)
+                {
+                    <p><a class="hp-account-link" href="@_ship.Profile.Href" target="@_ship.Profile.Target" rel="@_ship.Profile.Rel">Your profile on SHIP's own page</a></p>
+                }
+            </section>
+        }
+        else if (_ship is not null)
+        {
+            <section class="hp-account-card" aria-labelledby="profile-ship">
+                <div class="hp-account-card-head">
+                    <h2 id="profile-ship">Your details in SHIP</h2>
+                    <span class="hp-pill">From SHIP</span>
+                </div>
+                <p>Your name, picture and contact details come from SHIP.</p>
+                <p><a class="hp-account-link" href="@_ship.Profile.Href" target="@_ship.Profile.Target" rel="@_ship.Profile.Rel">Change them in SHIP<span class="hp-visually-hidden">@(_ship.Profile.NewWindow ? " (opens in a new window)" : null)</span></a></p>
             </section>
         }
 
@@ -98,7 +114,7 @@
                 <label for="profile-principal-name">Principal name</label>
                 <input id="profile-principal-name" name="@PostedName(IdentityField.PrincipalName, nameof(PrincipalName))" value="@_principalName"
                        readonly="@Locked(IdentityField.PrincipalName)" maxlength="@IdentityValues.PrincipalNameLimit" autocomplete="off" spellcheck="false" @attributes="@FormError.Attributes(_error, "profile-principal-name", hint: "profile-principal-name-hint")" />
-                <p class="hp-account-hint" id="profile-principal-name-hint">@Hint(IdentityField.PrincipalName, "Optional: a longer name you can sign in with, such as name@example.com.")</p>
+                <p class="hp-account-hint" id="profile-principal-name-hint">@Hint(IdentityField.PrincipalName, _following ? "Optional: a longer name, such as name@example.com. You sign in with SHIP, so you can't sign in to HomePort with it." : "Optional: a longer name you can sign in with, such as name@example.com.")</p>
 
                 <label for="profile-email">Email</label>
                 <input id="profile-email" type="email" value="@(Email(user.Email) ?? string.Empty)" readonly aria-describedby="profile-email-hint" />
@@ -189,11 +205,15 @@
     private IReadOnlyDictionary<IdentityField, ManagedField> _managed = new Dictionary<IdentityField, ManagedField>();
     private string? _displayName;
     private string? _principalName;
+    private bool _following;
     private string? _otherEmails;
     private FormError? _error;
 
     // A docked app's account.profile surface.
     private DockSurfaceView? _surface;
+
+    // Where SHIP is, for people whose account comes from it.
+    private ShipDock? _ship;
 
     private DateTime Now => Time.GetUtcNow().UtcDateTime;
 
@@ -209,6 +229,7 @@
             return;
         }
 
+        _following = await Auth.ShipDirectory.ShipMode.FollowsAsync(Db, _user, aborted);
         _managed = await UserIdentity.ManagedFieldsAsync(Db, _user.Id, aborted);
         (_displayName, _principalName, _otherEmails) = (_user.DisplayName, _user.PrincipalName, string.Join('\n', _user.OtherEmailList()));
         _picture = PortalMenu.AvatarUrl(_user.Image);
@@ -221,9 +242,13 @@
 
         // Only for directory accounts (however HomePort knows: a directory sign-in, a link, or the directory as the only
         // source); the card shows the directory's side of them, for whoever is signed in to the app.
-        if (_user.DirectoryObjectId is not null || passwordOffer == PasswordChangeOffer.Directory)
+        var group = CurrentUser.From(HttpContext).GroupId;
+        _ship = _user.IsLocalAccount ? null : await ShipDock.FindAsync(HttpContext.RequestServices, group, null, aborted);
+        // SHIP has nothing about the Local account.
+        var onlyHere = _user.IsLocalAccount && await ShipMode.IsOnAsync(Db, aborted);
+        if (!onlyHere && (_user.DirectoryObjectId is not null || passwordOffer == PasswordChangeOffer.Directory))
         {
-            _surface = await DockSurfaces.FindAsync(Db, Settings, CurrentUser.From(HttpContext).GroupId, "account.profile", aborted, HttpContext.RequestServices);
+            _surface = await DockSurfaces.FindAsync(Db, Settings, group, "account.profile", aborted, HttpContext.RequestServices, _ship?.Origin);
             if (_surface is not null)
             {
                 HttpContext.Response.Headers[SecurityHeaders.OpenerPolicyHeader] = SecurityHeaders.FramingPageOpenerPolicy;

@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,25 +18,26 @@ internal static class AccountSignIns
         var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == user.Id).Select(l => l.Provider).ToListAsync(cancellationToken);
         var methods = new List<AccountSignIn>();
         var directoryLinked = links.Contains(ExternalLoginKinds.Directory);
-        if (PasswordChange.Offer(user, ldap, directoryLinked) == PasswordChangeOffer.Available)
+        var following = await ShipMode.FollowsAsync(db, user, cancellationToken);
+        if (!following && PasswordChange.Offer(user, ldap, directoryLinked) == PasswordChangeOffer.Available)
         {
             methods.Add(new("Password", MudBlazor.Icons.Material.Outlined.Password));
         }
 
-        if (ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked))
+        if (!following && ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked))
         {
             methods.Add(new("Directory", MudBlazor.Icons.Material.Outlined.Domain));
         }
 
         var oidc = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
-        foreach (var provider in links.Where(ExternalLoginKinds.IsSso).Distinct(StringComparer.Ordinal))
+        var ship = following && (await ShipTies.LoadAsync(db, cancellationToken)).CanSignIn(user.Id) ? await ShipMode.ProviderIdAsync(db, cancellationToken) : null;
+        foreach (var provider in following ? new[] { ship }.OfType<string>() : links.Where(ExternalLoginKinds.IsSso).Distinct(StringComparer.Ordinal))
         {
             if (oidc.IsUsable(provider) && OidcPresets.Find(provider) is { } preset)
             {
                 methods.Add(new(preset.NameFor(oidc.GetProvider(preset.Id)), MudBlazor.Icons.Material.Outlined.Login));
             }
         }
-
 
         return methods;
     }
