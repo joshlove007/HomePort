@@ -47,8 +47,12 @@ internal static class ApiTokensAdmin
     private static readonly IPNetwork[] PrivateNetworks =
         [.. new[] { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10", "::1/128" }.Select(Network)];
 
-    /// <summary>IPv6 ranges with all of IPv4 in their last 32 bits (mapped, compatible, NAT64): the IPv4 limit counts there.</summary>
-    private static readonly IPNetwork[] IPv4InIPv6 = [IPNetwork.Parse("::ffff:0:0/96"), IPNetwork.Parse("::/96"), IPNetwork.Parse("64:ff9b::/96")];
+    /// <summary>IPv6 ranges that can hold all of IPv4 (mapped, compatible, NAT64 and local NAT64): the IPv4 limit counts there.</summary>
+    private static readonly IPNetwork[] IPv4InIPv6 =
+        [IPNetwork.Parse("::ffff:0:0/96"), IPNetwork.Parse("::/96"), IPNetwork.Parse("64:ff9b::/96"), IPNetwork.Parse("64:ff9b:1::/48")];
+
+    /// <summary>Tunnelled IPv6: an address starts with its Teredo server's, not its user's network, so no part of it is one place.</summary>
+    private static readonly IPNetwork Teredo = IPNetwork.Parse("2001::/32");
 
     /// <summary>What to make.</summary>
     /// <param name="Name">A script token's name; ignored for an agent token, whose name is "&lt;agent&gt; for &lt;admin&gt;".</param>
@@ -177,7 +181,8 @@ internal static class ApiTokensAdmin
 
         if (!LimitsNetworks(networks))
         {
-            return "A token that never expires must be limited to the networks it's used from (like 192.168.1.10/32). " + NeverExpiresNetworksHint;
+            return "A token that never expires must be limited to the networks it's used from (like 192.168.1.10/32). " + NeverExpiresNetworksHint +
+                " Teredo addresses (2001::/32) can't be used.";
         }
 
         return trusted ? "A token that applies without approval always has an end date. Turn that off first." : null;
@@ -191,7 +196,7 @@ internal static class ApiTokensAdmin
     {
         var listed = (NormalizeNetworks(networks) ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Network).ToList();
         return listed.Count > 0 && listed.All(network => PrivateNetworks.Any(range => Within(network, range)) ||
-            network.PrefixLength >= (IPv4InIPv6.Any(range => Within(network, range) || Within(range, network))
+            !Within(network, Teredo) && network.PrefixLength >= (IPv4InIPv6.Any(range => Within(network, range) || Within(range, network))
                 ? 96 + NeverExpiresPublicIPv4Prefix
                 : NeverExpiresPublicIPv6Prefix));
 
