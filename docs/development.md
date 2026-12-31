@@ -67,7 +67,21 @@ submodule at `external/OwnWaters`, pinned to the commit of a `lib-v*` tag. HomeP
 - **A missing submodule** stops restore, build, run and test with the command to run (`Directory.Build.targets`), and the
   Docker build in its first step.
 - **After a pull or a branch switch** that moves the pointer, run `git submodule update --init` again: git doesn't move it
-  by itself (`git config submodule.recurse true` makes it).
+  by itself. Until you do, `git status` shows `external/OwnWaters` as changed, and `git commit -am` or `git add -A` takes the
+  library back to your old version. Don't set `submodule.recurse` to avoid this: in a new worktree, git commands then fail.
+- **Branches from before the library** leave `external/` behind as an untracked folder, and `git add -A` there adds it as an
+  embedded repository. Run this once per clone (it also counts for the clone's worktrees). It doesn't hide the submodule
+  on branches that have it:
+
+  ```bash
+  echo /external/OwnWaters >> "$(git rev-parse --git-common-dir)/info/exclude"
+  ```
+- **Removing a worktree** that has the library needs `git worktree remove --force`, which also throws away unsaved work. Look
+  at `git status` and at unpushed commits there first.
+- **CI checks the pointer** ("Shared library", `.github/scripts/check_library_pointer.py`): it has to be the commit of a
+  `lib-v*` tag on OwnWaters' `main`, `.gitmodules` has to stay as it is, and nothing else may be a submodule. A pull request that changes the
+  version gets a notice with both. One that goes back to an older version fails; if that's meant, add a line such as
+  `Library step back: lib-v0.1.0` to its text and run the job again.
 - **Never change files in `external/OwnWaters`.** A change goes to the OwnWaters repository, which releases it, and HomePort
   then takes the new tag. Dependabot proposes the newest release (the `lib-release` branch) once a day. By hand:
 
