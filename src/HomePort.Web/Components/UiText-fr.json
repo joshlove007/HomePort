@@ -28,7 +28,7 @@
   "AdminMenu": "Menu d’administration",
   "Portal": "Portail",
   "BackToPortal": "Retour au portail",
-  "AccountMenuFor": "Menu du compte de {0}",
+  "AccountMenuFor": "Menu du compte : {0}",
   "Account": "Compte",
   "TestServerSpeed": "Tester la vitesse du serveur",
   "Chat": "Discussion",
