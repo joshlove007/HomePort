@@ -218,7 +218,7 @@ internal static partial class TraktOAuth
     /// </summary>
     private static bool IsPublicHost(HttpContext http, Uri portal)
     {
-        var host = http.Request.Host.Host;
+        var host = http.Request.HostName();
         return string.Equals(host, portal.HostName(), StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase);
     }
 

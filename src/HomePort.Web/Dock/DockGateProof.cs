@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 
 namespace HomePort.Web.Dock;
 
@@ -65,7 +66,7 @@ internal sealed class DockGateProof(TimeProvider time)
         if (!HttpMethods.IsGet(http.Request.Method) || !http.Request.IsHttps || http.Request.Host.Port is not null and not 443 ||
             nonce.Length != 32 || nonce.Any(c => !char.IsAsciiHexDigitLower(c)) ||
             !proof._pending.TryGetValue(nonce, out var pending) || pending.Expires < proof._time.GetUtcNow() ||
-            pending.Host != route.Host || pending.Host != GateSettings.NormalizeHostName(http.Request.Host.Host) ||
+            pending.Host != route.Host || pending.Host != GateSettings.NormalizeHostName(http.Request.HostName()) ||
             !proof._pending.TryRemove(new KeyValuePair<string, (string Host, DateTimeOffset Expires)>(nonce, pending)))
         {
             http.Response.StatusCode = StatusCodes.Status404NotFound;
