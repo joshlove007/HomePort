@@ -39,7 +39,11 @@ public sealed class SlowReadTests : IDisposable
             }
         }
 
-        Assert.True(failed.Count == 0, string.Join(", ", failed) + "\n" + string.Join("\n", _factory.Logs.Entries.Select(entry => entry.Message).Where(message => message.Contains("Exception", StringComparison.Ordinal)).Take(8).Select(message => string.Join('\n', message.Split('\n').Take(4)))));
+        // Which of our own code was waiting says where to look.
+        var where = _factory.Logs.Entries.SelectMany(entry => entry.Message.Split('\n'))
+            .Where(line => line.Contains("Exception:", StringComparison.Ordinal) || line.Contains("at HomePort.", StringComparison.Ordinal))
+            .Select(line => line.Trim()).Distinct().Take(20);
+        Assert.True(failed.Count == 0, string.Join(", ", failed) + "\n" + string.Join('\n', where));
     }
 
     private sealed class WaitingReads : DbCommandInterceptor
