@@ -247,7 +247,8 @@
     // The Admins and Co-Admins matched by user name that somebody looked at, before turning it on.
     private readonly HashSet<int> _ticks = [];
     private bool _turningOn;
-    private int _signedOut;
+    private HashSet<int> _signedInOtherwise = [];
+    private bool _knowsLocked;
     private StepUpField? _onField;
     private bool _onReady;
 
@@ -278,7 +279,7 @@
     private int Waiting => (_following?.Held.Count ?? 0) + (_following?.Matches.Count ?? 0);
 
     private List<ShipStep> Steps => ShipSwitch.Steps(new ShipReadiness(
-        _setupProblem, _problem, _snapshot, _stored.Links.Count > 0 && _saved?.IsDirty(Snapshot) == false, _hasLocalAccount, _plan, _ticks, Caller.Id, _callerIsLocal));
+        _setupProblem, _problem, _snapshot, _stored.Links.Count > 0 && _saved?.IsDirty(Snapshot) == false, _hasLocalAccount, _plan, _ticks, Caller.Id, _callerIsLocal) { KnowsLocked = _knowsLocked });
 
     private List<ShipLinkChoice> Suggestions => _snapshot is not { } snapshot || _stored.On ? []
         : ShipDirectoryAdmin.Suggest(snapshot, [.. _choices.Where(c => c.ShipGroupId is null).Select(c => c.GroupId)], [.. _choices.Select(c => c.ShipGroupId).OfType<Guid>()]);
@@ -366,9 +367,10 @@
             // Without an address there's nothing to read: SHIP isn't set up, or not completely.
             _setupProblem = _issuer is not { } address ? _problem : await ReadAsync(db => ShipMode.SignInProblemAsync(db, address, CancellationToken.None));
             _ticks.Clear();
+            _knowsLocked = false;
             if (_snapshot is not null)
             {
-                _signedOut = await ReadAsync(db => ShipSwitch.CountSignedOutAsync(db, _issuer!, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
+                _signedInOtherwise = await ReadAsync(db => ShipSwitch.SignedInOtherwiseAsync(db, _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
                 _local = await ReadAsync(db => ShipDirectoryAdmin.LocalStateAsync(db, new SettingsStore(db, Time), _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
             }
 
@@ -484,7 +486,7 @@
         try
         {
             var code = _onField is null ? null : await _onField.TakeCodeAsync();
-            var error = await ShipSwitch.TurnOnAsync(Scopes, Caller, Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(_ticks), code, CancellationToken.None);
+            var error = await ShipSwitch.TurnOnAsync(Scopes, Caller, Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(_ticks), _knowsLocked, code, CancellationToken.None);
             if (error is null)
             {
                 Snackbar.Add("HomePort follows SHIP now", Severity.Success);
@@ -585,13 +587,25 @@
                 @foreach (var step in Steps)
                 {
                     <li>
-                        <MudIcon Icon="@(step.Todo is null ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.RadioButtonUnchecked)"
-                                 Color="@(step.Todo is null ? Color.Success : Color.Default)" Size="Size.Small" Title="@(step.Todo is null ? "Done" : "Still to do")" />
+                        @if (step.Warning is not null)
+                        {
+                            <MudIcon Icon="@Icons.Material.Filled.Warning" Color="Color.Warning" Size="Size.Small" Title="Look at this" />
+                        }
+                        else
+                        {
+                            <MudIcon Icon="@(step.Todo is null ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.RadioButtonUnchecked)"
+                                     Color="@(step.Todo is null ? Color.Success : Color.Default)" Size="Size.Small" Title="@(step.Todo is null ? "Done" : "Still to do")" />
+                        }
                         <div class="hp-ship-step-text">
                             <span>@step.Title</span>
                             @if (step.Todo is not null)
                             {
                                 <span class="mud-text-secondary">@step.Todo</span>
+                            }
+                            @if (step.Warning is not null)
+                            {
+                                <span>@step.Warning</span>
+                                <MudCheckBox T="bool" @bind-Value="_knowsLocked" Dense="true" Label="I know, and I turn it on anyway" />
                             }
                             @if (step.Who.Count > 0)
                             {
@@ -657,7 +671,7 @@
 
     // Whoever is signed in another way than with this SHIP.
     private string SignedOutText =>
-        (_signedOut > 0 ? $"{Count(_signedOut, "person has", "people have")} to sign in again, with SHIP. " : null) +
+        (_plan is { } plan && ShipSwitch.SignedOut(plan, _ticks, _signedInOtherwise, Caller.Id) is > 0 and var people ? $"{Count(people, "person has", "people have")} to sign in again, with SHIP. " : null) +
         (_callerIsLocal ? null : "You stay signed in. If you didn't sign in with SHIP, that's for a day at most.");
 
     private string Summary(ShipPlan plan)
