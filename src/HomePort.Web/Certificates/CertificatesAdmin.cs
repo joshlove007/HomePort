@@ -12,6 +12,10 @@ namespace HomePort.Web.Certificates;
 /// (<see cref="FreshCode"/>), never a token, and is audited with ids, names, dates and fingerprints only. Run them inside
 /// <see cref="AdminWrite"/>, then <see cref="CertificateHousekeeping.RunAsync"/>, which deletes the keys a change let go of
 /// once that change is saved.
+/// <para>
+/// A change to a certificate that's already here takes what the page showed (<c>seen</c>, <see cref="StoredCertificate.Version"/>)
+/// and is refused when that's no longer how it is (<see cref="ChangedCode"/>): deleting a key can't be undone.
+/// </para>
 /// </summary>
 internal static class CertificatesAdmin
 {
@@ -20,11 +24,17 @@ internal static class CertificatesAdmin
     /// <summary>The wrong-code limit's name.</summary>
     public const string CodePurpose = "certificates-code";
 
+    /// <summary>The refusal's code when something changed since the page showed it.</summary>
+    public const string ChangedCode = "certificates.changed";
+
     /// <summary>
     /// How long a signing request made on the page waits for its certificate. Longer than C26's 7 days for Rigging: a
     /// certificate authority that checks by hand can take weeks.
     /// </summary>
     public static readonly TimeSpan RequestLifetime = TimeSpan.FromDays(30);
+
+    private static readonly AdminError Changed = new(StatusCodes.Status409Conflict,
+        "That changed while this page was open, so nothing was done. Check how it is now, then try again.", Code: ChangedCode);
 
     private static readonly AdminError CouldNotSave = new(StatusCodes.Status500InternalServerError,
         "The certificate couldn't be saved. Check that HomePort can write to its data folder, then try again.", Code: "certificates.not-saved");
@@ -36,10 +46,10 @@ internal static class CertificatesAdmin
     public static bool MaySendKeys(Uri address) => address.Scheme == Uri.UriSchemeHttps || address.IsLoopback;
 
     /// <summary>
-    /// Adds a certificate with its key, or with <paramref name="replace"/> puts it in the place of an existing one, which is
-    /// kept as the previous.
+    /// Adds a certificate with its key, or with <paramref name="seen"/> puts it in the place of an existing one, which is
+    /// kept as the previous. The same certificate again, with intermediates HomePort didn't have, only adds those.
     /// </summary>
-    public static async Task<AdminError?> SaveAsync(AdminCall call, string? id, ReadCertificate certificate, bool replace, string? code, CancellationToken cancellationToken)
+    public static async Task<AdminError?> SaveAsync(AdminCall call, string? id, ReadCertificate certificate, string? seen, string? code, CancellationToken cancellationToken)
     {
         if (await RefusedAsync(call, code, cancellationToken) is { } refused)
         {
@@ -48,7 +58,7 @@ internal static class CertificatesAdmin
 
         var settings = await ReadAsync(call, cancellationToken);
         id = string.IsNullOrWhiteSpace(id) ? CertificateNames.SuggestId(certificate.Facts.Names) : id.Trim();
-        var (item, error) = replace ? Existing(call, settings, id) : New(settings, id);
+        var (item, error) = seen is null ? New(settings, id) : Existing(call, settings, id, seen);
         if (item is null)
         {
             return error;
@@ -56,6 +66,11 @@ internal static class CertificatesAdmin
 
         if (settings.Items.Find(other => other.Current?.Fingerprint == certificate.Facts.Fingerprint && Files(call).Check(other.Current) is not null) is { } same)
         {
+            if (same == item && await AddIntermediatesAsync(call, settings, item, certificate, cancellationToken) is { } added)
+            {
+                return added.Error;
+            }
+
             return new AdminError(StatusCodes.Status409Conflict, $"That certificate is here already, as \"{same.Id}\".", Code: "certificates.already-here");
         }
 
@@ -63,10 +78,10 @@ internal static class CertificatesAdmin
     }
 
     /// <summary>
-    /// Makes a key and the signing request for it. With <paramref name="replace"/> it's for an existing certificate, which
+    /// Makes a key and the signing request for it. With <paramref name="seen"/> it's for an existing certificate, which
     /// carries on until the answer is here, and takes the place of a request already waiting.
     /// </summary>
-    public static async Task<AdminError?> RequestAsync(AdminCall call, string? id, string? names, bool replace, string? code, CancellationToken cancellationToken)
+    public static async Task<AdminError?> RequestAsync(AdminCall call, string? id, string? names, string? seen, string? code, CancellationToken cancellationToken)
     {
         if (await RefusedAsync(call, code, cancellationToken) is { } refused)
         {
@@ -81,7 +96,7 @@ internal static class CertificatesAdmin
 
         var settings = await ReadAsync(call, cancellationToken);
         id = string.IsNullOrWhiteSpace(id) ? CertificateNames.SuggestId(wanted) : id.Trim();
-        var (item, error) = replace ? Existing(call, settings, id) : New(settings, id);
+        var (item, error) = seen is null ? New(settings, id) : Existing(call, settings, id, seen);
         if (item is null)
         {
             return error;
@@ -111,7 +126,7 @@ internal static class CertificatesAdmin
     }
 
     /// <summary>Puts in the certificate that answers a signing request (PEM or DER, no key).</summary>
-    public static async Task<AdminError?> AnswerAsync(AdminCall call, string id, string requestFile, byte[] certificateFile, string? code, CancellationToken cancellationToken)
+    public static async Task<AdminError?> AnswerAsync(AdminCall call, string id, string seen, byte[] certificateFile, string? code, CancellationToken cancellationToken)
     {
         if (await RefusedAsync(call, code, cancellationToken) is { } refused)
         {
@@ -119,14 +134,13 @@ internal static class CertificatesAdmin
         }
 
         var settings = await ReadAsync(call, cancellationToken);
-        var (item, error) = Existing(call, settings, id);
+        var (item, error) = Existing(call, settings, id, seen);
         if (item is null)
         {
             return error;
         }
 
-        // The request the page showed, not one that took its place meanwhile.
-        if (item.Pending is not { } pending || pending.File != requestFile || pending.Expires <= call.Now)
+        if (item.Pending is not { } pending || pending.Expires <= call.Now)
         {
             return new AdminError(StatusCodes.Status404NotFound, "That signing request isn't waiting any more. Make a new one.", Code: "certificates.request-not-found");
         }
@@ -164,9 +178,56 @@ internal static class CertificatesAdmin
         }
     }
 
+    /// <summary>
+    /// Adds intermediates that were missing when the certificate was added (PEM or DER, no key). The certificate, its key
+    /// and the previous one stay as they are.
+    /// </summary>
+    public static async Task<AdminError?> AddChainAsync(AdminCall call, string id, string seen, byte[] file, string? code, CancellationToken cancellationToken)
+    {
+        if (await RefusedAsync(call, code, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var settings = await ReadAsync(call, cancellationToken);
+        var (item, error) = Existing(call, settings, id, seen);
+        if (item is null)
+        {
+            return error;
+        }
+
+        var files = Files(call);
+        if (item.Current is not { } current || files.Check(current) is null || files.ReadKey(current.File) is not { } key)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "HomePort doesn't have a working certificate here to add them to. Replace it instead.", Code: "certificates.key-missing");
+        }
+
+        try
+        {
+            var (certificate, problem) = CertificateReader.ReadChain(file, files.ReadChain(current.File)[0], key, call.Now);
+            using (certificate)
+            {
+                if (certificate is null)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, problem!, Code: "certificates.invalid-chain");
+                }
+
+                return await AddIntermediatesAsync(call, settings, item, certificate, cancellationToken) is { } added
+                    ? added.Error
+                    : new AdminError(StatusCodes.Status422UnprocessableEntity,
+                        "There's nothing in there that this certificate needs and HomePort doesn't have yet. Look for the intermediate from the authority that issued it.",
+                        Code: "certificates.nothing-new");
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
     /// <summary>Stops waiting for a signing request's certificate and deletes its key.</summary>
-    public static Task<AdminError?> CancelRequestAsync(AdminCall call, string id, string? code, CancellationToken cancellationToken) =>
-        ChangeAsync(call, id, code, (settings, item) =>
+    public static Task<AdminError?> CancelRequestAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
+        ChangeAsync(call, id, seen, code, (settings, item) =>
         {
             if (item.Pending is not { } pending)
             {
@@ -185,8 +246,8 @@ internal static class CertificatesAdmin
         }, cancellationToken);
 
     /// <summary>Removes a certificate, with every key it has.</summary>
-    public static Task<AdminError?> RemoveAsync(AdminCall call, string id, string? code, CancellationToken cancellationToken) =>
-        ChangeAsync(call, id, code, (settings, item) =>
+    public static Task<AdminError?> RemoveAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
+        ChangeAsync(call, id, seen, code, (settings, item) =>
         {
             foreach (var file in item.Files())
             {
@@ -199,8 +260,8 @@ internal static class CertificatesAdmin
         }, cancellationToken);
 
     /// <summary>Drops the certificate kept from before the last replacement, with its key, so nothing can fall back to it.</summary>
-    public static Task<AdminError?> DropPreviousAsync(AdminCall call, string id, string? code, CancellationToken cancellationToken) =>
-        ChangeAsync(call, id, code, (settings, item) =>
+    public static Task<AdminError?> DropPreviousAsync(AdminCall call, string id, string seen, string? code, CancellationToken cancellationToken) =>
+        ChangeAsync(call, id, seen, code, (settings, item) =>
         {
             if (item.Previous is not { } previous)
             {
@@ -213,9 +274,12 @@ internal static class CertificatesAdmin
             return null;
         }, cancellationToken);
 
-    /// <summary>Saves which certificate each name uses (empty: decided by the rules) and which goes first for the rest.</summary>
+    /// <summary>
+    /// Saves which certificate each name uses (empty: decided by the rules) and which goes first for the rest.
+    /// <paramref name="seen"/> is the <see cref="CertificateSettings.ChoicesVersion"/> the page showed.
+    /// </summary>
     public static async Task<AdminError?> SaveChoicesAsync(
-        AdminCall call, IReadOnlyDictionary<string, string?> choices, string? defaultId, string? code, CancellationToken cancellationToken)
+        AdminCall call, IReadOnlyDictionary<string, string?> choices, string? defaultId, string seen, string? code, CancellationToken cancellationToken)
     {
         if (await RefusedAsync(call, code, cancellationToken) is { } refused)
         {
@@ -223,6 +287,11 @@ internal static class CertificatesAdmin
         }
 
         var settings = await ReadAsync(call, cancellationToken);
+        if (settings.ChoicesVersion() != seen)
+        {
+            return Changed;
+        }
+
         defaultId = string.IsNullOrEmpty(defaultId) ? null : defaultId;
         if (defaultId is not null && settings.Find(defaultId) is null)
         {
@@ -280,6 +349,37 @@ internal static class CertificatesAdmin
         return null;
     }
 
+    // The certificate that's in use already, with a better chain than the stored one: only the chain changes. Null when it
+    // isn't better, so uploading just the certificate again can't lose the intermediates.
+    private static async Task<ChainAdded?> AddIntermediatesAsync(
+        AdminCall call, CertificateSettings settings, StoredCertificate item, ReadCertificate certificate, CancellationToken cancellationToken)
+    {
+        var (files, current) = (Files(call), item.Current!);
+        var here = files.ReadChain(current.File);
+        var (isTrusted, wasTrusted) = (certificate.Facts.Trust == CertificateTrust.Public, current.Trust == CertificateTrust.Public);
+        var hasMore = certificate.Chain.Any(one => !here.Any(known => known.AsSpan().SequenceEqual(one.RawData)));
+        if ((wasTrusted && !isTrusted) || (!hasMore && isTrusted == wasTrusted))
+        {
+            return null;
+        }
+
+        try
+        {
+            files.SaveChain(current.File, certificate.Chain);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return new ChainAdded(CouldNotSave);
+        }
+
+        current.Trust = certificate.Facts.Trust;
+        AdminAudit.Add(call, "certificate.chain", string.Create(CultureInfo.InvariantCulture, $"Certificate '{item.Id}', intermediates: {certificate.Chain.Count - 1}: {Describe(current)}"));
+        await SaveAsync(call, settings, cancellationToken);
+        return new ChainAdded(null);
+    }
+
+    private sealed record ChainAdded(AdminError? Error);
+
     private static async Task<AdminError?> InstallAsync(
         AdminCall call, CertificateSettings settings, StoredCertificate item, ReadCertificate certificate, string file, byte[]? key, CancellationToken cancellationToken)
     {
@@ -327,7 +427,7 @@ internal static class CertificatesAdmin
     }
 
     private static async Task<AdminError?> ChangeAsync(
-        AdminCall call, string id, string? code, Func<CertificateSettings, StoredCertificate, string?> change, CancellationToken cancellationToken)
+        AdminCall call, string id, string seen, string? code, Func<CertificateSettings, StoredCertificate, string?> change, CancellationToken cancellationToken)
     {
         if (await RefusedAsync(call, code, cancellationToken) is { } refused)
         {
@@ -335,7 +435,7 @@ internal static class CertificatesAdmin
         }
 
         var settings = await ReadAsync(call, cancellationToken);
-        var (item, error) = Existing(call, settings, id);
+        var (item, error) = Existing(call, settings, id, seen);
         if (item is null)
         {
             return error;
@@ -379,9 +479,10 @@ internal static class CertificatesAdmin
         return (item, null);
     }
 
-    private static (StoredCertificate? Item, AdminError? Error) Existing(AdminCall call, CertificateSettings settings, string id) =>
+    private static (StoredCertificate? Item, AdminError? Error) Existing(AdminCall call, CertificateSettings settings, string id, string seen) =>
         settings.Find(id) is not { } item ? (null, NotFound(id))
         : call.MayChange(ItemOwners.Parse(item.Owner) ?? ItemOwner.External) is { } refused ? (null, refused)
+        : item.Version() != seen ? (null, Changed)
         : (item, null);
 
     private static AdminError NotFound(string id) =>

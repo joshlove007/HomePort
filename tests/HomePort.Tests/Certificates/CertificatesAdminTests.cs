@@ -41,19 +41,21 @@ public sealed class CertificatesAdminTests : IDisposable
         var admin = await _factory.AddUserAsync("alex", GroupLevels.Admin);
         var coAdmin = await _factory.AddUserAsync("robin", GroupLevels.CoAdmin);
 
+        var seen = "//";
         // Every way to change something, by anyone but a confirmed Admin on the page.
         var changes = new Func<AdminCall, string?, Task<AdminError?>>[]
         {
-            (call, code) => CertificatesAdmin.RequestAsync(call, "one", "app.example.com", false, code, Ct),
-            (call, code) => CertificatesAdmin.AnswerAsync(call, "one", CertificateFiles.NewName(), [], code, Ct),
-            (call, code) => CertificatesAdmin.CancelRequestAsync(call, "one", code, Ct),
-            (call, code) => CertificatesAdmin.RemoveAsync(call, "one", code, Ct),
-            (call, code) => CertificatesAdmin.DropPreviousAsync(call, "one", code, Ct),
-            (call, code) => CertificatesAdmin.SaveChoicesAsync(call, new Dictionary<string, string?>(), "one", code, Ct),
+            (call, code) => CertificatesAdmin.RequestAsync(call, "one", "app.example.com", null, code, Ct),
+            (call, code) => CertificatesAdmin.AnswerAsync(call, "one", seen, [], code, Ct),
+            (call, code) => CertificatesAdmin.AddChainAsync(call, "one", seen, [], code, Ct),
+            (call, code) => CertificatesAdmin.CancelRequestAsync(call, "one", seen, code, Ct),
+            (call, code) => CertificatesAdmin.RemoveAsync(call, "one", seen, code, Ct),
+            (call, code) => CertificatesAdmin.DropPreviousAsync(call, "one", seen, code, Ct),
+            (call, code) => CertificatesAdmin.SaveChoicesAsync(call, new Dictionary<string, string?>(), "one", seen, code, Ct),
             async (call, code) =>
             {
                 using var certificate = Read(["app.example.com"]);
-                return await CertificatesAdmin.SaveAsync(call, "one", certificate, false, code, Ct);
+                return await CertificatesAdmin.SaveAsync(call, "one", certificate, null, code, Ct);
             },
         };
         foreach (var change in changes)
@@ -77,7 +79,7 @@ public sealed class CertificatesAdminTests : IDisposable
 
         var code = Totp.Code(secret, Totp.StepAt(_clock.GetUtcNow()));
         Assert.Null(await RunAsync(changes[0], admin, code: code));
-        Assert.Equal("stepup.code", (await RunAsync(changes[3], admin, code: code))?.Code);
+        Assert.Equal("stepup.code", (await RunAsync(changes[4], admin, code: code))?.Code);
         Assert.Single((await SettingsAsync()).Items);
     }
 
@@ -156,17 +158,156 @@ public sealed class CertificatesAdminTests : IDisposable
         await File.WriteAllBytesAsync(path, bytes, Ct);
         var row = Assert.Single((await OverviewAsync()).Certificates);
         Assert.True(row.UsesPrevious);
-        Assert.Equal(CertificateState.Ok, row.State);
+        Assert.Equal(CertificateState.NeedsCertificate, row.State);
 
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.DropPreviousAsync(call, "app", null, Ct)));
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.DropPreviousAsync(call, "app", SeenOf("app"), null, Ct)));
         Assert.Equal([item.Current.File + ".key", item.Current.File + ".pem"], Files());
-        Assert.Equal("certificates.no-previous", (await ChangeAsync(call => CertificatesAdmin.DropPreviousAsync(call, "app", null, Ct)))?.Code);
+        Assert.Equal("certificates.no-previous", (await ChangeAsync(call => CertificatesAdmin.DropPreviousAsync(call, "app", SeenOf("app"), null, Ct)))?.Code);
 
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RemoveAsync(call, "app", null, Ct)));
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RemoveAsync(call, "app", SeenOf("app"), null, Ct)));
         Assert.Empty(Files());
         var settings = await SettingsAsync();
         Assert.Empty(settings.Items);
         Assert.Empty(settings.Discard);
+    }
+
+    [Fact]
+    public async Task Missing_intermediates_are_added_without_a_new_certificate()
+    {
+        using var first = _made.Leaf(["app.example.com"]);
+        using var leaf = _made.Leaf(["app.example.com"]);
+        var alone = MadeCertificates.Bytes(leaf.ExportCertificatePem(), MadeCertificates.KeyPem(leaf));
+        var full = MadeCertificates.Bytes(leaf.ExportCertificatePem(), _made.Intermediate.ExportCertificatePem(), MadeCertificates.KeyPem(leaf));
+        Assert.Null(await AddAsync("app", first));
+        Assert.Null(await UploadAsync("app", alone));
+        var before = (await SettingsAsync()).Items[0];
+        Assert.Single(Chain());
+        Assert.Equal("certificates.already-here", (await UploadAsync("app", alone))?.Code);
+
+        // The same certificate with its intermediate: same key, same previous one, no new files.
+        var files = Files();
+        Assert.Null(await UploadAsync("app", full));
+        Assert.Equal(before.Version(), (await SettingsAsync()).Items[0].Version());
+        Assert.Equal(files, Files());
+        Assert.Equal([leaf.RawData, _made.Intermediate.RawData], Chain());
+        Assert.Single(await _factory.AuditAsync("certificate.chain"));
+        Assert.Single(await _factory.AuditAsync("certificate.renew"));
+
+        // Never back to a chain with less in it, nor onto another certificate.
+        Assert.Equal("certificates.already-here", (await UploadAsync("app", alone))?.Code);
+        Assert.Equal(2, Chain().Count);
+        Assert.Null(await AddAsync("other", _made.Leaf(["other.example.com"])));
+        Assert.Equal("certificates.already-here", (await UploadAsync("other", full))?.Code);
+
+        IReadOnlyList<byte[]> Chain() => _factory.Services.GetRequiredService<CertificateFiles>().ReadChain(before.Current!.File);
+    }
+
+    [Fact]
+    public async Task Intermediates_are_added_to_a_certificate_whose_key_only_homeport_has()
+    {
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", null, null, Ct)));
+        var csr = (await SettingsAsync()).Items[0].Pending!.Csr;
+        var leafOnly = _made.Answer(csr).Split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n";
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.AnswerAsync(call, "app", SeenOf("app"), Encoding.ASCII.GetBytes(leafOnly), null, Ct)));
+        var file = (await SettingsAsync()).Items[0].Current!.File;
+        var store = _factory.Services.GetRequiredService<CertificateFiles>();
+        Assert.Single(store.ReadChain(file));
+
+        using var other = _made.Leaf(["other.example.com"]);
+        Assert.Equal("certificates.nothing-new", (await AddAsync(other.ExportCertificatePem()))?.Code);
+        Assert.Equal("certificates.nothing-new", (await AddAsync(leafOnly))?.Code);
+        Assert.Contains("private key", (await AddAsync(_made.Intermediate.ExportCertificatePem() + "\n" + MadeCertificates.KeyPem(other)))!.Message, StringComparison.Ordinal);
+        Assert.Single(store.ReadChain(file));
+
+        // Just the intermediate is enough.
+        Assert.Null(await AddAsync(_made.Intermediate.ExportCertificatePem()));
+        Assert.Equal(2, store.ReadChain(file).Count);
+        var row = Assert.Single((await OverviewAsync()).Certificates);
+        Assert.Equal((CertificateState.Ok, file), (row.State, row.Current!.File));
+        Assert.Null(row.Item.Previous);
+        Assert.Equal("certificates.nothing-new", (await AddAsync(_made.Intermediate.ExportCertificatePem()))?.Code);
+
+        Task<AdminError?> AddAsync(string pem) =>
+            ChangeAsync(call => CertificatesAdmin.AddChainAsync(call, "app", SeenOf("app"), Encoding.ASCII.GetBytes(pem), null, Ct));
+    }
+
+    [Fact]
+    public async Task A_page_that_is_out_of_date_deletes_nothing()
+    {
+        using var first = _made.Leaf(["app.example.com"], days: 10);
+        using var second = _made.Leaf(["app.example.com"]);
+        using var third = _made.Leaf(["app.example.com"]);
+        using var fourth = Read(["app.example.com"]);
+        Assert.Null(await AddAsync("app", first));
+        Assert.Null(await AddAsync("app", second, replace: true));
+        Assert.Null(await RequestAsync(SeenOf("app")));
+        var seen = SeenOf("app");
+
+        // Someone else makes a new request and sends it off, or replaces the certificate.
+        Assert.Null(await RequestAsync(SeenOf("app")));
+        await NothingWorksWithAsync(seen);
+        seen = SeenOf("app");
+        Assert.Null(await AddAsync("app", third, replace: true));
+        await NothingWorksWithAsync(seen);
+
+        async Task NothingWorksWithAsync(string old)
+        {
+            var (now, files) = (SeenOf("app"), Files());
+            var changes = new Func<AdminCall, Task<AdminError?>>[]
+            {
+                call => CertificatesAdmin.CancelRequestAsync(call, "app", old, null, Ct),
+                call => CertificatesAdmin.DropPreviousAsync(call, "app", old, null, Ct),
+                call => CertificatesAdmin.RemoveAsync(call, "app", old, null, Ct),
+                call => CertificatesAdmin.SaveAsync(call, "app", fourth, old, null, Ct),
+                call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", old, null, Ct),
+                call => CertificatesAdmin.AnswerAsync(call, "app", old, [], null, Ct),
+                call => CertificatesAdmin.AddChainAsync(call, "app", old, [], null, Ct),
+            };
+            foreach (var change in changes)
+            {
+                Assert.Equal(CertificatesAdmin.ChangedCode, (await ChangeAsync(change))?.Code);
+            }
+
+            Assert.Equal(now, SeenOf("app"));
+            Assert.Equal(files, Files());
+        }
+
+        Task<AdminError?> RequestAsync(string old) =>
+            ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", old, null, Ct));
+    }
+
+    [Fact]
+    public async Task Changes_at_the_same_moment_happen_one_after_the_other()
+    {
+        await RequireConfirmationAsync(false);
+        var admin = await _factory.AddUserAsync("alex", GroupLevels.Admin);
+        Assert.Null(await RunAsync((call, _) => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", null, null, Ct), admin));
+        for (var round = 0; round < 5; round++)
+        {
+            if ((await SettingsAsync()).Items[0].Pending is null)
+            {
+                Assert.Null(await RunAsync((call, _) => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", SeenOf("app"), null, Ct), admin));
+            }
+
+            var (seen, answer) = (SeenOf("app"), Encoding.ASCII.GetBytes(_made.Answer((await SettingsAsync()).Items[0].Pending!.Csr)));
+            var results = await Task.WhenAll(
+                Task.Run(() => RunAsync((call, _) => CertificatesAdmin.AnswerAsync(call, "app", seen, answer, null, Ct), admin), Ct),
+                Task.Run(() => RunAsync((call, _) => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", seen, null, Ct), admin), Ct),
+                Task.Run(() => RunAsync((call, _) => CertificatesAdmin.CancelRequestAsync(call, "app", seen, null, Ct), admin), Ct));
+            await CleanAsync();
+
+            // One of them won, the others saw that, and whatever is left has its key.
+            Assert.Single(results, error => error is null);
+            var item = (await SettingsAsync()).Items.SingleOrDefault();
+            if (item is null)
+            {
+                Assert.Null(await RunAsync((call, _) => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", null, null, Ct), admin));
+                continue;
+            }
+
+            var store = _factory.Services.GetRequiredService<CertificateFiles>();
+            Assert.All(item.Files(), file => Assert.NotNull(store.ReadKey(file)));
+        }
     }
 
     [Fact]
@@ -189,9 +330,9 @@ public sealed class CertificatesAdminTests : IDisposable
     [Fact]
     public async Task A_signing_request_is_answered_only_by_its_own_certificate()
     {
-        Assert.Equal("certificates.invalid-names", (await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, null, "https://example.com", false, null, Ct)))?.Code);
-        Assert.Equal("certificates.invalid-id", (await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "../keys", "example.com", false, null, Ct)))?.Code);
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, null, "*.example.com example.com", false, null, Ct)));
+        Assert.Equal("certificates.invalid-names", (await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, null, "https://example.com", null, null, Ct)))?.Code);
+        Assert.Equal("certificates.invalid-id", (await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "../keys", "example.com", null, null, Ct)))?.Code);
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, null, "*.example.com example.com", null, null, Ct)));
         var item = Assert.Single((await SettingsAsync()).Items);
         var pending = item.Pending!;
         Assert.Equal("wildcard-example-com", item.Id);
@@ -203,22 +344,22 @@ public sealed class CertificatesAdminTests : IDisposable
         Assert.Equal(["*.example.com", "example.com"], request.CertificateExtensions.OfType<X509SubjectAlternativeNameExtension>().Single().EnumerateDnsNames());
 
         using var stranger = _made.Leaf(["*.example.com", "example.com"]);
-        Assert.Equal("certificates.invalid-chain", (await AnswerAsync(pending.File, stranger.ExportCertificatePem()))?.Code);
-        Assert.Equal("certificates.names-mismatch", (await AnswerAsync(pending.File, _made.Answer(pending.Csr, ["example.com"])))?.Code);
-        Assert.Equal("certificates.request-not-found", (await AnswerAsync(CertificateFiles.NewName(), _made.Answer(pending.Csr)))?.Code);
-        Assert.Contains("private key", (await AnswerAsync(pending.File, MadeCertificates.KeyPem(stranger) + _made.Answer(pending.Csr)))!.Message, StringComparison.Ordinal);
+        Assert.Equal("certificates.invalid-chain", (await AnswerAsync("//" + pending.File, stranger.ExportCertificatePem()))?.Code);
+        Assert.Equal("certificates.names-mismatch", (await AnswerAsync("//" + pending.File, _made.Answer(pending.Csr, ["example.com"])))?.Code);
+        Assert.Equal(CertificatesAdmin.ChangedCode, (await AnswerAsync("//" + CertificateFiles.NewName(), _made.Answer(pending.Csr)))?.Code);
+        Assert.Contains("private key", (await AnswerAsync("//" + pending.File, MadeCertificates.KeyPem(stranger) + _made.Answer(pending.Csr)))!.Message, StringComparison.Ordinal);
         Assert.NotNull((await SettingsAsync()).Items[0].Pending);
 
         // An authority may add a name.
-        Assert.Null(await AnswerAsync(pending.File, _made.Answer(pending.Csr, ["example.com", "*.example.com", "www.example.com"])));
+        Assert.Null(await AnswerAsync("//" + pending.File, _made.Answer(pending.Csr, ["example.com", "*.example.com", "www.example.com"])));
         var row = Assert.Single((await OverviewAsync()).Certificates);
         Assert.Equal(CertificateState.Ok, row.State);
         Assert.Null(row.Item.Pending);
         Assert.Equal(pending.File, row.Current!.File);
         Assert.Equal(2, Files().Count);
 
-        Task<AdminError?> AnswerAsync(string file, string pem) =>
-            ChangeAsync(call => CertificatesAdmin.AnswerAsync(call, "wildcard-example-com", file, Encoding.ASCII.GetBytes(pem), null, Ct));
+        Task<AdminError?> AnswerAsync(string seen, string pem) =>
+            ChangeAsync(call => CertificatesAdmin.AnswerAsync(call, "wildcard-example-com", seen, Encoding.ASCII.GetBytes(pem), null, Ct));
     }
 
     [Fact]
@@ -226,12 +367,12 @@ public sealed class CertificatesAdminTests : IDisposable
     {
         using var leaf = _made.Leaf(["app.example.com"]);
         Assert.Null(await AddAsync("app", leaf));
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", true, null, Ct)));
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", SeenOf("app"), null, Ct)));
         var old = (await SettingsAsync()).Items[0].Pending!.File;
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", true, null, Ct)));
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", SeenOf("app"), null, Ct)));
         Assert.DoesNotContain(old + ".key", Files());
         Assert.Equal(3, Files().Count);
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "fresh", "fresh.example.com", false, null, Ct)));
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, "fresh", "fresh.example.com", null, null, Ct)));
 
         // The certificate in use carries on; a request with nothing else goes with its entry.
         Assert.Equal([CertificateState.Ok, CertificateState.Pending], (await OverviewAsync()).Certificates.Select(r => r.State));
@@ -283,7 +424,7 @@ public sealed class CertificatesAdminTests : IDisposable
 
         _ = await OverviewAsync();
         await CleanAsync();
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RemoveAsync(call, "app", null, Ct)));
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RemoveAsync(call, "app", SeenOf("app"), null, Ct)));
 
         Assert.Equal("keep", await File.ReadAllTextAsync(outside, Ct));
         Assert.Throws<ArgumentException>(() => _factory.Services.GetRequiredService<CertificateFiles>().SaveKey("../precious", [1]));
@@ -308,13 +449,17 @@ public sealed class CertificatesAdminTests : IDisposable
         var names = (await OverviewAsync()).Names;
         Assert.Equal([("wildcard", ChoiceReason.Chosen), ("wildcard", ChoiceReason.Default)], names.Select(n => (n.Id!, n.Reason)));
 
-        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RemoveAsync(call, "wildcard", null, Ct)));
+        // From a page that didn't show those choices yet.
+        Assert.Equal(CertificatesAdmin.ChangedCode, (await ChangeAsync(call =>
+            CertificatesAdmin.SaveChoicesAsync(call, new Dictionary<string, string?>(), null, string.Empty, null, Ct)))?.Code);
+
+        Assert.Null(await ChangeAsync(call => CertificatesAdmin.RemoveAsync(call, "wildcard", SeenOf("wildcard"), null, Ct)));
         names = (await OverviewAsync()).Names;
         Assert.Equal([("home", ChoiceReason.OnlyOne), (null, ChoiceReason.None)], names.Select(n => (n.Id, n.Reason)));
         Assert.False(names[0].Overruled);
 
         Task<AdminError?> ChooseAsync(string name, string? id, string? first = null) =>
-            ChangeAsync(call => CertificatesAdmin.SaveChoicesAsync(call, new Dictionary<string, string?> { [name] = id }, first, null, Ct));
+            ChangeAsync(call => CertificatesAdmin.SaveChoicesAsync(call, new Dictionary<string, string?> { [name] = id }, first, ChoicesSeen(), null, Ct));
     }
 
     [Theory]
@@ -423,8 +568,26 @@ public sealed class CertificatesAdminTests : IDisposable
         using (certificate)
         {
             Assert.Null(problem);
-            return await ChangeAsync(call => CertificatesAdmin.SaveAsync(call, id, certificate!, replace, null, Ct));
+            return await ChangeAsync(call => CertificatesAdmin.SaveAsync(call, id, certificate!, replace ? SeenOf(id!) : null, null, Ct));
         }
+    }
+
+    private async Task<AdminError?> UploadAsync(string id, byte[] file)
+    {
+        using var certificate = CertificateReader.Read(file, null, null, DateTime.UtcNow).Certificate;
+        return await ChangeAsync(call => CertificatesAdmin.SaveAsync(call, id, certificate!, SeenOf(id), null, Ct));
+    }
+
+    /// <summary>What a page that was just loaded shows.</summary>
+    private string SeenOf(string id) => ReadSettings().Find(id)?.Version() ?? "//";
+
+    private string ChoicesSeen() => ReadSettings().ChoicesVersion();
+
+    private CertificateSettings ReadSettings()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var row = scope.ServiceProvider.GetRequiredService<HomePortDb>().Settings.AsNoTracking().SingleOrDefault(s => s.Name == CertificateSettings.Section);
+        return row is null ? new CertificateSettings() : System.Text.Json.JsonSerializer.Deserialize<CertificateSettings>(row.Json, System.Text.Json.JsonSerializerOptions.Web)!;
     }
 
     private ReadCertificate Read(string[] names)

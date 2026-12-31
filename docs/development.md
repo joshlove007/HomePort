@@ -1963,6 +1963,9 @@ yet.
   an id someone typed is never part of a path. Don't add `tls` to `BackupArchive.FileFolders`: a test checks it stays out.
 - `CertificateReader` reads uploads. It limits sizes, counts and passphrase rounds before decoding, and answers with its own
   sentences, never an exception's text.
+- `CertificateUploads` lets one upload be read at a time, and an upload has one passphrase at most.
+- Changes run one after the other (`AdminWrite` takes the database's write lock first), and each takes what the page showed
+  (`StoredCertificate.Version`), so an out-of-date page is refused instead of deleting a newer key.
 - `CertificateChooser` has the rules for which certificate a name uses.
 - A change that lets go of a key puts its file in `CertificateSettings.Discard` in the same save, and its caller runs
   `CertificateHousekeeping.RunAsync` after the commit, which deletes it. A crash in between only delays that to the next

@@ -23,7 +23,11 @@ browsers accept: RSA from 2048 to 8192 bits, or ECDSA P-256, P-384 or P-521. A f
 
 A root certificate in the file is left out: devices use their own copy. A **self-signed** certificate, or one from a
 **private authority**, is fine, but every device has to trust it first, and the page says so. The same warning shows for a
-public certificate whose intermediates are missing.
+public certificate whose intermediates are missing: **Add intermediates** in its menu takes them (often `chain.pem`), with
+no key, and keeps the certificate as it is. Uploading the same certificate again with its full chain does that too.
+
+One upload can have one key or file with a password, and HomePort reads one upload at a time, because opening a password
+is slow on purpose.
 
 **Uploading a key needs HTTPS** (or HomePort opened on the server itself, for example through an SSH tunnel). Over plain
 HTTP anyone on the way could read it, so the page doesn't offer it. Make a signing request instead.
@@ -47,6 +51,9 @@ HTTP too.
 - **Delete the previous one** drops that way back and deletes its key. Do this when a key may have leaked.
 - **Remove** deletes the certificate and all its keys. HomePort can't bring a key back.
 
+If someone changed a certificate after you opened the page, HomePort refuses your change and shows how it is now, so an
+old page can't delete a newer key.
+
 Every change needs an Admin who [confirms it's them](sso.md#confirming-sensitive-actions). API tokens, the command line and
 agents can't change certificates. The audit log (*Certificates*) has each change with its names, issuer, end date and
 fingerprint, never a key or password.
@@ -58,7 +65,7 @@ the gate serves, with the certificate each one uses and why. When several cover 
 apart decides:
 
 1. **One that's valid now goes before one that isn't**, even before one an Admin chose. An expired certificate is only
-   used when nothing valid covers the name.
+   used when nothing valid covers the name. The choice is kept, so it wins again by itself once its certificate is valid.
 2. The one an Admin **chose for that name**.
 3. The one an Admin set to **use first**.
 4. One an Admin **added by hand**.

@@ -23,6 +23,10 @@ internal sealed class CertificateSettings
     /// </summary>
     public Dictionary<string, DateTime> Discard { get; set; } = [];
 
+    /// <summary>Stands for the choices as they are, for a save that refuses to undo someone else's (<see cref="StoredCertificate.Version"/>).</summary>
+    public string ChoicesVersion() =>
+        string.Join('\n', Choices.OrderBy(choice => choice.Key, StringComparer.Ordinal).Select(choice => $"{choice.Key}={choice.Value}").Append(DefaultId));
+
     public StoredCertificate? Find(string id) => Items.Find(item => item.Id == id);
 }
 
@@ -44,6 +48,12 @@ internal sealed class StoredCertificate
     public CertificateVersion? Previous { get; set; }
 
     public CertificateRequested? Pending { get; set; }
+
+    /// <summary>
+    /// Stands for the keys it has now. A page sends the one it showed with a change that replaces or deletes keys, so an
+    /// out-of-date page can't delete one it never showed.
+    /// </summary>
+    public string Version() => $"{Current?.File}/{Previous?.File}/{Pending?.File}";
 
     /// <summary>The names of the files this certificate needs.</summary>
     public IEnumerable<string> Files() => new[] { Current?.File, Previous?.File, Pending?.File }.OfType<string>();

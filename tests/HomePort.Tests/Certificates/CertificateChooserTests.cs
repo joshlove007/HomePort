@@ -57,6 +57,21 @@ public sealed class CertificateChooserTests
     }
 
     [Fact]
+    public void An_admins_choice_wins_again_by_itself_once_it_is_valid()
+    {
+        var chosen = Servable("chosen", 10, "app.example.com");
+        var other = Servable("other", 60, "*.example.com") with { ByHand = true };
+        Assert.Equal("chosen", At(Now).Id);
+        Assert.Equal(("other", true), (At(Now.AddDays(11)).Id, At(Now.AddDays(11)).Overruled));
+
+        // Renewed: nobody has to choose it again.
+        chosen = Servable("chosen", 90, "app.example.com");
+        Assert.Equal(("chosen", ChoiceReason.Chosen, false), (At(Now.AddDays(11)).Id, At(Now.AddDays(11)).Reason, At(Now.AddDays(11)).Overruled));
+
+        CertificateChoice At(DateTime now) => CertificateChooser.Choose("app.example.com", [chosen, other], "chosen", null, now);
+    }
+
+    [Fact]
     public void The_previous_one_steps_in_only_when_the_current_one_cannot_be_used()
     {
         var both = new ServableCertificate("one", true, Version(50, "app.example.com"), Version(5, "app.example.com"));

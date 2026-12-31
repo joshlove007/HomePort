@@ -11,6 +11,7 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject CertificateHousekeeping Housekeeping
+@inject CertificateUploads Uploads
 
 <PageTitle>Certificates · Admin · HomePort</PageTitle>
 <link rel="stylesheet" href="@Assets["css/certificates.css"]" />
@@ -36,6 +37,11 @@
             <strong>Not in use yet.</strong> This version of HomePort can't turn HTTPS on, so nothing here changes how people reach
             it. Your reverse proxy keeps serving its own certificate. You can get certificates ready here for when it can.
         </MudAlert>
+
+        @if (_notice is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-4" role="alert" ShowCloseIcon="true" CloseIconClicked="() => _notice = null">@_notice</MudAlert>
+        }
 
         @if (_panel != Panel.None)
         {
@@ -101,6 +107,16 @@
                             <MudTextField T="string" Immediate="true" @bind-Value="_answer" Label="Or paste it" Lines="4" MaxLength="CertificateReader.MaxFileBytes" Class="mt-2"
                                           Placeholder="-----BEGIN CERTIFICATE-----" Disabled="@(_certificateFile is not null)" />
                         </div>
+                    }
+                    @if (_panel == Panel.Chain)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            Intermediates link a certificate to an authority that devices know. The certificate and its key stay as they are.
+                        </MudText>
+                        <DropZone Id="hp-certificate-chain" What="the intermediates" Accept=".pem,.crt,.cer" Hint="Often called chain.pem or fullchain.pem. No private key."
+                                  MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _certificateFile = e.File" OnRejected="_ => _certificateFile = null" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_answer" Label="Or paste them" Lines="4" MaxLength="CertificateReader.MaxFileBytes"
+                                      Placeholder="-----BEGIN CERTIFICATE-----" Disabled="@(_certificateFile is not null)" />
                     }
                     @if (PanelWarning is { } warning)
                     {
@@ -181,6 +197,10 @@
                                                  AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Disabled="_busy">
                                             <MudMenuItem Icon="@Icons.Material.Outlined.UploadFile" OnClick="() => Open(Panel.Upload, row)">Replace…</MudMenuItem>
                                             <MudMenuItem Icon="@Icons.Material.Outlined.Key" OnClick="() => Open(Panel.Request, row)">New signing request…</MudMenuItem>
+                                            @if (row.Current is not null && row.Current.Trust != CertificateTrust.SelfSigned)
+                                            {
+                                                <MudMenuItem Icon="@Icons.Material.Outlined.Link" OnClick="() => Open(Panel.Chain, row)">Add intermediates…</MudMenuItem>
+                                            }
                                             @if (row.Item.Pending is not null)
                                             {
                                                 <MudMenuItem Icon="@Icons.Material.Outlined.Cancel" Class="hp-menu-danger" OnClick="() => Open(Panel.Cancel, row)">Cancel signing request…</MudMenuItem>
@@ -269,6 +289,7 @@
         Upload,
         Request,
         Answer,
+        Chain,
         Cancel,
         DropPrevious,
         Remove,
@@ -291,6 +312,7 @@
     private Panel _panel;
     private CertificateStatus? _target;
     private string? _problem;
+    private string? _notice;
     private int _attempt;
     private StepUpField? _stepUp;
     private bool _ready;
@@ -313,7 +335,7 @@
     {
         Panel.Upload => _certificateFile is not null,
         Panel.Request => !string.IsNullOrWhiteSpace(_names),
-        Panel.Answer => _certificateFile is not null || !string.IsNullOrWhiteSpace(_answer),
+        Panel.Answer or Panel.Chain => _certificateFile is not null || !string.IsNullOrWhiteSpace(_answer),
         _ => true,
     };
 
@@ -321,6 +343,7 @@
     {
         (Panel.Upload or Panel.Request, { } id) => $"Replace \"{id}\"",
         (Panel.Answer, { } id) => $"Finish \"{id}\"",
+        (Panel.Chain, { } id) => $"Add intermediates to \"{id}\"",
         (Panel.Cancel, { } id) => $"Cancel the signing request for \"{id}\"?",
         (Panel.DropPrevious, { } id) => $"Delete the previous certificate of \"{id}\"?",
         (Panel.Remove, { } id) => $"Remove \"{id}\"?",
@@ -332,6 +355,7 @@
         Panel.Upload => _target is null ? "Add certificate" : "Replace certificate",
         Panel.Request => "Make signing request",
         Panel.Answer => "Add certificate",
+        Panel.Chain => "Add intermediates",
         Panel.Cancel => "Cancel request",
         Panel.DropPrevious => "Delete it",
         _ => "Remove",
@@ -363,6 +387,7 @@
     private void Open(Panel panel, CertificateStatus? target = null)
     {
         Clear();
+        _notice = null;
         (_panel, _target) = (panel, target);
         _names = panel == Panel.Request && target is not null ? string.Join(' ', (Shown(target)?.Names ?? target.Item.Pending?.Names) ?? []) : null;
         Focus.Open("#hp-certificate-form");
@@ -413,37 +438,41 @@
                 return;
             }
 
-            var id = _target?.Item.Id;
+            // With what this page showed when the panel opened, so nothing newer is replaced or deleted.
+            var (id, seen) = (_target?.Item.Id, _target?.Item.Version());
             switch (_panel)
             {
                 case Panel.Upload:
-                    await UploadAsync(id);
+                    await UploadAsync(id, seen);
                     break;
                 case Panel.Request:
                     var (names, made) = (_names, id ?? (string.IsNullOrWhiteSpace(_id) ? CertificateNames.SuggestId(CertificateNames.Parse(_names).Names) : _id.Trim()));
-                    if (await ChangeAsync((call, code) => CertificatesAdmin.RequestAsync(call, made, names, replace: id is not null, code, CancellationToken.None), "Signing request made") &&
+                    if (await ChangeAsync((call, code) => CertificatesAdmin.RequestAsync(call, made, names, seen, code, CancellationToken.None), "Signing request made") &&
                         _overview?.Certificates.FirstOrDefault(row => row.Item.Id == made) is { } created)
                     {
                         Open(Panel.Answer, created);
                     }
 
                     break;
-                case Panel.Answer when _target?.Item.Pending is { } pending:
+                case Panel.Answer or Panel.Chain:
+                    var chain = _panel == Panel.Chain;
                     var answer = _certificateFile is null ? Encoding.UTF8.GetBytes(_answer ?? string.Empty) : await ReadFileAsync(_certificateFile);
                     if (answer is not null)
                     {
-                        await ChangeAsync((call, code) => CertificatesAdmin.AnswerAsync(call, id!, pending.File, answer, code, CancellationToken.None), "Certificate added");
+                        await ChangeAsync((call, code) => chain
+                            ? CertificatesAdmin.AddChainAsync(call, id!, seen!, answer, code, CancellationToken.None)
+                            : CertificatesAdmin.AnswerAsync(call, id!, seen!, answer, code, CancellationToken.None), chain ? "Intermediates added" : "Certificate added");
                     }
 
                     break;
                 case Panel.Cancel:
-                    await ChangeAsync((call, code) => CertificatesAdmin.CancelRequestAsync(call, id!, code, CancellationToken.None), "Signing request cancelled");
+                    await ChangeAsync((call, code) => CertificatesAdmin.CancelRequestAsync(call, id!, seen!, code, CancellationToken.None), "Signing request cancelled");
                     break;
                 case Panel.DropPrevious:
-                    await ChangeAsync((call, code) => CertificatesAdmin.DropPreviousAsync(call, id!, code, CancellationToken.None), "Previous certificate deleted");
+                    await ChangeAsync((call, code) => CertificatesAdmin.DropPreviousAsync(call, id!, seen!, code, CancellationToken.None), "Previous certificate deleted");
                     break;
                 case Panel.Remove:
-                    await ChangeAsync((call, code) => CertificatesAdmin.RemoveAsync(call, id!, code, CancellationToken.None), "Certificate removed");
+                    await ChangeAsync((call, code) => CertificatesAdmin.RemoveAsync(call, id!, seen!, code, CancellationToken.None), "Certificate removed");
                     break;
             }
         }
@@ -465,7 +494,7 @@
             : $"What you call it has to be lowercase letters, digits and dashes, at most {CertificateNames.MaxIdLength}.";
     }
 
-    private async Task UploadAsync(string? id)
+    private async Task UploadAsync(string? id, string? seen)
     {
         // The page hides the form over plain HTTP; this is for one that was open before.
         if (!MaySendKeys || _certificateFile is null)
@@ -483,9 +512,8 @@
                 return;
             }
 
-            // Working out a passphrase takes a moment: not on the page's thread, and before the write lock.
-            var (passphrase, now) = (_passphrase, Time.GetUtcNow().UtcDateTime);
-            var (certificate, problem) = await Task.Run(() => CertificateReader.Read(certificateBytes, keyBytes, passphrase, now));
+            // Working out a passphrase takes a moment, so it's done before the write lock.
+            var (certificate, problem) = await Uploads.ReadAsync(certificateBytes, keyBytes, _passphrase, Time.GetUtcNow().UtcDateTime);
             using (certificate)
             {
                 if (certificate is null)
@@ -494,8 +522,8 @@
                     return;
                 }
 
-                await ChangeAsync((call, code) => CertificatesAdmin.SaveAsync(call, id ?? _id, certificate, replace: id is not null, code, CancellationToken.None),
-                    id is null ? "Certificate added" : "Certificate replaced");
+                await ChangeAsync((call, code) => CertificatesAdmin.SaveAsync(call, id ?? _id, certificate, seen, code, CancellationToken.None),
+                    id is null ? "Certificate added" : "Certificate saved");
             }
         }
         finally
@@ -511,7 +539,18 @@
         var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
         if (await ChangeInScopeAsync((services, caller) => change(AdminCall.ForPage(services, caller), code), success) is { } error)
         {
-            _problem = error.Message;
+            if (error.Code is CertificatesAdmin.ChangedCode or "certificates.not-found" or "certificates.request-not-found")
+            {
+                // What the panel was about isn't so any more: show how it is now.
+                Close();
+                _notice = error.Message;
+                await LoadAsync();
+            }
+            else
+            {
+                _problem = error.Message;
+            }
+
             return false;
         }
 
@@ -527,7 +566,15 @@
         {
             var code = _choicesStepUp is null ? null : await _choicesStepUp.TakeCodeAsync();
             var choices = _form.Choices.ToDictionary(c => c.Key, string? (c) => c.Value, StringComparer.Ordinal);
-            if (await ChangeInScopeAsync((services, caller) => CertificatesAdmin.SaveChoicesAsync(AdminCall.ForPage(services, caller), choices, _form.Default, code, CancellationToken.None), "Certificate choices saved") is null)
+            var seen = _overview!.Settings.ChoicesVersion();
+            var error = await ChangeInScopeAsync((services, caller) => CertificatesAdmin.SaveChoicesAsync(AdminCall.ForPage(services, caller), choices, _form.Default, seen, code, CancellationToken.None), "Certificate choices saved");
+            if (error?.Code is CertificatesAdmin.ChangedCode)
+            {
+                _notice = error.Message;
+                await LoadAsync();
+            }
+
+            if (error is null || error.Code is CertificatesAdmin.ChangedCode)
             {
                 _choicesReady = false;
                 _choicesAttempt++;
@@ -598,7 +645,7 @@
     {
         if (row.UsesPrevious)
         {
-            yield return "The current certificate can't be used, so this is the previous one.";
+            yield return "The current certificate can't be used, so this is the previous one. Use Replace or New signing request in its menu.";
         }
         else if (row.State == CertificateState.NeedsCertificate)
         {
@@ -611,7 +658,7 @@
         }
         else if (Shown(row)?.Trust == CertificateTrust.Private)
         {
-            yield return "Devices may not trust its issuer. Add the issuer's root to each device, or, if it's a public certificate, replace it with one that includes the intermediates (often fullchain.pem).";
+            yield return "Devices may not trust its issuer. If it's a public certificate, its intermediates are missing: use Add intermediates in its menu. If the authority is your own, add its root to each device.";
         }
 
         if (row.Item.Pending is not null && !row.HasPendingKey)

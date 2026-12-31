@@ -1,6 +1,8 @@
 using System.Formats.Asn1;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using HomePort.Integrations;
@@ -46,7 +48,11 @@ internal static class CertificateReader
     /// <summary>The most names in one certificate.</summary>
     public const int MaxNames = 250;
 
-    /// <summary>The most passphrase rounds HomePort works through (a file may ask for billions).</summary>
+    /// <summary>
+    /// The most passphrase rounds HomePort works through for one upload (a file may ask for billions). A PFX's are split
+    /// between checking its password and opening it. It holds for the whole upload because only one thing with a
+    /// passphrase is opened (<see cref="Found.Opens"/>).
+    /// </summary>
     public const int MaxIterations = 1_000_000;
 
     public const int MinRsaBits = 2048;
@@ -66,15 +72,16 @@ internal static class CertificateReader
 
     private static readonly Pkcs12LoaderLimits PfxLimits = new()
     {
-        MacIterationLimit = MaxIterations,
-        IndividualKdfIterationLimit = MaxIterations,
-        TotalKdfIterationLimit = 2 * MaxIterations,
+        MacIterationLimit = MaxIterations / 2,
+        IndividualKdfIterationLimit = MaxIterations / 2,
+        TotalKdfIterationLimit = MaxIterations / 2,
         MaxCertificates = MaxCertificates,
         MaxKeys = MaxCertificates,
     };
 
     private const string TooBig = "That file is larger than 64 KB, which is more than a certificate or key needs.";
     private const string Unreadable = "That file can't be read as a certificate. Upload PEM (.pem, .crt, .cer, .key) or PFX (.pfx, .p12).";
+    private const string OnlyOnePassphrase = "There's more than one key or file with a passphrase. Upload one certificate with its own key.";
     private const string WrongKeyType = "HomePort needs an RSA or ECDSA (P-256, P-384 or P-521) key: browsers don't accept others.";
 
     /// <summary>A certificate with its key, from one file or a certificate file and a key file.</summary>
@@ -137,6 +144,39 @@ internal static class CertificateReader
             }
 
             return found.Certificates.Count == 0 ? (null, "There's no certificate in that text or file.") : Finish(found, key, now, keepKey: false);
+        }
+        catch (Exception exception) when (IsBadInput(exception))
+        {
+            return (null, Unreadable);
+        }
+        finally
+        {
+            found.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The certificate HomePort has already (<paramref name="certificate"/>, DER), with the intermediates in
+    /// <paramref name="file"/>. The file may have the certificate in it too, but no key.
+    /// </summary>
+    public static (ReadCertificate? Certificate, string? Problem) ReadChain(byte[] file, byte[] certificate, byte[] key, DateTime now)
+    {
+        if (file.Length > MaxFileBytes)
+        {
+            return (null, TooBig);
+        }
+
+        var found = new Found();
+        try
+        {
+            if ((found.AddCertificate(certificate) ?? Collect(file, null, found)) is { } problem)
+            {
+                return (null, problem);
+            }
+
+            return found.Key is null
+                ? Finish(found, key, now, keepKey: false)
+                : (null, "That includes a private key, which HomePort doesn't need: it already has this certificate's. Upload only the certificates.");
         }
         catch (Exception exception) when (IsBadInput(exception))
         {
@@ -307,6 +347,11 @@ internal static class CertificateReader
             return found.AddCertificate(file);
         }
 
+        if (!found.Opens(file, out var again))
+        {
+            return again ? null : OnlyOnePassphrase;
+        }
+
         X509Certificate2Collection loaded;
         try
         {
@@ -369,22 +414,26 @@ internal static class CertificateReader
                 return "HomePort can't open the way that key is protected. Convert it first: openssl pkey -in old.key -aes256 -out new.key";
             }
 
-            foreach (var kind in (Func<AsymmetricAlgorithm>[])[RSA.Create, ECDsa.Create])
+            if (!found.Opens(data, out var again))
             {
-                using var key = kind();
-                try
-                {
-                    key.ImportEncryptedPkcs8PrivateKey(passphrase, data, out _);
-                }
-                catch (Exception exception) when (IsBadInput(exception))
-                {
-                    continue;
-                }
-
-                return found.AddKey(key.ExportPkcs8PrivateKey());
+                return again ? null : OnlyOnePassphrase;
             }
 
-            return "The private key couldn't be opened. Check its passphrase.";
+            // Opened once, then read as whatever kind it is: trying each kind would do the work each time.
+            byte[]? opened = null;
+            try
+            {
+                opened = Open(data, passphrase);
+                return CollectKey("PRIVATE KEY", opened, null, found);
+            }
+            catch (Exception exception) when (IsBadInput(exception))
+            {
+                return "The private key couldn't be opened. Check its passphrase.";
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(opened);
+            }
         }
 
         var algorithm = label switch
@@ -430,6 +479,22 @@ internal static class CertificateReader
         catch (Exception exception) when (IsBadInput(exception))
         {
             return badKey;
+        }
+    }
+
+    private static byte[] Open(byte[] encryptedPkcs8, string passphrase)
+    {
+        var info = Pkcs8PrivateKeyInfo.DecryptAndDecode(passphrase.AsSpan(), encryptedPkcs8, out _);
+        try
+        {
+            return info.Encode();
+        }
+        finally
+        {
+            if (MemoryMarshal.TryGetArray(info.PrivateKeyBytes, out var key))
+            {
+                CryptographicOperations.ZeroMemory(key.AsSpan());
+            }
         }
     }
 
@@ -572,6 +637,24 @@ internal static class CertificateReader
         public List<X509Certificate2> Certificates { get; } = [];
 
         public byte[]? Key { get; private set; }
+
+        private byte[]? _opened;
+
+        /// <summary>
+        /// Whether to do the work of opening <paramref name="locked"/>: only for the first thing with a passphrase in an
+        /// upload. <paramref name="again"/> is true for a copy of that one (the key in both files), which is fine to skip.
+        /// </summary>
+        public bool Opens(byte[] locked, out bool again)
+        {
+            again = _opened is not null && _opened.AsSpan().SequenceEqual(locked);
+            if (_opened is not null)
+            {
+                return false;
+            }
+
+            _opened = [.. locked];
+            return true;
+        }
 
         public string? AddCertificate(byte[] der)
         {

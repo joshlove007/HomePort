@@ -143,6 +143,43 @@ public sealed class CertificateReaderTests : IDisposable
     }
 
     [Fact]
+    public void Only_one_passphrase_is_worked_out_for_an_upload()
+    {
+        using var leaf = _made.Leaf(["example.com"]);
+        using var key = leaf.GetECDsaPrivateKey()!;
+        var certificate = leaf.ExportCertificatePem();
+        var one = key.ExportEncryptedPkcs8PrivateKeyPem("x", Protection);
+
+        // The same key locked again has another salt, so it would be the same work again.
+        var two = key.ExportEncryptedPkcs8PrivateKeyPem("x", Protection);
+        Refused("more than one key or file with a passphrase", CertificateReader.Read(MadeCertificates.Bytes(certificate, one, two), null, "x", DateTime.UtcNow));
+        Refused("more than one key or file with a passphrase", CertificateReader.Read(MadeCertificates.Bytes(certificate, one), MadeCertificates.Bytes(two), "x", DateTime.UtcNow));
+        Refused("more than one key or file with a passphrase", CertificateReader.Read(leaf.Export(X509ContentType.Pfx, "x"), MadeCertificates.Bytes(one), "x", DateTime.UtcNow));
+
+        // An exact copy, the key in both files, isn't opened twice.
+        using var read = Good(CertificateReader.Read(MadeCertificates.Bytes(certificate, one), MadeCertificates.Bytes(one), "x", DateTime.UtcNow));
+    }
+
+    [Fact]
+    public async Task One_upload_is_read_at_a_time()
+    {
+        var hold = new TaskCompletionSource();
+        using var uploads = new CertificateUploads
+        {
+            Reader = (_, _, _, _) =>
+            {
+                hold.Task.Wait(TestContext.Current.CancellationToken);
+                return (null, "read");
+            },
+        };
+        var first = uploads.ReadAsync([], null, null, DateTime.UtcNow);
+        Assert.Equal(CertificateUploads.Busy, (await uploads.ReadAsync([], null, null, DateTime.UtcNow)).Problem);
+        hold.SetResult();
+        Assert.Equal("read", (await first).Problem);
+        Assert.Equal("read", (await uploads.ReadAsync([], null, null, DateTime.UtcNow)).Problem);
+    }
+
+    [Fact]
     public void Broken_files_never_throw_and_never_repeat_what_was_in_them()
     {
         using var rsa = RSA.Create(2048);

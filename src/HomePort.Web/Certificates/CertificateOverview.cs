@@ -44,10 +44,10 @@ internal sealed record CertificateOverview(CertificateSettings Settings, IReadOn
         {
             var (current, previous) = (servable[item].Current, servable[item].Previous);
             var usesPrevious = previous is not null && CertificateChooser.IsValid(previous, now) && (current is null || !CertificateChooser.IsValid(current, now));
-            var used = usesPrevious ? previous : current ?? previous;
             var hasPendingKey = item.Pending is { } pending && HasKey(files, pending.File);
-            var state = used is not null ? (CertificateChooser.IsValid(used, now) ? CertificateState.Ok : CertificateState.Expired)
-                : hasPendingKey ? CertificateState.Pending
+            // About the current certificate, even while the previous one stands in for it: it still has to be replaced.
+            var state = current is not null ? (CertificateChooser.IsValid(current, now) ? CertificateState.Ok : CertificateState.Expired)
+                : item.Current is null && hasPendingKey ? CertificateState.Pending
                 : CertificateState.NeedsCertificate;
             return new CertificateStatus(item, current, previous, hasPendingKey, state, [.. choices.Where(c => c.Id == item.Id).Select(c => c.Name)])
             {

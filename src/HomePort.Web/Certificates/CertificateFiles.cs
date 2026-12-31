@@ -55,6 +55,28 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
         }
     }
 
+    /// <summary>The certificate and its intermediates as DER, the certificate first; empty when they can't be read.</summary>
+    public IReadOnlyList<byte[]> ReadChain(string name)
+    {
+        var chain = new X509Certificate2Collection();
+        try
+        {
+            chain.ImportFromPem(File.ReadAllText(PathOf(name, ChainSuffix)));
+            return [.. chain.Select(certificate => certificate.RawData)];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException || CertificateReader.IsBadInput(exception))
+        {
+            return [];
+        }
+        finally
+        {
+            foreach (var certificate in chain)
+            {
+                certificate.Dispose();
+            }
+        }
+    }
+
     /// <summary>
     /// What the stored certificate really says, or null when HomePort can't serve it: a file is missing or damaged, the key
     /// isn't its own, or it isn't the certificate that was added (<see cref="CertificateVersion.Fingerprint"/>).
