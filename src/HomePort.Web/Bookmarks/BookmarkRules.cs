@@ -355,14 +355,21 @@ internal static partial class BookmarkRules
     /// <summary>What the Bookmarks page and <c>PATCH /settings/bookmarks</c> save, with its audit entry.</summary>
     public static async Task<AdminError?> SaveSettingsAsync(AdminCall call, bool pluginEnabled, string? header, bool showTitle, CancellationToken cancellationToken)
     {
-        if (await SaveSettingsAsync(call.Services.GetRequiredService<SettingsStore>(), pluginEnabled, header, showTitle, cancellationToken) is { } error)
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var before = Fields(await BookmarksSettings.ReadAsync(store, cancellationToken));
+        if (await SaveSettingsAsync(store, pluginEnabled, header, showTitle, cancellationToken) is { } error)
         {
             return error;
         }
 
-        AdminAudit.Add(call, "bookmarks.settings", $"Bookmarks plugin: enabled {pluginEnabled}");
+        var after = Fields(await BookmarksSettings.ReadAsync(store, cancellationToken));
+        var changed = ChangedFields.Between(before, after).ConvertAll(name => name == "enabled" ? $"enabled {pluginEnabled}" : name);
+        AdminAudit.Add(call, "bookmarks.settings", $"Bookmarks plugin: {ChangedFields.Words(changed)}");
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;
+
+        static object Fields(BookmarksSettings settings) =>
+            new { Enabled = settings.PluginEnabled, Header = settings.Header?.Trim() ?? string.Empty, ShowHeader = settings.ShowTitle };
     }
 
     /// <summary>

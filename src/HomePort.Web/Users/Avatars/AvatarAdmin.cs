@@ -22,8 +22,11 @@ internal static class AvatarAdmin
         }
 
         settings.CronSchedule = string.Join(' ', settings.CronSchedule.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        AdminAudit.Add(call, "config.update", "Profile pictures: gravatar, sync, overwrite, fromDirectory, cronEnabled, cronSchedule");
-        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AvatarSettings.Section, settings, cancellationToken);
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var stored = await store.GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
+        settings.Other = stored.Other;
+        AdminAudit.Add(call, "config.update", $"Profile pictures: {ChangedFields.Words(ChangedFields.Between(stored, settings))}");
+        await store.SaveAsync(AvatarSettings.Section, settings, cancellationToken);
         return null;
     }
 }

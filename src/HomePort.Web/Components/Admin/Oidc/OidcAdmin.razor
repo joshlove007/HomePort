@@ -66,7 +66,7 @@ else
                 @if (state.On && _config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
                 {
                     <div class="hp-access-provider-actions">
-                        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => Link(preset.Id))" aria-label="@($"Link my account to {name}")">Link my account</MudButton>
+                        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskLink, preset.Id)" aria-label="@($"Link my account to {name}")">Link my account</MudButton>
                     </div>
                 }
                 else if (_isAdmin && Missing(preset, provider).Count > 0)
@@ -120,15 +120,6 @@ else
         </MudCardContent>
     </MudCard>
 
-    @if (_linking is { } linking)
-    {
-        <MudPaper Outlined="true" Class="pa-4 mb-4">
-            <MudText Typo="Typo.body2" Class="mb-2">A linked sign-in can confirm sensitive actions for your admin account, so confirm it's you before linking it.</MudText>
-            <StepUpField ForSettings="true" @ref="_linkField" @bind-Ready="_linkReady" ConfirmLabel="Yes, link this sign-in" />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" Disabled="!_linkReady" OnClick="() => Link(linking)">Link my account</MudButton>
-            <MudButton Variant="Variant.Text" Class="mt-2 ml-2" OnClick="() => _linking = null">Cancel</MudButton>
-        </MudPaper>
-    }
     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Your linked sign-ins</MudText>
     @if (_myLinks.Count == 0)
     {
@@ -154,7 +145,7 @@ else
                     <span class="hp-access-tile hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@link.Provider" /></span>
                     <span class="hp-access-links-name">@name</span>
                     <span class="mud-text-secondary">Linked <LocalTime Value="link.Linked" /></span>
-                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => UnlinkAsync(link, name))" Disabled="_busy" aria-label="@($"Remove your {name} sign-in")">Remove</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskUnlink, link.Provider)" aria-label="@($"Unlink your {name} sign-in")">Unlink</MudButton>
                 </li>
             }
         </ul>
@@ -188,9 +179,6 @@ else
     private OidcSettings? _stored;
     private StepUpField? _field;
     private bool _confirmReady;
-    private string? _linking;
-    private bool _linkReady;
-    private StepUpField? _linkField;
     private OidcPreset? _ship;
     private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
@@ -284,15 +272,10 @@ else
 
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
-    /// <summary>A provider to link, from a page that sent the person here to confirm first.</summary>
-    [SupplyParameterFromQuery(Name = "link")]
-    public string? LinkProvider { get; set; }
-
     protected override async Task OnInitializedAsync()
     {
         _caller = CurrentUser.From((await AuthenticationState).User);
         await LoadAsync();
-        _linking = OidcPresets.Find(LinkProvider)?.Id;
     }
 
     // The page lives as long as its connection, so every load and change uses a fresh scope (and database context).
@@ -331,7 +314,7 @@ else
         var canLink = _ship is not null && state.On && !_myLinks.Any(l => l.Provider == _ship.Id);
         <ShipSignOnCard ProviderId="@_ship?.Id" Status="state.Status" Word="@state.Word" Why="@state.Why" Needs="@state.Needs" Layout="@_layout" IsAdmin="_isAdmin"
                         Detail="@(_ship is null || _ship.Id == OidcPresets.Ship ? state.Detail : $"through {AdminName(_ship, provider!)}")"
-                        OnLink="canLink ? EventCallback.Factory.Create<string>(this, Link) : default" />
+                        CanLink="canLink" />
     };
 
     /// <summary>
@@ -391,48 +374,6 @@ else
             }
 
             Snackbar.Add("Saved", Severity.Success);
-            await LoadAsync();
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    // Straight there when nothing more is needed; otherwise ask to confirm first (OidcLinkTickets).
-    private async Task Link(string providerId)
-    {
-        var asked = _linking is not null;
-        var code = asked && _linkField is not null ? await _linkField.TakeCodeAsync() : null;
-        var (url, refused) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, code, "/admin/oidc", CancellationToken.None);
-        if (url is not null)
-        {
-            Navigation.NavigateTo(url, forceLoad: true);
-            return;
-        }
-
-        _linking = providerId;
-        if (asked)
-        {
-            Snackbar.Add(refused!, Severity.Error);
-        }
-    }
-
-    private async Task UnlinkAsync(ExternalLogin link, string name)
-    {
-        if (!await UserConfirmDialog.AskAsync(Dialogs, new("Remove linked sign-in", $"Stop signing in to HomePort with {name}? You can link it again later.", "Remove")))
-        {
-            return;
-        }
-
-        _busy = true;
-        try
-        {
-            if (await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None) is { } refused)
-            {
-                Snackbar.Add(refused, Severity.Error);
-            }
-
             await LoadAsync();
         }
         finally

@@ -623,7 +623,7 @@ internal static class GateApiEndpoints
     private static GateHealthView HealthView(int id, GateHealth health, GateConfig config)
     {
         var status = health.Status(id);
-        return new GateHealthView(status is null ? "unknown" : status.Up ? "up" : "down", status?.StatusCode, status?.Problem, status?.Checked, config.Find(id) is not null);
+        return new GateHealthView(status is null ? "unknown" : status.Up ? "up" : "down", status?.StatusCode, status?.Problem, status?.Checked, config.Find(id) is not null && config.Refusal(id) is null);
     }
 
     private static async Task<GateSettingsView> SettingsViewAsync(AdminCall call, CancellationToken cancellationToken)

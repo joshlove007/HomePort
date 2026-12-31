@@ -607,9 +607,20 @@
 
     private async Task ResetPasswordAsync(User user)
     {
+        List<LinkedSignIn> linked;
+        await using (var scope = Scopes.CreateAsyncScope())
+        {
+            linked = await LinkedSignIns.AfterPasswordAsync(
+                scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(), user.Id, CancellationToken.None);
+        }
+
+        var self = user.Id == Caller.Id;
         var parameters = new DialogParameters<PasswordDialog>
         {
             { d => d.Username, user.Username },
+            { d => d.LinkedSignIns, LinkedSignIns.Names(linked) },
+            { d => d.RemoveLinks, !self && Caller.GroupId == GroupLevels.Admin ? () => RemoveSsoLinksAsync(user) : null },
+            { d => d.RemoveElsewhere, self ? "Unlink your own under Account > Security." : "An Admin can remove them." },
             { d => d.IsAdmin, user.GroupId <= GroupLevels.CoAdmin },
             { d => d.Save, async (password, code) => await SetPasswordAsync(user.Id, password, code) is null },
         };
@@ -668,7 +679,7 @@
         ChangeInScopeAsync((services, caller) => UserSignIns.MakeLocalAsync(services, caller, user.Id, CancellationToken.None),
             $"{user.Username} is local now; directory sign-in is off");
 
-    private async Task RemoveSsoLinksAsync(User user)
+    private async Task<bool> RemoveSsoLinksAsync(User user)
     {
         // No discovery or secret file read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
@@ -681,5 +692,7 @@
         {
             Snackbar.Add($"{user.Username} has no other way to sign in now. Set a password{(_directoryReady ? " or link the directory" : string.Empty)} for them, reset their two-factor sign-in if they can't complete it any more, or check that their other sign-in method still works.", Severity.Warning);
         }
+
+        return error is null;
     }
 }

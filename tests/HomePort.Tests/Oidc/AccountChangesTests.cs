@@ -266,14 +266,11 @@ public sealed partial class AccountChangesTests : IDisposable
         var elsewhere = await _test.WithDbAsync(db => db.Sessions.Where(s => s.Id != caller.SessionId).Select(s => s.Id).SingleAsync(Ct));
 
         Assert.Equal("Confirm it's you first.", await SaveProviderAsync(caller, "one"));
-        var (url, refused) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct);
-        Assert.Equal((null, "Confirm it's you first."), (url, refused));
         Assert.Equal(Needed, (await LoosenAsync(caller, required))?.Code);
 
         Assert.Null(await GivePasswordAsync(client, Password));
         Assert.Null(await SaveProviderAsync(caller, "one"));
         Assert.Null(await SaveProviderAsync(caller, "two"));
-        Assert.NotNull((await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct)).Url);
         Assert.NotNull(await SaveProviderAsync(caller with { SessionId = elsewhere }, "three"));
         Assert.Null(await LoosenAsync(caller, required));
     }

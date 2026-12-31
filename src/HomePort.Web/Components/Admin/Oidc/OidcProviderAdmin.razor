@@ -226,7 +226,7 @@ else if (_provider is not null)
                         <td style="text-align: right">
                             @if (_isAdmin)
                             {
-                                <MudButton Size="Size.Small" OnClick="@(() => UnlinkAsync(link.Id, link.Username))" Disabled="_busy" aria-label="@($"Remove the link for {link.Username}")">Remove</MudButton>
+                                <MudButton Size="Size.Small" OnClick="@(() => UnlinkAsync(link))" Disabled="_busy" aria-label="@($"Remove the link for {link.Username}")">Remove</MudButton>
                             }
                         </td>
                     </tr>
@@ -296,7 +296,7 @@ else if (_provider is not null)
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
     // Subjects are only read for Admins, so they never reach a Co-Admin's browser.
-    private sealed record LinkRow(int Id, string? Username, string? Subject, DateTime Linked);
+    private sealed record LinkRow(int Id, int UserId, string? Username, string? Subject, DateTime Linked);
 
     private string BaseUrl => string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl;
 
@@ -360,7 +360,7 @@ else if (_provider is not null)
         _links = await scope.ServiceProvider.GetRequiredService<HomePortDb>().ExternalLogins.AsNoTracking()
             .Where(l => l.Provider == _preset!.Id)
             .OrderBy(l => l.User!.Username)
-            .Select(l => new LinkRow(l.Id, l.User!.Username, _isAdmin ? l.Subject : null, l.Linked))
+            .Select(l => new LinkRow(l.Id, l.UserId, l.User!.Username, _isAdmin ? l.Subject : null, l.Linked))
             .ToListAsync();
     }
 
@@ -477,9 +477,16 @@ else if (_provider is not null)
 
     private void Download() => Navigation.NavigateTo(OidcEndpoints.CertificatePath, forceLoad: true);
 
-    private async Task UnlinkAsync(int linkId, string? username)
+    private async Task UnlinkAsync(LinkRow link)
     {
-        if (!await UserConfirmDialog.AskAsync(Dialogs, new("Remove linked account", $"Stop {username ?? "this account"} signing in with {_preset!.NameFor(_provider!)}? They aren't linked again automatically by name or email.", "Remove")))
+        if (link.UserId == _caller.Id)
+        {
+            // Their own: the account page confirms it's them first, and comes back to Admin.
+            AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskUnlink, _preset!.Id);
+            return;
+        }
+
+        if (!await UserConfirmDialog.AskAsync(Dialogs, new("Remove linked account", $"Stop {link.Username ?? "this account"} signing in with {_preset!.NameFor(_provider!)}? Sessions they started with it end, and they aren't linked again automatically by name or email.", "Remove")))
         {
             return;
         }
@@ -487,7 +494,7 @@ else if (_provider is not null)
         _busy = true;
         try
         {
-            if (await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, linkId, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }

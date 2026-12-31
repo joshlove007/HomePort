@@ -52,7 +52,7 @@ internal static partial class TraktOAuth
 
     /// <summary>Where Connect goes, from the site's root. For the Admin rather than the session: it may continue on the public host, where they have another one.</summary>
     public static string StartPath(IMemoryCache cache, int adminId) =>
-        QueryHelpers.AddQueryString("api/v2/" + RoutePath, OidcLinkTickets.Parameter, OidcLinkTickets.Issue(cache, TicketOwner(adminId), TraktWidget.TypeId));
+        QueryHelpers.AddQueryString("api/v2/" + RoutePath, OidcLinkTickets.Parameter, OidcLinkTickets.Issue(cache, TicketOwner(adminId), stamp: string.Empty, TraktWidget.TypeId));
 
     private static string TicketOwner(int adminId) => string.Create(CultureInfo.InvariantCulture, $"user:{adminId}");
 
@@ -218,7 +218,7 @@ internal static partial class TraktOAuth
     /// </summary>
     private static bool IsPublicHost(HttpContext http, Uri portal)
     {
-        var host = http.Request.Host.Host;
+        var host = http.Request.HostName();
         return string.Equals(host, portal.HostName(), StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase);
     }
 

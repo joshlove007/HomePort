@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace HomePort.Web.Users.Avatars;
 
 /// <summary>
@@ -30,4 +33,8 @@ internal sealed class AvatarSettings
     /// always was; a new install starts with it saved as off (<c>NewInstallDefaults</c> in HomePort.Data).
     /// </summary>
     public bool Gravatar { get; set; } = true;
+
+    /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
 }

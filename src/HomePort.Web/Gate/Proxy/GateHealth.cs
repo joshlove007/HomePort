@@ -22,7 +22,8 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
 
     private readonly ConcurrentDictionary<int, GateBackendStatus> _status = new();
 
-    public GateBackendStatus? Status(int appId) => _status.GetValueOrDefault(appId);
+    public GateBackendStatus? Status(int appId) =>
+        config.Refusal(appId) is { } reason ? new GateBackendStatus(false, null, reason, time.GetUtcNow()) : _status.GetValueOrDefault(appId);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

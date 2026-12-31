@@ -1,7 +1,10 @@
+using System.ComponentModel;
+using System.Reflection;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
+using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Bookmarks;
 using HomePort.Web.Plugins.Chat;
@@ -17,9 +20,24 @@ namespace HomePort.Web.Settings;
 /// <c>config:apply</c> by the same code the page saves with. A change names only the fields it sets, needs the ETag it was
 /// made from, and is saved whole or not at all. See docs/admin-api.md#settings.
 /// </summary>
-internal static class SettingsApiEndpoints
+internal static partial class SettingsApiEndpoints
 {
     // What each area answers, and what a change may name: the same fields. Classes with defaults, so OpenAPI says no field is required.
+
+    /// <summary>A change that can ask a signed-in person to confirm it's them (<see cref="AdminCall.ConfirmAsync"/>), with what they send for it.</summary>
+    internal interface IConfirmed
+    {
+        string? CurrentPassword { get; }
+
+        /// <summary>From their authenticator app, for someone who has one.</summary>
+        string? Code { get; }
+    }
+
+    /// <summary>An area with secrets. They're never read back: when one was set last is only part of the ETag, so a new one is a change too.</summary>
+    internal interface IWithSecrets
+    {
+        Dictionary<string, DateTime> SecretsSet { get; }
+    }
 
     internal class PortalArea
     {
@@ -44,8 +62,7 @@ internal static class SettingsApiEndpoints
         public List<string>? FrameSourcesList { get; set; }
     }
 
-    /// <summary>What a signed-in person sends: with these, they confirm it's them before changing what may be framed.</summary>
-    internal sealed class PortalChange : PortalArea
+    internal sealed class PortalChange : PortalArea, IConfirmed
     {
         public string? CurrentPassword { get; set; }
 
@@ -93,6 +110,9 @@ internal static class SettingsApiEndpoints
         public bool CronEnabled { get; set; }
 
         public string? CronSchedule { get; set; }
+
+        /// <summary>Show people's pictures from gravatar.com. While it's off, nothing goes there.</summary>
+        public bool Gravatar { get; set; }
     }
 
     private const string FrameRefusal =
@@ -102,24 +122,30 @@ internal static class SettingsApiEndpoints
     {
         var settings = api.MapGroup("/settings").WithTags("Settings");
         Map<PortalArea, PortalChange>(settings, "portal", "the portal's menu, and which sites it may show in a frame (High risk to change)", GroupLevels.CoAdmin,
-            ReadPortalAsync, SavePortalAsync, new(AllowsMoreFrames, "changing which sites HomePort may show in a frame", body => (body.Code, body.CurrentPassword)));
+            ReadPortalAsync, SavePortalAsync, confirms: "changing which sites HomePort may show in a frame");
         Map<BookmarksArea, BookmarksArea>(settings, "bookmarks", "the Bookmarks plugin", GroupLevels.CoAdmin, ReadBookmarksAsync, SaveBookmarksAsync);
         Map<SpeedtestArea, SpeedtestArea>(settings, "speedtest", "the Speed test plugin", GroupLevels.CoAdmin, ReadSpeedtestAsync, SaveSpeedtestAsync);
         Map<ChatArea, ChatArea>(settings, "chat", "the Chat plugin", GroupLevels.CoAdmin, ReadChatAsync, SaveChatAsync);
         Map<ProfilePicturesArea, ProfilePicturesArea>(settings, "profile-pictures", "profile picture sync", GroupLevels.Admin, ReadPicturesAsync, SavePicturesAsync);
+        Map<MailArea, MailChange>(settings, "mail", "the email server HomePort sends through (High risk to change), except its password", GroupLevels.Admin,
+            ReadMailAsync, SaveMailAsync, "changing the email server, its sender address or where its links point", ["password"], GroupLevels.Admin);
+        Map<AlertsArea, AlertsChange>(settings, "security-alerts", "which events alert the Admins and where to (High risk to alert less or somewhere else)", GroupLevels.Admin,
+            ReadAlertsAsync, SaveAlertsAsync, "switching security alerts off or changing where they go",
+            ["webhookUrl", "webhookSecret", "ntfyTopic", "ntfyToken"], GroupLevels.Admin);
+        Map<BackupsArea, BackupsArea>(settings, "backups", "the backup schedule and how many to keep (High risk to have fewer)", GroupLevels.Admin,
+            ReadBackupsAsync, SaveBackupsAsync, readLevel: GroupLevels.Admin);
     }
 
-    /// <summary>
-    /// When the save asks a person to confirm it's them (<see cref="AdminCall.ConfirmAsync"/>), so what they sent is checked
-    /// before it, before what, and the body's code and password.
-    /// </summary>
-    private sealed record Proof<T, TBody>(Func<T, T, bool> Needed, string What, Func<TBody, (string? Code, string? Password)> Given);
+    private delegate Task<AdminError?> Save<T, TBody>(AdminCall call, T before, T next, TBody body, CancellationToken cancellationToken);
 
-    /// <typeparam name="T">What the area answers.</typeparam>
-    /// <typeparam name="TBody">What a change may name: the same fields, and what confirms it's them where that's asked for.</typeparam>
-    /// <param name="level">The lowest group that may change the area; its page can be read from Co-Admin up.</param>
+    /// <typeparam name="T">What the area answers. A <see cref="ReadOnlyAttribute"/> field can't be changed.</typeparam>
+    /// <typeparam name="TBody">What a change may name: the same fields, its secrets, and what confirms it's them (<see cref="IConfirmed"/>).</typeparam>
+    /// <param name="level">The lowest group that may change the area.</param>
+    /// <param name="confirms">What a person confirms it's them for, when the save asks.</param>
+    /// <param name="secrets">The body's write-only fields. A token needs <c>secrets:write</c> for them too.</param>
+    /// <param name="readLevel">The lowest group that may read it, as on its page.</param>
     private static void Map<T, TBody>(RouteGroupBuilder settings, string area, string what, int level,
-        Func<SettingsStore, CancellationToken, Task<T>> read, Func<AdminCall, T, T, CancellationToken, Task<AdminError?>> save, Proof<T, TBody>? proof = null)
+        Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save, string? confirms = null, string[]? secrets = null, int readLevel = GroupLevels.CoAdmin)
         where T : class
         where TBody : class, T
     {
@@ -127,22 +153,22 @@ internal static class SettingsApiEndpoints
             {
                 try
                 {
-                    var view = await read(Store(call), cancellationToken);
-                    return ETags.With(TypedResults.Ok(view), ETags.For(view));
+                    var view = await read(call, cancellationToken);
+                    return ETags.With(TypedResults.Ok(view), ETagOf(view));
                 }
                 catch (JsonException)
                 {
                     return Unreadable.ToProblem();
                 }
             })
-            .RequireAdminApi(AgentScopes.Read)
+            .RequireAdminApi(AgentScopes.Read, readLevel)
             .WithName($"settings.{area}.get")
             .WithSummary($"Read {what}")
             .Produces<T>()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         settings.MapPatch("/" + area, async (AdminCall call, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken) =>
-                await PatchAsync(call, request, ifMatch, read, save, proof, cancellationToken))
+                await PatchAsync(call, request, ifMatch, read, save, confirms, secrets ?? [], cancellationToken))
             .RequireAdminApi(AgentScopes.ConfigApply, level)
             .WithName($"settings.{area}.update")
             .WithSummary($"Change {what}: only the fields the body gives. Needs If-Match")
@@ -156,8 +182,7 @@ internal static class SettingsApiEndpoints
     }
 
     private static async Task<IResult> PatchAsync<T, TBody>(AdminCall call, HttpRequest request, string? ifMatch,
-        Func<SettingsStore, CancellationToken, Task<T>> read, Func<AdminCall, T, T, CancellationToken, Task<AdminError?>> save, Proof<T, TBody>? proof,
-        CancellationToken cancellationToken)
+        Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save, string? confirms, string[] secrets, CancellationToken cancellationToken)
         where T : class
         where TBody : class, T
     {
@@ -172,74 +197,127 @@ internal static class SettingsApiEndpoints
             return problem!;
         }
 
-        T view = null!;
-        AdminError? error;
-        try
+        if (secrets.Where(sent.Contains).ToList() is { Count: > 0 } given)
         {
-            // Before the write transaction, because a directory can be slow to check a password.
-            if (proof is not null && !call.IsToken)
+            if (!call.Allows(AgentScopes.SecretsWrite))
             {
-                var (before, next, refused) = await NextAsync(call, ifMatch, body, sent, read, cancellationToken);
-                if (refused is not null)
-                {
-                    return refused.ToProblem();
-                }
-
-                if (proof.Needed(before, next))
-                {
-                    var (code, password) = proof.Given(body);
-                    call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, proof.What);
-                }
+                return new AdminError(StatusCodes.Status403Forbidden, $"Setting {given[0]} needs a token with secrets:write, or an Admin.", Code: "auth.scope").ToProblem();
             }
 
-            error = await AdminWrite.RunAsync(call.Db, async () =>
+            if (given.Find(name => Field<TBody>(name).GetValue(body) is null) is { } empty)
             {
-                (view, var next, var refused) = await NextAsync(call, ifMatch, body, sent, read, cancellationToken);
-                var etag = ETags.For(view);
-                if ((refused ?? await save(call, view, next, cancellationToken)) is { } error)
+                return ApiBody.FieldError(empty, $"Send the new {empty}, or an empty text to remove the stored one.").ToProblem();
+            }
+        }
+
+        T view = null!;
+        async Task<AdminError?> TryAsync(AdminCall caller)
+        {
+            // What a refused try left behind.
+            caller.Db.ChangeTracker.Clear();
+            return await AdminWrite.RunAsync(caller.Db, async () =>
+            {
+                (view, var next, var refused) = await NextAsync(caller, ifMatch, body, sent, read, cancellationToken);
+                var etag = ETagOf(view);
+                if ((refused ?? await save(caller, view, next, body, cancellationToken)) is { } error)
                 {
                     return error;
                 }
 
                 // Judged by what was saved, so other spaces or the same site twice don't count as a change either.
-                view = await read(Store(call), cancellationToken);
-                return ETags.For(view) == etag ? NothingChanged : null;
+                view = await read(caller, cancellationToken);
+                return ETagOf(view) == etag ? NothingChanged : null;
             }, cancellationToken);
+        }
+
+        AdminError? error;
+        try
+        {
+            if (body is IConfirmed proof && !call.IsToken)
+            {
+                // The save itself says whether it asks, so it asks for the same as the page. Only then is a password or a code
+                // checked, before the transaction, because a directory can be slow.
+                error = await TryAsync(call with { Confirmation = Confirmation.Checked(null, Asks) });
+                if (error == Asks)
+                {
+                    error = await TryAsync(await SignInProof.ForCallAsync(call, request.HttpContext, proof.Code, proof.CurrentPassword, confirms!));
+                }
+            }
+            else
+            {
+                error = await TryAsync(call);
+            }
         }
         catch (JsonException)
         {
             error = Unreadable;
         }
 
-        return error is not null && error != NothingChanged ? error.ToProblem() : ETags.With(TypedResults.Ok(view), ETags.For(view));
+        // Without read, only what the token sent itself: no other settings, and no ETag, which is made of them.
+        if (!call.Allows(AgentScopes.Read))
+        {
+            return error is null || error == NothingChanged
+                ? TypedResults.Ok(OnlySent(view, sent))
+                : (error.Data is ETags.CurrentETag ? error with { Data = null } : error).ToProblem();
+        }
+
+        return error is not null && error != NothingChanged ? error.ToProblem() : ETags.With(TypedResults.Ok(view), ETagOf(view));
     }
 
-    /// <summary>The settings now, and as the body wants them; or why <paramref name="ifMatch"/> doesn't allow a change.</summary>
+    /// <summary>The settings now, and as the body wants them; or why the body or <paramref name="ifMatch"/> doesn't allow a change.</summary>
     private static async Task<(T Now, T Next, AdminError? Refused)> NextAsync<T>(AdminCall call, string? ifMatch, T body, HashSet<string> sent,
-        Func<SettingsStore, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
+        Func<AdminCall, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
         where T : class
     {
-        var now = await read(Store(call), cancellationToken);
-        var next = await read(Store(call), cancellationToken);
+        var now = await read(call, cancellationToken);
+        var next = await read(call, cancellationToken);
         if (string.IsNullOrWhiteSpace(ifMatch) || ifMatch.Split(',', StringSplitOptions.TrimEntries).Contains("*"))
         {
             return (now, next, new AdminError(StatusCodes.Status428PreconditionRequired,
                 "Send the ETag of the settings you read in If-Match (not *), so you don't undo a change you haven't seen."));
         }
 
-        foreach (var field in typeof(T).GetProperties().Where(field => sent.Contains(field.Name)))
+        if (ETags.Mismatch(ETagOf(now), ifMatch) is { } stale)
         {
-            field.SetValue(next, field.GetValue(body));
+            return (now, next, stale);
         }
 
-        return (now, next, ETags.Mismatch(ETags.For(now), ifMatch));
+        foreach (var field in typeof(T).GetProperties().Where(field => sent.Contains(field.Name)))
+        {
+            var value = field.GetValue(body);
+            if (field.IsDefined(typeof(ReadOnlyAttribute), inherit: false))
+            {
+                if (!Equals(value, field.GetValue(now)))
+                {
+                    var name = JsonNamingPolicy.CamelCase.ConvertName(field.Name);
+                    return (now, next, ApiBody.FieldError(name, $"{name} only says how it is. It can't be set."));
+                }
+
+                continue;
+            }
+
+            field.SetValue(next, value);
+        }
+
+        return (now, next, null);
     }
+
+    private static PropertyInfo Field<TBody>(string name) =>
+        typeof(TBody).GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)!;
+
+    private static string ETagOf<T>(T view)
+        where T : class =>
+        view is IWithSecrets { SecretsSet: var set } ? ETags.For(new { view, set = set.OrderBy(secret => secret.Key, StringComparer.Ordinal) }) : ETags.For(view);
+
+    private static Dictionary<string, object?> OnlySent<T>(T view, HashSet<string> sent) =>
+        typeof(T).GetProperties().Where(field => sent.Contains(field.Name) && !field.IsDefined(typeof(ReadOnlyAttribute), inherit: false))
+            .ToDictionary(field => JsonNamingPolicy.CamelCase.ConvertName(field.Name), field => field.GetValue(view), StringComparer.Ordinal);
 
     // ---- The areas -------------------------------------------------------------------------------------------
 
-    private static async Task<PortalArea> ReadPortalAsync(SettingsStore store, CancellationToken cancellationToken)
+    private static async Task<PortalArea> ReadPortalAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await store.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
         return new PortalArea
         {
             NavigationStyle = PortalNavigation.Resolve(saved.NavigationStyle, null),
@@ -253,7 +331,7 @@ internal static class SettingsApiEndpoints
         };
     }
 
-    private static async Task<AdminError?> SavePortalAsync(AdminCall call, PortalArea before, PortalArea next, CancellationToken cancellationToken)
+    private static async Task<AdminError?> SavePortalAsync(AdminCall call, PortalArea before, PortalArea next, PortalChange body, CancellationToken cancellationToken)
     {
         var (edited, invalid) = CheckPortal(next);
         if (edited is null)
@@ -273,9 +351,6 @@ internal static class SettingsApiEndpoints
     private static bool ChangesFrames(PortalArea before, PortalArea next) =>
         CheckPortal(next).Edited is { } edited &&
         (PortalSettingsAdmin.FrameSources(edited) != before.FrameSources || !edited.ExtraFrameSources().SequenceEqual(before.FrameSourcesList!, StringComparer.Ordinal));
-
-    private static bool AllowsMoreFrames(PortalArea before, PortalArea next) =>
-        CheckPortal(before).Edited is { } saved && CheckPortal(next).Edited is { } edited && PortalSettingsAdmin.AllowsMoreFrames(saved, edited);
 
     private static (PortalSettings? Edited, AdminError? Invalid) CheckPortal(PortalArea next)
     {
@@ -307,31 +382,31 @@ internal static class SettingsApiEndpoints
             : (edited, null);
     }
 
-    private static async Task<BookmarksArea> ReadBookmarksAsync(SettingsStore store, CancellationToken cancellationToken)
+    private static async Task<BookmarksArea> ReadBookmarksAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await store.GetAsync<BookmarksSettings>(BookmarksSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<BookmarksSettings>(BookmarksSettings.Section, cancellationToken);
         return new BookmarksArea { Enabled = saved.PluginEnabled, Header = saved.Header?.Trim() ?? string.Empty, ShowHeader = saved.ShowTitle };
     }
 
-    private static Task<AdminError?> SaveBookmarksAsync(AdminCall call, BookmarksArea before, BookmarksArea next, CancellationToken cancellationToken) =>
+    private static Task<AdminError?> SaveBookmarksAsync(AdminCall call, BookmarksArea before, BookmarksArea next, BookmarksArea body, CancellationToken cancellationToken) =>
         BookmarkRules.SaveSettingsAsync(call, next.Enabled, next.Header, next.ShowHeader, cancellationToken);
 
-    private static async Task<SpeedtestArea> ReadSpeedtestAsync(SettingsStore store, CancellationToken cancellationToken)
+    private static async Task<SpeedtestArea> ReadSpeedtestAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await store.GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken);
         return new SpeedtestArea { Enabled = saved.Enabled, MenuGroupId = saved.MenuGroupId };
     }
 
-    private static Task<AdminError?> SaveSpeedtestAsync(AdminCall call, SpeedtestArea before, SpeedtestArea next, CancellationToken cancellationToken) =>
+    private static Task<AdminError?> SaveSpeedtestAsync(AdminCall call, SpeedtestArea before, SpeedtestArea next, SpeedtestArea body, CancellationToken cancellationToken) =>
         SpeedtestAdmin.SaveAsync(call, new SpeedtestSettings { Enabled = next.Enabled, MenuGroupId = next.MenuGroupId }, cancellationToken);
 
-    private static async Task<ChatArea> ReadChatAsync(SettingsStore store, CancellationToken cancellationToken)
+    private static async Task<ChatArea> ReadChatAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await store.GetAsync<ChatSettings>(ChatSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<ChatSettings>(ChatSettings.Section, cancellationToken);
         return new ChatArea { Enabled = saved.Enabled, GroupId = saved.GroupId, MessageLoadLimit = saved.MessageLoadLimit, RetentionDays = saved.RetentionDays };
     }
 
-    private static async Task<AdminError?> SaveChatAsync(AdminCall call, ChatArea before, ChatArea next, CancellationToken cancellationToken)
+    private static async Task<AdminError?> SaveChatAsync(AdminCall call, ChatArea before, ChatArea next, ChatArea body, CancellationToken cancellationToken)
     {
         // The page doesn't let a Co-Admin touch it, and keeps the stored group; here they're told.
         if (next.GroupId != before.GroupId && call.Caller.GroupId != GroupLevels.Admin)
@@ -348,9 +423,9 @@ internal static class SettingsApiEndpoints
         }, cancellationToken);
     }
 
-    private static async Task<ProfilePicturesArea> ReadPicturesAsync(SettingsStore store, CancellationToken cancellationToken)
+    private static async Task<ProfilePicturesArea> ReadPicturesAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var saved = await store.GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
+        var saved = await Store(call).GetCheckedAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
         return new ProfilePicturesArea
         {
             Sync = saved.Sync,
@@ -358,20 +433,20 @@ internal static class SettingsApiEndpoints
             FromDirectory = saved.FromDirectory,
             CronEnabled = saved.CronEnabled,
             CronSchedule = saved.CronSchedule,
+            Gravatar = saved.Gravatar,
         };
     }
 
-    private static async Task<AdminError?> SavePicturesAsync(AdminCall call, ProfilePicturesArea before, ProfilePicturesArea next, CancellationToken cancellationToken)
-    {
-        // Starts from what's saved: the Gravatar switch isn't in this area, and has to stay as it is.
-        var settings = await Store(call).GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
-        settings.Sync = next.Sync;
-        settings.Overwrite = next.Overwrite;
-        settings.FromDirectory = next.FromDirectory;
-        settings.CronEnabled = next.CronEnabled;
-        settings.CronSchedule = next.CronSchedule ?? string.Empty;
-        return await AvatarAdmin.SaveAsync(call, settings, cancellationToken);
-    }
+    private static Task<AdminError?> SavePicturesAsync(AdminCall call, ProfilePicturesArea before, ProfilePicturesArea next, ProfilePicturesArea body, CancellationToken cancellationToken) =>
+        AvatarAdmin.SaveAsync(call, new AvatarSettings
+        {
+            Sync = next.Sync,
+            Overwrite = next.Overwrite,
+            FromDirectory = next.FromDirectory,
+            CronEnabled = next.CronEnabled,
+            CronSchedule = next.CronSchedule ?? string.Empty,
+            Gravatar = next.Gravatar,
+        }, cancellationToken);
 
     private static SettingsStore Store(AdminCall call) => call.Services.GetRequiredService<SettingsStore>();
 
@@ -381,7 +456,10 @@ internal static class SettingsApiEndpoints
     /// <summary>Not a refusal: undoes the save and its audit entry when the settings are the same as before.</summary>
     private static readonly AdminError NothingChanged = new(StatusCodes.Status200OK, "Nothing changed.");
 
-    /// <summary>Never overwrites what it can't read; the page or a restore has to put it right.</summary>
+    /// <summary>The save asked a person to confirm it's them; never answered.</summary>
+    private static readonly AdminError Asks = new(StatusCodes.Status403Forbidden, "Confirm it's you.", Code: "stepup.confirm");
+
+    /// <summary>Never overwrites what it can't read.</summary>
     private static readonly AdminError Unreadable = new(StatusCodes.Status409Conflict,
-        "The saved settings can't be read, so they weren't changed. Save them on their admin page.", Code: "settings.unreadable");
+        "The saved settings can't be read, so they weren't changed. Restore a backup from when they could, on the Backup & restore page.", Code: "settings.unreadable");
 }

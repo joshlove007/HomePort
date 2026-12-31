@@ -84,7 +84,7 @@ public sealed class UserSignInsTests : IDisposable
     }
 
     [Fact]
-    public async Task Admins_cant_remove_their_own_last_way_in_but_can_leave_someone_else_without_one()
+    public async Task Admins_unlink_their_own_on_the_account_page_but_can_leave_someone_else_without_a_way_in()
     {
         await SetUpDirectoryAndSsoAsync();
         var root = await AddUserAsync("root", GroupLevels.Admin);
@@ -93,7 +93,7 @@ public sealed class UserSignInsTests : IDisposable
         await GiveTwoFactorAndSsoAsync(other);
         var caller = await CallerAsync(root);
 
-        Assert.Equal(OidcAdminActions.LastSignInMethod, (await RunAsync(caller, RemoveSso(root.Id)))?.Message);
+        Assert.Equal(OidcAdminActions.ConfirmFirst, (await RunAsync(caller, RemoveSso(root.Id)))?.Message);
         Assert.Equal(["keycloak"], await ProvidersAsync(root.Id));
 
         UserSignIns.Removal? removal = null;

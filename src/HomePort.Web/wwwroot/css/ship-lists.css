@@ -1,28 +1,26 @@
 /* Admin > Users and Admin > Groups while HomePort follows SHIP. */
 
-/* Stays in view under the header while the list scrolls, and takes no room, so the list doesn't move when it comes and goes. */
+/* A line of its own above the list, there when it's empty too: nothing is covered, and the list never moves for it. */
 .hp-ship-checking {
-  position: sticky;
-  z-index: 5;
-  top: calc(var(--mud-appbar-height, 64px) + 8px);
-  display: flex;
-  justify-content: flex-end;
-  height: 0;
-  pointer-events: none;
-}
-
-.hp-ship-checking > div {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: max-content;
-  padding: 6px 14px;
-  border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 18px;
-  background: var(--mud-palette-surface);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
-  color: var(--mud-palette-text-primary);
-  font-size: .875rem;
+  height: 24px;
+  margin: -12px 0 4px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
+.hp-ship-checking .mud-progress-circular {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.hp-ship-problem {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hp-ship-returned {

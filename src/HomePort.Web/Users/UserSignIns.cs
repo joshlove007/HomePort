@@ -120,7 +120,7 @@ internal static class UserSignIns
     /// Removes the user's single sign-on links, or with <paramref name="provider"/> only that provider's link (the
     /// directory's is <c>ldap</c>). The importer's provenance record is never removed. Nobody removes their own last way
     /// to sign in; someone else's account may be left without one (the result says so), like disabling it. Removing a
-    /// single sign-on link also stops trusting the account's username and email for automatic linking
+    /// single sign-on link also ends the sessions signed in with it, and stops trusting the account's username and email for automatic linking
     /// (<see cref="User.IdentifiersTrusted"/>), so only an explicit link brings that sign-in back. <paramref name="files"/>
     /// is what <see cref="SignInMethods.PrepareAsync"/> read before the caller's write transaction.
     /// </summary>
@@ -146,6 +146,12 @@ internal static class UserSignIns
         var links = (await db.ExternalLogins.Where(l => l.UserId == userId).ToListAsync(cancellationToken))
             .Where(l => provider is null ? ExternalLoginKinds.IsSso(l.Provider) : l.Provider == provider)
             .ToList();
+        if (caller.Id == userId && links.Any(l => ExternalLoginKinds.IsSso(l.Provider)))
+        {
+            // Their own needs them to confirm it's them, which that page asks for.
+            return (null, new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.ConfirmFirst));
+        }
+
         var canStillSignIn = await SignInMethods.HasAnyAsync(
             services, user, [.. links.Select(l => l.Id)], withoutDirectoryId: links.Count > 0 && provider == DirectoryIdentity.Provider, files, cancellationToken);
         if (links.Count > 0 && caller.Id == userId && !canStillSignIn)
@@ -172,6 +178,10 @@ internal static class UserSignIns
             var removed = string.Join(", ", links.Select(l => l.Provider).Order(StringComparer.Ordinal));
             AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "user.links-removed", $"{AdminAudit.Describe("User", user.Id, user.Username)}: {removed}");
             await db.SaveChangesAsync(cancellationToken);
+            foreach (var link in links.Where(l => ExternalLoginKinds.IsSso(l.Provider)))
+            {
+                await LinkedSignIns.EndSessionsAsync(db, userId, link.Provider, cancellationToken);
+            }
         }
 
         var comesBack = canStillSignIn && !user.IsLocalAccount && await Auth.ShipDirectory.ShipMode.HasShipLinkAsync(db, links, cancellationToken);

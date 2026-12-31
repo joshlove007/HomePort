@@ -1,3 +1,4 @@
+using HomePort.Web.Hosting;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,7 +13,7 @@ internal sealed record TabUrlContext(string Domain, string Username, string Emai
     {
         var caller = Auth.CurrentUser.From(http);
         return new TabUrlContext(
-            http.Request.Host.Value ?? string.Empty,
+            http.Request.Authority(),
             user?.Username ?? caller.Username ?? string.Empty,
             user?.Email ?? string.Empty,
             groupName ?? string.Empty,
