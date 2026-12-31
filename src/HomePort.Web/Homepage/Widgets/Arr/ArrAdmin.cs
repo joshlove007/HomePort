@@ -59,11 +59,18 @@ internal static class ArrAdmin
 
             var isAdmin = caller.GroupId == GroupLevels.Admin;
             var saved = await settings.GetAsync<ArrSettings>(app.Section, cancellationToken);
+            if (isAdmin && ServerKeys.Problem(form.Url, form.Token) is { } unpaired)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, unpaired);
+            }
+
             if (isAdmin && ServerKeys.KeepsSome(form.Token))
             {
-                if (Filled(saved, form, await secrets.GetAsync(app.TokenSecret, cancellationToken)) is not { } keys)
+                var stored = await secrets.GetAsync(app.TokenSecret, cancellationToken);
+                var (keys, problem) = Filled(saved, form, stored, await secrets.VersionAsync(app.TokenSecret, cancellationToken));
+                if (keys is null)
                 {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
                 }
 
                 form = form with { Token = keys };
@@ -134,12 +141,18 @@ internal static class ArrAdmin
             return (false, caller is null ? AdminError.NotAuthorized.Message : OnlyAdminsTest);
         }
 
+        if (ServerKeys.Problem(form.Url, form.Token) is { } unpaired)
+        {
+            return (false, unpaired);
+        }
+
         if (ServerKeys.KeepsSome(form.Token))
         {
             var (saved, stored) = await ReadSavedAsync(services, app, cancellationToken);
-            if (Filled(saved, form, stored) is not { } keys)
+            var (keys, problem) = Filled(saved, form, stored, await services.GetRequiredService<SecretStore>().VersionAsync(app.TokenSecret, cancellationToken));
+            if (keys is null)
             {
-                return (false, ReenterToken);
+                return (false, problem);
             }
 
             form = form with { Token = keys };
@@ -206,10 +219,10 @@ internal static class ArrAdmin
             await services.GetRequiredService<SecretStore>().GetAsync(app.TokenSecret, cancellationToken)
         ), cancellationToken);
 
-    /// <summary>The form's keys with the kept ones filled in (<see cref="ServerKeys"/>), or null when one must be typed again.</summary>
-    private static string? Filled(ArrSettings saved, ArrForm form, string? stored) =>
-        ServerKeys.Fill(form.Token!, ArrSettings.Positions(form.Url), saved.Urls(), ArrSettings.Positions(stored),
-            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (form.DisableCertCheck, form.UseCustomCertificate)));
+    /// <summary>The form's keys with the kept ones filled in (<see cref="ServerKeys"/>), or null and why not.</summary>
+    private static (string? Keys, string Problem) Filled(ArrSettings saved, ArrForm form, string? stored, string? version) =>
+        ServerKeys.Fill(form.Token!, ArrSettings.Positions(form.Url), saved.Url, ArrSettings.Positions(stored), version,
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (form.DisableCertCheck, form.UseCustomCertificate)), ReenterToken);
 
     /// <summary>The URLs and API keys: what only admins change.</summary>
     internal static AdminError? ValidateConnection(ArrApp app, ArrForm form)

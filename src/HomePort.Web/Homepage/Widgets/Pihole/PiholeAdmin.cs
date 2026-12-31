@@ -50,9 +50,11 @@ internal static class PiholeAdmin
             var next = Effective(stored, form.Settings, isAdmin);
             if (isAdmin && ServerKeys.KeepsSome(form.Token))
             {
-                if (Filled(stored, next, form.Token!, await secrets.GetAsync(PiholeSettings.TokenSecret, cancellationToken)) is not { } passwords)
+                var storedToken = await secrets.GetAsync(PiholeSettings.TokenSecret, cancellationToken);
+                var (passwords, problem) = Filled(stored, next, form.Token!, storedToken, await secrets.VersionAsync(PiholeSettings.TokenSecret, cancellationToken));
+                if (passwords is null)
                 {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
                 }
 
                 form = form with { Token = passwords };
@@ -108,9 +110,11 @@ internal static class PiholeAdmin
         var settings = Effective(stored, form.Settings, isAdmin);
         if (isAdmin && ServerKeys.KeepsSome(form.Token))
         {
-            if (Filled(stored, settings, form.Token!, storedToken) is not { } passwords)
+            var version = await services.GetRequiredService<SecretStore>().VersionAsync(PiholeSettings.TokenSecret, cancellationToken);
+            var (passwords, problem) = Filled(stored, settings, form.Token!, storedToken, version);
+            if (passwords is null)
             {
-                return (false, ReenterToken);
+                return (false, problem);
             }
 
             form = form with { Token = passwords };
@@ -168,6 +172,11 @@ internal static class PiholeAdmin
             {
                 return AdminError.Invalid("Password");
             }
+
+            if (ServerKeys.Problem(url, form.Token) is { } unpaired)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, unpaired);
+            }
         }
 
         return settings.RefreshMs is 0 or (>= HomepageCards.MinRefreshMs and <= HomepageRules.MaxRefreshSeconds * 1000)
@@ -188,13 +197,11 @@ internal static class PiholeAdmin
         RefreshMs = form.RefreshMs,
     };
 
-    /// <summary>The passwords with the kept ones filled in (<see cref="ServerKeys"/>), or null when one must be typed again.</summary>
-    private static string? Filled(PiholeSettings saved, PiholeSettings next, string passwords, string? stored)
-    {
-        var servers = PiholeSettings.Entries(saved.Url);
-        return ServerKeys.Fill(passwords, PiholeSettings.Entries(next.Url), servers, PiholeSettings.Passwords(stored, servers.Count),
-            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)));
-    }
+    /// <summary>The passwords with the kept ones filled in (<see cref="ServerKeys"/>), or null and why not.</summary>
+    private static (string? Keys, string Problem) Filled(PiholeSettings saved, PiholeSettings next, string passwords, string? stored, string? version) =>
+        ServerKeys.Fill(passwords, PiholeSettings.Entries(next.Url), saved.Url,
+            ServerKeys.AtPlaces(saved.Url, PiholeSettings.Passwords(stored, PiholeSettings.Entries(saved.Url).Count)), version,
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)), ReenterToken);
 
     internal static bool KeepsToken(string? token) => SecretStore.KeepsStored(token);
 

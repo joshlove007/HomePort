@@ -49,15 +49,15 @@ public sealed class ServerRowsTests
     [Fact]
     public void Adding_changing_and_removing_a_row_keeps_the_other_keys_with_their_servers()
     {
-        var list = new ServerList("http://a.test,http://b.test", Mask);
+        var list = new ServerList("http://a.test,http://b.test", Mask, "v1");
         var added = new ServerList.Row();
         list.Rows.Add(added);
         list.SetUrl(added, "http://c.test");
         added.Key = "keyc";
-        Assert.Equal(("http://a.test,http://b.test,http://c.test", $"{Mask}@0,{Mask}@1,keyc"), (list.Urls, list.Keys));
+        Assert.Equal(("http://a.test,http://b.test,http://c.test", $"{Mask}@0.v1,{Mask}@1.v1,keyc"), (list.Urls, list.Keys));
 
         list.Rows.RemoveAt(0);
-        Assert.Equal(("http://b.test,http://c.test", $"{Mask}@1,keyc"), (list.Urls, list.Keys));
+        Assert.Equal(("http://b.test,http://c.test", $"{Mask}@1.v1,keyc"), (list.Urls, list.Keys));
 
         list.Rows[0].Key = string.Empty;
         added.Key = string.Empty;
@@ -91,13 +91,7 @@ public sealed class ServerRowsTests
     {
         using var factory = new HomePortFactory();
         var admin = await CallerAsync(factory, GroupLevels.Admin);
-        var secret = widget switch
-        {
-            "sonarr" => ArrApp.Sonarr.TokenSecret,
-            "couchpotato" => CouchPotatoApp.Instance.TokenSecret,
-            "healthchecks" => HealthChecksSettings.ApiKeySecret,
-            _ => PiholeSettings.TokenSecret,
-        };
+        var secret = SecretOf(widget);
         const string A = "http://a.test", B = "http://b.test", C = "http://c.test";
         Assert.Null(await SaveAsync($"{A},{B}", "keya1234,keyb1234"));
 
@@ -120,15 +114,9 @@ public sealed class ServerRowsTests
 
         Task<string?> StoredAsync() => InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(secret, Cancel));
 
-        Task<AdminError?> SaveAsync(string urls, string keys, bool noCheck = false) => widget switch
-        {
-            "sonarr" => InScopeAsync(factory, s => ArrAdmin.SaveAsync(s, admin, ArrApp.Sonarr, new ArrForm(urls, keys, noCheck, false, false, false, false, true, 7, 7), Cancel)),
-            "couchpotato" => AdminPage.RunAsCallerAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), admin, TimeProvider.System,
-                (s, caller) => KeyedAppAdmin.SaveAsync(s, caller, CouchPotatoApp.Instance, new KeyedAppForm(urls, keys, noCheck, false), Cancel)),
-            "healthchecks" => InScopeAsync(factory, s => HealthChecksAdmin.SaveAsync(s.GetRequiredService<HomePortDb>(), s.GetRequiredService<SettingsStore>(), s.GetRequiredService<SecretStore>(),
-                TimeProvider.System, admin, new HealthChecksSettings { Url = urls, DisableCertCheck = noCheck }, keys, Cancel)),
-            _ => InScopeAsync(factory, s => PiholeAdmin.SaveAsync(s, admin, new PiholeForm(new PiholeSettings { Url = urls, DisableCertCheck = noCheck }, keys), Cancel)),
-        };
+        // "{Mask}@1" in a call gets the version that's stored now, as on a page just opened.
+        async Task<AdminError?> SaveAsync(string urls, string keys, bool noCheck = false) =>
+            await SaveWidgetAsync(factory, admin, widget, urls, await WithVersionAsync(factory, secret, keys), noCheck);
     }
 
     [Fact]
@@ -140,9 +128,150 @@ public sealed class ServerRowsTests
             PiholeAdmin.SaveAsync(s, admin, new PiholeForm(new PiholeSettings { Url = urls }, passwords), Cancel));
 
         Assert.Null(await SaveAsync("http://a.test", "one,two"));
-        Assert.Equal(PiholeAdmin.ReenterToken, (await SaveAsync("http://a.test,http://b.test", $"{Mask}@0,three"))?.Message);
+        var kept = await WithVersionAsync(factory, PiholeSettings.TokenSecret, $"{Mask}@0,three");
+        Assert.Equal(ServerKeys.NoComma, (await SaveAsync("http://a.test,http://b.test", kept))?.Message);
         Assert.Equal("one,two", await InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(PiholeSettings.TokenSecret, Cancel)));
     }
+
+    [Theory]
+    [InlineData("sonarr")]
+    [InlineData("couchpotato")]
+    [InlineData("healthchecks")]
+    [InlineData("pihole")]
+    public async Task Lists_that_no_longer_pair_are_refused_with_the_reason(string widget)
+    {
+        using var factory = new HomePortFactory();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
+        var secret = SecretOf(widget);
+        const string A = "http://a.test", B = "http://b.test";
+        Assert.Null(await SaveWidgetAsync(factory, admin, widget, $"{A},{B}", "keya1234,keyb1234"));
+
+        // A comma in a typed key, with the other one typed or kept.
+        Assert.Equal(ServerKeys.NoComma, (await SaveWidgetAsync(factory, admin, widget, $"{A},{B}", "one12345,two12345,keyb1234"))?.Message);
+        var kept = await WithVersionAsync(factory, secret, $"one12345,two12345,{Mask}@1");
+        Assert.Equal(ServerKeys.NoComma, (await SaveWidgetAsync(factory, admin, widget, $"{A},{B}", kept))?.Message);
+        Assert.Equal((false, ServerKeys.NoComma), await TestWidgetAsync(factory, admin, widget, $"{A},{B}", kept));
+
+        // A key typed for a server without a URL.
+        var list = new ServerList($"{A},{B}", Mask, await VersionAsync(factory, secret));
+        var row = new ServerList.Row();
+        list.Rows.Add(row);
+        Assert.Equal(Mask, list.Keys);
+        row.Key = "keyc1234";
+        Assert.True(list.MissesUrl(row));
+        Assert.Equal(ServerKeys.MissingUrl, (await SaveWidgetAsync(factory, admin, widget, list.Urls, list.Keys))?.Message);
+        Assert.Equal((false, ServerKeys.MissingUrl), await TestWidgetAsync(factory, admin, widget, list.Urls, list.Keys));
+
+        Assert.Equal("keya1234,keyb1234", await InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(secret, Cancel)));
+    }
+
+    [Theory]
+    [InlineData("sonarr", "keya1234,,keyb1234,keyc1234", "keya1234,keyb1234,keyd1234")]
+    [InlineData("couchpotato", "keya1234,,keyb1234,keyc1234", "keya1234,keyb1234,keyd1234")]
+    [InlineData("healthchecks", "keya1234,keyb1234,keyc1234", "keya1234,keyb1234,keyd1234")]
+    [InlineData("pihole", "keya1234,keyb1234,keyc1234", "keya1234,keyb1234,keyd1234")]
+    public async Task A_gap_in_the_saved_urls_keeps_each_key_with_its_server(string widget, string before, string after)
+    {
+        using var factory = new HomePortFactory();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
+        var secret = SecretOf(widget);
+        const string Same = "http://a.test";
+
+        // As an import can leave it: the page itself doesn't write gaps.
+        await InScopeAsync(factory, async s =>
+        {
+            await s.GetRequiredService<SettingsStore>().SaveAsync(SectionOf(widget), new Dictionary<string, string> { ["url"] = $"{Same},,{Same},{Same}" }, Cancel);
+            await s.GetRequiredService<SecretStore>().SetAsync(secret, before, Cancel);
+            return true;
+        });
+
+        var list = new ServerList($"{Same},,{Same},{Same}", Mask, await VersionAsync(factory, secret));
+        list.Rows.RemoveAt(2);
+        var added = new ServerList.Row { Url = Same, Key = "keyd1234" };
+        list.Rows.Add(added);
+        Assert.Null(await SaveWidgetAsync(factory, admin, widget, list.Urls, list.Keys));
+        Assert.Equal(after, await InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(secret, Cancel)));
+    }
+
+    [Theory]
+    [InlineData("sonarr")]
+    [InlineData("couchpotato")]
+    [InlineData("healthchecks")]
+    [InlineData("pihole")]
+    public async Task An_old_page_doesnt_keep_the_keys_of_servers_changed_since(string widget)
+    {
+        using var factory = new HomePortFactory();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
+        var secret = SecretOf(widget);
+        const string Same = "http://a.test";
+        Assert.Null(await SaveWidgetAsync(factory, admin, widget, $"{Same},{Same},{Same}", "keya1234,keyb1234,keyc1234"));
+        var version = await VersionAsync(factory, secret);
+        var (first, old) = (new ServerList($"{Same},{Same},{Same}", Mask, version), new ServerList($"{Same},{Same},{Same}", Mask, version));
+
+        first.Rows.RemoveAt(0);
+        Assert.Null(await SaveWidgetAsync(factory, admin, widget, first.Urls, first.Keys));
+        old.Rows.RemoveAt(2);
+        Assert.Equal(ServerKeys.ChangedElsewhere, (await SaveWidgetAsync(factory, admin, widget, old.Urls, old.Keys))?.Message);
+        Assert.Equal((false, ServerKeys.ChangedElsewhere), await TestWidgetAsync(factory, admin, widget, old.Urls, old.Keys));
+        Assert.Equal("keyb1234,keyc1234", await InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(secret, Cancel)));
+    }
+
+    [Fact]
+    public async Task Clearing_one_of_several_healthchecks_keys_says_what_to_do()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
+        Assert.Null(await SaveWidgetAsync(factory, admin, "healthchecks", "http://a.test,http://b.test", "keya1234,keyb1234"));
+        var list = new ServerList("http://a.test,http://b.test", Mask, await VersionAsync(factory, HealthChecksSettings.ApiKeySecret));
+        list.Rows[0].Key = string.Empty;
+        Assert.Equal("Enter an API key for each server, or remove the server.", (await SaveWidgetAsync(factory, admin, "healthchecks", list.Urls, list.Keys))?.Message);
+    }
+
+    private static string SecretOf(string widget) => widget switch
+    {
+        "sonarr" => ArrApp.Sonarr.TokenSecret,
+        "couchpotato" => CouchPotatoApp.Instance.TokenSecret,
+        "healthchecks" => HealthChecksSettings.ApiKeySecret,
+        _ => PiholeSettings.TokenSecret,
+    };
+
+    private static string SectionOf(string widget) => widget switch
+    {
+        "sonarr" => ArrApp.Sonarr.Section,
+        "couchpotato" => CouchPotatoApp.Instance.Section,
+        "healthchecks" => HealthChecksSettings.Section,
+        _ => PiholeSettings.Section,
+    };
+
+    private static Task<string?> VersionAsync(HomePortFactory factory, string secret) =>
+        InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().VersionAsync(secret, Cancel));
+
+    private static async Task<string> WithVersionAsync(HomePortFactory factory, string secret, string keys)
+    {
+        var version = await VersionAsync(factory, secret);
+        return string.Join(',', keys.Split(',').Select(key => key.StartsWith(Mask + "@", StringComparison.Ordinal) ? $"{key}.{version}" : key));
+    }
+
+    private static Task<AdminError?> SaveWidgetAsync(HomePortFactory factory, CurrentUser admin, string widget, string urls, string keys, bool noCheck = false) => widget switch
+    {
+        "sonarr" => InScopeAsync(factory, s => ArrAdmin.SaveAsync(s, admin, ArrApp.Sonarr, SonarrForm(urls, keys, noCheck), Cancel)),
+        "couchpotato" => AdminPage.RunAsCallerAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), admin, TimeProvider.System,
+            (s, caller) => KeyedAppAdmin.SaveAsync(s, caller, CouchPotatoApp.Instance, new KeyedAppForm(urls, keys, noCheck, false), Cancel)),
+        "healthchecks" => InScopeAsync(factory, s => HealthChecksAdmin.SaveAsync(s.GetRequiredService<HomePortDb>(), s.GetRequiredService<SettingsStore>(), s.GetRequiredService<SecretStore>(),
+            TimeProvider.System, admin, new HealthChecksSettings { Url = urls, DisableCertCheck = noCheck }, keys, Cancel)),
+        _ => InScopeAsync(factory, s => PiholeAdmin.SaveAsync(s, admin, new PiholeForm(new PiholeSettings { Url = urls, DisableCertCheck = noCheck }, keys), Cancel)),
+    };
+
+    private static Task<(bool Ok, string Message)> TestWidgetAsync(HomePortFactory factory, CurrentUser admin, string widget, string urls, string keys) =>
+        InScopeAsync(factory, s => widget switch
+        {
+            "sonarr" => ArrAdmin.TestAsync(s, admin, ArrApp.Sonarr, SonarrForm(urls, keys, false), Cancel),
+            "couchpotato" => KeyedAppAdmin.TestAsync(s, admin, CouchPotatoApp.Instance, new KeyedAppForm(urls, keys, false, false), Cancel),
+            "healthchecks" => HealthChecksAdmin.TestAsync(s, admin, new HealthChecksSettings { Url = urls }, keys, Cancel),
+            _ => PiholeAdmin.TestAsync(s, admin, new PiholeForm(new PiholeSettings { Url = urls }, keys), Cancel),
+        });
+
+    private static ArrForm SonarrForm(string urls, string keys, bool noCheck) => new(urls, keys, noCheck, false, false, false, false, true, 7, 7);
 
     private static async Task<T> InScopeAsync<T>(HomePortFactory factory, Func<IServiceProvider, Task<T>> work)
     {

@@ -29,9 +29,19 @@ internal static class HealthChecksAdmin
     {
         var stored = await settings.GetAsync<HealthChecksSettings>(HealthChecksSettings.Section, cancellationToken);
         var (next, keys) = Effective(submitted, apiKeys, stored, caller);
-        if (ServerKeys.KeepsSome(keys) && (keys = Filled(stored, next, keys!, await secrets.GetAsync(HealthChecksSettings.ApiKeySecret, cancellationToken))) is null)
+        if (ServerKeys.Problem(next.Url, keys) is { } unpaired)
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterApiKey);
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, unpaired);
+        }
+
+        if (ServerKeys.KeepsSome(keys))
+        {
+            var storedKeys = await secrets.GetAsync(HealthChecksSettings.ApiKeySecret, cancellationToken);
+            (keys, var problem) = Filled(stored, next, keys!, storedKeys, await secrets.VersionAsync(HealthChecksSettings.ApiKeySecret, cancellationToken));
+            if (keys is null)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
+            }
         }
 
         if (Validate(next, keys) is { } invalid)
@@ -62,9 +72,19 @@ internal static class HealthChecksAdmin
         {
             var (stored, storedKeys) = await HealthChecksFeed.ReadSavedAsync(services, cancellationToken);
             var (next, keys) = Effective(form, apiKeys, stored, caller);
-            if (ServerKeys.KeepsSome(keys) && (keys = Filled(stored, next, keys!, storedKeys)) is null)
+            if (ServerKeys.Problem(next.Url, keys) is { } unpaired)
             {
-                return (false, ReenterApiKey);
+                return (false, unpaired);
+            }
+
+            if (ServerKeys.KeepsSome(keys))
+            {
+                var version = await services.GetRequiredService<SecretStore>().VersionAsync(HealthChecksSettings.ApiKeySecret, cancellationToken);
+                (keys, var problem) = Filled(stored, next, keys!, storedKeys, version);
+                if (keys is null)
+                {
+                    return (false, problem);
+                }
             }
 
             if (Validate(next, keys) is { } invalid)
@@ -138,16 +158,16 @@ internal static class HealthChecksAdmin
         if (!KeepsApiKeys(apiKeys) && apiKeys!.Length > 0 &&
             (apiKeys.Length > MaxApiKeyLength || HealthChecksSettings.SplitList(apiKeys).Count() < urls.Count || apiKeys.Any(char.IsControl)))
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, "Enter one API key per URL, separated by commas in the same order.");
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, urls.Count > 1 ? "Enter an API key for each server, or remove the server." : "Enter a valid API key.");
         }
 
         return Upstream.CheckRefresh(settings.RefreshMs);
     }
 
-    /// <summary>The keys with the kept ones filled in (<see cref="ServerKeys"/>), or null when one must be typed again.</summary>
-    private static string? Filled(HealthChecksSettings saved, HealthChecksSettings next, string keys, string? stored) =>
-        ServerKeys.Fill(keys, [.. HealthChecksSettings.SplitList(next.Url)], [.. HealthChecksSettings.SplitList(saved.Url)], [.. HealthChecksSettings.SplitList(stored)],
-            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)));
+    /// <summary>The keys with the kept ones filled in (<see cref="ServerKeys"/>), or null and why not.</summary>
+    private static (string? Keys, string Problem) Filled(HealthChecksSettings saved, HealthChecksSettings next, string keys, string? stored, string? version) =>
+        ServerKeys.Fill(keys, [.. HealthChecksSettings.SplitList(next.Url)], saved.Url, ServerKeys.AtPlaces(saved.Url, [.. HealthChecksSettings.SplitList(stored)]), version,
+            CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)), ReenterApiKey);
 
     internal static bool KeepsApiKeys(string? apiKeys) => SecretStore.KeepsStored(apiKeys);
 

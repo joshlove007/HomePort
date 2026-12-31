@@ -10,12 +10,15 @@ internal sealed class ServerList
 {
     private readonly string _urls;
     private readonly string _keys;
+    private readonly string? _version;
     private readonly int _saved;
 
     /// <param name="urls">The URLs as stored.</param>
     /// <param name="keys">The keys: the mask when there are stored ones, else what was typed.</param>
-    public ServerList(string? urls, string? keys)
+    /// <param name="version">Which save of the stored keys the mask stands for (<see cref="SecretStore.VersionAsync"/>).</param>
+    public ServerList(string? urls, string? keys, string? version = null)
     {
+        _version = version;
         _urls = urls ?? string.Empty;
         _keys = keys ?? string.Empty;
         var parts = _urls.Split(',');
@@ -61,7 +64,7 @@ internal sealed class ServerList
             }
 
             // Without a URL there's nothing to pair a stored key with: it stays as it is.
-            return used is [var only] && string.IsNullOrWhiteSpace(only.Url) ? only.Key : string.Join(',', used.Select(row => row is { Place: { } place } && SecretStore.IsMasked(row.Key) ? ServerKeys.Kept(place) : row.Key));
+            return used is [var only] && string.IsNullOrWhiteSpace(only.Url) ? only.Key : string.Join(',', used.Select(row => row is { Place: { } place } && SecretStore.IsMasked(row.Key) ? ServerKeys.Kept(place, _version) : row.Key));
         }
     }
 
@@ -73,8 +76,13 @@ internal sealed class ServerList
         Rows.InsertRange(Rows.IndexOf(row) + 1, parts.Skip(1).Select(url => new Row { Url = url }));
     }
 
-    // Rows without a URL aren't servers (yet). One is kept, so a key can be typed first.
-    private List<Row> Used => Rows.Where(row => !string.IsNullOrWhiteSpace(row.Url)).ToList() is { Count: > 0 } used ? used : [Rows[0]];
+    /// <summary>Whether a key was typed for a server that has no URL yet, next to other servers. A save refuses it (<see cref="ServerKeys.MissingUrl"/>).</summary>
+    public bool MissesUrl(Row row) => Rows.Count > 1 && string.IsNullOrWhiteSpace(row.Url) && HasTypedKey(row);
+
+    // Rows without a URL or a typed key aren't servers (yet). One is kept, so a key can be typed first.
+    private List<Row> Used => Rows.Where(row => !string.IsNullOrWhiteSpace(row.Url) || HasTypedKey(row)).ToList() is { Count: > 0 } used ? used : [Rows[0]];
+
+    private static bool HasTypedKey(Row row) => !string.IsNullOrWhiteSpace(row.Key) && !SecretStore.IsMasked(row.Key);
 
     private bool Unchanged
     {

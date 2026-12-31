@@ -30,7 +30,7 @@
             <MudCard Outlined="true" Class="mb-4">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-                    <ServerRows App="Healthchecks" Page="api/v1/checks/" Urls="@_form.Url" Keys="@_apiKeys" Changed="now => (_form.Url, _apiKeys) = now" Max="HealthChecksSettings.MaxInstances" Disabled="!_isAdmin"
+                    <ServerRows App="Healthchecks" Page="api/v1/checks/" Urls="@_form.Url" Keys="@_apiKeys" KeysVersion="@_keysVersion" Changed="now => (_form.Url, _apiKeys) = now" Max="HealthChecksSettings.MaxInstances" Disabled="!_isAdmin"
                                 UrlLabel="Checks API URL" Placeholder="@HealthChecksSettings.DefaultUrl" MaxUrlLength="HealthChecksAdmin.MaxUrlLength" MaxKeyLength="HealthChecksAdmin.MaxApiKeyLength"
                                 UrlHelp="The API's checks endpoint. For another project, add a server with the same URL and its own key."
                                 KeyHelp="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
@@ -71,6 +71,7 @@
 
     private HealthChecksSettings? _form;
     private string? _apiKeys;
+    private string? _keysVersion;
     private int _refreshSeconds;
     private bool _isAdmin;
     private (bool Ok, string Message)? _test;
@@ -79,8 +80,9 @@
     private protected override async Task LoadAsync()
     {
         await Connection.ReadingAsync();
-        (_form, var hasKey) = await ReadAsync(async db =>
-            (await new SettingsStore(db, Time).GetAsync<HealthChecksSettings>(HealthChecksSettings.Section),
+        (_keysVersion, _form, var hasKey) = await ReadAsync(async db =>
+            (await Secrets(db).VersionAsync(HealthChecksSettings.ApiKeySecret),
+             await new SettingsStore(db, Time).GetAsync<HealthChecksSettings>(HealthChecksSettings.Section),
              await Secrets(db).ExistsAsync(HealthChecksSettings.ApiKeySecret)));
         _apiKeys = hasKey ? SecretStore.Masked : string.Empty;
         _refreshSeconds = _form.RefreshMs / 1000;

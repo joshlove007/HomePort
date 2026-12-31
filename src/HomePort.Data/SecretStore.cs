@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -73,6 +74,15 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     /// <summary>True when a secret with this name is stored, whether or not it can still be decrypted.</summary>
     public Task<bool> ExistsAsync(string name, CancellationToken cancellationToken = default) =>
         db.Secrets.AsNoTracking().AnyAsync(s => s.Name == name, cancellationToken);
+
+    /// <summary>
+    /// Says which save of this secret is stored now, without saying anything about its value: every save gives another one, also
+    /// of the same value. Null when there's none.
+    /// </summary>
+    public async Task<string?> VersionAsync(string name, CancellationToken cancellationToken = default) =>
+        await db.Secrets.AsNoTracking().Where(s => s.Name == name).Select(s => s.ProtectedValue).FirstOrDefaultAsync(cancellationToken) is { } value
+            ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16]
+            : null;
 
     public async Task RemoveAsync(string name, CancellationToken cancellationToken = default)
     {

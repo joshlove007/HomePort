@@ -28,7 +28,7 @@
                     {
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the URL, the API key and the certificate options, or test the connection.</MudAlert>
                     }
-                    <ServerRows App="@App.Name" Urls="@_url" Keys="@_token" Changed="now => (_url, _token) = now" Max="ArrSource.MaxServers" Disabled="!_isAdmin" Placeholder="@Placeholder"
+                    <ServerRows App="@App.Name" Urls="@_url" Keys="@_token" KeysVersion="@_keysVersion" Changed="now => (_url, _token) = now" Max="ArrSource.MaxServers" Disabled="!_isAdmin" Placeholder="@Placeholder"
                                 MaxUrlLength="ArrAdmin.MaxUrlLength" MaxKeyLength="ArrAdmin.MaxTokenLength" UrlHelp="The address HomePort's server uses, with any URL base."
                                 KeyHelp="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -83,6 +83,7 @@
     private ArrForm? _form;
     private string? _url;
     private string? _token;
+    private string? _keysVersion;
     private bool _disableCertCheck;
     private bool _useCustomCertificate;
     private bool _unmonitored;
@@ -108,6 +109,7 @@
         _form = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
+            _keysVersion = await Secrets(db).VersionAsync(App.TokenSecret);
             return ArrAdmin.FormOf(
                 await store.GetAsync<ArrSettings>(App.Section),
                 await store.GetAsync<CalendarWindowSettings>(CalendarWindowSettings.Section),

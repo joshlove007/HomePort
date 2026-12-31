@@ -30,7 +30,7 @@
                     {
                         <MudAlert Severity="Severity.Info" Class="my-2">Only admins can change the addresses, the password and the certificate options.</MudAlert>
                     }
-                    <ServerRows App="Pi-hole" Urls="@_form.Url" Keys="@_token" Changed="now => (_form.Url, _token) = now" Max="PiholeSettings.MaxServers" Disabled="!_isAdmin"
+                    <ServerRows App="Pi-hole" Urls="@_form.Url" Keys="@_token" KeysVersion="@_keysVersion" Changed="now => (_form.Url, _token) = now" Max="PiholeSettings.MaxServers" Disabled="!_isAdmin"
                                 UrlLabel="Pi-hole URL" KeyLabel="Password or app password" Placeholder="http://pi.hole" MaxUrlLength="PiholeAdmin.MaxUrlLength" MaxKeyLength="PiholeAdmin.MaxTokenLength"
                                 UrlHelp="The address HomePort's server uses."
                                 KeyHelp="Write-only. Empty when Pi-hole has no password. With two-factor sign-in on, use an app password (Settings > Web interface / API). Type it again when you change the address or weaken the certificate check." />
@@ -65,6 +65,7 @@
 
     private PiholeSettings? _form;
     private string? _token;
+    private string? _keysVersion;
     private int _refreshSeconds;
     private bool _isAdmin;
     private bool _busy;
@@ -76,6 +77,7 @@
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
+        _keysVersion = await services.GetRequiredService<SecretStore>().VersionAsync(PiholeSettings.TokenSecret);
         _form = await services.GetRequiredService<SettingsStore>().GetAsync<PiholeSettings>(PiholeSettings.Section);
         _token = await services.GetRequiredService<SecretStore>().ExistsAsync(PiholeSettings.TokenSecret) ? SecretStore.Masked : string.Empty;
         _refreshSeconds = _form.RefreshMs / 1000;

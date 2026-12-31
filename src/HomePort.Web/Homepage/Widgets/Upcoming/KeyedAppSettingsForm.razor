@@ -28,7 +28,7 @@
                 {
                     <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the connection or test it.</MudAlert>
                 }
-                <ServerRows App="@App.Name" Urls="@_form.Url" Keys="@_form.Token" Changed="now => (_form.Url, _form.Token) = now" Max="ArrSource.MaxServers" Disabled="!_isAdmin" Placeholder="@App.Placeholder"
+                <ServerRows App="@App.Name" Urls="@_form.Url" Keys="@_form.Token" KeysVersion="@_keysVersion" Changed="now => (_form.Url, _form.Token) = now" Max="ArrSource.MaxServers" Disabled="!_isAdmin" Placeholder="@App.Placeholder"
                             MaxUrlLength="ArrAdmin.MaxUrlLength" MaxKeyLength="ArrAdmin.MaxTokenLength" UrlHelp="The address HomePort's server uses, with any URL base."
                             KeyHelp="@($"{App.KeyHelp} Write-only: leave as is to keep it, clear it to remove it. Type it again when you change the URL or weaken the certificate check.")" />
                 <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -51,6 +51,7 @@
 
     private readonly FormSnapshot _saved = new();
     private KeyedAppFields? _form;
+    private string? _keysVersion;
     private (bool Ok, string Message)? _test;
     private bool _busy;
     private bool _isAdmin;
@@ -61,8 +62,10 @@
         var (settings, hasToken) = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
+            var secrets = new SecretStore(db, Protection, Time, SecretLog);
+            _keysVersion = await secrets.VersionAsync(App.TokenSecret);
             return (await store.GetAsync<ServerListSettings>(App.Section),
-                await new SecretStore(db, Protection, Time, SecretLog).ExistsAsync(App.TokenSecret));
+                await secrets.ExistsAsync(App.TokenSecret));
         });
         _isAdmin = await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
         _form = KeyedAppFields.From(KeyedAppAdmin.FormOf(settings, hasToken));
