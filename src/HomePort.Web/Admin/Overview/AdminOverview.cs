@@ -12,6 +12,7 @@ using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Settings;
 using HomePort.Web.Tabs;
 using HomePort.Web.Users;
+using HomePort.Web.Users.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -127,6 +128,12 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         {
             health.Add(new("Database", HumanText.Size(DatabaseBytes(databasePath)), HealthLevel.Neutral,
                 backup is { } copied ? $"Last automatic copy {HumanText.Ago(copied, now)}" : "No automatic copy yet"));
+            // Only on the page: the API and diagnostics answers, which get pasted elsewhere, don't name people here.
+            if (withActivity && await UserIdentity.WrittenDifferentlyAsync(db, cancellationToken) is { Count: > 0 } alike)
+            {
+                health.Add(AlikeRow(alike));
+            }
+
             health.Add(CredentialsRow(await CredentialReminders.FindAsync(db, services.GetRequiredService<HomepageWidgets>(), now, cancellationToken)));
         }
 
@@ -409,6 +416,11 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 $"{build} · joshlove007/homeport:latest was published {HumanText.Ago(update.Published, now)}. Pull it and recreate the container to update.",
                 $"{RepositoryUrl}/compare/{commit}...main", "What's new");
     }
+
+    // With their numbers, to tell them apart.
+    private static HealthRow AlikeRow(IReadOnlyList<IReadOnlyList<(int Id, string Username)>> alike) =>
+        new("Account names", string.Join("; ", alike.Select(set => string.Join(", ", set.Select(user => $"{user.Username} (user {user.Id})")))), HealthLevel.Warn,
+            "The user name, principal name or email of these accounts only differs in how accents are written. They keep working as they are. Change all but one.", "/admin/users", "Users");
 
     private static HealthRow CredentialsRow(IReadOnlyList<CredentialDue> due) => due.Count switch
     {

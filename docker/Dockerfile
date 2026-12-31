@@ -25,12 +25,8 @@ RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETAR
 # The chiseled image lacks two things HomePort needs, and Canonical's chisel tool cuts just those (and what they depend
 # on) out of the Ubuntu packages, so the final image still has no shell or package manager:
 # - the native OpenLDAP client library, for AD/LDAP sign-in;
-# - time zone data (/usr/share/zoneinfo), without which .NET on Linux knows only UTC: browser zones like Europe/London,
-#   calendar feed TZIDs, cron schedules and a TZ setting would all fall back to UTC or a fixed offset. tzdata-legacy adds
-#   the older names some browsers and calendar feeds still use (Asia/Calcutta, Europe/Kiev, US/Central).
-# InvariantGlobalization stays on: HomePort formats with the invariant culture, so ICU (the "-extra" base image, about
-# 16 MB more to download) would only add Windows zone names in calendar feeds, which fall back to the feed's own
-# VTIMEZONE anyway.
+# - tzdata-legacy: the older time zone names some browsers and calendar feeds still use (Asia/Calcutta, Europe/Kiev,
+#   US/Central). The base image has the current ones.
 FROM --platform=$BUILDPLATFORM ubuntu:26.04 AS slices
 ARG TARGETARCH
 ARG BUILDARCH
@@ -42,10 +38,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && tar -xzf /tmp/chisel.tgz -C /usr/local/bin chisel \
  && mkdir /rootfs \
  && chisel cut --arch "$TARGETARCH" --release ubuntu-26.04 --root /rootfs \
-      libldap2_libs tzdata_zoneinfo tzdata-legacy_zoneinfo
+      libldap2_libs tzdata-legacy_zoneinfo
 
-# Ubuntu chiseled: no shell, no package manager, runs as the non-root "app" user.
-FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
+# Ubuntu chiseled: no shell, no package manager, runs as the non-root "app" user. "-extra" adds ICU and time zone data.
+# HomePort needs ICU so names with accents are the same however a device writes them (é as one character, or e and an
+# accent): without it .NET leaves them as they are and says nothing. Numbers and dates still use the invariant culture.
+# CI checks both in the built image (--check-text).
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled-extra
 COPY --from=slices /rootfs/ /
 WORKDIR /app
 COPY --from=build /app ./

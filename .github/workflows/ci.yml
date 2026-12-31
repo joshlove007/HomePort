@@ -210,6 +210,8 @@ jobs:
           test -n "$script"
           curl -fsS -o /dev/null "http://localhost:18080/$script"
           test "$(docker inspect -f '{{.Config.User}}' homeport:smoke)" != ""
+          # Accents and time zones, with the image's own settings
+          docker run --rm homeport:smoke --check-text
           # AD/LDAP sign-in needs the native client library in the shell-less image, and time zones need zone data
           # (including the legacy names some browsers still report)
           cid=$(docker create homeport:smoke) && files=$(docker export "$cid" | tar -t) && docker rm "$cid"
