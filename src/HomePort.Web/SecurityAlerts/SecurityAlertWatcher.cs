@@ -51,7 +51,7 @@ internal sealed partial class SecurityAlertWatcher(
                 {
                     await ScanAsync(stoppingToken);
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException && exception is not OutOfMemoryException)
+                catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     LogScanFailed(logger, exception.GetType().Name);
                 }

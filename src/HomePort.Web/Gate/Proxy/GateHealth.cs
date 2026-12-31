@@ -34,7 +34,7 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
             {
                 await CheckAllAsync(stoppingToken);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (e is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 // A failed round must never stop the host; the next one tries again.
                 LogRoundFailed(logger, e.GetType().Name);

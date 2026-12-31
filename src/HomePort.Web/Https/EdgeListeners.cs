@@ -157,7 +157,7 @@ internal sealed partial class EdgeListeners(
                 {
                     await BringInLineAsync(_settings, stoppingToken);
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException)
+                catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     LogFailed(logger, exception.GetType().Name);
                     Report(_status with { Problem = "Something went wrong while opening the ports. HomePort tries again in a moment; its log says more." });

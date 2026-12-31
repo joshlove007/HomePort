@@ -64,8 +64,7 @@ internal sealed partial class UpdateCheck(IHttpClientFactory clients, HomePortOp
             var newer = running is { } mine && latest is { } current && current.Digest != mine.Digest && current.Updated > mine.Updated;
             Volatile.Write(ref _notice, newer ? new UpdateNotice(latest!.Value.Updated) : null);
         }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidDataException ||
-                                          (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             LogCheckFailed(logger, exception.Message);
         }

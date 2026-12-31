@@ -2,7 +2,6 @@ using HomePort.Data;
 using HomePort.Web.Compat;
 using HomePort.Web.Hosting;
 using HomePort.Web.SecurityAlerts;
-using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Backups;
 
@@ -34,7 +33,7 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
                 {
                     await scope.ServiceProvider.GetRequiredService<SecurityAlertWatcher>().ScanAsync(cancellationToken);
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     LogFailed(logger, exception);
                 }
@@ -46,8 +45,9 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
                 PendingRestore.Complete(scope.ServiceProvider.GetRequiredService<HomePortOptions>().ResolvedDataPath, logger);
             }
         }
-        catch (SqliteException exception)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // Not a reason for HomePort not to start.
             LogFailed(logger, exception);
         }
 
@@ -72,8 +72,9 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
                 await using var scope = scopes.CreateAsyncScope();
                 await RunDueAsync(scope.ServiceProvider, stoppingToken);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
+            catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
+                // Whatever it is: the next tick tries again, and an exception out of here would stop HomePort.
                 LogFailed(logger, exception);
             }
         }

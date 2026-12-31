@@ -28,7 +28,7 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Time
                     await using var scope = scopes.CreateAsyncScope();
                     await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException && exception is not OutOfMemoryException)
+                catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     LogPruneFailed(logger, exception.GetType().Name);
                 }
