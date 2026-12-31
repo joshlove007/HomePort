@@ -24,7 +24,7 @@ namespace HomePort.Tests;
 /// <summary>Addresses whose host name has no ASCII form: refused where an address is saved, and harmless in one that's there already.</summary>
 public sealed class HostNameTests(FrontDoorFixture fixture) : IClassFixture<FrontDoorFixture>
 {
-    private const string Invalid = "https://app-.bücher.example";
+    private const string Invalid = "https://xn--ü.example";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -38,7 +38,7 @@ public sealed class HostNameTests(FrontDoorFixture fixture) : IClassFixture<Fron
     [InlineData("https://app-.example.com/", "app-.example.com", true)]
     [InlineData("http://192.168.1.10/", "192.168.1.10", true)]
     [InlineData("http://[fe80::1]/", "fe80::1", true)]
-    [InlineData("https://app-.bücher.example/", "app-.bücher.example", false)]
+    [InlineData("https://xn--ü.example/", "xn--ü.example", false)]
     [InlineData("https://-bücher.example/", "-bücher.example", false)]
     public void A_host_name_is_read_without_an_exception(string address, string name, bool valid)
     {
@@ -72,7 +72,7 @@ public sealed class HostNameTests(FrontDoorFixture fixture) : IClassFixture<Fron
 
     [Theory]
     [InlineData(PortalMode.Full, Invalid + "/")]
-    [InlineData(PortalMode.Full, "//app-.bücher.example/")]
+    [InlineData(PortalMode.Full, "//xn--ü.example/")]
     [InlineData(PortalMode.Full, "https://-bücher.example/")]
     [InlineData(PortalMode.FrontDoor, Invalid + "/")]
     public async Task A_saved_tab_with_such_an_address_shows_without_a_dot(string mode, string address)
