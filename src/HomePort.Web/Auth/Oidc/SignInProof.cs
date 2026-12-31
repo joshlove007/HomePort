@@ -392,17 +392,30 @@ internal static class SignInProof
     /// An admin API call that makes a change which may ask (<see cref="AdminCall.ConfirmAsync"/>), with what its person sent
     /// checked. Before the write transaction: a directory can be slow. Tokens have their own rules.
     /// </summary>
-    public static async Task<AdminCall> ForCallAsync(AdminCall call, HttpContext http, ConfirmGroup group, string? code, string? password, string what)
+    public static Task<AdminCall> ForCallAsync(AdminCall call, HttpContext http, ConfirmGroup group, string? code, string? password, string what) =>
+        ForCallAsync(call, http, [group], code, password, what);
+
+    /// <summary>As the other, for a change that may ask for any of <paramref name="groups"/>.</summary>
+    public static async Task<AdminCall> ForCallAsync(AdminCall call, HttpContext http, IReadOnlyList<ConfirmGroup> groups, string? code, string? password, string what)
     {
         if (call.IsToken)
         {
             return call;
         }
 
-        var (stamp, error) = await ForApiAsync(http, call.Caller, group, code, password, what);
+        // A code works once, so it goes to the group that asks most and does for the others too. Where that one is refused,
+        // what asks less may still go on by itself.
+        var strictest = (await StepUp.SettingsAsync(call.Services, http.RequestAborted)).Strictest(groups);
+        var first = await ForApiAsync(http, call.Caller, strictest, code, password, what);
+        var results = new Dictionary<ConfirmGroup, (string? Stamp, AdminError? Error)> { [strictest] = first };
+        foreach (var group in groups.Where(g => g != strictest))
+        {
+            results[group] = first.Error is not null && await ForApiAsync(http, call.Caller, group, null, null, what) is { Error: null } passed ? passed : first;
+        }
+
         // The check may have left the account tracked, as it was before the transaction.
         call.Db.ChangeTracker.Clear();
-        return call with { Confirmation = Confirmation.Checked(group, stamp, error) };
+        return call with { Confirmation = Confirmation.Checked(results) };
     }
 
     /// <summary>The refusal under the action's own codes: <c>stepup.code</c> as <c>token.high-code</c>, say.</summary>

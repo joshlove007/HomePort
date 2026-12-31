@@ -547,7 +547,7 @@
         await RunAsync(async () =>
         {
             var error = await ChangeConfirmedAsync(ConfirmWords, call =>
-                GateAdmin.SaveAppAsync(call.Db, call.Caller, Time, Options, form, token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call.Services.GetRequiredService<SecretStore>()), $"Saved {form.Host}");
+                GateAdmin.SaveAppAsync(call.Db, call.Caller, Time, Options, form, (group, token) => call.ConfirmAsync(group, token), call.Services.GetRequiredService<SecretStore>()), $"Saved {form.Host}");
             if (error is null)
             {
                 CloseEditor();

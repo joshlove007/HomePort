@@ -115,14 +115,14 @@ internal sealed class Confirmation(string? code)
     private Func<AdminCall, ConfirmGroup, CancellationToken, Task<AdminError?>>? _instead;
 
     /// <summary>
-    /// Checked for <paramref name="checkedFor"/> before the write transaction (<see cref="Oidc.SignInProof.ForApiAsync"/>): the
-    /// stamp must still hold, or <paramref name="error"/> is the refusal.
+    /// Checked for each group in <paramref name="results"/> before the write transaction (<see cref="Oidc.SignInProof.ForApiAsync"/>): the
+    /// stamp must still hold, or the error is the refusal.
     /// </summary>
-    public static Confirmation Checked(ConfirmGroup checkedFor, string? stamp, AdminError? error) => new(null)
+    public static Confirmation Checked(IReadOnlyDictionary<ConfirmGroup, (string? Stamp, AdminError? Error)> results) => new(null)
     {
-        _instead = async (call, group, cancellationToken) => group != checkedFor
-            ? throw new InvalidOperationException($"Confirmed for {checkedFor}, but the change asks for {group}.")
-            : error ?? await Oidc.SignInProof.StillAsync(call.Db, call.Caller, stamp, cancellationToken),
+        _instead = async (call, group, cancellationToken) => !results.TryGetValue(group, out var result)
+            ? throw new InvalidOperationException($"Confirmed for {string.Join(", ", results.Keys)}, but the change asks for {group}.")
+            : result.Error ?? await Oidc.SignInProof.StillAsync(call.Db, call.Caller, result.Stamp, cancellationToken),
     };
 
     /// <summary>Nobody is asked now; <paramref name="note"/> hears what for. For a plan's steps, whose approval asks.</summary>

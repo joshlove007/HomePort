@@ -226,7 +226,7 @@ internal static class GateAdmin
 
     public static async Task<AdminError?> SaveAppAsync(
         HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, GateAppForm form,
-        Func<CancellationToken, Task<AdminError?>> confirm, SecretStore? secrets = null)
+        Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, SecretStore? secrets = null)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -239,12 +239,12 @@ internal static class GateAdmin
             return error;
         }
 
-        if (NeedsProof(db, app!) && await confirm(CancellationToken.None) is { } unconfirmed)
+        var opening = await OpeningAsync(db, app!);
+        if (await ConfirmAsync(db, app!, opening, confirm, CancellationToken.None) is { } unconfirmed)
         {
             return unconfirmed;
         }
 
-        var opening = await OpeningAsync(db, app!);
         await db.SaveChangesAsync();
         await GateHeaderRules.SaveSecretsAsync(secrets, form.NewHeaderSecrets);
         AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
@@ -258,10 +258,58 @@ internal static class GateAdmin
     }
 
     /// <summary>
+    /// Has the person confirm it's them for each group that saving the tracked <paramref name="app"/> asks for
+    /// (<see cref="Asks"/>): null when it may be saved.
+    /// </summary>
+    internal static async Task<AdminError?> ConfirmAsync(
+        HomePortDb db, GatedApp app, GateOpening? opening, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
+    {
+        foreach (var group in Asks(db, app, opening))
+        {
+            if (await confirm(group, cancellationToken) is { } unconfirmed)
+            {
+                return unconfirmed;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>What saving the tracked <paramref name="app"/>, which opens <paramref name="opening"/>, has a person confirm.</summary>
+    internal static IEnumerable<ConfirmGroup> Asks(HomePortDb db, GatedApp app, GateOpening? opening)
+    {
+        if (NeedsProof(db, app))
+        {
+            yield return ConfirmGroup.Addresses;
+        }
+
+        if (opening is not null || ChangesWhoSkipsSignIn(db, app))
+        {
+            yield return ConfirmGroup.AppAccess;
+        }
+    }
+
+    // Another mode, other LAN networks of its own or one more path open to the LAN. A new app asks when it lets the LAN in.
+    private static bool ChangesWhoSkipsSignIn(HomePortDb db, GatedApp app)
+    {
+        var entry = db.Entry(app);
+        if (entry.State == EntityState.Added)
+        {
+            return app.Mode is GateMode.Lan or GateMode.LanOnly || LanPaths(app).Any();
+        }
+
+        var before = (GatedApp)entry.OriginalValues.ToObject();
+        return before.Mode != app.Mode || !before.LanCidrs.ToHashSet(StringComparer.Ordinal).SetEquals(app.LanCidrs) || LanPaths(app).Except(LanPaths(before), StringComparer.Ordinal).Any();
+
+        static IEnumerable<string> LanPaths(GatedApp app) => app.PathRules.Where(rule => rule.Access == GatePathAccess.LanOnly).Select(rule => rule.Prefix);
+    }
+
+    /// <summary>
     /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
     /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
     /// visitors' cookies, learns who they are or stops checking the server's certificate. Every change to its header rules
-    /// asks too, their order included. Who gets in, how it looks and turning things off don't ask.
+    /// asks too, their order included. How it looks and turning things off
+    /// don't ask; who gets in without signing in is asked for on its own (<see cref="Asks"/>).
     /// </summary>
     internal static bool NeedsProof(HomePortDb db, GatedApp app)
     {

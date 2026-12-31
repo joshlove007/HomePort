@@ -623,7 +623,7 @@ internal static class DockConnect
             {
                 var (address, addressError) = await AppAddresses.SyncAsync(db, services, admin, services.GetRequiredService<TimeProvider>(), tab, new AppAddressRequest(),
                     // Asked before pairing started (ConfirmAsync).
-                    _ => Task.FromResult<AdminError?>(null));
+                    (_, _) => Task.FromResult<AdminError?>(null));
                 if (addressError is not null)
                 {
                     return addressError;
