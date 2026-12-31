@@ -396,7 +396,8 @@
 
     private void LeavePage()
     {
-        HomePortPages.Leave(Tab);
+        HomePortPages.Leave(Tab, _pageSetGroup);
+        _pageSetGroup = false;
         if (HomePortPages.All.Any(page => page.Path == Tab.Url) || (string.IsNullOrWhiteSpace(Tab.Url) && _appUrl is not null))
         {
             Tab.Url = _appUrl;
@@ -405,11 +406,14 @@
         _appUrl = null;
     }
 
+    // The Admin page put the new tab at Admins; nobody picked that group.
+    private bool _pageSetGroup;
+
     private void SetPage(string? path)
     {
         if (HomePortPages.All.FirstOrDefault(page => page.Path == path) is { } page)
         {
-            HomePortPages.Choose(Tab, page);
+            _pageSetGroup = HomePortPages.Choose(Tab, page, _pageSetGroup);
         }
     }
 
@@ -615,6 +619,7 @@
     /// <summary>Keeps the "hide from above" limit inside the new range, as the save rules require.</summary>
     private void SetGroup(int groupId)
     {
+        _pageSetGroup = false;
         Tab.GroupId = groupId;
         if (Tab.GroupIdMax > groupId)
         {
