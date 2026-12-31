@@ -282,6 +282,42 @@ public sealed class SecretFileRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task What_was_opened_must_be_a_regular_file_at_that_very_path()
+    {
+        // As if it changed after Find: the file is a link by now, or a folder on the way is.
+        var real = Write(_temp.Path, "real", "name");
+        var links = Directory.CreateDirectory(Path.Combine(_temp.Path, "swapped")).FullName;
+        var (file, folder) = (Path.Combine(links, "file"), Path.Combine(links, "folder"));
+        Link(file, real);
+        Link(folder, Path.GetDirectoryName(real)!, folder: true);
+
+        Assert.NotNull(await SecretFileRule.ReadAsync(real, Ct));
+        Assert.Null(await SecretFileRule.ReadAsync(Path.Combine(folder, "name"), Ct));
+        if (OperatingSystem.IsLinux())
+        {
+            await Assert.ThrowsAsync<IOException>(() => SecretFileRule.ReadAsync(file, Ct));
+        }
+        else
+        {
+            Assert.Null(await SecretFileRule.ReadAsync(file, Ct));
+        }
+    }
+
+    [Fact]
+    public async Task A_named_pipe_is_refused_without_waiting_for_a_writer()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Needs mkfifo.");
+        var pipe = Path.Combine(_temp.Path, "pipe");
+        using (var make = System.Diagnostics.Process.Start("mkfifo", [pipe]))
+        {
+            await make.WaitForExitAsync(Ct);
+            Assert.Equal(0, make.ExitCode);
+        }
+
+        Assert.Null(await Task.Run(() => SecretFileRule.ReadAsync(pipe, Ct), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct));
+    }
+
+    [Fact]
     public async Task A_refused_setting_counts_as_missing_and_the_log_names_the_folder_only()
     {
         using var factory = new HomePortFactory();

@@ -116,13 +116,13 @@ public sealed class SecretFileRule
     /// <summary>The text of the file <see cref="Find"/> returned, or null when it isn't a regular file with 1 to <see cref="MaxBytes"/> bytes.</summary>
     internal static async Task<string?> ReadAsync(string path, CancellationToken cancellationToken)
     {
-        // Pipes and devices have no length: they aren't opened, since that could wait forever.
-        if (new FileInfo(path).Length is 0 or > MaxBytes)
+        using var handle = SecretFileHandle.Open(path);
+        if (handle is null || RandomAccess.GetLength(handle) is 0 or > MaxBytes)
         {
             return null;
         }
 
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        await using var stream = new FileStream(handle, FileAccess.Read, bufferSize: 0);
         // One more than allowed, to notice a file that grew since.
         var buffer = new byte[MaxBytes + 1];
         var read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken);
