@@ -628,12 +628,13 @@
 
     // These run once UserMenu.RunAsync has the person's confirmation.
     private Task SignOutEverywhereAsync(User user) =>
-        ChangeAsync(
-            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardOtherAdminAsync(services, caller, user.Id, () =>
+            SessionActions.SignOutEverywhereAsync(services.GetRequiredService<HomePortDb>(), caller, user.Id, Time, CancellationToken.None), CancellationToken.None),
             $"Signed {user.Username} out everywhere");
 
     private Task DeleteAsync(User user) =>
-        ChangeAsync((db, caller) => UserFormSave.DeleteAsync(db, caller, user.Id, Time, CancellationToken.None), $"Deleted {user.Username}");
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardOtherAdminAsync(services, caller, user.Id, () =>
+            UserFormSave.DeleteAsync(services.GetRequiredService<HomePortDb>(), caller, user.Id, Time, CancellationToken.None), CancellationToken.None), $"Deleted {user.Username}");
 
     // For an Admin or Co-Admin the question comes first, then the one to confirm it's you.
     private async Task ResetTwoFactorAsync(User user)

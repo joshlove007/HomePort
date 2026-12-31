@@ -64,13 +64,14 @@ internal static class UserFormSave
 
     /// <summary>
     /// Whether saving <paramref name="form"/> (over <paramref name="user"/>; null when adding) changes who can act as an Admin
-    /// or Co-Admin: it makes one, or changes a name one signs in with or an address their password reset goes to. The person
-    /// then confirms it's them (<see cref="SignInProof"/>), since that lasts longer than the session it's done in.
+    /// or Co-Admin: it makes or unmakes one, locks or disables one or lets them back in, or changes a name one signs in with or
+    /// an address their password reset goes to. The person then confirms it's them (<see cref="SignInProof"/>), since that lasts longer than the session it's done in.
     /// </summary>
     public static bool NeedsProof(User? user, UserForm form) =>
         (form.GroupId <= GroupLevels.CoAdmin && (user is null || form.GroupId < user.GroupId)) ||
         (user?.GroupId <= GroupLevels.CoAdmin &&
-            (!string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) || Differs(form.Email, user.Email) ||
+            (form.GroupId != user.GroupId || form.Locked != user.Locked || form.Disabled != user.Disabled ||
+             !string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) || Differs(form.Email, user.Email) ||
              Differs(form.PrincipalName, user.PrincipalName) || OtherEmailChanges.Differ(user, form.OtherEmailList())));
 
     /// <summary>Whether setting this account's password or resetting its two-factor sign-in needs the person to confirm it's them.</summary>
@@ -97,6 +98,14 @@ internal static class UserFormSave
         await IsAdminAsync(services.GetRequiredService<HomePortDb>(), id, cancellationToken)
             ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), ConfirmGroup.People, code, ProofPurpose, change, cancellationToken)
             : await change();
+
+    /// <summary>
+    /// <see cref="GuardAdminAsync"/> for ending an account or its sessions: another Admin's or Co-Admin's, so nobody clears the way
+    /// by taking the others out first. Signing yourself out never asks.
+    /// </summary>
+    public static Task<AdminError?> GuardOtherAdminAsync(
+        IServiceProvider services, CurrentUser caller, int id, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
+        caller.Id == id ? change() : GuardAdminAsync(services, caller, id, null, change, cancellationToken);
 
     private const string ProofPurpose = "promote-code";
 

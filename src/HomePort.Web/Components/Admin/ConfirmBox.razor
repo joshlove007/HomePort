@@ -29,6 +29,14 @@
             }
             else if (_offer is { } offer)
             {
+                @if (offer.Unclear is { } unclear)
+                {
+                    <MudText Typo="Typo.body2" Class="hp-confirm-unclear">
+                        @unclear didn't say clearly that you used a second step, so HomePort may not be able to count it here.
+                        @(offer.Password ? "Use your password instead, or set up" : "Set up") two-factor sign-in in HomePort under
+                        <MudLink Href="@OidcConfirm.SignInsPage[1..]" Target="_blank">Account › Security</MudLink>@(offer.Password ? "." : ", then enter its code here.")
+                    </MudText>
+                }
                 @if (offer.Code)
                 {
                     <MudText Typo="Typo.body2">Enter the code from your authenticator app.</MudText>

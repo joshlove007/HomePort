@@ -34,7 +34,6 @@ public sealed partial class AdminConfirmListTests
         // Proposing a plan changes nothing yet, and approving it asks on its page.
         "POST /api/admin/v1/plans", "POST /api/admin/v1/plans/{id}/cancel",
         // Only takes something away.
-        "PAGE /admin/users/{UserId:int}/sessions", "DELETE /api/admin/v1/users/{id:int}/sessions", "DELETE /api/admin/v1/users/{id:int}", "DELETE /api/v2/users/{id:int}",
         "DELETE /api/admin/v1/tokens", "DELETE /api/admin/v1/tokens/{id:int}", "DELETE /api/admin/v1/gate/apps/{id:int}", "DELETE /api/v2/backup/{filename}", "DELETE /api/v2/log/{number?}",
         // Whether the gate runs and which networks are at home, never where an app leads.
         "PUT /api/admin/v1/gate/settings",

@@ -55,8 +55,16 @@ internal static class OidcAssurance
     /// <c>otp</c>, <c>hwk</c>, <c>swk</c>, <c>fido</c> or <c>sms</c>; or <c>acr</c> is exactly <paramref name="mfaAcr"/>.
     /// </summary>
     public static bool ProvesSecondFactor(IReadOnlyCollection<string> amr, string? acr, string? mfaAcr) =>
+        SaysSecondFactor(amr, acr, mfaAcr) ||
+        (amr.Contains("pwd", StringComparer.Ordinal) && amr.Any(method => SecondFactors.Contains(method, StringComparer.Ordinal)));
+
+    /// <summary>
+    /// The stricter one for confirming it's them (<see cref="SignInProof"/>), as the suite's standard has it: the provider says
+    /// so itself, with <c>mfa</c> in <c>amr</c> or with <paramref name="mfaAcr"/>. A password next to another method isn't enough:
+    /// a remembered device can be one.
+    /// </summary>
+    public static bool SaysSecondFactor(IReadOnlyCollection<string> amr, string? acr, string? mfaAcr) =>
         amr.Contains("mfa", StringComparer.Ordinal) ||
-        (amr.Contains("pwd", StringComparer.Ordinal) && amr.Any(method => SecondFactors.Contains(method, StringComparer.Ordinal))) ||
         (!string.IsNullOrWhiteSpace(mfaAcr) && acr is not null && string.Equals(acr, mfaAcr.Trim(), StringComparison.Ordinal));
 
     /// <summary>Whether <paramref name="rule"/> asks a second step of someone in group <paramref name="groupId"/>; "admins" means Admins and Co-Admins.</summary>

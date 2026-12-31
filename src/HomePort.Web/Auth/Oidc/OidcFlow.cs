@@ -473,13 +473,14 @@ internal static partial class OidcFlow
         }
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
+        await ShipMode.UseSecondStepAcrAsync(db, info.ProviderId, provider, cancellationToken);
         // The session and its sign-in entry are saved together, so the entry can name the session.
         var session = await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
             new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {info.ProviderId}" },
             describe: session =>
             {
                 info.ApplyTo(session, now);
-                SignInProof.Began(session, user, now, code);
+                SignInProof.Began(session, user, now, code, provider.TwoFactorAcr);
             });
         // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that ran meanwhile
         // can't have missed it.

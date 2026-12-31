@@ -53,6 +53,7 @@ internal static partial class OidcConfirm
     public static string Words(string result) => result switch
     {
         "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
+        "unclear" => "Your provider didn't say clearly that you used a second step, so HomePort can't count it here. Confirm another way, or set up two-factor sign-in in HomePort under Account > Security.",
         "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
         "stale" => "Your provider didn't ask you to sign in again. Try once more.",
         "clock" => "Your provider's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.",
@@ -220,7 +221,14 @@ internal static partial class OidcConfirm
         await db.Sessions.Where(s => s.Id == sessionId && !s.Revoked)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderSid, x => sid ?? x.ProviderSid), cancellationToken);
         var done = returnUrl.Split('?')[0] == http.Request.PathBase + DonePath;
-        await SignInProof.RememberAsync(services, caller, providerId, issuer, secondStep, confirmedAt, forOwn: pending.ForSignIns && !done, cancellationToken);
+        var forOwn = pending.ForSignIns && !done;
+        if (secondStep && !OidcAssurance.SaysSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr))
+        {
+            await SignInProof.RememberUnclearAsync(services, caller, providerId, issuer, forOwn, cancellationToken);
+            return forOwn ? Results.Redirect(returnUrl) : Back(returnUrl, "unclear");
+        }
+
+        await SignInProof.RememberAsync(services, caller, providerId, issuer, secondStep, confirmedAt, forOwn, cancellationToken);
         db.AuditLog.Add(new AuditEntry
         {
             Time = now.UtcDateTime,

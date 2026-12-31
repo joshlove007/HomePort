@@ -25,6 +25,12 @@ internal sealed record SignInProofOffer(bool Code, bool Password, IReadOnlyList<
     /// <summary>The fresh sign-in or password behind <see cref="Confirmed"/>, or null when it's their sign-in just now.</summary>
     public SignInProof.FreshSignIn? Remembered { get; init; }
 
+    /// <summary>
+    /// The one of <see cref="Providers"/> that didn't say clearly that a second step was used, so it may not be able to confirm:
+    /// the other ways are offered as well (<see cref="OidcAssurance.SaysSecondFactor"/>).
+    /// </summary>
+    public string? Unclear { get; init; }
+
     /// <summary>What to do when there's nothing to ask for.</summary>
     public string Missing => SecondStep ? FreshCode.NothingToConfirmWith : Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
 
@@ -95,6 +101,11 @@ internal static class SignInProof
     internal const string ByPassword = "password";
     internal const string WithSecondStep = "mfa:";
     internal const string WithSignIn = "sso:";
+
+    // Signed in there with a second step: counts only while that's trusted. And a second step the provider wasn't clear about,
+    // which does for people's own account and nothing else.
+    private const string AtSignIn = "in:";
+    private const string WithUnclearStep = "unclear:";
 
     public static readonly TimeSpan JustNow = TimeSpan.FromMinutes(10);
 
@@ -210,6 +221,24 @@ internal static class SignInProof
             var how = (secondStep ? WithSecondStep : WithSignIn) + providerId;
             Keep(services, caller.SessionId!, new FreshSignIn(user.SecurityStamp, how, issuer, forOwn));
             await RecordAsync(services, caller.SessionId!, user, how, at, cancellationToken);
+            services.GetRequiredService<IMemoryCache>().Remove(UnclearKey(caller.SessionId!));
+        }
+    }
+
+    /// <summary>
+    /// As <see cref="RememberAsync"/>, when the provider proved a second step only loosely (<see cref="OidcAssurance.ProvesSecondFactor"/>):
+    /// it does where people confirm for their own account, as before, so nobody is kept from setting up a HomePort code there.
+    /// It starts no hours and confirms no Admin's change; the box then offers the other ways.
+    /// </summary>
+    public static async Task RememberUnclearAsync(IServiceProvider services, CurrentUser caller, string providerId, string issuer, bool forOwn, CancellationToken cancellationToken)
+    {
+        if (await FindUserAsync(services, caller, cancellationToken) is { } user)
+        {
+            services.GetRequiredService<IMemoryCache>().Set(UnclearKey(caller.SessionId!), providerId, TimeSpan.FromDays(1));
+            if (forOwn)
+            {
+                Keep(services, caller.SessionId!, new FreshSignIn(user.SecurityStamp, WithUnclearStep + providerId, issuer, ForOwn: true));
+            }
         }
     }
 
@@ -229,17 +258,17 @@ internal static class SignInProof
 
     /// <summary>
     /// A new session whose second step was entered just now starts the hours: with HomePort's <paramref name="code"/>, or the
-    /// provider's when it says so (<c>mfa</c> in <c>amr</c>) with the time of the sign-in, which can be older than the session.
+    /// provider's when it says so (<see cref="OidcAssurance.SaysSecondFactor"/>) with the time of the sign-in, which can be older than the session.
     /// </summary>
-    public static void Began(Session session, User user, DateTime now, string? code)
+    public static void Began(Session session, User user, DateTime now, string? code, string? mfaAcr = null)
     {
         if (code is not null)
         {
             (session.ConfirmedProvider, session.ConfirmedAt) = (Stamped(Totp.LooksLikeRecoveryCode(code) ? ByRecoveryCode : ByCode, user), now);
         }
-        else if (session is { SecondFactor: OidcAssurance.ByProvider, AuthTime: { } at } && session.Amr?.Split(' ').Contains("mfa", StringComparer.Ordinal) == true)
+        else if (session is { SecondFactor: OidcAssurance.ByProvider, AuthTime: { } at } && OidcAssurance.SaysSecondFactor(session.Amr?.Split(' ') ?? [], session.Acr, mfaAcr))
         {
-            (session.ConfirmedProvider, session.ConfirmedAt) = (Stamped(WithSecondStep + OidcSessionInfo.ProviderOf(session.Method), user), at < now ? at : now);
+            (session.ConfirmedProvider, session.ConfirmedAt) = (Stamped(AtSignIn + OidcSessionInfo.ProviderOf(session.Method), user), at < now ? at : now);
         }
     }
 
@@ -278,13 +307,18 @@ internal static class SignInProof
             return !strong && !await ShipMode.FollowsAsync(services.GetRequiredService<HomePortDb>(), user, cancellationToken);
         }
 
-        if (how.StartsWith(WithSecondStep, StringComparison.Ordinal) &&
-            (await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, settings, cancellationToken)).Any(p => how == WithSecondStep + p.Id))
+        if (how.Split(':') is not [var kind, var provider] || kind + ":" == WithUnclearStep)
+        {
+            return false;
+        }
+
+        if (kind + ":" is WithSecondStep or AtSignIn &&
+            (await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, settings, cancellationToken)).Any(p => p.Id == provider))
         {
             return true;
         }
 
-        return !strong && how.Split(':') is [_, var provider] &&
+        return !strong && kind + ":" != AtSignIn &&
                (await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken)).Any(p => p.Id == provider);
     }
 
@@ -409,7 +443,7 @@ internal static class SignInProof
             }
         }
 
-        return (null, await RefusalAsync(http, caller, problem, what, codeField, passwordField, justNow: false));
+        return (null, await RefusalAsync(http, caller, problem, what, codeField, passwordField, justNow: false, own: false));
     }
 
     /// <summary>What helps while <see cref="SignInProofProblem.DirectoryDown"/>.</summary>
@@ -424,7 +458,7 @@ internal static class SignInProof
 
     /// <summary>What an API client has to send, or its person has to do, to confirm it's them.</summary>
     public static async Task<AdminError> RefusalAsync(
-        HttpContext http, CurrentUser caller, SignInProofProblem problem, string what, string codeField, string passwordField, bool justNow)
+        HttpContext http, CurrentUser caller, SignInProofProblem problem, string what, string codeField, string passwordField, bool justNow, bool own = true)
     {
         switch (problem)
         {
@@ -440,7 +474,9 @@ internal static class SignInProof
                 return new AdminError(StatusCodes.Status503ServiceUnavailable, DirectoryDownWords, Code: "stepup.directory");
         }
 
-        var offer = await OfferAsync(http.RequestServices, caller, http.RequestAborted, justNow);
+        var offer = await FindUserAsync(http.RequestServices, caller, http.RequestAborted) is { } user
+            ? await OfferAsync(http.RequestServices, caller, user, justNow, http.RequestAborted, own: own)
+            : SignInProofOffer.None;
         var ways = offer.Providers
             .Select(p => $"open {http.Request.PathBase}/oidc/{p.Id}/confirm?{OidcConfirm.SignInsParameter}=1 in this session to sign in with {p.Name} again, then send this again within {Minutes(JustNow)} minutes")
             .ToList();
@@ -545,7 +581,23 @@ internal static class SignInProof
         var offer = await OfferAsync(services, caller, user, justNow: true, cancellationToken, remembered: false);
         return need == ConfirmNeed.SecondStep && settings.Required && !offer.SecondStep
             ? SignInProofOffer.None with { SecondStep = true, Following = offer.Following }
-            : offer;
+            : offer with { Password = offer.Password && !(need == ConfirmNeed.SecondStep && settings.Required) };
+    }
+
+    // The provider, by name, that proved a second step only loosely: when they signed in, or when they last tried to confirm.
+    private static async Task<string?> UnclearAsync(IServiceProvider services, string sessionId, IReadOnlyList<StepUpProvider> providers, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var id = services.GetRequiredService<IMemoryCache>().Get<string>(UnclearKey(sessionId));
+        if (id is null && await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId && s.SecondFactor == OidcAssurance.ByProvider)
+                .Select(s => new { s.Method, s.Amr, s.Acr }).FirstOrDefaultAsync(cancellationToken) is { } session && OidcSessionInfo.ProviderOf(session.Method) is { } signedInWith)
+        {
+            var provider = (await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken)).GetProvider(signedInWith);
+            await ShipMode.UseSecondStepAcrAsync(db, signedInWith, provider, cancellationToken);
+            id = OidcAssurance.SaysSecondFactor(session.Amr?.Split(' ') ?? [], session.Acr, provider.TwoFactorAcr) ? null : signedInWith;
+        }
+
+        return providers.FirstOrDefault(p => p.Id == id)?.Name;
     }
 
     // While following SHIP, only a sign-in there counts, or a HomePort code.
@@ -578,7 +630,8 @@ internal static class SignInProof
         // Their single sign-on confirms sensitive actions, and so would the new link: a password alone doesn't get there.
         if (secondStep.Count > 0 && settings.Required && GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin))
         {
-            return new(false, false, secondStep, true, false);
+            var unclear = own ? null : await UnclearAsync(services, sessionId, secondStep, cancellationToken);
+            return new(false, unclear is not null && !following && await HasPasswordAsync(services, user, cancellationToken), secondStep, true, false) { Unclear = unclear };
         }
 
         var password = !following && await HasPasswordAsync(services, user, cancellationToken);
@@ -624,4 +677,6 @@ internal static class SignInProof
     }
 
     private static string Key(string sessionId) => "sign-in-proof:" + sessionId;
+
+    private static string UnclearKey(string sessionId) => "sign-in-unclear:" + sessionId;
 }

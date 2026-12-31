@@ -301,8 +301,15 @@ internal static class UsersApiEndpoints
         return await AnswerAsync(call, id, cancellationToken);
     }
 
-    private static async Task<IResult> DeleteAsync(AdminCall call, int id, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
+    private static async Task<IResult> DeleteAsync(
+        AdminCall call, int id, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
     {
+        (call, var unusable) = await ConfirmForAdminAsync(call, id, request, "deleting an Admin's or Co-Admin's account", cancellationToken);
+        if (unusable is not null)
+        {
+            return unusable;
+        }
+
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
             if (await ViewAsync(call, id, cancellationToken) is not { } view)
@@ -315,7 +322,8 @@ internal static class UsersApiEndpoints
                 return changedSince;
             }
 
-            return await StampedAsync(call, () => UserFormSave.DeleteAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken);
+            return await ForAdminAsync(call, id, cancellationToken) ??
+                await StampedAsync(call, () => UserFormSave.DeleteAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken);
         }, cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
@@ -356,13 +364,20 @@ internal static class UsersApiEndpoints
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
 
-    private static async Task<IResult> SignOutEverywhereAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    private static async Task<IResult> SignOutEverywhereAsync(AdminCall call, int id, HttpRequest request, CancellationToken cancellationToken)
     {
+        (call, var unusable) = await ConfirmForAdminAsync(call, id, request, "signing out an Admin or Co-Admin", cancellationToken);
+        if (unusable is not null)
+        {
+            return unusable;
+        }
+
         var error = await AdminWrite.RunAsync(call.Db, async () =>
             await call.Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => (int?)u.GroupId).FirstOrDefaultAsync(cancellationToken) <= GroupLevels.CoAdmin &&
             call.HighRisk("Signing out an Admin or Co-Admin", HighRefusal) is { } high
                 ? high
-                : await StampedAsync(call, () => SessionActions.SignOutEverywhereAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken),
+                : await ForAdminAsync(call, id, cancellationToken) ??
+                  await StampedAsync(call, () => SessionActions.SignOutEverywhereAsync(call.Db, call.Caller, id, call.Time, cancellationToken), cancellationToken),
             cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
@@ -384,27 +399,41 @@ internal static class UsersApiEndpoints
             return refused.ToProblem();
         }
 
-        if (!call.IsToken && call.Caller.Id != id && user.GroupId <= GroupLevels.CoAdmin)
+        (call, var unusable) = await ConfirmForAdminAsync(call, id, request, "resetting an Admin's or Co-Admin's two-factor sign-in", cancellationToken);
+        if (unusable is not null)
         {
-            var body = new ProofBody();
-            if (request.ContentLength is not 0 && request.HasJsonContentType())
-            {
-                (var sent, _, var problem) = await ApiBody.ReadAsync<ProofBody>(request, cancellationToken);
-                if (sent is null)
-                {
-                    return problem!;
-                }
-
-                body = sent;
-            }
-
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.People, body.Code, body.CurrentPassword, "resetting an Admin's or Co-Admin's two-factor sign-in");
+            return unusable;
         }
 
         var error = await AdminWrite.RunAsync(call.Db, async () =>
             await ForAdminAsync(call, id, cancellationToken) ??
             await StampedAsync(call, () => UserSignIns.ResetTwoFactorAsync(call.Services, call.Caller, id, cancellationToken), cancellationToken), cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
+    }
+
+    // For a change without a body of its own to another Admin's or Co-Admin's account: a session's person confirms it's them, and
+    // the body, if there is one, only carries that. An answer when the body can't be read.
+    private static async Task<(AdminCall Call, IResult? Unusable)> ConfirmForAdminAsync(AdminCall call, int id, HttpRequest request, string what, CancellationToken cancellationToken)
+    {
+        if (call.IsToken || call.Caller.Id == id || await call.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { GroupId: <= GroupLevels.CoAdmin } user ||
+            UserRules.CheckCanManage(call.Caller, user) is not null)
+        {
+            return (call, null);
+        }
+
+        var body = new ProofBody();
+        if (request.ContentLength is not 0 && request.HasJsonContentType())
+        {
+            (var sent, _, var problem) = await ApiBody.ReadAsync<ProofBody>(request, cancellationToken);
+            if (sent is null)
+            {
+                return (call, problem);
+            }
+
+            body = sent;
+        }
+
+        return (await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.People, body.Code, body.CurrentPassword, what), null);
     }
 
     // Again in the transaction: the account may have become an Admin's meanwhile. Their own is refused by the change itself.
