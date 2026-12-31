@@ -250,8 +250,8 @@ internal static class GateAdmin
     /// <summary>
     /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
     /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
-    /// visitors' cookies, learns who they are or stops checking the server's certificate. Who gets in, how it looks and
-    /// turning things off don't ask, and header rules have their own rule (<see cref="GateHeaderRules.NeedsProof"/>).
+    /// visitors' cookies, learns who they are or stops checking the server's certificate. Every change to its header rules
+    /// asks too, their order included. Who gets in, how it looks and turning things off don't ask.
     /// </summary>
     internal static bool NeedsProof(HomePortDb db, GatedApp app)
     {
@@ -265,7 +265,7 @@ internal static class GateAdmin
                 : app.CookieAllowList.Except(entry.Property(a => a.CookieAllowList).OriginalValue ?? [], StringComparer.Ordinal).Any() &&
                     entry.Property(a => a.ForwardCookies).OriginalValue != GateCookieForwarding.All) ||
             (entry.ComplexCollection(a => a.HeaderRules).IsModified &&
-                GateHeaderRules.NeedsProof(((GatedApp)entry.OriginalValues.ToObject()).HeaderRules, app.HeaderRules));
+                !GateHeaderRules.Same(((GatedApp)entry.OriginalValues.ToObject()).HeaderRules, app.HeaderRules));
 
         bool TurnedOn(System.Linq.Expressions.Expression<Func<GatedApp, bool>> setting) =>
             entry.Property(setting) is { CurrentValue: true, OriginalValue: false };

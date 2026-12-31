@@ -56,6 +56,9 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: changed header rule for the app")]
     [InlineData("gate: header rules for the app swapped")]
     [InlineData("gate: header no longer kept from the app")]
+    [InlineData("gate: header rule for the app gone")]
+    [InlineData("gate: header rules for other headers swapped")]
+    [InlineData("gate: ordinary header rule gone")]
     [InlineData("gate: changed header rule")]
     [InlineData("gate: protection no longer sent")]
     [InlineData("gate: app's protection removed")]
@@ -105,9 +108,6 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: who gets in")]
     [InlineData("gate: off")]
     [InlineData("gate: less for the app")]
-    [InlineData("gate: ordinary header rule gone")]
-    [InlineData("gate: header rule for the app gone")]
-    [InlineData("gate: header rules for other headers swapped")]
     [InlineData("sign-in page: words")]
     [InlineData("import: who gets in")]
     [InlineData("mail: sender")]
@@ -180,6 +180,7 @@ public sealed partial class AdminConfirmTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { upstream = "http://192.168.0.99/", currentPassword = "wrong" })).Status);
         var rules = new[] { new { on = "response", action = "set", name = "Link", value = "</app.css>; rel=preload" } };
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { headerRules = rules })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { headerRules = Array.Empty<object>() })).Status);
         var forTheApp = new[] { new { on = "request", action = "set", name = "X-Team", value = "guest" } };
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { headerRules = forTheApp })).Status);
         var sameApp = new { format = "homeport-gate/1.1", apps = new[] { new { host = "app.example.com", upstream = "http://192.168.0.20:8989/", group = "User", headerRules = forTheApp } } };

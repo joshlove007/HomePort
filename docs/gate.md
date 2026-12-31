@@ -257,7 +257,7 @@ limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads rea
 ### Header rules
 
 Under **Advanced** in an app's editor. Each rule works on requests **to the app** or on its answers **to the browser**, and
-rules run from top to bottom, up to 30 an app:
+rules run from top to bottom, up to 30 an app. Any change to them asks you to [confirm it's you](sso.md#what-else-asks-for-it):
 
 - **Set** replaces the header, or adds it if it isn't there; **Add** keeps what's there and adds another; **Remove** takes
   it away.

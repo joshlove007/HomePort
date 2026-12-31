@@ -221,51 +221,6 @@ internal static partial class GateHeaderRules
         static (List<GateHeaderRule>, Dictionary<string, string>, string?) Fail(string error) => ([], [], error);
     }
 
-    // What the browser is told to be careful about. A frame rule or a content security policy can't be a header rule at all.
-    private static readonly HashSet<string> Protections = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Strict-Transport-Security", "X-Content-Type-Options", "X-XSS-Protection", "X-Permitted-Cross-Domain-Policies", "X-Download-Options",
-        "Referrer-Policy", "Permissions-Policy", "Feature-Policy", "Origin-Agent-Cluster",
-        "Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy", "Cross-Origin-Resource-Policy",
-    };
-
-    /// <summary>
-    /// Whether an Admin confirms it's them for these rules (<see cref="GateAdmin.NeedsProof"/>): one is new, changed or
-    /// moved past another for the same header, or one that protected something is gone. They decide what the app is told, what
-    /// people's browsers load and where they go.
-    /// </summary>
-    public static bool NeedsProof(IReadOnlyList<GateHeaderRule> before, IReadOnlyList<GateHeaderRule> after)
-    {
-        return after.GroupBy(rule => (rule.Direction, rule.Name.ToUpperInvariant())).Any(header => !KeptInOrder(header)) ||
-            before.Any(rule => Protects(rule) && !after.Any(kept => Equal(kept, rule)));
-
-        // Whether these are all rules from before, in the order they had.
-        bool KeptInOrder(IEnumerable<GateHeaderRule> rules)
-        {
-            using var old = before.GetEnumerator();
-            foreach (var rule in rules)
-            {
-                do
-                {
-                    if (!old.MoveNext())
-                    {
-                        return false;
-                    }
-                }
-                while (!Equal(old.Current, rule));
-            }
-
-            return true;
-        }
-
-        // Taking a header out of requests keeps the app from getting what a visitor's browser sent.
-        static bool Protects(GateHeaderRule rule) => rule.Direction == GateHeaderDirection.Request
-            ? rule.Action == GateHeaderAction.Remove
-            : rule.Action != GateHeaderAction.Remove && Protections.Contains(rule.Name);
-
-        static bool Equal(GateHeaderRule one, GateHeaderRule other) => Same([one], [other]);
-    }
-
     private static bool SameHeader(GateHeaderRule one, GateHeaderRule other) =>
         one.Direction == other.Direction && string.Equals(one.Name, other.Name, StringComparison.OrdinalIgnoreCase);
 

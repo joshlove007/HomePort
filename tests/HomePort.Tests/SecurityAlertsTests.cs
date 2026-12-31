@@ -721,6 +721,20 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task The_page_says_when_a_stored_secret_has_spaces_around_it_without_showing_it()
+    {
+        await UseWebhookAsync();
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("alerts-page-spaces", GroupLevels.Admin));
+        const string Hint = "has a space at its start or end";
+        Assert.DoesNotContain(Hint, await client.GetStringAsync(new Uri("/admin/security-alerts", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+        await SetSecretAsync(SecurityAlertSettings.WebhookSecretName, WebhookSecret + " ");
+        var html = await client.GetStringAsync(new Uri("/admin/security-alerts", UriKind.Relative), Ct);
+        Assert.Contains(Hint, html, StringComparison.Ordinal);
+        Assert.DoesNotContain(WebhookSecret, html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_channel_that_is_off_keeps_its_saved_secrets_and_server_whatever_was_typed()
     {
         await UseSettingsAsync();

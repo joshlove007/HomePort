@@ -583,9 +583,8 @@ its 10 minutes:
 - **Admin › App sign-on** for Jellyfin and Seerr, which get people's passwords when they sign in.
 - **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
   address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending
-  it the identity headers, accepting any certificate from it, a new or changed header rule, or taking away one that
-  sets a protection (such as `Strict-Transport-Security`) or keeps a header from the app. Its name, icon, order and who
-  gets in don't ask, nor does turning something off.
+  it the identity headers, accepting any certificate from it, or any change to its header rules (a new one, one changed,
+  taken away or moved). Its name, icon, order and who gets in don't ask, nor does turning something off.
 - **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
   listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead
   of `https`. HomePort's own address, a gated app's and what another tab already leads to don't ask, whatever the path. A
