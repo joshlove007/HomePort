@@ -121,8 +121,8 @@
                             answer before HTTPS can be turned on.
                         </MudText>
                         <MudRadioGroup T="bool?" @bind-Value="_hasTunnel" Disabled="Locked" Class="hp-radio-stack" aria-label="Does a tunnel or another proxy on your network send visitors here?">
-                            <MudRadio T="bool?" Value="false" Color="Color.Primary"><span class="hp-radio-title">No, visitors come straight here</span></MudRadio>
-                            <MudRadio T="bool?" Value="true" Color="Color.Primary"><span class="hp-radio-title">Yes</span></MudRadio>
+                            <MudRadio T="bool?" Value="false" Color="Color.Primary"><span class="hp-radio-title">No</span><span class="hp-radio-hint">Visitors come straight here.</span></MudRadio>
+                            <MudRadio T="bool?" Value="true" Color="Color.Primary"><span class="hp-radio-title">Yes</span><span class="hp-radio-hint">Some of them come through one.</span></MudRadio>
                         </MudRadioGroup>
                         @if (_hasTunnel == true)
                         {
@@ -167,7 +167,7 @@
                 @if (Dirty)
                 {
                     <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-save">
-                        @if (_saved.State != HttpsState.Off)
+                        @if (_saved.State != HttpsState.Off && (_state != _saved.State || _port != _saved.Port || _address != (_saved.Address ?? string.Empty)))
                         {
                             <MudText Typo="Typo.body2" Class="mb-3">
                                 @(_state == HttpsState.On && _saved.State != HttpsState.On
@@ -409,7 +409,8 @@
         try
         {
             var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
-            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, _address.Length == 0 ? _localAddress : null, _saved!.Version(), _hasTunnel, _tunnels, OverIt);
+            var local = _address.Length == 0 ? _localAddress : _address == _saved!.Address ? _saved.LocalAddress : null;
+            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, local, _saved!.Version(), _hasTunnel, _tunnels, OverIt);
             var host = new Uri(Navigation.BaseUri).IdnHost;
             if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
             {

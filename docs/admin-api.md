@@ -1006,8 +1006,7 @@ Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in
 ## Certificates
 
 This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). They're
-for [HomePort's own HTTPS](https.md), which is off by default. The alerts
-`certificate.unusable` and `certificate.expiring` come before HTTPS can be more than tested.
+for [HomePort's own HTTPS](https.md), which is off by default.
 
 For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
 The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
@@ -1128,7 +1127,8 @@ compares, because devices use their own copy.
   there, its `fingerprint` always.
 - `lastRefusal` is about the request in `pending`: why its latest chain was refused. It's `null` again once that request
   is answered, replaced or gone.
-- `inUse` means HTTPS is listening and at least one address uses it. While HTTPS is off, it's `false`.
+- `inUse` means HTTPS is listening and at least one address uses it: HomePort's own names and those of the gate's apps alike.
+  While HTTPS is off, it's `false`.
 
 **`state`.** An id that has had a certificate is in the first of these that applies, with `pending` filled in under any of
 them:
@@ -1166,9 +1166,19 @@ good for a `DELETE` until one of the first four changes.
   `precondition-failed`, with the current `ETag`.
 - **For a compromised key:** ask with `"newKey": true`, send the chain, then delete `previous` with the `ETag` from that
   `PUT`. After a `412`, read it again and delete only if `previous.fingerprint` is still the compromised one.
-- The last certificate can't be deleted while HomePort's HTTPS is on or being tested: `409` `certificates.last-one`. That's
-  the last one HomePort has the key of, valid or not, and it goes for `previous` too when that's the last. One whose key is
-  gone can always be deleted.
+- **While HomePort's HTTPS is on, the last valid certificate for HomePort's own public name can't be deleted**: `409`
+  `certificates.last-one`, and `detail` names that address.
+  - It covers the name with an exact DNS name, or with a wildcard for exactly one left-most label. The common name (CN) never
+    counts.
+  - It's valid when it's within its dates now, its chain still passes HomePort's rules, and HomePort has its key. HomePort
+    checks that in the same step as the delete, so two deletes at once can't both pass.
+  - When none is valid, the last one HomePort has the key of for that name stays, so a renewal can still replace it.
+  - It goes for `previous` too. A chain that would push out such a `previous`, because the current certificate and the
+    new one are both for other names, gets the same `409`, and its request stays open.
+  - One whose key is gone can always be deleted, and so can one that's only for other names. While HTTPS is off or only
+    tested, any can.
+  - While an Admin is trying to turn HTTPS off or to move HomePort to another name, the rule still counts for how it was,
+    because that may be undone.
 
 ### Codes for certificates
 
@@ -1184,7 +1194,7 @@ These come on top of the [common ones](#errors).
 | `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
 | `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
 | `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
-| `certificates.last-one` | 409 | The last certificate, while HTTPS is on or being tested. |
+| `certificates.last-one` | 409 | The last valid certificate for HomePort's own public name, while HTTPS is on. See [Delete a key](#delete-a-key). |
 | `request.too-large` | 413 | The chain is over 64 KiB. |
 | `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
 | `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |
@@ -1203,8 +1213,9 @@ Admin's choice stays stored, so it wins again by itself once its certificate is 
 ### Alerts for certificates
 
 They come from the audit log: `certificate.install` (a new id or new names, always an alert) and `certificate.renew` (a
-routine renewal, which an Admin can switch off on *Security alerts*). `certificate.unusable` and `certificate.expiring` come
-before HTTPS can be more than tested.
+routine renewal, which an Admin can switch off on *Security alerts*). While HTTPS is on also, always and once each:
+`certificate.unusable` (a certificate that should be used can't be, whoever's it is, or a name has none) and
+`certificate.expiring` (30, 14, 7 and 1 days before the end, not for Rigging's).
 
 ### What this HomePort can do with certificates
 
@@ -1226,8 +1237,8 @@ In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `g
 
 | Call | Scope | Answer |
 | --- | --- | --- |
-| `GET /https` | `read` | `state` (`off`, `testing`), `port`, `redirectPort`, `address`, `localUrl`, `listening`, `redirectListening`, `problem`, and `you`: who HomePort takes this call to be from |
-| `GET /https/visitors` | `audit:read` | `visitors`: the latest 30 addresses HomePort saw, and why one is unknown (`why`: `TrustedProxy`, `ThisServer`, `Gateway`, `ContainerNetwork`, `UnlistedProxy`, `CannotTell` or `None`). Kept in memory only, and empty while HTTPS is off. |
+| `GET /https` | `read` | `state` (`off`, `testing`, `on`), `port`, `redirectPort`, `address`, `localUrl`, `tunnels` (addresses an Admin named as tunnels; `null` when the question isn't answered), `listening`, `redirectListening`, `problem`, and `you`: who HomePort takes this call to be from |
+| `GET /https/visitors` | `audit:read` | `visitors`: the latest 30 addresses HomePort saw, and why one is unknown (`why`: `TrustedProxy`, `ThisServer`, `Gateway`, `ContainerNetwork`, `UnlistedProxy`, `Tunnel`, `CannotTell` or `None`). Kept in memory only, and empty while HTTPS is off. |
 
 ## Overview and diagnostics
 
