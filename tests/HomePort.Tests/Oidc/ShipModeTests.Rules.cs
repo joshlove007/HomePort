@@ -250,7 +250,7 @@ public sealed partial class ShipModeTests
 
         if (problem == "late")
         {
-            _test.Time.Advance(TimeSpan.FromMinutes(11));
+            _test.Time.Offset += TimeSpan.FromMinutes(11);
         }
 
         using var response = await BackAsync(client, authorize);
