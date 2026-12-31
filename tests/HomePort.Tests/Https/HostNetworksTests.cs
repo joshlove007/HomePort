@@ -63,7 +63,7 @@ public sealed class HostNetworksTests
     private static void Check(string? peer, string? why, NetworkFacts? facts, IPAddress? bound)
     {
         var networks = new HostNetworks(TimeProvider.System) { Read = () => facts };
-        var (client, reason) = networks.Client(peer is null ? null : IPAddress.Parse(peer), bound, [IPNetwork.Parse("10.250.80.1/32")]);
+        var (client, reason) = networks.Client(peer is null ? null : IPAddress.Parse(peer), new HttpsSettings { Address = bound?.ToString() }, [IPNetwork.Parse("10.250.80.1/32")]);
         Assert.Equal(why, reason?.ToString());
         Assert.Equal(why is null ? HostNetworks.Plain(IPAddress.Parse(peer!)) : null, client);
     }

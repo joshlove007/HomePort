@@ -5,6 +5,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.Net.Http.Headers;
 
 namespace HomePort.Web.Https;
@@ -51,7 +52,7 @@ internal static class EdgeRequests
             // Whatever answers, the last word before it goes out: an app's own header would have the browser insist on https too.
             http.Response.OnStarting(() =>
             {
-                if (!MaySendHsts(http))
+                if (!IsSettled(http))
                 {
                     http.Response.Headers.Remove(HeaderNames.StrictTransportSecurity);
                 }
@@ -67,7 +68,7 @@ internal static class EdgeRequests
 
             var settings = listeners.Settings;
             var peer = http.Connection.RemoteIpAddress;
-            var (client, why) = networks.Client(peer, settings.Bound, options.Address.Networks);
+            var (client, why) = networks.Client(peer, settings, options.Address.Networks);
             if (forwards && client is not null && SetupOptions.IsLocal(client))
             {
                 networks.NoteForwarder(client);
@@ -76,13 +77,11 @@ internal static class EdgeRequests
 
             http.Connection.RemoteIpAddress = client;
             (http.Items[PeerItem], http.Items[WhyItem]) = (peer, why);
-            var host = GateSettings.NormalizeHostName(http.Request.Host.Host ?? string.Empty);
+            var host = CertificateNames.Asked(http.Request.Host.Host);
             if (edge.IsRedirect)
             {
                 Note();
-                await (names.IsServed(host)
-                    ? AnswerAsync(http, StatusCodes.Status503ServiceUnavailable, "HomePort is testing https here. This port doesn't send anyone to it yet.\n")
-                    : AnswerAsync(http, StatusCodes.Status404NotFound, "Not found\n"));
+                await RedirectAsync(http, settings, options, names.IsServed(host) ? host : null);
                 return;
             }
 
@@ -163,10 +162,58 @@ internal static class EdgeRequests
     }
 
     /// <summary>
-    /// Whether this answer may tell the browser to use nothing but https here from now on. On HomePort's own https not while
-    /// it's only tested: a browser remembers it, so going back would lock people out.
+    /// Whether HomePort tells the browser to use nothing but https here from now on. On its own https only at its own names,
+    /// and only once that's settled (<see cref="IsSettled"/>).
     /// </summary>
-    public static bool MaySendHsts(HttpContext http) => !Is(http);
+    public static bool MaySendHsts(HttpContext http) =>
+        !Is(http) || (IsSettled(http) && http.RequestServices.GetRequiredService<UnknownHosts>().IsOwnName(CertificateNames.Asked(http.Request.Host.Host)));
+
+    /// <summary>
+    /// Whether https is here to stay for the name asked for, so a browser may be told to insist on it, by HomePort or by an app: it's
+    /// on, no change is waiting to be undone, and this connection has a valid certificate for the name that every browser
+    /// trusts. A browser remembers it and doesn't let anyone past a bad certificate then.
+    /// </summary>
+    private static bool IsSettled(HttpContext http) =>
+        !IsLocal(http) && http.RequestServices.GetRequiredService<EdgeListeners>().Settings.State == HttpsState.On &&
+        !http.RequestServices.GetRequiredService<HomePortOptions>().Address.Waiting && HasCertificate(http) &&
+        http.Features.Get<EdgeConnection>()?.Certificate?.Facts.Trust == CertificateTrust.Public;
+
+    /// <summary>Whether this request came over https with a stored certificate that's valid now and covers the name asked for.</summary>
+    public static bool HasCertificate(HttpContext http) =>
+        http.Features.Get<EdgeConnection>() is { IsRedirect: false, Certificate.Facts: { } facts } &&
+        CertificateChooser.IsValid(facts, http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime) &&
+        CertificateNames.Covers(facts.Names, CertificateNames.Asked(http.Request.Host.Host));
+
+    /// <summary>For the audit entry of a sign-in at the server's own address: which one. It shows that this way in works (<see cref="HttpsReadiness"/>).</summary>
+    public static string LocalNote(HttpContext http) =>
+        IsLocal(http) && IPAddress.TryParse(http.Request.Host.Host.Trim('[', ']'), out var address) ? LocalNote(address) : string.Empty;
+
+    /// <summary>What <see cref="LocalNote(HttpContext)"/> says about <paramref name="address"/>.</summary>
+    public static string LocalNote(IPAddress address) => $" at={HostNetworks.Plain(address)}";
+
+    // To the same place over https, where HomePort's public address has it. Not to be remembered, so going back works, and
+    // only for a name that's HomePort's, so nobody can use it to send people elsewhere.
+    private static Task RedirectAsync(HttpContext http, HttpsSettings settings, HomePortOptions options, string? host)
+    {
+        if (host is null)
+        {
+            return AnswerAsync(http, StatusCodes.Status404NotFound, "Not found\n");
+        }
+
+        if (settings.State != HttpsState.On)
+        {
+            return AnswerAsync(http, StatusCodes.Status503ServiceUnavailable, "HomePort is testing https here. This port doesn't send anyone to it yet.\n");
+        }
+
+        if (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) || portal.Scheme != Uri.UriSchemeHttps)
+        {
+            return AnswerAsync(http, StatusCodes.Status503ServiceUnavailable, "HomePort's public address isn't an https one, so this port has nowhere to send anyone.\n");
+        }
+
+        http.Response.Headers.Location = UriHelper.BuildAbsolute(
+            Uri.UriSchemeHttps, portal.IsDefaultPort ? new HostString(host) : new HostString(host, portal.Port), http.Request.PathBase, http.Request.Path, http.Request.QueryString);
+        return AnswerAsync(http, StatusCodes.Status307TemporaryRedirect, "Use https\n");
+    }
 
     private static bool IsHomeAddress(string host) =>
         IPAddress.TryParse(host.Trim('[', ']'), out var address) && !IPAddress.IsLoopback(address) && SetupOptions.IsLocal(HostNetworks.Plain(address));

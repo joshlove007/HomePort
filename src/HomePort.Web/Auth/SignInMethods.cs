@@ -64,7 +64,7 @@ internal static class SignInMethods
         var viaDirectory = !user.DirectorySignInDisabled && ldap.UsedForSignIn &&
                            (user.GroupId > GroupLevels.CoAdmin || user.AuthSource == DirectoryIdentity.Provider) &&
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
-        var viaPassword = !string.IsNullOrEmpty(user.PasswordHash) && (ldap.Mode != LdapSettings.External || user.DirectorySignInDisabled);
+        var viaPassword = HasPassword(user, ldap);
         return (viaDirectory || viaPassword) && await TwoFactorUsableAsync(secrets, user, cancellationToken);
     }
 
@@ -85,6 +85,20 @@ internal static class SignInMethods
 
         return false;
     }
+
+    private static bool HasPassword(User user, LdapSettings ldap) =>
+        !string.IsNullOrEmpty(user.PasswordHash) && (ldap.Mode != LdapSettings.External || user.DirectorySignInDisabled);
+
+    /// <summary>
+    /// Whether <paramref name="user"/> could sign in with nothing but HomePort: a password it keeps itself, and its own
+    /// two-factor sign-in, which has to be on.
+    /// </summary>
+    public static async Task<bool> NeedsOnlyHomePortAsync(IServiceProvider services, User user, CancellationToken cancellationToken) =>
+        user is { Locked: false, Disabled: false } &&
+        (await ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)
+            ? user.IsLocalAccount && !string.IsNullOrEmpty(user.PasswordHash)
+            : HasPassword(user, await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken))) &&
+        await CodeUsableAsync(services.GetRequiredService<SecretStore>(), user, cancellationToken);
 
     /// <summary>
     /// A password or directory sign-in also needs the second step when two-factor sign-in is on: a TOTP secret HomePort

@@ -55,7 +55,7 @@ internal static class HttpsSetup
         });
     }
 
-    internal sealed record HttpsView(string State, int Port, int RedirectPort, string? Address, string? LocalUrl, bool Listening, bool RedirectListening, string? Problem, SeenVisitor You);
+    internal sealed record HttpsView(string State, int Port, int RedirectPort, string? Address, string? LocalUrl, IReadOnlyList<string>? Tunnels, bool Listening, bool RedirectListening, string? Problem, SeenVisitor You);
 
     internal sealed record VisitorsView(IReadOnlyList<VisitorSeen> Visitors);
 
@@ -66,7 +66,7 @@ internal static class HttpsSetup
         https.MapGet("", (HttpContext http, EdgeListeners listeners) =>
             {
                 var (settings, status) = (listeners.Settings, listeners.Status);
-                return TypedResults.Ok(new HttpsView(settings.State.ToString().ToLowerInvariant(), settings.Port, settings.RedirectPort, settings.Address, settings.LocalUrl,
+                return TypedResults.Ok(new HttpsView(settings.State.ToString().ToLowerInvariant(), settings.Port, settings.RedirectPort, settings.Address, settings.LocalUrl, settings.Tunnels,
                     status.Https, status.Redirect, status.Problem, EdgeRequests.Describe(http)));
             })
             .RequireAdminApi(AgentScopes.Read)

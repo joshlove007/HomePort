@@ -80,7 +80,7 @@ internal sealed class EdgeLimits(HostNetworks networks, EdgeListeners listeners,
             return;
         }
 
-        var (client, _) = networks.Client(peer?.Address, listeners.Settings.Bound, options.Address.Networks);
+        var (client, _) = networks.Client(peer?.Address, listeners.Settings, options.Address.Networks);
         var key = client is null ? Unknown : KeyOf(client);
         if (!Open(key, atHome: client is not null && SetupOptions.IsLocal(client)))
         {
