@@ -31,12 +31,12 @@ jobs:
           docker image inspect -f '{{.Config.Env}}' hp:after
           for round in 1 2 3; do
             for t in before after; do
-              docker run -d --name m -p 18080:8080 hp:$t > /dev/null
+              docker run -d --name measured -p 18080:8080 hp:$t > /dev/null
               for i in $(seq 1 60); do curl -fsS -o /dev/null http://localhost:18080/healthz 2>/dev/null && break; sleep 1; done
               for i in $(seq 1 30); do curl -fsS -o /dev/null http://localhost:18080/; done
               sleep 90
-              pid=$(docker inspect -f '{{.State.Pid}}' m)
-              echo "MEM $t round=$round $(sudo grep -E 'VmRSS|RssAnon|RssFile' /proc/$pid/status | tr -s '\t ' ' ' | tr '\n' ' ') stats=$(docker stats --no-stream --format '{{.MemUsage}}' m)"
-              docker rm -f m > /dev/null
+              pid=$(docker inspect -f '{{.State.Pid}}' measured)
+              echo "MEM $t round=$round $(sudo grep -E 'VmRSS|RssAnon|RssFile' /proc/$pid/status | tr -s '\t ' ' ' | tr '\n' ' ') stats=$(docker stats --no-stream --format '{{.MemUsage}}' measured)"
+              docker rm -f measured > /dev/null
             done
           done
