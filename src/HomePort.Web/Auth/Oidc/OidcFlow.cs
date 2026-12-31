@@ -24,7 +24,7 @@ internal static partial class OidcFlow
     /// <summary>HomePort's base URL ending in <c>/</c>: the configured public URL, else the one this request came in on.</summary>
     public static string BaseUrl(HttpContext http)
     {
-        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http);
         return !string.IsNullOrWhiteSpace(publicUrl)
             ? publicUrl.Trim().TrimEnd('/') + "/"
             : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/";
@@ -392,7 +392,7 @@ internal static partial class OidcFlow
         {
             IdentitySync.Refresh(db, user, snapshot);
         }
-        http.Response.Cookies.Delete(OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
+        FlowCookies.Delete(http, OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
         // A newly linked admin's claims weren't kept at the callback, before the second step (User attributes preview).
         if (account.PreviewClaims is { } previewClaims && group == GroupLevels.Admin)
         {

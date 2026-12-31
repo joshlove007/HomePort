@@ -64,10 +64,10 @@ internal sealed class PendingAddress
     public List<string> OldHosts { get; set; } = [];
 
     /// <summary>
-    /// The public address's origin before the change, port included: pages open there keep their live connection while it
-    /// waits, also behind a proxy that passes the host on without its port.
+    /// The public address before the change, or null when there was none. While the change waits, requests there keep the
+    /// old cookies and links (<see cref="AddressSnapshot.PublicUrlFor"/>), and pages open there their live connection.
     /// </summary>
-    public string? OldOrigin { get; set; }
+    public string? OldPublicUrl { get; set; }
 
     /// <summary>The change touches the public address or the proxies, so the confirming request must arrive as it should.</summary>
     public bool ChecksConnection { get; set; }
@@ -98,6 +98,9 @@ internal sealed class AddressSettings
 
     /// <summary>Cookie domains used before, whose copies are expired when a cookie is written or deleted (<see cref="CompatCookies"/>).</summary>
     public List<string> FormerCookieDomains { get; set; } = [];
+
+    /// <summary>Public hosts used over http before a move to https: sign-in cookies issued there don't count any more (<see cref="SessionCookie.PlainCounts"/>).</summary>
+    public List<string> FormerHttpHosts { get; set; } = [];
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
@@ -169,6 +172,7 @@ internal sealed class AddressSettings
             var settings = (AddressSettings?)SettingsStore.Deserialize(json, typeof(AddressSettings)) ?? new AddressSettings();
             settings.Saved ??= new AddressValues();
             settings.FormerCookieDomains ??= [];
+            settings.FormerHttpHosts ??= [];
             if (settings.Pending is { } pending)
             {
                 pending.OldHosts ??= [];
@@ -217,7 +221,7 @@ internal sealed class AddressSettings
 /// </summary>
 internal sealed class AddressSnapshot
 {
-    private AddressSnapshot(AddressValues values, PendingAddress? pending, IEnumerable<string> formerCookieDomains)
+    private AddressSnapshot(AddressValues values, PendingAddress? pending, IEnumerable<string> formerCookieDomains, IEnumerable<string> formerHttpHosts)
     {
         PublicUrl = values.PublicUrl;
         TrustedProxyNetworks = (values.TrustedProxyNetworks ?? []).AsReadOnly();
@@ -226,8 +230,11 @@ internal sealed class AddressSnapshot
         CookieDomain = values.CookieDomain;
         AdditionalHosts = (values.AdditionalHosts ?? []).AsReadOnly();
         PendingHosts = [.. pending?.OldHosts ?? []];
-        PendingOrigin = pending?.OldOrigin;
+        Waiting = pending is not null;
+        PendingUrl = pending?.OldPublicUrl;
+        PendingOrigin = Uri.TryCreate(PendingUrl, UriKind.Absolute, out var oldUrl) ? GateFramingRewrite.Origin(oldUrl) : null;
         FormerCookieDomains = [.. formerCookieDomains.Where(domain => !SameDomain(domain, CookieDomain))];
+        FormerHttpHosts = [.. formerHttpHosts];
         if (Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url))
         {
             PortalHost = GateSettings.NormalizeHostName(url.IdnHost);
@@ -253,10 +260,22 @@ internal sealed class AddressSnapshot
     /// <summary>Names that only answer while a change waits to be confirmed.</summary>
     public IReadOnlyList<string> PendingHosts { get; }
 
-    /// <summary>The old public address's origin, only while a change waits (<see cref="PendingAddress.OldOrigin"/>).</summary>
+    /// <summary>A change waits to be confirmed.</summary>
+    public bool Waiting { get; }
+
+    /// <summary>The old public address, only while a change waits (<see cref="PendingAddress.OldPublicUrl"/>).</summary>
+    public string? PendingUrl { get; }
+
+    /// <summary><see cref="PendingUrl"/>'s origin.</summary>
     public string? PendingOrigin { get; }
 
+    /// <summary>HomePort is at an https address, and no change is waiting that could still take it back to another one.</summary>
+    public bool HttpsForGood => IsHttps(PublicUrl) && !(Waiting && !IsHttps(PendingUrl));
+
     public IReadOnlyList<string> FormerCookieDomains { get; }
+
+    /// <summary><see cref="AddressSettings.FormerHttpHosts"/>.</summary>
+    public IReadOnlyList<string> FormerHttpHosts { get; }
 
     /// <summary><see cref="PublicUrl"/>'s host, lower case.</summary>
     public string? PortalHost { get; }
@@ -268,7 +287,7 @@ internal sealed class AddressSnapshot
     public IReadOnlyList<string> FrameOrigins { get; }
 
     /// <summary>The Compose values as they are; startup refuses the ones HomePort can't use.</summary>
-    public static AddressSnapshot FromCompose(AddressValues compose) => new(compose, null, []);
+    public static AddressSnapshot FromCompose(AddressValues compose) => new(compose, null, [], []);
 
     /// <summary>
     /// <paramref name="settings"/> over <paramref name="compose"/>. A saved value HomePort can't use (edited by hand, say)
@@ -320,8 +339,45 @@ internal sealed class AddressSnapshot
             return null;
         }
 
-        return (new AddressSnapshot(saved.Over(compose), settings.Pending, settings.FormerCookieDomains), unusable);
+        return (new AddressSnapshot(saved.Over(compose), settings.Pending, settings.FormerCookieDomains, settings.FormerHttpHosts), unusable);
     }
+
+    /// <summary>
+    /// The public address this request belongs to. While a change waits both the old and the new one are in use, each with
+    /// its own cookies and links: the scheme tells them apart, or the whole origin when both have the same scheme.
+    /// </summary>
+    public string? PublicUrlFor(HttpContext http)
+    {
+        if (!Waiting)
+        {
+            return PublicUrl;
+        }
+
+        if (IsHttps(PublicUrl) != IsHttps(PendingUrl))
+        {
+            // A proxy at the old https address may not pass the scheme on. Browsers send __Host- cookies only over https.
+            var https = http.Request.IsHttps || (IsHttps(PendingUrl) && HasHostCookie(http.Request));
+            return https == IsHttps(PublicUrl) ? PublicUrl : PendingUrl;
+        }
+
+        return PendingOrigin is not null && PendingOrigin != PortalOrigin &&
+               GateFramingRewrite.NormalizeOrigin($"{http.Request.Scheme}://{http.Request.Host.Value}") == PendingOrigin
+            ? PendingUrl
+            : PublicUrl;
+    }
+
+    /// <summary>
+    /// Whether this request came to the new address of a waiting change between http and https. Browsers don't let an http
+    /// page replace a cookie that was set over https, so nothing may be left there under a name the old address uses.
+    /// </summary>
+    public bool IsOnTrial(HttpContext http) =>
+        Waiting && PendingUrl is not null && IsHttps(PublicUrl) != IsHttps(PendingUrl) && PublicUrlFor(http) == PublicUrl;
+
+    internal static bool IsHttps(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
+
+    private static bool HasHostCookie(HttpRequest request) =>
+        request.Headers.Cookie.Any(header => (header ?? string.Empty).Split(';', StringSplitOptions.TrimEntries)
+            .Any(pair => pair.StartsWith(SessionCookie.SecurePrefix + "homeport", StringComparison.Ordinal)));
 
     internal static bool SameDomain(string? a, string? b) =>
         string.Equals((a ?? string.Empty).Trim().TrimStart('.'), (b ?? string.Empty).Trim().TrimStart('.'), StringComparison.OrdinalIgnoreCase);

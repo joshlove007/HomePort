@@ -10,10 +10,11 @@ namespace HomePort.Web.Gate;
 /// </summary>
 internal static class SignInLinks
 {
-    /// <summary>HomePort's address as people see it: <see cref="HomePortOptions.PublicUrl"/>, else this request's scheme and host.</summary>
+    /// <summary>HomePort's address as people see it: <see cref="HomePortOptions.PublicUrl"/>, else this request's
+    /// scheme and host. While a change waits, a request at the old address gets the old one.</summary>
     public static string PortalBase(HttpContext http)
     {
-        if (http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl)
+        if (http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http) is { Length: > 0 } publicUrl)
         {
             return publicUrl.TrimEnd('/');
         }

@@ -190,6 +190,13 @@ through a proxy it trusts. The old address keeps answering while the change wait
 restart doesn't stop the clock. Once a page is asked for at the new address and arrives as it should, there are five
 minutes in all, once, so there's time for a two-factor sign-in.
 
+**Moving between http and https** gives each address its own sign-in while the change waits: refreshing, signing out and
+signing in at the old address keep working. Once you keep the change, only the new address's sign-in counts, so everyone
+signs in once more, and a sign-in cookie sent over http before opens nothing over https. Apps that rely on the Organizr or
+single sign-on cookies keep the old address's until then; people who already signed in at the new address may have to do
+that again for Plex, Jellyfin or Seerr. Browsers don't let an http page replace a cookie set over https, so after moving
+back to http, clear HomePort's cookies in a browser whose apps ask to sign in again.
+
 - Set up the new address in DNS and your reverse proxy first.
 - Moving the address and changing the proxy at the same time is one change: fill in both, then try them.
 - The page lists what else needs a look, such as the redirect addresses at your single sign-on provider and docked apps

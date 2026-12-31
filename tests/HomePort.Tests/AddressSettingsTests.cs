@@ -269,9 +269,8 @@ public sealed class AddressSettingsTests : IDisposable
         Assert.Null((await SaveAsync(factory, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, null), Set(new AddressValues { PublicUrl = wrong }), "localhost")).Error);
         var pending = (await RowAsync(factory)).Pending!;
 
-        // With https as the public address, the plain http page even asks to sign in again (SessionCookie).
         using var page = await client.GetAsync(new Uri("/admin/address", UriKind.Relative), Ct);
-        Assert.Equal(wrong.StartsWith("https", StringComparison.Ordinal) ? HttpStatusCode.Redirect : HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.DoesNotContain("Keep the new settings", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         using var form = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new(AddressEndpoints.IdField, pending.Id)]);
         using var confirmed = await client.PostAsync(new Uri(AddressEndpoints.ConfirmPath, UriKind.Relative), form, Ct);

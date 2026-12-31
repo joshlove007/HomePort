@@ -113,6 +113,11 @@ internal sealed partial class AddressChanges(
             }
         }
 
+        if (AddressSnapshot.IsHttps(movedTo.PublicUrl) && !AddressSnapshot.IsHttps(now.PublicUrl) && old is not null)
+        {
+            settings.FormerHttpHosts = [.. settings.FormerHttpHosts.Prepend(old).Distinct(StringComparer.Ordinal).Take(AddressSettings.MaxFormerCookieDomains)];
+        }
+
         settings.Saved = next;
         AdminAudit.Add(call, UpdateAction, changes.Count == 0
             ? "Where the values come from changed; the values stay the same"
@@ -389,7 +394,7 @@ internal sealed partial class AddressChanges(
             try
             {
                 await ApplySectionsAsync(pending.Sections);
-                await ApplyAsync(new AddressSettings { Saved = pending.Previous, FormerCookieDomains = [.. options.Address.FormerCookieDomains] });
+                await ApplyAsync(new AddressSettings { Saved = pending.Previous, FormerCookieDomains = [.. options.Address.FormerCookieDomains], FormerHttpHosts = [.. options.Address.FormerHttpHosts] });
                 _appliedJson = null;
                 _loaded = false;
             }
@@ -475,7 +480,7 @@ internal sealed partial class AddressChanges(
             By = call.Caller.Username,
             Previous = settings.Saved,
             OldHosts = [.. new[] { now.PortalHost ?? requestHost }.Concat(now.AdditionalHosts.Select(UnknownHosts.OwnName)).OfType<string>().Distinct()],
-            OldOrigin = now.PortalOrigin,
+            OldPublicUrl = now.PublicUrl,
             ChecksConnection = checksConnection,
         };
     }

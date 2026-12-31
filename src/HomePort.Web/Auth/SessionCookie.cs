@@ -11,6 +11,8 @@ namespace HomePort.Web.Auth;
 /// <c>homeport_session</c>. Older versions put <c>homeport_session</c> on the shared cookie domain: a request that
 /// carries only that old cookie is signed in once, the same ticket is reissued under the current name, and the old
 /// cookie is expired on the shared domain and on this host.
+/// While a change between http and https waits to be confirmed (Admin &gt; Address and network), both cookies are in use:
+/// each address keeps its own and leaves the other's alone.
 /// </summary>
 internal static class SessionCookie
 {
@@ -26,15 +28,22 @@ internal static class SessionCookie
     // arrives under the old name over https was planted (cookie tossing from a sibling subdomain, or over plain http).
     internal const string HostOnlyMarker = ".homeport.hostonly";
 
+    // The marker's value over plain http, with the host the cookie was for: it may have been read on the network, so
+    // one for HomePort's public host opens nothing over https, also not when it's sent under the other name.
+    private const string PlainMarker = "http:";
+
+    // In a ticket from an address on trial: the Organizr-compatible cookie is still to be issued (IsOnTrial).
+    private const string CompatOwed = ".homeport.compat-owed";
+
     private const string FromLegacyItem = "homeport:session-from-legacy";
 
     /// <summary>The session cookie's name for this request.</summary>
     public static string Name(HttpContext http) => UsesSecureName(http) ? SecureName : LegacyName;
 
     /// <summary>
-    /// Https requests, and requests for the https <see cref="HomePortOptions.PublicUrl"/>'s own host (a proxy that
-    /// doesn't pass the scheme on). Another name over plain http (a LAN address) keeps signing in working there, since
-    /// a browser drops a Secure cookie sent over http.
+    /// Https requests, and requests for the https public address's own host (a proxy that doesn't pass the scheme on;
+    /// <see cref="Address.AddressSnapshot.PublicUrlFor"/> says which address counts). Another name over plain http (a LAN
+    /// address) keeps signing in working there, since a browser drops a Secure cookie sent over http.
     /// </summary>
     internal static bool UsesSecureName(HttpContext http)
     {
@@ -43,24 +52,76 @@ internal static class SessionCookie
             return true;
         }
 
-        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
-        return Uri.TryCreate(publicUrl?.Trim(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps &&
-               string.Equals(url.IdnHost, http.Request.Host.Host, StringComparison.OrdinalIgnoreCase);
+        return IsAt(AddressOf(http).PublicUrlFor(http), Uri.UriSchemeHttps, http.Request.Host.Host);
     }
+
+    private static Address.AddressSnapshot AddressOf(HttpContext http) => http.RequestServices.GetRequiredService<HomePortOptions>().Address;
+
+    private static bool IsAt(string? address, string scheme, string host) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme == scheme && string.Equals(url.IdnHost, host, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether <c>homeport_session</c> is the current cookie of an http address on this same host, now or until a waiting
+    /// change is confirmed. Over https it's then neither read nor deleted.
+    /// </summary>
+    internal static bool PlainInUse(HttpContext http)
+    {
+        var address = AddressOf(http);
+        var host = http.Request.Host.Host;
+        return IsAt(address.PublicUrl, Uri.UriSchemeHttp, host) ||
+               (address.Waiting && (address.PendingUrl is null || IsAt(address.PendingUrl, Uri.UriSchemeHttp, host)));
+    }
+
+    /// <summary>The host a cookie issued to this request is for when it goes over plain http, else null.</summary>
+    internal static string? PlainHost(HttpContext http) => UsesSecureName(http) ? null : http.Request.Host.Host.ToLowerInvariant();
+
+    /// <summary>
+    /// Whether an Organizr-compatible cookie issued over plain http for <paramref name="plainHost"/> still counts: not when
+    /// HomePort is at an https address for good and used that host over http before.
+    /// </summary>
+    internal static bool PlainCounts(HttpContext http, string plainHost)
+    {
+        var address = AddressOf(http);
+        return !address.HttpsForGood || !WasPublic(address, plainHost);
+    }
+
+    // HomePort's own host, or the one it had over http. Any other host counts everywhere, since a proxy that passes on
+    // neither the host nor the scheme makes https look like plain http at a name inside the network.
+    private static bool WasPublic(Address.AddressSnapshot address, string plainHost) =>
+        IsAt(address.PublicUrl, Uri.UriSchemeHttps, plainHost) || address.FormerHttpHosts.Contains(plainHost);
 
     /// <summary>Whether this request's session came from the old cookie (<see cref="SessionCookieManager"/> fell back to it).</summary>
     internal static bool CameFromLegacy(HttpContext http) => http.Items.ContainsKey(FromLegacyItem);
 
     internal static void NoteLegacy(HttpContext http) => http.Items[FromLegacyItem] = true;
 
-    /// <summary>False for a ticket issued since the change that arrives under the old name over https (planted, see above).</summary>
-    internal static bool Accepts(HttpContext http, AuthenticationProperties properties) =>
-        !CameFromLegacy(http) || !properties.Items.ContainsKey(HostOnlyMarker);
+    /// <summary>
+    /// False for a ticket issued since the change that arrives under the old name over https (planted, see above), and for
+    /// one issued over plain http at HomePort's public host where the https cookie counts.
+    /// </summary>
+    internal static bool Accepts(HttpContext http, AuthenticationProperties properties)
+    {
+        if (!properties.Items.TryGetValue(HostOnlyMarker, out var marker))
+        {
+            return true;
+        }
+
+        return !CameFromLegacy(http) &&
+               (marker?.StartsWith(PlainMarker, StringComparison.Ordinal) != true ||
+                !UsesSecureName(http) || !WasPublic(AddressOf(http), marker[PlainMarker.Length..]));
+    }
+
+    private static string Marker(HttpContext http) => PlainHost(http) is { } host ? PlainMarker + host : "1";
 
     /// <summary>Cookie event: marks every ticket issued from now on.</summary>
     public static Task MarkAsync(CookieSigningInContext context)
     {
-        context.Properties.Items[HostOnlyMarker] = "1";
+        context.Properties.Items[HostOnlyMarker] = Marker(context.HttpContext);
+        if (AddressOf(context.HttpContext).IsOnTrial(context.HttpContext))
+        {
+            context.Properties.Items[CompatOwed] = "1";
+        }
+
         return Task.CompletedTask;
     }
 
@@ -103,17 +164,30 @@ internal static class SessionCookie
         }
 
         await validate(context);
-        // Over http the names match, so only the missing marker tells an old ticket (maybe on the shared domain) apart.
-        if (context.Principal is not null &&
-            (CameFromLegacy(http) || !context.Properties.Items.ContainsKey(HostOnlyMarker) || HasLegacyBeside(http)))
+        if (context.Principal is null)
         {
-            context.Properties.Items[HostOnlyMarker] = "1";
+            return;
+        }
+
+        // Over http the names match, so only the marker tells an old ticket (maybe on the shared domain) apart.
+        var marker = Marker(http);
+        if (CameFromLegacy(http) || !context.Properties.Items.TryGetValue(HostOnlyMarker, out var has) || has != marker || HasLegacyBeside(http))
+        {
+            context.Properties.Items[HostOnlyMarker] = marker;
             context.ShouldRenew = true;
+        }
+
+        // Signed in at an address on trial that was confirmed since.
+        if (context.Properties.Items.ContainsKey(CompatOwed) && AddressOf(http).HttpsForGood == UsesSecureName(http) && !AddressOf(http).Waiting)
+        {
+            context.Properties.Items.Remove(CompatOwed);
+            context.ShouldRenew = true;
+            await CompatSession.IssueOwedAsync(http, context.Principal, http.RequestAborted);
         }
     }
 
     private static bool HasLegacyBeside(HttpContext http) =>
-        Name(http) != LegacyName && http.Request.Cookies.ContainsKey(LegacyName);
+        Name(http) != LegacyName && http.Request.Cookies.ContainsKey(LegacyName) && !PlainInUse(http);
 }
 
 /// <summary>
@@ -139,8 +213,7 @@ internal sealed class SessionCookieManager : ICookieManager
             {
                 return null;
             }
-            var publicUrl = context.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
-            if (Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) && portal.Scheme == Uri.UriSchemeHttps &&
+            if (Address.AddressSnapshot.IsHttps(context.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(context)) &&
                 context.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, context.RequestAborted)
                     .GetAwaiter().GetResult().RetireLegacySessionCookie)
             {
@@ -157,7 +230,7 @@ internal sealed class SessionCookieManager : ICookieManager
             return value;
         }
 
-        var legacy = _inner.GetRequestCookie(context, SessionCookie.LegacyName);
+        var legacy = SessionCookie.PlainInUse(context) ? null : _inner.GetRequestCookie(context, SessionCookie.LegacyName);
         if (!string.IsNullOrEmpty(legacy))
         {
             if (context.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>()
@@ -217,7 +290,8 @@ internal sealed class SessionCookieManager : ICookieManager
     /// </summary>
     private void ExpireLegacy(HttpContext context)
     {
-        if (!context.Request.Cookies.ContainsKey(SessionCookie.LegacyName))
+        if (!context.Request.Cookies.ContainsKey(SessionCookie.LegacyName) ||
+            (SessionCookie.Name(context) != SessionCookie.LegacyName && SessionCookie.PlainInUse(context)))
         {
             return;
         }

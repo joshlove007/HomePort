@@ -23,10 +23,16 @@ internal static class CompatCookies
 
     /// <summary>
     /// Sets <paramref name="name"/> (on the cookie domain and the host when one is configured, or only host-only with
-    /// <paramref name="hostOnly"/>). HttpOnly unless <paramref name="scriptReadable"/>.
+    /// <paramref name="hostOnly"/>). HttpOnly unless <paramref name="scriptReadable"/>. Not at an address on trial
+    /// (<see cref="Address.AddressSnapshot.IsOnTrial"/>): the apps keep the old address's cookies until it's confirmed.
     /// </summary>
     public static void Append(HttpContext http, string name, string value, DateTimeOffset expires, bool scriptReadable = false, bool hostOnly = false)
     {
+        if (http.RequestServices.GetRequiredService<HomePortOptions>().Address.IsOnTrial(http))
+        {
+            return;
+        }
+
         ExpireFormer(http, name);
         foreach (var domain in hostOnly ? [null] : Domains(http))
         {
