@@ -30,7 +30,7 @@ public sealed class OutgoingCheckTests
             db.GatedApps.Add(new GatedApp { Host = "old.example.com", BackendUrl = "http://off.example.com", Enabled = false });
             await db.SaveChangesAsync(Ct);
             var store = new SettingsStore(db, TimeProvider.System);
-            await store.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Hosts = ["dc1.example.com, dc2.example.com:3269"], UseSsl = true }, Ct);
+            await store.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Hosts = ["dc1.example.com:3269, dc2.example.com"], UseSsl = true }, Ct);
             await store.SaveAsync(MailSettings.Section, new MailSettings { Host = "smtp.example.com", Port = 465 }, Ct);
             await store.SaveAsync(ShipSettings.Section, new ShipSettings { Url = "ship.example.com:9000", LinkUrl = "http://link.example.com" }, Ct);
             await store.SaveAsync(SeerrSsoSettings.Section, new SeerrSsoSettings { Enabled = false, Url = "http://off.example.com" }, Ct);
