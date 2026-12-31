@@ -1887,6 +1887,13 @@ How it fits together:
   test of the saved settings also sets the widget's status. For that the page injects `ConnectionTest`, calls
   `ReadingAsync()` first in `LoadAsync` and `Start(unsaved)` when the test starts. A refusal, a missing field and a page
   somebody else saved over don't count (nobody asked the app, or not with what's saved).
+  Under the address goes `<TabAddressButton App="<Name>" @bind-Value="_form.Url" Disabled="!_isAdmin" />`: it fills the
+  field in from the app's tab (the address behind the gate, else the tab's local one, else its public one, with a warning)
+  and saves nothing. A widget with several servers uses `<ServerRows>` instead of the two fields: one row per server, still
+  stored as two comma-separated lists. A row nobody typed a key in sends `***Secure***@<place>.<version>`, and the save fills in
+  the stored key with `ServerKeys.Fill`, only for the same address and with at least as strict a certificate check. The version
+  is `SecretStore.VersionAsync`, which the page reads before the URLs, so a page opened before the keys were last saved is
+  refused. `ServerKeys.Problem` refuses lists that no longer pair: a comma in a key, or a key without a URL.
 - **Status on the admin pages.** OK means the app answered the last time it was asked, by the homepage or by a test of
   the saved settings (`WidgetHealth`). Every outcome belongs to a fingerprint of the settings it was reached with
   (`WidgetPrints`: the widget's section and secrets, except how often it refreshes), so an answer from an address that
@@ -2171,6 +2178,9 @@ an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads und
 - Never commit secrets, tokens, real user data or anything from a real Organizr install, not even in tests.
 - Integration keys and tokens go through `SecretStore` (Data Protection, purpose `HomePort.Secrets`). A setting can
   instead hold `file:/run/secrets/<name>`; `SecretStore.ResolveAsync` then reads that file and nothing is stored.
+  `SecretFileRule` decides which files count (one folder, `HomePort__SecretFileFolder`). A new setting that takes one
+  asks `ProblemWithChange(saved, submitted)` before it saves and puts `<SecretFileNote>` under its field; never open the
+  path yourself. Tests put their files in `HomePortFactory.SecretFilesPath`.
 - Name a feature's secrets `<section>.<name>` after its settings section, for example `ldap.bindPassword` or
   `plex.token`.
 - Secret fields are write-only in the UI and API: they can be replaced, never read back. Show `***Secure***`

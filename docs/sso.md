@@ -649,7 +649,7 @@ its 10 minutes:
 - **Connecting an app through the Dock**, and **Approve again**, before the app is asked; and taking an update that moves
   the app's page. **Check for updates** doesn't ask.
 - **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for
-  **Forward auth**, a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
+  **Forward auth**, another **LAN network** for the gate (who's on it gets in without signing in), a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
 - **Recovery & sign-up** when it lets more people do something, and **Admin or Co-Admin as the group new accounts start in**.
 - **What's written down**: a shorter time to keep the audit log or the Logbook, a later warning about a silent Logbook
   source, turning off a security alert or where alerts go, sending them to another webhook or ntfy address, another

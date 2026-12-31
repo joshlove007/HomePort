@@ -11,6 +11,8 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
 ## Set up email
 
 1. Open *Admin > System > Email*.
+   **Email provider** fills in the server, port and security for Gmail, Microsoft 365, Fastmail or iCloud Mail and says what
+   that provider wants you to sign in with. It saves nothing by itself, and leaves the account and the sender to you.
 2. **Server** and **Security**:
    - *STARTTLS* on port 587 (most providers: Microsoft 365, Gmail, Fastmail, your ISP),
    - *TLS* on port 465 (the connection is encrypted from the start),
@@ -20,10 +22,14 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
    does. A server whose certificate comes from your own certificate authority: upload that CA on *Admin > Portal >
    Homepage* (custom certificate) and switch on *Check the server's certificate against the CA uploaded…*. There is
    no way to switch the check off.
-3. **User name and password**, if the server asks for them. For Gmail and Microsoft 365 use an *app password*. The
+3. **User name and password**, if the server asks for them. Gmail, Fastmail and iCloud Mail need an *app
+   password*, not your normal one. Microsoft 365 takes a password only while *Authenticated SMTP* is on for the mailbox and
+   security defaults are off, and Microsoft switches that off for existing organizations at the end of January 2027, unless
+   an admin allows it again. The
    password is write-only: the page shows `***Secure***` when one is stored; leave it as it is to keep it, clear it
    to remove it. With Docker secrets, put `file:/run/secrets/<name>` in *Or read the password from a file* instead
-   (the file is read each time and nothing is stored). HomePort never sends a password over an unencrypted
+   (the file is read each time and nothing is stored; only files in `/run/secrets` count, see
+   [deploy.md](deploy.md#6-secrets)). HomePort never sends a password over an unencrypted
    connection, so *None* only works without one. Like every stored credential, the password only goes to the server
    it was saved for: changing the server, port or security, or trusting the uploaded CA, needs it typed again (or
    cleared). A password file has to be cleared and saved, then set again.

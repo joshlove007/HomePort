@@ -30,6 +30,7 @@
                     }
                     <MudTextField T="string" Immediate="true" @bind-Value="_form.Url" Label="@App.UrlLabel" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="AppCardAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
+                    <TabAddressButton App="@App.Title" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                     @if (App.SecretLabel is { } secretLabel)
                     {
                         <MudTextField T="string" Immediate="true" @bind-Value="_secret" Label="@secretLabel" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"

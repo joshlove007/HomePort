@@ -441,7 +441,7 @@ public sealed class ShipWidgetTests : IDisposable
     [Fact]
     public async Task A_token_file_wins_and_one_that_cant_be_used_is_never_sent()
     {
-        var file = Path.Combine(_app.Factory.DataPath, "ship_metrics_token");
+        var file = Path.Combine(_app.Factory.SecretFilesPath, "ship_metrics_token");
         await File.WriteAllTextAsync(file, Token + "\n", Cancel);
         await SetUpAsync(Settings(s => s.TokenFile = "file:" + file), token: "stored-but-not-used-0123456789");
         using var admin = await _app.UserAsync(GroupLevels.Admin);

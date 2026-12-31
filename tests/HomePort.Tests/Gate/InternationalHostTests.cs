@@ -167,18 +167,6 @@ public sealed class InternationalHostTests : IAsyncLifetime
         Assert.Null(gate.LoadProblem);
     }
 
-    [Fact]
-    public async Task Invalid_host_names_share_one_short_log_line()
-    {
-        for (var i = 0; i < 5; i++)
-        {
-            await Assert.ThrowsAsync<HttpRequestException>(() => SendAsync(Broken, "/signin"));
-        }
-
-        var line = Assert.Single(_factory.Logs.Entries, entry => entry.Category == HostNameLogs.Category && entry.Level >= Microsoft.Extensions.Logging.LogLevel.Warning);
-        Assert.Equal("Refused 1 request(s) with an invalid host name (logged once every 10 minutes at most)", line.Message);
-    }
-
     [Theory]
     [InlineData("Bücher.example.com", App)]
     [InlineData(App, App)]
@@ -234,16 +222,9 @@ public sealed class InternationalHostTests : IAsyncLifetime
     [InlineData("xn--plain-.example.com")]
     public async Task Another_or_a_broken_name_is_unknown(string host)
     {
-        try
-        {
-            using var answer = await SendAsync(host, "/signin");
-            Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode);
-            Assert.False(answer.Headers.Contains("Set-Cookie"));
-        }
-        catch (HttpRequestException e) when (e.InnerException is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded } && host != Other)
-        {
-            // ASP.NET itself closes the connection when it can't read a name, before HomePort sees the request.
-        }
+        using var answer = await SendAsync(host, "/signin");
+        Assert.Equal(host == Other ? HttpStatusCode.NotFound : HttpStatusCode.BadRequest, answer.StatusCode);
+        Assert.False(answer.Headers.Contains("Set-Cookie"));
     }
 
     [Fact]

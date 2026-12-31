@@ -39,6 +39,11 @@ internal static class JellyfinConnectionTest
 
         if (await JellyfinSso.ApiKeyAsync(services, settings, cancellationToken) is not { } apiKey)
         {
+            if (services.GetRequiredService<SecretFileRule>().Problem(settings.ApiKeyFile) is { } problem)
+            {
+                checks.Add(new SsoCheck(false, problem));
+            }
+
             checks.Add(new SsoCheck(false, "No API key, so Quick Connect for single sign-on and the plugin install can't work."));
             return checks;
         }

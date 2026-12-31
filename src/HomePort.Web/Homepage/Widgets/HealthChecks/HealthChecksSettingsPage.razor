@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLogger
+@inject SecretFileRule FileRule
 @inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Healthchecks · Homepage · Admin · HomePort</PageTitle>
@@ -30,12 +31,10 @@
             <MudCard Outlined="true" Class="mb-4">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Checks API URL" Placeholder="@HealthChecksSettings.DefaultUrl" Class="mt-2" Disabled="!_isAdmin"
-                                  MaxLength="HealthChecksAdmin.MaxUrlLength"
-                                  HelperText="The API's checks endpoint. For several projects, separate the URLs with commas." />
-                    <MudTextField Immediate="true" @bind-Value="_apiKeys" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
-                                  MaxLength="HealthChecksAdmin.MaxApiKeyLength"
-                                  HelperText="Write-only. One key per URL, comma separated, in the same order. Leave as is to keep the stored keys, clear it to remove them. Type them again when you change the URL or weaken the certificate check." />
+                    <ServerRows App="Healthchecks" Page="api/v1/checks/" Urls="@_form.Url" Keys="@_apiKeys" KeysVersion="@_keysVersion" Changed="now => (_form.Url, _apiKeys) = now" Max="HealthChecksSettings.MaxInstances" Disabled="!_isAdmin"
+                                UrlLabel="Checks API URL" Placeholder="@HealthChecksSettings.DefaultUrl" MaxUrlLength="HealthChecksAdmin.MaxUrlLength" MaxKeyLength="HealthChecksAdmin.MaxApiKeyLength"
+                                UrlHelp="The API's checks endpoint. For another project, add a server with the same URL and its own key."
+                                KeyHelp="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
                     <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
                                Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
@@ -73,6 +72,7 @@
 
     private HealthChecksSettings? _form;
     private string? _apiKeys;
+    private string? _keysVersion;
     private int _refreshSeconds;
     private bool _isAdmin;
     private (bool Ok, string Message)? _test;
@@ -81,8 +81,9 @@
     private protected override async Task LoadAsync()
     {
         await Connection.ReadingAsync();
-        (_form, var hasKey) = await ReadAsync(async db =>
-            (await new SettingsStore(db, Time).GetAsync<HealthChecksSettings>(HealthChecksSettings.Section),
+        (_keysVersion, _form, var hasKey) = await ReadAsync(async db =>
+            (await Secrets(db).VersionAsync(HealthChecksSettings.ApiKeySecret),
+             await new SettingsStore(db, Time).GetAsync<HealthChecksSettings>(HealthChecksSettings.Section),
              await Secrets(db).ExistsAsync(HealthChecksSettings.ApiKeySecret)));
         _apiKeys = hasKey ? SecretStore.Masked : string.Empty;
         _refreshSeconds = _form.RefreshMs / 1000;
@@ -90,7 +91,7 @@
         _saved.Take(Snapshot);
     }
 
-    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, FileRule, SecretLogger);
 
     private async Task SaveAsync()
     {

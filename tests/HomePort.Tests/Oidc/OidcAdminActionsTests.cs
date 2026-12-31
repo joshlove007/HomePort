@@ -191,8 +191,8 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("secret file unreadable", false)]
     public async Task Another_link_counts_only_while_sign_in_would_accept_it(string state, bool counts)
     {
-        // A Docker-style secret file, in the test's own data folder.
-        var secretFile = Path.Combine(Path.GetDirectoryName(_test.DatabasePath)!, "authentik-client-secret");
+        // A Docker-style secret file.
+        var secretFile = Path.Combine(_test.SecretFilesPath, "authentik-client-secret");
         await File.WriteAllTextAsync(secretFile, FakeIdp.ClientSecret + "\n", Ct);
         await _test.ConfigureAsync("keycloak");
         await _test.ConfigureAsync("authentik", provider: p =>
@@ -260,7 +260,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     [Fact]
     public async Task A_secret_file_is_read_before_the_write_lock_and_counts_only_for_the_file_it_was_read_from()
     {
-        var folder = Path.GetDirectoryName(_test.DatabasePath)!;
+        var folder = _test.SecretFilesPath;
         string secretFile = Path.Combine(folder, "authentik-client-secret"), otherFile = Path.Combine(folder, "other-client-secret");
         await File.WriteAllTextAsync(secretFile, FakeIdp.ClientSecret, Ct);
         await File.WriteAllTextAsync(otherFile, FakeIdp.ClientSecret, Ct);

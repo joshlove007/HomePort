@@ -104,6 +104,8 @@ internal sealed class OidcTestApp : IDisposable
 
     public string DatabasePath => _root.DatabasePath;
 
+    public string SecretFilesPath => _root.SecretFilesPath;
+
     /// <summary>The whole round trip: authorize, the person approves at the provider, the callback.</summary>
     public async Task<HttpResponseMessage> SignInAsync(HttpClient client, string providerId = "keycloak")
     {

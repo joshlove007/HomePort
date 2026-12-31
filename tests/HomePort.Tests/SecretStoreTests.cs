@@ -113,8 +113,7 @@ public sealed class SecretStoreTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task A_file_reference_is_read_from_disk_instead_of_the_store()
     {
-        using var folder = new TempDirectory();
-        var file = Path.Combine(folder.Path, "plex_token");
+        var file = Path.Combine(_factory.SecretFilesPath, "plex_token");
         await File.WriteAllTextAsync(file, "token-from-docker-secret\n", TestContext.Current.CancellationToken);
         await using var scope = _factory.Services.CreateAsyncScope();
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
@@ -123,15 +122,14 @@ public sealed class SecretStoreTests : IClassFixture<HomePortFactory>
 
         Assert.Equal("token-from-docker-secret", await secrets.ResolveAsync("plex.file-test", SecretStore.FileReferencePrefix + file, cancel));
         Assert.Equal("stored-value", await secrets.ResolveAsync("plex.file-test", null, cancel));
-        Assert.Null(await secrets.ResolveAsync("plex.file-test", SecretStore.FileReferencePrefix + Path.Combine(folder.Path, "missing"), cancel));
+        Assert.Null(await secrets.ResolveAsync("plex.file-test", SecretStore.FileReferencePrefix + Path.Combine(_factory.SecretFilesPath, "missing"), cancel));
         Assert.Null(await secrets.ResolveAsync("plex.file-test", "file:relative/path", cancel));
     }
 
     [Fact]
     public async Task A_file_reference_homeport_cant_read_counts_as_missing_and_logs_only_name_and_path()
     {
-        using var folder = new TempDirectory();
-        var file = Path.Combine(folder.Path, "entra_secret");
+        var file = Path.Combine(_factory.SecretFilesPath, "entra_secret");
         await File.WriteAllTextAsync(file, "content-that-must-not-be-logged", TestContext.Current.CancellationToken);
         await using var scope = _factory.Services.CreateAsyncScope();
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
