@@ -103,7 +103,7 @@ else
             <div class="hp-list-columns" aria-hidden="true">
                 <span></span><span></span><span>Name</span><span class="hp-list-col">Opens</span><span class="hp-list-col hp-col-who">Who sees it</span><span>On</span><span></span>
             </div>
-            <MudDropContainer T="Tab" @ref="_container" Items="_tabs" ItemsSelector="@((tab, zone) => Zone(tab) == zone && Matches(tab))"
+            <MudDropContainer T="Tab" @ref="_container" ItemDraggingClass="hp-dragging" Items="_tabs" ItemsSelector="@((tab, zone) => Zone(tab) == zone && Matches(tab))"
                               ItemDisabled="_ => Searching" ItemDropped="OnDroppedAsync">
                 <ChildContent>
                     @foreach (var group in Groups())
