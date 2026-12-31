@@ -23,7 +23,9 @@ public abstract class StaticLayout : LayoutComponentBase
         // A live connection still supplies the cascading value, as null.
         if (parameters.GetValueOrDefault<HttpContext>(nameof(HttpContext)) is null)
         {
-            Navigation.Refresh(forceReload: true);
+            // Not Refresh: when the page is gone before it can answer, Refresh logs that a minute later as an unhandled
+            // error in the connection. This knows the browser just left.
+            Navigation.NavigateTo(Navigation.Uri, forceLoad: true, replace: true);
             return Task.CompletedTask;
         }
 

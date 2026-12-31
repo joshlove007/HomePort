@@ -452,14 +452,46 @@ h1:focus {
     linear-gradient(var(--hp-border) 0 0) 0 72px / 45% 14px no-repeat;
 }
 
-.hp-dock-surface[data-state="nohello"] .hp-dock-surface-frame,
-.hp-dock-surface-fallback {
+/* Out of the way but not gone: the app inside is loaded again and draws itself before it's shown. */
+.hp-dock-surface[data-state="nohello"] {
+  position: relative;
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+
+.hp-dock-surface[data-state="nohello"] .hp-dock-surface-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.hp-dock-surface-fallback p {
+  margin: 0;
+}
+
+.hp-dock-surface:not([data-state="nohello"]) .hp-dock-surface-ways {
   display: none;
 }
 
-.hp-dock-surface[data-state="nohello"] .hp-dock-surface-fallback {
-  display: block;
-  margin: 0;
+.hp-dock-surface-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 4px;
+}
+
+.hp-dock-surface-ways a,
+.hp-dock-surface-try {
+  padding: 6px 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--hp-selected-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .hp-dialog-surface {
@@ -1858,8 +1890,11 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   color: var(--hp-muted);
 }
 
-/* The hint's opening words: "Not loading?" for an app HomePort can't check, "<app> didn't connect" for a docked one. */
+/* The hint's opening words: "Not loading?" for an app HomePort can't check, "<app> didn't connect" for a docked one, and
+   before that "Trying again" while js/dock-host.js does. */
 .hp-pane:not([data-hint="dock"]) [data-hp-hint-text="dock"],
+.hp-pane[data-dock-trying] [data-hp-hint-text="dock"],
+.hp-pane:not([data-hint="dock"][data-dock-trying]) [data-hp-hint-text="dock-trying"],
 .hp-pane[data-hint="dock"] [data-hp-hint-text="unknown"] {
   display: none;
 }

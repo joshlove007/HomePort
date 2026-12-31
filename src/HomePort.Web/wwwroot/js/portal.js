@@ -697,8 +697,12 @@
       const navigation = navigations.get(pane);
       if (navigation) {
         navigation.touched = true;
+        navigation.dismissed = true;
       }
       clearHint(pane);
+      if (pane.dataset.dockOrigin) {
+        window.HomePortDock?.leaveAlone(pane);
+      }
       frameOf(pane).focus();
     }
   });
@@ -901,7 +905,7 @@
       }
     } else if (kind === 'nohello') {
       forgetAsked(pane);
-      if (pane.dataset.state === 'loaded' && !pane.dataset.hint) {
+      if (pane.dataset.state === 'loaded' && !pane.dataset.hint && !navigations.get(pane)?.dismissed) {
         pane.dataset.hint = 'dock';
       }
     }

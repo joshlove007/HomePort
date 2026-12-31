@@ -29,7 +29,13 @@ class FakeFrame {
   closest() {
     return this.pane;
   }
+
+  focus() {
+    this.focused = true;
+  }
 }
+
+class FakeElement {}
 
 class FakePane {
   constructor(tab, origin, grants, search = '{"max":5,"timeout":500,"min":2}') {
@@ -37,6 +43,15 @@ class FakePane {
     this.hidden = false;
     this.frame = new FakeFrame(this);
     this.classList = { contains: name => name === this.kind };
+    this.attributes = new Set();
+  }
+
+  toggleAttribute(name, on) {
+    this.attributes[on ? 'add' : 'delete'](name);
+  }
+
+  removeAttribute(name) {
+    this.attributes.delete(name);
   }
 
   get kind() {
@@ -59,7 +74,22 @@ class FakeSurface extends FakePane {
     return 'hp-dock-surface';
   }
 
+  // The status line; writes counts what a screen reader would hear.
+  said = {
+    dataset: { trying: 'Trying again', gaveUp: 'No answer' },
+    text: '',
+    writes: [],
+    get textContent() { return this.text; },
+    set textContent(value) { this.text = value; this.writes.push(value); },
+    parentElement: { contains: element => element === this.button },
+  };
+
+  button = Object.assign(new FakeElement(), { closest: selector => (selector === '[data-dock-try]' ? this.button : this) });
+
   querySelector(selector) {
+    if (selector === '[data-dock-said]') {
+      return this.said;
+    }
     return selector === 'iframe.hp-dock-surface-frame' ? this.frame : null;
   }
 }
@@ -88,13 +118,17 @@ const pageWith = ({ accent = '' }, ...panes) => {
   window.matchMedia = () => ({ matches: false });
   // Timers run only when a test says so.
   const timers = [];
-  const fakeSetTimeout = callback => timers.push(callback);
+  const waits = [];
+  const fakeSetTimeout = (callback, wait) => {
+    waits[timers.length] = wait;
+    return timers.push(callback);
+  };
   const fakeClearTimeout = id => {
     timers[id - 1] = null;
   };
   const getComputedStyle = () => ({ getPropertyValue: name => (name === '--hp-blue' ? accent : '') });
   const context = vm.createContext({
-    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch,
+    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch, Element: FakeElement,
     setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
   });
   context.window.HomePortDock = undefined;
@@ -113,7 +147,15 @@ const pageWith = ({ accent = '' }, ...panes) => {
     document.dispatchEvent(event);
   };
   const runTimers = () => timers.splice(0).forEach(callback => callback?.());
-  return { window, document, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
+  // What's waiting now, by how long it waits; and runs only those that wait this long.
+  const waiting = () => timers.map((callback, i) => (callback ? waits[i] : null)).filter(wait => wait !== null);
+  const runAfter = wait => timers.forEach((callback, i) => {
+    if (callback && waits[i] === wait) {
+      timers[i] = null;
+      callback();
+    }
+  });
+  return { waiting, runAfter, window, document, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -710,6 +752,124 @@ test('a surface that never says hello gives way to its link', () => {
   host.runTimers();
 
   assert.equal(surface.dataset.state, 'nohello');
+});
+
+// Counts how often the frame gets its address.
+const countLoads = pane => {
+  let loads = 0;
+  pane.frame.contentWindow.location = { replace: () => { loads += 1; } };
+  return () => loads;
+};
+const click = (host, target) => {
+  const event = new Event('click');
+  Object.defineProperty(event, 'target', { value: target });
+  host.document.dispatchEvent(event);
+};
+
+test('a surface is tried again further and further apart, and says so once', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.load(surface);
+  host.runAfter(4000);
+
+  [5000, 10000, 20000, 40000].forEach((wait, i) => {
+    assert.equal(surface.said.textContent, 'Trying again');
+    same(host.waiting(), [wait]);
+    host.runAfter(wait);
+    assert.equal(loads(), i + 1);
+    host.load(surface);
+    assert.equal(surface.dataset.state, 'nohello');
+    host.runAfter(4000);
+  });
+
+  same(host.waiting(), []);
+  same(surface.said.writes, ['Trying again', 'No answer']);
+});
+
+test('a hello during the tries shows the surface and ends them', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.load(surface);
+  host.runAfter(4000);
+  host.runAfter(5000);
+  host.document.activeElement = surface.button;
+
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  host.load(surface);
+  host.window.dispatchEvent(new Event('online'));
+
+  assert.equal(surface.dataset.state, 'ready');
+  assert.equal(surface.said.textContent, '');
+  assert.ok(surface.frame.focused);
+  same(host.waiting(), []);
+  assert.equal(loads(), 1);
+});
+
+test('nothing is tried while the page is hidden, and at once when it is looked at again', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.load(surface);
+  host.runAfter(4000);
+  host.document.hidden = true;
+  host.runAfter(5000);
+  assert.equal(loads(), 0);
+
+  host.document.hidden = false;
+  host.document.dispatchEvent(new Event('visibilitychange'));
+  host.window.dispatchEvent(new Event('focus'));
+
+  assert.equal(loads(), 1);
+});
+
+test('a try that never loads anything counts as failed, and Try again starts over', () => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.load(surface);
+  host.runAfter(4000);
+  for (const wait of [5000, 10000, 20000, 40000]) {
+    host.runAfter(wait);
+    host.runAfter(15000 + wait);
+  }
+  assert.equal(surface.said.textContent, 'No answer');
+
+  click(host, surface.button);
+
+  assert.equal(loads(), 5);
+  assert.equal(surface.said.textContent, 'Trying again');
+  host.load(surface);
+  host.runAfter(4000);
+  same(host.waiting(), [10000]);
+});
+
+test('a tab is tried again too, unless it said hello or somebody clicked into it', () => {
+  const run = before => {
+    const pane = new FakePane('SHIP', APP, ALL);
+    const host = page(pane);
+    const loads = countLoads(pane);
+    before(host, pane);
+    host.load(pane);
+    host.runAfter(4000);
+    const trying = pane.attributes.has('data-dock-trying');
+    host.runAfter(5000);
+    host.window.dispatchEvent(new Event('online'));
+    return [trying, loads()];
+  };
+
+  same(run(() => {}), [true, 1]);
+  same(run((host, pane) => {
+    host.receive(hello());
+    host.load(pane);
+  }), [false, 0]);
+  same(run((host, pane) => {
+    host.document.activeElement = pane.frame;
+    host.window.dispatchEvent(new Event('blur'));
+    host.runAfter(0);
+  }), [false, 0]);
+  same(run((host, pane) => host.dock.leaveAlone(pane)), [false, 0]);
 });
 
 test('a surface reload hides again until the new document says hello', () => {
