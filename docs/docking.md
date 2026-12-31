@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1. From 1.3.0 it does the required host rules: it tells an app which tab it's in, marks links that open the app outside its tab (`dock_standalone=1`), and keeps the frame clear once the app has connected. It doesn't do three optional parts yet: section icons, passkeys inside the frame, and choosing in-tab sign-in from the app's `fullApp` report. See [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
+Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1. From 1.3.0 it does the required host rules: it tells an app which tab it's in, marks links that open the app outside its tab (`dock_standalone=1`), and keeps the frame clear once the app has connected. It also shows the icons an app gives its sections. It doesn't do two optional parts yet: passkeys inside the frame, and choosing in-tab sign-in from the app's `fullApp` report. See [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
