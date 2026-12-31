@@ -26,7 +26,7 @@ env:
 
 jobs:
   # Pull requests that only touch documentation skip Compile, the tests and the image job. "Build" then only needs
-  # Private names, and a skipped "Docker image" still counts as passed, so docs-only PRs can merge without waiting. Pushes to main
+  # Private names and Shared library, and a skipped "Docker image" still counts as passed, so docs-only PRs can merge without waiting. Pushes to main
   # always build, so the published image never misses code from an earlier push whose run was cancelled or failed.
   changes:
     name: Changes
@@ -69,6 +69,31 @@ jobs:
         env:
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
         run: python3 .github/scripts/check_private_names.py
+
+  # The shared library's pointer (external/OwnWaters) must be one of its releases, and a pull request can't take it back
+  # to an older one by accident. A changed pointer shows as a notice. Runs for documentation too, so it's never skipped.
+  library-pointer:
+    name: Shared library
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test the check
+        run: python3 .github/scripts/test_check_library_pointer.py
+      - name: Check the library's version
+        env:
+          # Pull requests check out a merge commit whose first parent is the base branch.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          PR: ${{ github.event.pull_request.number }}
+          # Only for reading the pull request's text, when the library goes back to an older version.
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_library_pointer.py
 
   # The whole solution with the analyzers, so a warning fails the build, and the parity project's tests that run
   # without Docker.
@@ -152,24 +177,26 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The required check: passes only when Private names, Compile and every test part passed. It runs even when one of
+  # The required check: passes only when Private names, Shared library, Compile and every test part passed. It runs even
+  # when one of
   # them failed, was skipped or was cancelled, because a skipped required check would count as passed. Docs-only pull
-  # requests have no Compile or tests, so there it only needs Private names.
+  # requests have no Compile or tests, so there it only needs the first two.
   build:
     name: Build
-    needs: [changes, private-names, compile, test]
+    needs: [changes, private-names, library-pointer, compile, test]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Check Private names, Compile and the tests
+      - name: Check Private names, Shared library, Compile and the tests
         env:
           CODE: ${{ needs.changes.outputs.code }}
           NAMES: ${{ needs.private-names.result }}
+          LIBRARY: ${{ needs.library-pointer.result }}
           COMPILE: ${{ needs.compile.result }}
           TEST: ${{ needs.test.result }}
         run: |
-          echo "Private names: $NAMES, Compile: $COMPILE, tests: $TEST"
-          [ "$NAMES" = "success" ] || exit 1
+          echo "Private names: $NAMES, Shared library: $LIBRARY, Compile: $COMPILE, tests: $TEST"
+          [ "$NAMES" = "success" ] && [ "$LIBRARY" = "success" ] || exit 1
           [ "$CODE" = "false" ] || { [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]; }
 
   # Runs alongside Build: the image is built from source in its own job, so it doesn't need Build's output. Only
