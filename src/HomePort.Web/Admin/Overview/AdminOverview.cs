@@ -77,7 +77,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var isAdmin = caller.GroupId == GroupLevels.Admin;
         var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
-        var backup = isAdmin && DatabaseBackups.List(db) is [var newest, ..] ? BackupCatalog.Stamp(newest.Name) ?? newest.Created : (DateTime?)null;
+        var backup = isAdmin
+            ? DatabaseBackups.List(db).Select(file => BackupCatalog.Stamp(file.Name) ?? file.Created).Where(made => !BackupCatalog.IsAhead(made, now)).Select(made => (DateTime?)made).FirstOrDefault()
+            : null;
 
         // Only enabled tabs are in the portal's menu (PortalMenu).
         var tabs = await db.Tabs.CountAsync(tab => tab.Enabled, cancellationToken);
@@ -518,7 +520,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         var schedule = settings.Schedule == BackupSettings.Daily ? "Automatic, every day." : "Automatic, every week.";
         return latest >= now - (2 * interval) ? (true, $"{schedule} The last copy was made {last}.")
-            : saved > now - FirstBackup ? (true, $"{schedule} The {(last is null ? "first" : "next")} copy is on its way.")
+            : saved > now - FirstBackup && !BackupCatalog.IsAhead(saved.Value, now) ? (true, $"{schedule} The {(last is null ? "first" : "next")} copy is on its way.")
             : (false, $"Automatic backups are on, but {(last is null ? "there's no copy yet" : $"the last copy is from {last}")}. Check Backup & restore.");
     }
 

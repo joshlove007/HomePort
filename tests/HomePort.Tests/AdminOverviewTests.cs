@@ -110,6 +110,10 @@ public sealed class AdminOverviewTests : IDisposable
     [InlineData(BackupSettings.Daily, null, 2, false, "Automatic backups are on, but there's no copy yet. Check Backup & restore.")]
     [InlineData(BackupSettings.Daily, 3, 48, false, "Automatic backups are on, but the last copy is from 3 days ago. Check Backup & restore.")]
     [InlineData(BackupSettings.Weekly, 14, 48, false, null)]
+    // The clock once ran ahead: a copy or saved settings from the future say nothing.
+    [InlineData(BackupSettings.Off, -40, 48, false, "Turn on automatic backups, or make one now.")]
+    [InlineData(BackupSettings.Daily, -40, 48, false, "Automatic backups are on, but there's no copy yet. Check Backup & restore.")]
+    [InlineData(BackupSettings.Daily, 50, -960, false, null)]
     public async Task Keeping_a_backup_is_its_own_step_whether_or_not_Organizr_was_imported_or_hidden(string schedule, int? daysOld, int savedHoursAgo, bool done, string? hint)
     {
         var admin = await _factory.AddUserAsync("overview-backup", GroupLevels.Admin);
