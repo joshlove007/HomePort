@@ -529,7 +529,7 @@ public sealed class EdgeTests : IAsyncDisposable
         await StartAsync();
         var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
         await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false }, Ct));
-        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Guard };
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, Expect100ContinueTimeout = Guard }) { Timeout = Guard };
         var cookies = new List<string>();
         async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content = null)
         {
@@ -539,6 +539,7 @@ public sealed class EdgeTests : IAsyncDisposable
             request.Headers.Add("X-Forwarded-Proto", "https");
             request.Headers.Add("X-Forwarded-For", "203.0.113.7");
             request.Headers.Add("Origin", "https://" + Portal);
+            request.Headers.ExpectContinue = content is LateContent;
             if (cookies.Count > 0)
             {
                 request.Headers.Add("Cookie", string.Join("; ", cookies));
@@ -550,6 +551,16 @@ public sealed class EdgeTests : IAsyncDisposable
         }
 
         (await SendAsync(HttpMethod.Get, $"/test/signin?user={admin.Id}")).Dispose();
+        string token;
+        using (var page = await SendAsync(HttpMethod.Get, "/admin/tabs"))
+        {
+            token = System.Text.RegularExpressions.Regex.Match(await page.Content.ReadAsStringAsync(Ct), "name=\"__RequestVerificationToken\" value=\"([^\"]+)").Groups[1].Value;
+        }
+
+        // A confirmation on its way since before the change, so its connection can't be one of the idle ones that close.
+        var late = new LateContent();
+        var early = SendAsync(HttpMethod.Post, AddressEndpoints.ConfirmPath, late);
+        await late.Reading.Task.WaitAsync(Guard, Ct);
         var before = await SavedAsync();
         Assert.Null(await SaveAsync(admin, new HttpsEdit(state, off ? _https : FreePort(), _redirect, before.Address, null, before.Version())));
         Assert.Equal(state, Listeners.Settings.State);
@@ -560,17 +571,12 @@ public sealed class EdgeTests : IAsyncDisposable
             id = (await AddressSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), Ct)).Settings.Pending!.Id;
         }
 
-        string token;
-        using (var page = await SendAsync(HttpMethod.Get, "/admin/address"))
-        {
-            token = System.Text.RegularExpressions.Regex.Match(await page.Content.ReadAsStringAsync(Ct), "name=\"__RequestVerificationToken\" value=\"([^\"]+)").Groups[1].Value;
-        }
-
         FormUrlEncodedContent Form() => new([new("__RequestVerificationToken", token), new(AddressEndpoints.IdField, id)]);
 
-        // Still the connection from before the change: the browser is asked to send it again over another one.
+        // The browser is asked to send it again over another one.
+        late.Text.SetResult(await Form().ReadAsByteArrayAsync(Ct));
         Uri again;
-        using (var old = await SendAsync(HttpMethod.Post, AddressEndpoints.ConfirmPath, Form()))
+        using (var old = await early)
         {
             Assert.Equal((HttpStatusCode.TemporaryRedirect, true), (old.StatusCode, old.Headers.ConnectionClose));
             again = old.Headers.Location!;
@@ -613,7 +619,10 @@ public sealed class EdgeTests : IAsyncDisposable
         using var goes = await OpenAsync(second);
         await Listeners.ApplyAsync(JsonSerializer.Serialize(Settings(HttpsState.Off, second.Host), JsonSerializerOptions.Web), Ct);
         Assert.False(await AnswersAsync(goes));
-        Assert.True(await AnswersAsync(stays));
+
+        // An idle one elsewhere closes too, for a browser to make a new one, which works.
+        Assert.False(await AnswersAsync(stays));
+        using var again = await OpenAsync(first);
     }
 
     [Fact]
@@ -758,6 +767,28 @@ public sealed class EdgeTests : IAsyncDisposable
         await Listeners.ApplyAsync(JsonSerializer.Serialize(Settings(HttpsState.Testing, lan.ToString()), JsonSerializerOptions.Web), Ct);
         Assert.Equal((true, true, false, false),
             (Listeners.IsClosed(new IPEndPoint(lan, 8080)), Listeners.IsClosed(new IPEndPoint(v6, 8080)), Listeners.IsClosed(new IPEndPoint(other, 8080)), Listeners.IsClosed(new IPEndPoint(lan, _https))));
+    }
+
+    /// <summary>A form that's only written once the test has it, after HomePort started to read it.</summary>
+    private sealed class LateContent : HttpContent
+    {
+        public LateContent() => Headers.ContentType = new("application/x-www-form-urlencoded");
+
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<byte[]> Text { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            Reading.SetResult();
+            await stream.WriteAsync(await Text.Task, Ct);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     private sealed class Stopped : TimeProvider

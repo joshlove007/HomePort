@@ -48,13 +48,23 @@ internal sealed class OpenConnections
         }
     }
 
-    /// <summary>The settings for https changed. Ends the connections on a port or an address that's closed now.</summary>
+    /// <summary>
+    /// The settings for https changed. Ends the connections on a port or an address that's closed now. The others close once
+    /// they're idle: a browser keeps several, and would send the confirmation over one of those.
+    /// </summary>
     public void Change(Func<EndPoint?, bool> isClosed)
     {
         _doors = new Doors(isClosed);
-        foreach (var connection in _open.Keys.Where(connection => isClosed(connection.Local)))
+        foreach (var connection in _open.Keys)
         {
-            connection.Context.Abort(new ConnectionAbortedException("HomePort doesn't answer here any more."));
+            if (isClosed(connection.Local))
+            {
+                connection.Context.Abort(new ConnectionAbortedException("HomePort doesn't answer here any more."));
+            }
+            else
+            {
+                connection.Context.Features.Get<IConnectionLifetimeNotificationFeature>()?.RequestClose();
+            }
         }
     }
 
