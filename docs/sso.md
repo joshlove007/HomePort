@@ -233,7 +233,7 @@ The page shows what's left to do, with a button for each step:
 5. **Sort out who can't be matched,** and tick the Admins and Co-Admins that are only matched by user name. The page shows
    what HomePort knows about the account and what SHIP knows about the person.
 6. **At least one Admin can sign in with SHIP.** Somebody who is locked or disabled doesn't count. The page names every
-   Admin who would stop being one.
+   Admin who would stop being one. If you're locked in SHIP yourself, it warns you, and you tick that you know.
 
 Accounts that are blocked when you turn it on **stay blocked**, whatever blocked them. The page names the ones SHIP would
 let in, and you tick who may come back.
@@ -338,8 +338,11 @@ again, up to three times.
   signs nobody in, and neither does its second step count. Somebody signed in through another provider is signed out
   when HomePort would next ask that provider about them.
 - A second step done at SHIP is enough, so HomePort's own code isn't asked as well, whatever **Trust the provider's
-  two-factor** says. When somebody needs one and SHIP didn't ask for it, HomePort goes back to SHIP for it (if an acr
-  value is set). With that switch off, whoever has a HomePort code is asked for that instead.
+  two-factor** says. When somebody needs one and SHIP didn't ask for it, HomePort goes back to SHIP for it. It
+  always asks for `mfa`, SHIP's own word, whatever acr value is saved. With that switch off, whoever has a HomePort code
+  is asked for that instead. Somebody who has no second step in SHIP is told to set one up there.
+- Following SHIP can't be turned on when Admins need a second step and SHIP is too old to be asked for one (`mfa` isn't
+  in its `acr_values_supported`), unless they have a HomePort code. Update SHIP first.
 - When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
 - The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
   account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.

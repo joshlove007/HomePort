@@ -89,6 +89,52 @@ internal static class ShipMode
             ? issuer is not null && await IsShipAsync(db, providerId, issuer, cancellationToken)
             : provider.TrustProviderTwoFactor;
 
+    /// <summary>What SHIP calls a second step, in <c>acr_values</c> and in <c>acr</c>. Every SHIP uses the same word.</summary>
+    public const string SecondStepAcr = "mfa";
+
+    /// <summary>
+    /// While HomePort follows SHIP, that SHIP is asked for a second step in its own word, whatever the provider's setting
+    /// says: with an empty or wrong one, no Admin who needs a second step could get in. The setting itself stays as it is.
+    /// </summary>
+    public static async Task UseSecondStepAcrAsync(HomePortDb db, string providerId, OidcProviderSettings provider, CancellationToken cancellationToken)
+    {
+        if ((await ProviderIdsAsync(db, cancellationToken)).Contains(providerId))
+        {
+            provider.TwoFactorAcr = SecondStepAcr;
+        }
+    }
+
+    /// <summary>Whether the SHIP at <paramref name="address"/> says it can be asked for a second step. An older one doesn't.</summary>
+    public static async Task<bool> CanAskSecondStepAsync(OidcHttp http, string address, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Fresh: SHIP may have been updated a moment ago because of this.
+            return (await http.GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(address), fresh: true, cancellationToken)).AcrValuesSupported?.Contains(SecondStepAcr, StringComparer.Ordinal) == true;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or OidcConfigurationException or OidcSignInException or InvalidOperationException
+            or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// When the SHIP at <paramref name="address"/> can't be asked for a second step and Admins need one: the accounts that
+    /// have a HomePort code, which is the only other way. Null when Admins don't need one.
+    /// </summary>
+    public static async Task<IReadOnlySet<int>?> SecondStepByCodeAsync(HomePortDb db, string address, CancellationToken cancellationToken)
+    {
+        var config = await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
+        if (await ProviderIdAtAsync(db, address, cancellationToken) is not { } provider || !OidcAssurance.Requires(config.GetProvider(provider).TwoFactor, GroupLevels.Admin))
+        {
+            return null;
+        }
+
+        var stored = await db.Secrets.AsNoTracking().Where(s => s.Name.StartsWith("users.")).Select(s => s.Name).ToHashSetAsync(cancellationToken);
+        return (await db.Users.AsNoTracking().Select(u => u.Id).ToListAsync(cancellationToken)).Where(id => stored.Contains(PasswordSignIn.TotpSecretName(id))).ToHashSet();
+    }
+
     /// <summary>Whether a saved link is to SHIP, also one from an address it had before: the same links <see cref="ShipTies"/> goes by.</summary>
     public static async Task<bool> HasShipLinkAsync(HomePortDb db, IEnumerable<ExternalLogin> links, CancellationToken cancellationToken)
     {

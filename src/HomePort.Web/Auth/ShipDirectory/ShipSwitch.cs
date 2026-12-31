@@ -34,10 +34,23 @@ internal sealed record ShipStep(ShipStepKind Kind, string Title, string? Todo)
 
     /// <summary>A line above <see cref="Who"/>, when the names alone don't say why they're there.</summary>
     public string? WhoTitle { get; init; }
+
+    /// <summary>It's allowed, but whoever turns it on has to say that they know this (<see cref="ShipReadiness.KnowsLocked"/>).</summary>
+    public string? Warning { get; init; }
 }
 
 /// <summary>What the steps are judged on: the page's own state, or the one read again when turning it on.</summary>
-internal sealed record ShipReadiness(string? SetupProblem, string? ReadProblem, ShipSnapshot? Snapshot, bool LevelsSaved, bool HasLocalAccount, ShipPlan? Plan, IReadOnlySet<int> Ticks, int? CallerId, bool CallerIsLocal);
+internal sealed record ShipReadiness(string? SetupProblem, string? ReadProblem, ShipSnapshot? Snapshot, bool LevelsSaved, bool HasLocalAccount, ShipPlan? Plan, IReadOnlySet<int> Ticks, int? CallerId, bool CallerIsLocal)
+{
+    /// <summary>The caller said they know that they can't sign in with SHIP while they're locked.</summary>
+    public bool KnowsLocked { get; init; }
+
+    /// <summary>
+    /// Set when Admins need a second step and this SHIP can't be asked for one: the accounts with a HomePort code
+    /// (<see cref="ShipMode.SecondStepByCodeAsync"/>), who get in all the same.
+    /// </summary>
+    public IReadOnlySet<int>? OnlyByCode { get; init; }
+}
 
 /// <summary>What turning it off with "Put back as before" does to one account. <paramref name="Choice"/>: it stays disabled unless ticked.</summary>
 internal sealed record ShipUndoRow(int UserId, string Name, string What, bool Choice = false)
@@ -71,6 +84,9 @@ internal static partial class ShipSwitch
         var blocked = plan?.Rows.Where(r => r.IsOldAccount || r.IsBlockedNow).ToList() ?? [];
         var leaving = plan?.Rows.Where(r => r.IsLoss && r.Before == GroupLevels.Admin).ToList() ?? [];
         var you = plan?.Rows.FirstOrDefault(r => r.AccountId == ready.CallerId);
+        var stuck = ready.OnlyByCode is not { } codes ? []
+            : plan?.Rows.Where(r => r.IsWorkingAdmin && !(r.AccountId is { } id && codes.Contains(id))).Select(r => r.Name).ToList() ?? [];
+        var youLocked = !ready.CallerIsLocal && you is { IsAdmin: true, Locked: true };
         return
         [
             new(ShipStepKind.SignIn, "Sign in with SHIP", ready.SetupProblem),
@@ -104,7 +120,8 @@ internal static partial class ShipSwitch
             new(ShipStepKind.Admins, "At least one Admin can sign in with SHIP",
                 plan is null ? First
                 : !admin && locked.Count > 0 ? $"The only Admins SHIP gives can't sign in now: {string.Join(", ", locked.Take(5))} {(locked.Count == 1 ? "is" : "are")} locked in SHIP or in HomePort. Unlock one, then read SHIP again."
-                : !admin ? "Nobody in SHIP would be an Admin. Put somebody in the Admins' group in SHIP, or pick another group." : null)
+                : !admin ? "Nobody in SHIP would be an Admin. Put somebody in the Admins' group in SHIP, or pick another group."
+                : stuck.Count > 0 ? $"HomePort asks Admins for a second sign-in step, and this SHIP is too old to be asked for one. {string.Join(", ", stuck.Take(5))}{(stuck.Count > 5 ? " and others" : null)} couldn't sign in. Update SHIP, or have them set up two-factor sign-in in HomePort first." : null)
             {
                 WhoTitle = "These won't be an Admin any more:",
                 Who = [.. leaving.Select(r => $"{r.Name}: {(r.After is null ? "loses access" : "gets a lower level")}{(r.Detail is null ? null : $". {r.Detail}")}")],
@@ -112,7 +129,11 @@ internal static partial class ShipSwitch
             new(ShipStepKind.You, "You stay an Admin",
                 ready.CallerIsLocal ? null : plan is null ? First
                 : you is { NeedsTick: true } && !ready.Ticks.Contains(ready.CallerId!.Value) ? "Tick your own account, or you'd be locked out."
-                : you?.After != GroupLevels.Admin ? "Your own account wouldn't be an Admin any more. Put yourself in the Admins' group in SHIP first." : null),
+                : you?.After != GroupLevels.Admin ? "Your own account wouldn't be an Admin any more. Put yourself in the Admins' group in SHIP first."
+                : youLocked && !ready.KnowsLocked ? "Get unlocked in SHIP and read SHIP again, or tick that you know." : null)
+            {
+                Warning = youLocked ? "You're locked in SHIP. Once your sign-in here ends, you can't sign in again until you're unlocked there. Another Admin or the Local account still gets in." : null,
+            },
         ];
     }
 
@@ -131,7 +152,7 @@ internal static partial class ShipSwitch
     /// (<paramref name="seen"/>, <paramref name="ticks"/>) happens. A backup is made first.
     /// </summary>
     public static async Task<AdminError?> TurnOnAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, string seen, IReadOnlySet<int> ticks, string? code, CancellationToken cancellationToken)
+        IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, string seen, IReadOnlySet<int> ticks, bool knowsLocked, string? code, CancellationToken cancellationToken)
     {
         var (snapshot, issuer, problem) = await ShipDirectoryAdmin.ReadShipAsync(scopes, caller, cancellationToken);
         if (snapshot is null)
@@ -139,8 +160,15 @@ internal static partial class ShipSwitch
             return new(StatusCodes.Status409Conflict, problem!);
         }
 
+        bool canAsk;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            canAsk = await ShipMode.CanAskSecondStepAsync(scope.ServiceProvider.GetRequiredService<OidcHttp>(), issuer!, cancellationToken);
+        }
+
         // The ticks that were really asked for.
         HashSet<int> allowed = [];
+        ShipPlan? agreed = null;
         async Task<AdminError?> CheckAsync(IServiceProvider services, CurrentUser admin)
         {
             if (admin.GroupId != GroupLevels.Admin || admin.IsScopedToken)
@@ -163,8 +191,13 @@ internal static partial class ShipSwitch
                 return new(StatusCodes.Status409Conflict, LooksDifferent);
             }
 
+            agreed = plan;
             allowed = [.. plan.Rows.Where(r => r.NeedsTick && ticks.Contains(r.AccountId!.Value)).Select(r => r.AccountId!.Value)];
-            var steps = Steps(new ShipReadiness(await ShipMode.SignInProblemAsync(db, issuer!, cancellationToken), null, snapshot, true, local.Accounts.Any(a => a.IsLocal), plan, ticks, admin.Id, local.Accounts.Any(a => a.Id == admin.Id && a.IsLocal)));
+            var steps = Steps(new ShipReadiness(await ShipMode.SignInProblemAsync(db, issuer!, cancellationToken), null, snapshot, true, local.Accounts.Any(a => a.IsLocal), plan, ticks, admin.Id, local.Accounts.Any(a => a.Id == admin.Id && a.IsLocal))
+            {
+                KnowsLocked = knowsLocked,
+                OnlyByCode = canAsk ? null : await ShipMode.SecondStepByCodeAsync(db, issuer!, cancellationToken),
+            });
             return steps.Find(s => s.Todo is not null) is { } open ? new(StatusCodes.Status409Conflict, $"{open.Title}: {open.Todo}") : null;
         }
 
@@ -225,6 +258,8 @@ internal static partial class ShipSwitch
             }
 
             await db.SaveChangesAsync(cancellationToken);
+            // Before anybody's level changes: a new Admin's sessions end by that already.
+            var signedOut = SignedOut(agreed!, allowed, await SignedInOtherwiseAsync(db, issuer!, now, cancellationToken), caller.Id);
             await ShipCopy.ClearAsync(db, cancellationToken);
             var copy = await ShipCopy.CompareAsync(db, snapshot, now, cancellationToken);
             await ShipCopy.WriteAsync(db, copy, cancellationToken);
@@ -242,7 +277,7 @@ internal static partial class ShipSwitch
                 return new(StatusCodes.Status409Conflict, exception.Message);
             }
 
-            var signedOut = await EndOtherSignInsAsync(db, issuer!, caller.SessionId, now, cancellationToken);
+            await EndOtherSignInsAsync(db, issuer!, caller.SessionId, now, cancellationToken);
             AdminAudit.Add(db, admin, time, OnAction, string.Create(CultureInfo.InvariantCulture,
                 $"HomePort takes its users and groups from SHIP. {signedOut} {(signedOut == 1 ? "person has" : "people have")} to sign in again. Backup {backup} is from just before."));
             await db.SaveChangesAsync(cancellationToken);
@@ -499,21 +534,25 @@ internal static partial class ShipSwitch
             (s.Method == null || !methods.Contains(s.Method) || !db.ExternalLogins.Any(l => l.UserId == s.UserId && l.Issuer == issuer && l.Linked.AddMinutes(-1) <= s.Created)));
     }
 
-    /// <summary>How many people turning it on signs out, besides whoever does it.</summary>
-    public static async Task<int> CountSignedOutAsync(HomePortDb db, string issuer, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
-        await (await NotFromShipAsync(db, issuer, cancellationToken)).Where(s => s.Expires > now && s.UserId != caller.Id && !s.User!.Disabled).Select(s => s.UserId).Distinct().CountAsync(cancellationToken);
+    /// <summary>The accounts somebody is signed in to in another way than with this SHIP, for <see cref="SignedOut"/>.</summary>
+    public static async Task<HashSet<int>> SignedInOtherwiseAsync(HomePortDb db, string issuer, DateTime now, CancellationToken cancellationToken) =>
+        await (await NotFromShipAsync(db, issuer, cancellationToken)).Where(s => s.Expires > now).Select(s => s.UserId).Distinct().ToHashSetAsync(cancellationToken);
+
+    /// <summary>
+    /// How many people have to sign in again, with SHIP, once it's on. Not whoever turns it on, and not who can't: they lose
+    /// access or are locked, and the page says that by itself.
+    /// </summary>
+    public static int SignedOut(ShipPlan plan, IReadOnlySet<int> ticks, IReadOnlySet<int> signedIn, int? callerId) =>
+        plan.Rows.Count(r => r is { Before: not null, After: not null, Locked: false, AccountId: { } id } && id != callerId && (!r.IsOldAccount || ticks.Contains(id)) && signedIn.Contains(id));
 
     // Any other way in could go on for as long as a session lasts, which can be a year.
-    private static async Task<int> EndOtherSignInsAsync(HomePortDb db, string issuer, string? keep, DateTime now, CancellationToken cancellationToken)
+    private static async Task EndOtherSignInsAsync(HomePortDb db, string issuer, string? keep, DateTime now, CancellationToken cancellationToken)
     {
         var others = await NotFromShipAsync(db, issuer, cancellationToken);
         var last = now + CallerKeeps;
         await others.Where(s => s.Id == keep && s.Expires > last).ExecuteUpdateAsync(s => s.SetProperty(x => x.Expires, last), cancellationToken);
-        var ending = others.Where(s => s.Id != keep);
-        var people = await ending.Where(s => s.Expires > now).Select(s => s.UserId).Distinct().CountAsync(cancellationToken);
-        await ending.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        await others.Where(s => s.Id != keep).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
         db.AccessChanged();
-        return people;
     }
 
     private static async Task EndAsync(HomePortDb db, User user, DateTime now, string what, CancellationToken cancellationToken)

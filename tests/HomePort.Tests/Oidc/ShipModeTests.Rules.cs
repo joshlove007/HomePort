@@ -19,7 +19,7 @@ namespace HomePort.Tests.Oidc;
 /// <summary>Rules a later check would mostly make up for, each where only that rule decides.</summary>
 public sealed partial class ShipModeTests
 {
-    private const string MfaAcr = "urn:example:acr:mfa";
+    private const string MfaAcr = "mfa";
 
     [Theory]
     [InlineData(true)]
@@ -48,6 +48,119 @@ public sealed partial class ShipModeTests
         using var done = await BackAsync(client, again.Headers.Location!);
         Assert.Equal(OidcAssurance.ByProvider, await _test.WithDbAsync(db => db.Sessions.Select(s => s.SecondFactor).SingleAsync(Ct)));
     }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("", false)]
+    [InlineData("urn:example:wrong", true)]
+    [InlineData("urn:example:wrong", false)]
+    [InlineData("mfa", true)]
+    [InlineData("mfa", false)]
+    public async Task Ship_is_asked_in_its_own_word_whatever_the_setting_says(string saved, bool lists)
+    {
+        // They already have a second step at SHIP, which only wasn't asked for it: nobody tells them to set one up.
+        var id = Ship.Person("alex");
+        await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        await StartAsync(p => (p.TrustProviderTwoFactor, p.TwoFactor, p.TwoFactorAcr) = (false, OidcProviderSettings.TwoFactorAdmins, saved));
+        if (lists)
+        {
+            _test.Idp.Discovery["acr_values_supported"] = new[] { "mfa", "pwd" };
+        }
+
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+
+        using var first = await _test.SignInAsync(client, OidcPresets.Ship);
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, first.StatusCode);
+        Assert.Equal("mfa", QueryHelpers.ParseQuery(first.Headers.Location!.Query)["acr_values"].ToString());
+
+        _test.Idp.Claims["acr"] = "mfa";
+        using var done = await BackAsync(client, first.Headers.Location);
+        Assert.Equal(OidcAssurance.ByProvider, await _test.WithDbAsync(db => db.Sessions.Select(s => s.SecondFactor).SingleAsync(Ct)));
+
+        // The provider itself stays as it was saved.
+        var provider = await _test.WithDbAsync(db => new SettingsStore(db, _test.Time).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct));
+        Assert.Equal(saved, provider.TwoFactorAcr);
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("urn:example:other", "urn:example:other")]
+    [InlineData("mfa", "mfa")]
+    public async Task While_its_off_ship_is_asked_as_the_setting_says(string saved, string? asked)
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => (p.TrustProviderTwoFactor, p.TwoFactor, p.TwoFactorAcr) = (true, OidcProviderSettings.TwoFactorEveryone, saved));
+        _test.Idp.Claims = FakeIdp.Person(Guid.NewGuid().ToString(), "sam", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client, OidcPresets.Ship);
+
+        Assert.Equal(asked, response.Headers.Location is { } again ? QueryHelpers.ParseQuery(again.Query)["acr_values"].ToString() : null);
+    }
+
+    [Theory]
+    [InlineData("Set up two-step sign-in <first>.")]
+    [InlineData(null)]
+    public async Task Somebody_without_a_second_step_in_ship_is_told_what_to_do(string? reason)
+    {
+        var id = Ship.Person("alex");
+        await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        await StartAsync(p => (p.TrustProviderTwoFactor, p.TwoFactor) = (true, OidcProviderSettings.TwoFactorAdmins));
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+        using var first = await _test.SignInAsync(client, OidcPresets.Ship);
+
+        using var denied = await DeniedAsync(client, first.Headers.Location!, reason);
+
+        var raw = await denied.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain("<first>", raw, StringComparison.Ordinal);
+        var page = WebUtility.HtmlDecode(raw);
+        Assert.Contains("set it up in your account there", page, StringComparison.Ordinal);
+        Assert.Equal(reason is not null, page.Contains($"SHIP says: \"{reason}\"", StringComparison.Ordinal));
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+
+        // Cancelling an ordinary sign-in still says just that.
+        using var cancelled = await DeniedAsync(client, await OidcTestApp.StartAsync(client, OidcPresets.Ship), null);
+        Assert.Contains("cancelled or denied", await cancelled.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("They have none.", "confirm=mfa")]
+    [InlineData(null, "confirm=cancelled")]
+    public async Task Confirming_asks_ship_in_its_own_word_too(string? reason, string result)
+    {
+        var id = Ship.Person("alex");
+        await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        await StartAsync(p => (p.TrustProviderTwoFactor, p.TwoFactorAcr) = (false, "urn:example:wrong"));
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
+        using var client = _test.Client();
+        using (await _test.SignInAsync(client, OidcPresets.Ship))
+        {
+        }
+
+        await _test.WithDbAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow.AddDays(-1)), Ct));
+        await _test.WithDbAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct));
+
+        async Task<Uri> StartConfirmAsync()
+        {
+            using var start = await client.GetAsync(new Uri("/oidc/ship/confirm?rd=%2Fadmin%2Fusers", UriKind.Relative), Ct);
+            Assert.Equal("mfa", QueryHelpers.ParseQuery(start.Headers.Location!.Query)["acr_values"].ToString());
+            return start.Headers.Location;
+        }
+
+        using var denied = await DeniedAsync(client, await StartConfirmAsync(), reason);
+        Assert.Contains(result, denied.Headers.Location!.OriginalString, StringComparison.Ordinal);
+
+        _test.Idp.Claims["acr"] = "mfa";
+        using var done = await BackAsync(client, await StartConfirmAsync());
+        Assert.Equal(OidcPresets.Ship, await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+    }
+
+    private static async Task<HttpResponseMessage> DeniedAsync(HttpClient client, Uri authorize, string? reason) =>
+        await client.GetAsync(new Uri($"/api/v2/oidc/ship/callback?error=access_denied{(reason is null ? null : $"&error_description={Uri.EscapeDataString(reason)}")}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
 
     [Fact]
     public async Task While_its_off_the_switch_still_decides_whether_the_provider_is_asked()

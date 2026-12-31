@@ -198,6 +198,7 @@ internal static partial class OidcRecheck
             return await EndAsync(http, providerId, sessionId, userId, OnlyShip, returnUrl);
         }
 
+        await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
         provider.TrustProviderTwoFactor = await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, redeemed.Identity.Issuer, provider, cancellationToken);
 
         // The group the person ends up in may now need a second step this session never had (say, newly mapped to
