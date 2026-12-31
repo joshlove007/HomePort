@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
@@ -134,10 +135,11 @@ internal static class Sessions
         HomePortDb db, IReadOnlyCollection<string> sessionIds, DateTime now, CancellationToken cancellationToken)
     {
         var active = new Dictionary<string, Gate.ForwardAuthIdentity>(StringComparer.Ordinal);
+        var upTo = now + ClockAhead.Slack;
         foreach (var ids in sessionIds.Chunk(500))
         {
             var rows = await db.Sessions.AsNoTracking()
-                .Where(s => ids.Contains(s.Id) && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
+                .Where(s => ids.Contains(s.Id) && !s.Revoked && !s.ScreenLocked && s.Expires > now && s.Created <= upTo && !s.User!.Locked && !s.User.Disabled)
                 .Select(s => new
                 {
                     s.Id, s.UserId, s.User!.Username, s.User.Email, s.User.GroupId,
@@ -156,22 +158,42 @@ internal static class Sessions
     /// <summary>
     /// The session as one read of its row and user finds it: <see cref="SessionSnapshot.Active"/> when usable (as
     /// <see cref="FindActiveAsync"/>), <see cref="SessionSnapshot.Locked"/> when only the lock screen stands in the way,
-    /// neither when it's revoked, expired, unknown, or the user is locked or disabled.
+    /// neither when it's revoked, expired, unknown, started ahead (<see cref="EndAheadAsync"/>), or the user is locked or disabled.
     /// </summary>
     internal static async Task<SessionSnapshot> ReadAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken)
     {
         var row = await db.Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)
-            .Select(s => new { s.UserId, s.Revoked, s.ScreenLocked, s.Expires, s.LastSeen, s.User!.Username, s.User.GroupId, s.User.Locked, s.User.Disabled })
+            .Select(s => new { s.UserId, s.Revoked, s.ScreenLocked, s.Created, s.Expires, s.LastSeen, s.User!.Username, s.User.GroupId, s.User.Locked, s.User.Disabled })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (row is null || row.Revoked || row.Expires <= now || row.Locked || row.Disabled)
+        if (row is null || row.Revoked || row.Expires <= now || ClockAhead.IsAhead(row.Created, now) || row.Locked || row.Disabled)
         {
             return default;
         }
 
         var session = new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
         return row.ScreenLocked ? new SessionSnapshot(null, session) : new SessionSnapshot(session, null);
+    }
+
+    /// <summary>
+    /// Ends the sessions that started while the clock ran ahead (<see cref="ClockAhead"/>): nothing can be said to have
+    /// happened since they began, so the person signs in again. They don't count from the moment the clock is right
+    /// (<see cref="ReadAsync"/>); this keeps them from counting again once it caught up. Returns how many ended.
+    /// </summary>
+    internal static async Task<int> EndAheadAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
+    {
+        var upTo = now + ClockAhead.Slack;
+        var ahead = db.Sessions.Where(s => !s.Revoked && s.Created > upTo);
+        // Looks first: a write waits for the database.
+        if (!await ahead.AnyAsync(cancellationToken))
+        {
+            return 0;
+        }
+
+        var ended = await ahead.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        db.AccessChanged();
+        return ended;
     }
 
     internal sealed record ActiveSession(int UserId, string Username, int GroupId, DateTime LastSeen, DateTime Expires);
