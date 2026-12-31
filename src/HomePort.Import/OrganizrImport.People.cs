@@ -598,16 +598,16 @@ public sealed partial class OrganizrImport
         await ReportLostPasswordsAsync(run, directory, cancellationToken);
         var after = await AdminsWhoCanSignInAsync(run, directory, cancellationToken);
         string message;
-        if (after.Count == 0)
+        if (run.Options.ActorUserId is { } actor && before.Contains(actor) && !after.Contains(actor))
+        {
+            message = "After this import you couldn't sign in with your own account any more: it signs in through a directory or single sign-on that Organizr's settings change. Choose Make local for it on the Users page, or import as another Admin.";
+        }
+        else if (after.Count == 0)
         {
             var how = directory.Mode == "external"
-                ? "Passwords are checked by the directory only, so an admin needs to be linked to the imported LDAP directory (or to a single sign-on provider that's on after the import)."
-                : "An admin needs a password HomePort can check, a link to the imported LDAP directory, or a link to a single sign-on provider that's on after the import.";
-            message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} Fix an admin in Organizr (or HomePort) first.";
-        }
-        else if (run.Options.ActorUserId is { } actor && before.Contains(actor) && !after.Contains(actor))
-        {
-            message = "After this import you couldn't sign in with your own account any more: it signs in through a directory or single sign-on that Organizr's settings replace. Choose Make local for it on the Users page, or import as another Admin.";
+                ? "Passwords are checked by the directory only, so an admin needs to be linked to the imported LDAP directory (or to a single sign-on provider that works in HomePort now)."
+                : "An admin needs a password HomePort can check, a link to the imported LDAP directory, or a link to a single sign-on provider that works in HomePort now.";
+            message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} A directory whose settings the import changes doesn't count, since nobody has signed in through it yet. Fix an admin in Organizr (or HomePort) first.";
         }
         else
         {
@@ -698,9 +698,10 @@ public sealed partial class OrganizrImport
             .Select(l => new { l.UserId, l.Provider, l.Issuer, l.Subject })
             .ToListAsync(cancellationToken);
         var sso = await ReadSsoAsync(cancellationToken);
-        var withSso = links.Where(l => l.Provider != DirectoryIdentity.Provider && SsoLinkWorks(sso, run.SsoBefore, l.Provider, l.Issuer)).Select(l => l.UserId).ToHashSet();
+        var withSso = links.Where(l => l.Provider != DirectoryIdentity.Provider && SsoLinkWorks(sso, run.SsoBefore, l.Provider)).Select(l => l.UserId).ToHashSet();
         var issuer = directory.Issuer;
-        var directoryLinks = links.Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer).Select(l => (l.UserId, l.Subject)).ToHashSet();
+        var directoryChanged = await DirectoryChangedAsync(run, cancellationToken);
+        var directoryLinks = links.Where(l => !directoryChanged && l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer).Select(l => (l.UserId, l.Subject)).ToHashSet();
         return [.. admins.Where(admin => CanSignIn(admin, directory, withSso, directoryLinks)).Select(admin => admin.Id)];
     }
 

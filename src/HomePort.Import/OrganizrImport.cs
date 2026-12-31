@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -257,6 +258,11 @@ public sealed partial class OrganizrImport(
         public Dictionary<string, SsoProvider> SsoBefore { get; set; } = [];
 
         public string ModeBefore { get; set; } = "internal";
+
+        /// <summary>The directory settings and bind password people signed in with before this run; null when they didn't.</summary>
+        public JsonObject? LdapBefore { get; set; }
+
+        public string? BindPasswordBefore { get; set; }
 
         /// <summary>Secrets bound to an address the import kept (<see cref="KeptAddress"/>): neither replaced nor removed.</summary>
         public HashSet<string> HeldSecrets { get; } = new(StringComparer.Ordinal);

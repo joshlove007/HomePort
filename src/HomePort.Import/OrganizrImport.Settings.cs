@@ -289,10 +289,10 @@ public sealed partial class OrganizrImport
             var value = run.Config.Text(rule.Key);
             if (run.HeldSecrets.Contains(rule.Name))
             {
-                // Its address kept HomePort's saved value, so Organizr's credential (or its absence) belongs elsewhere.
-                if (!run.Options.SkipSecrets)
+                // HomePort's settings for it stay, so Organizr's credential (or its absence) belongs elsewhere or may be old.
+                if (!run.Options.SkipSecrets && (string.IsNullOrEmpty(value) ? null : Reveal(run, rule.Key, value)) != await secrets.GetAsync(rule.Name, cancellationToken))
                 {
-                    run.Report.Warn($"{rule.Key} wasn't imported and secret {rule.Name} stays as it is: HomePort kept the saved address it's sent to.");
+                    run.Report.Warn($"{rule.Key} wasn't imported and secret {rule.Name} stays as it is: HomePort kept its own settings for it.");
                 }
             }
             else if (!string.IsNullOrEmpty(value))
