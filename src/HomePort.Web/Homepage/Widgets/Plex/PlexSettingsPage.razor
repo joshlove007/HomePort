@@ -32,6 +32,7 @@
                         <MudGrid>
                             <MudItem xs="12" md="6">
                                 <MudTextField T="string" Immediate="true" Label="Plex URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://plex.lan:32400" />
+                                <TabAddressButton App="Plex" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                             </MudItem>
                             <MudItem xs="12" md="6">
                                 <MudTextField T="string" Immediate="true" Label="Plex token" @bind-Value="_token" InputType="InputType.Password" Disabled="!_isAdmin"
