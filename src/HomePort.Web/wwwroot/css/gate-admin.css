@@ -271,3 +271,30 @@
     border-bottom: 1px solid var(--mud-palette-lines-default);
   }
 }
+
+/* The list of apps: the sentences about sign-in need room, and a long address can break. */
+@media (min-width: 600px) {
+  .hp-gate-table .mud-table-root .mud-table-row .mud-table-cell {
+    padding-inline: 10px;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Sign-in"] {
+    min-width: 10rem;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Where the app listens"] {
+    min-width: 9rem;
+  }
+
+  .hp-gate-table code {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* On a phone the label stands beside its value and stays whole. */
+@media (max-width: 599.98px) {
+  .hp-gate-table .mud-table-cell[data-label="Sign-in"]::before,
+  .hp-gate-table .mud-table-cell[data-label="Who gets in"]::before {
+    flex-shrink: 0;
+  }
+}
