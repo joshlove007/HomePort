@@ -166,7 +166,7 @@ public sealed class OidcSignInTests : IDisposable
         using (var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct))
         {
             authorizeUrl = start.Headers.Location!;
-            stateCookie = start.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(OidcPending.Cookie + "=", StringComparison.Ordinal)).Split(';')[0];
+            stateCookie = start.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(OidcPending.CookiePrefix, StringComparison.Ordinal)).Split(';')[0];
         }
 
         var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
@@ -187,6 +187,43 @@ public sealed class OidcSignInTests : IDisposable
             request.Headers.Add("Cookie", stateCookie);
             return await client.SendAsync(request, Ct);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sign_ins_started_in_two_tabs_both_finish(bool firstFirst)
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+        var (first, second) = (await OidcTestApp.StartAsync(client), await OidcTestApp.StartAsync(client));
+
+        foreach (var authorizeUrl in firstFirst ? new[] { first, second } : [second, first])
+        {
+            using var back = await client.GetAsync(new Uri(
+                $"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={QueryHelpers.ParseQuery(authorizeUrl.Query)["state"]}", UriKind.Relative), Ct);
+            Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+        }
+
+        Assert.Equal(2, _test.SignIns.Count);
+    }
+
+    [Fact]
+    public async Task A_made_up_answer_leaves_a_started_sign_in_alone()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+        var authorizeUrl = await OidcTestApp.StartAsync(client);
+        var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+
+        foreach (var madeUp in new[] { new string('0', 31) + state[^1], "c" + new string('0', 31) + state[^1], "9", string.Empty })
+        {
+            using var refused = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code=x&state={madeUp}", UriKind.Relative), Ct);
+            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        }
+
+        using var back = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
     }
 
     [Fact]
