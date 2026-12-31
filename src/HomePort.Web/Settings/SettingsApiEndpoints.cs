@@ -234,10 +234,11 @@ internal static partial class SettingsApiEndpoints
             {
                 // The save itself says whether it asks, so it asks for the same as the page. Only then is a password or a code
                 // checked, before the transaction, because a directory can be slow.
-                error = await TryAsync(call with { Confirmation = Confirmation.Checked(null, Asks) });
+                var group = ConfirmGroup.SignIn;
+                error = await TryAsync(call with { Confirmation = Confirmation.Refusing(Asks, asked => group = asked) });
                 if (error == Asks)
                 {
-                    error = await TryAsync(await SignInProof.ForCallAsync(call, request.HttpContext, proof.Code, proof.CurrentPassword, confirms!));
+                    error = await TryAsync(await SignInProof.ForCallAsync(call, request.HttpContext, group, proof.Code, proof.CurrentPassword, confirms!));
                 }
             }
             else

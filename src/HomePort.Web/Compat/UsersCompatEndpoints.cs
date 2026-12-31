@@ -67,7 +67,7 @@ internal static class UsersCompatEndpoints
         (string? Stamp, AdminError? Error) confirmation = default;
         if (person && await MakesAdminAsync(db, cancellationToken))
         {
-            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, ConfirmGroup.People, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
             db.ChangeTracker.Clear();
         }
 
@@ -137,7 +137,7 @@ internal static class UsersCompatEndpoints
         var person = CompatCaller.IsPerson(http, caller);
         if (person && NeedsProof(caller, target, body))
         {
-            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, ConfirmGroup.People, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
             db.ChangeTracker.Clear();
         }
 

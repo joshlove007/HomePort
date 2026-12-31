@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Users.Identity;
@@ -185,7 +186,7 @@ internal static class UsersApiEndpoints
         var needsProof = UserFormSave.NeedsProof(null, form) && await SessionPromotionAsync(call, int.MaxValue, form.GroupId, cancellationToken) is null;
         if (needsProof)
         {
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "making someone an Admin or Co-Admin");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.People, body.Code, body.CurrentPassword, "making someone an Admin or Co-Admin");
         }
 
         int? created = null;
@@ -202,7 +203,7 @@ internal static class UsersApiEndpoints
                 return promotion;
             }
 
-            if (UserFormSave.NeedsProof(null, form) && await call.ConfirmAsync(cancellationToken) is { } changed)
+            if (UserFormSave.NeedsProof(null, form) && await call.ConfirmAsync(ConfirmGroup.People, cancellationToken) is { } changed)
             {
                 return changed;
             }
@@ -243,7 +244,7 @@ internal static class UsersApiEndpoints
         var needsProof = await PatchNeedsProofAsync(call, id, body, sent, cancellationToken);
         if (needsProof)
         {
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "changing how an Admin or Co-Admin signs in");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.People, body.Code, body.CurrentPassword, "changing how an Admin or Co-Admin signs in");
         }
 
         IResult? unusable = null;
@@ -277,7 +278,7 @@ internal static class UsersApiEndpoints
                 return promotion;
             }
 
-            if (UserFormSave.NeedsProof(user, form) && await call.ConfirmAsync(cancellationToken) is { } changed)
+            if (UserFormSave.NeedsProof(user, form) && await call.ConfirmAsync(ConfirmGroup.People, cancellationToken) is { } changed)
             {
                 return changed;
             }
@@ -346,7 +347,7 @@ internal static class UsersApiEndpoints
         var isAdmin = call.Caller.Id != id && await UserFormSave.IsAdminAsync(call.Db, id, cancellationToken);
         if (isAdmin)
         {
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "setting an Admin's or Co-Admin's password");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.People, body.Code, body.CurrentPassword, "setting an Admin's or Co-Admin's password");
         }
 
         var error = await AdminWrite.RunAsync(call.Db, async () =>
@@ -397,7 +398,7 @@ internal static class UsersApiEndpoints
                 body = sent;
             }
 
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "resetting an Admin's or Co-Admin's two-factor sign-in");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.People, body.Code, body.CurrentPassword, "resetting an Admin's or Co-Admin's two-factor sign-in");
         }
 
         var error = await AdminWrite.RunAsync(call.Db, async () =>
@@ -408,7 +409,7 @@ internal static class UsersApiEndpoints
 
     // Again in the transaction: the account may have become an Admin's meanwhile. Their own is refused by the change itself.
     private static async Task<AdminError?> ForAdminAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
-        call.Caller.Id != id && await UserFormSave.IsAdminAsync(call.Db, id, cancellationToken) ? await call.ConfirmAsync(cancellationToken) : null;
+        call.Caller.Id != id && await UserFormSave.IsAdminAsync(call.Db, id, cancellationToken) ? await call.ConfirmAsync(ConfirmGroup.People, cancellationToken) : null;
 
     // Whether the change will need it. What's wrong with the request is for the change itself to say, and promoting someone
     // goes to the Users page while sensitive actions are confirmed there.

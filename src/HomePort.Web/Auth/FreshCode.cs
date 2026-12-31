@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth;
 
-/// <summary>What <see cref="FreshCode.CheckAsync"/> found.</summary>
+/// <summary>What <see cref="FreshCode.CheckCodeAsync"/> found.</summary>
 internal enum FreshCodeResult
 {
     Ok,
@@ -24,11 +24,8 @@ internal enum FreshCodeResult
 }
 
 /// <summary>
-/// A person confirming something risky: making an <c>admin:high</c> token, approving a High-risk plan, letting a token
-/// apply without approval. The one server-side gate for all of them (<see cref="StepUpSettings"/>): a single sign-on
-/// second step that counts (<see cref="StepUp"/>), else the current code from their authenticator app, whatever their
-/// session's age; nothing when an Admin turned asking off. A code works once (it's used up here, as at sign-in), and
-/// wrong codes are limited per account and purpose.
+/// Checks the current code from a person's authenticator app. A code works once (it's used up here, as at sign-in), and
+/// wrong codes are limited per account and purpose. <see cref="Oidc.SignInProof"/> decides whether one is asked for.
 /// </summary>
 internal static class FreshCode
 {
@@ -42,31 +39,10 @@ internal static class FreshCode
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
     /// <param name="purpose">Names the wrong-code limit (<c>admin-high-code</c>, <c>plan-approve-code</c>).</param>
-    /// <param name="atMost">How old a single sign-on may be at most, whatever the setting says.</param>
-    public static async Task<FreshCodeResult> CheckAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken, TimeSpan? atMost = null)
-    {
-        // These confirm a person; a token never does.
-        if (call.IsToken)
-        {
-            return FreshCodeResult.NoTwoFactor;
-        }
-
-        var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
-        if (!settings.Required ||
-            (call.Via.Kind == AdminVia.Ui && call.Caller.Id == user.Id &&
-             (await StepUp.SsoAsync(call.Services, user.Id, call.Caller.SessionId, settings, cancellationToken, atMost)).Counting is not null))
-        {
-            return FreshCodeResult.Ok;
-        }
-
-        return await CheckCodeAsync(call, user, code, purpose, cancellationToken);
-    }
-
-    /// <summary>Only the code: single sign-on doesn't count for it, and it's checked also when an Admin turned asking off.</summary>
     public static async Task<FreshCodeResult> CheckCodeAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken)
     {
         var limits = call.Services.GetRequiredService<RequestLimits>();
-        var key = purpose + ":" + user.Id.ToString(CultureInfo.InvariantCulture);
+        var key = LimitKey(purpose, user);
         if (limits.IsLimited(key, Attempts, Window))
         {
             return FreshCodeResult.Limited;
@@ -108,6 +84,8 @@ internal static class FreshCode
         return FreshCodeResult.Ok;
     }
 
+    public static string LimitKey(string purpose, User user) => purpose + ":" + user.Id.ToString(CultureInfo.InvariantCulture);
+
     /// <summary>The refusal to show, or null when it passed.</summary>
     internal static AdminError? Refusal(FreshCodeResult result) =>
         result switch
@@ -121,35 +99,48 @@ internal static class FreshCode
 }
 
 /// <summary>
-/// What someone typed to confirm a change to the sign-in settings (<see cref="Oidc.SignInProof.RequireForSettingsAsync"/>).
-/// Some take several saves (setting up SHIP saves its provider and the global settings): once the first passed the later ones
-/// do too, since a code works only once and the first save itself stops single sign-on counting for this session.
+/// What someone gave to confirm a change to the settings (<see cref="Oidc.SignInProof.RequireAsync"/>). Some take several saves
+/// (setting up SHIP saves its provider and the global settings): once the first passed the later ones do too, since a code
+/// works only once and the first save itself stops single sign-on counting for this session.
 /// </summary>
 internal sealed class Confirmation(string? code)
 {
     private bool _passed;
-    private Func<AdminCall, CancellationToken, Task<AdminError?>>? _instead;
+    private Func<AdminCall, ConfirmGroup, CancellationToken, Task<AdminError?>>? _instead;
 
     /// <summary>
-    /// Checked before the write transaction (<see cref="Oidc.SignInProof.ForApiAsync"/>): the stamp must still hold, or
-    /// <paramref name="error"/> is the refusal.
+    /// Checked for <paramref name="checkedFor"/> before the write transaction (<see cref="Oidc.SignInProof.ForApiAsync"/>): the
+    /// stamp must still hold, or <paramref name="error"/> is the refusal.
     /// </summary>
-    public static Confirmation Checked(string? stamp, AdminError? error) => new(null)
+    public static Confirmation Checked(ConfirmGroup checkedFor, string? stamp, AdminError? error) => new(null)
     {
-        _instead = async (call, cancellationToken) => error ?? await Oidc.SignInProof.StillAsync(call.Db, call.Caller, stamp, cancellationToken),
+        _instead = async (call, group, cancellationToken) => group != checkedFor
+            ? throw new InvalidOperationException($"Confirmed for {checkedFor}, but the change asks for {group}.")
+            : error ?? await Oidc.SignInProof.StillAsync(call.Db, call.Caller, stamp, cancellationToken),
     };
 
-    /// <summary>For a plan's steps: nobody is asked now, and <paramref name="note"/> says that approving the plan has to.</summary>
-    public static Confirmation Noting(Action note) => new(null)
+    /// <summary>Nobody is asked now; <paramref name="note"/> hears what for. For a plan's steps, whose approval asks.</summary>
+    public static Confirmation Noting(Action<ConfirmGroup> note) => new(null)
     {
-        _instead = (_, _) =>
+        _instead = (_, group, _) =>
         {
-            note();
+            note(group);
             return Task.FromResult<AdminError?>(null);
         },
     };
 
-    public async Task<AdminError?> RequireAsync(AdminCall call, string purpose, CancellationToken cancellationToken)
+    /// <summary>Answers with <paramref name="refusal"/> and tells <paramref name="note"/> what was asked, to learn whether a change asks.</summary>
+    public static Confirmation Refusing(AdminError refusal, Action<ConfirmGroup> note) => new(null)
+    {
+        _instead = (_, group, _) =>
+        {
+            note(group);
+            return Task.FromResult<AdminError?>(refusal);
+        },
+    };
+
+    public async Task<AdminError?> RequireAsync(
+        AdminCall call, ConfirmGroup group, string purpose, CancellationToken cancellationToken, ConfirmNeed need = ConfirmNeed.Any)
     {
         if (_passed)
         {
@@ -158,10 +149,10 @@ internal sealed class Confirmation(string? code)
 
         if (_instead is not null)
         {
-            return await _instead(call, cancellationToken);
+            return await _instead(call, group, cancellationToken);
         }
 
-        var refused = await Oidc.SignInProof.RequireForSettingsAsync(call, code, purpose, cancellationToken);
+        var refused = await Oidc.SignInProof.RequireAsync(call, group, code, purpose, cancellationToken, need);
         _passed = refused is null;
         return refused;
     }

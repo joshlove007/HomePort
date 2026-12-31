@@ -25,7 +25,7 @@ internal sealed record SignInProofOffer(bool Code, bool Password, IReadOnlyList<
     public SignInProof.FreshSignIn? Remembered { get; init; }
 
     /// <summary>What to do when there's nothing to ask for.</summary>
-    public string Missing => Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
+    public string Missing => SecondStep ? FreshCode.NothingToConfirmWith : Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
 
     /// <summary>There's nothing to ask for, so only a sign-in just now counts.</summary>
     public bool SignInAgain => !Code && !Password && Providers.Count == 0 && !Confirmed;
@@ -50,23 +50,24 @@ internal enum SignInProofProblem
 }
 
 /// <summary>
-/// Confirming it's them before someone changes who gets in: setting up their two-factor sign-in, an Admin's or Co-Admin's
-/// sign-in details, a new Admin, an API token, the sign-in settings. Whoever holds an open session mustn't get to do that. It asks everybody,
-/// whatever Admin &gt; Sign-in says about sensitive actions, for the strongest thing they have:
+/// Confirming it's them before someone changes who gets in or what HomePort trusts. Whoever holds an open session mustn't get
+/// to do that. It asks for the strongest thing they have:
 /// <list type="bullet">
 /// <item>a HomePort code, or single sign-on with a second step where that stands in for one (<see cref="StepUp"/>);</item>
 /// <item>else their password, or a fresh sign-in at a provider that's already linked;</item>
 /// <item>else (Plex only, say) this session must have been signed in within <see cref="JustNow"/>, which anyone can do.</item>
 /// </list>
 /// While HomePort follows SHIP, the provider is that SHIP and nobody else, and there's no password. The Local account is as ever.
-/// A fresh sign-in at a provider, or a password given at <see cref="PagePath"/>, is remembered here for <see cref="JustNow"/>,
-/// bound to the session and the account's security stamp. A change to an account or a token uses it up; the sign-in settings,
-/// a page with several saves, don't. A HomePort code given for those settings counts in the same way
-/// (<see cref="CodeCounts"/>), but only on the admin pages and never where each time takes a new one.
 /// <para>
-/// What Admins do on the admin pages and in the admin API leaves the last one out (<c>justNow: false</c>): they need something
-/// to confirm with. On the pages (<see cref="RequireAsync"/>) their second step counts as for any sensitive action
-/// (<see cref="FreshCode"/>), at most <see cref="JustNow"/> old.
+/// What Admins do on the admin pages (<see cref="RequireAsync"/>) and in the admin API (<see cref="ForApiAsync"/>) belongs to a
+/// <see cref="ConfirmGroup"/>, and <see cref="StepUpSettings"/> says when that asks: never, once in some hours, or every time.
+/// One confirmation counts for the hours from when it was given (<see cref="RecordAsync"/>), in its session and while the
+/// account's security stamp and level stay as they are. The next change can also use it once where every time asks: it's kept
+/// for that for <see cref="JustNow"/>, and used up.
+/// </para>
+/// <para>
+/// People's own two-factor sign-in, recovery codes and links keep their own confirmation (<see cref="CheckAsync"/>), whatever the
+/// settings say: they prove the account is theirs.
 /// </para>
 /// </summary>
 internal static class SignInProof
@@ -76,7 +77,7 @@ internal static class SignInProof
     /// <summary>The wrong-code limit for what <see cref="AdminCall.ConfirmAsync"/> asks for.</summary>
     public const string SettingsPurpose = "settings-code";
 
-    /// <summary>Where a password is given in a tab of its own, for a form on an admin page (<c>StepUpField</c>).</summary>
+    /// <summary>Where a password is given in a tab of its own, without scripts (<c>ConfirmBox</c> asks on the page).</summary>
     public const string PagePath = "/account/confirm";
 
     /// <summary>What to do with nothing to confirm with.</summary>
@@ -87,8 +88,12 @@ internal static class SignInProof
     /// <summary>As <see cref="NothingYet"/>, while HomePort follows SHIP: a password or a new code doesn't help then.</summary>
     public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here. When SHIP is down, use the Local account at " + LocalAccount.SignInPath + ".";
 
-    // The provider a remembered password has.
+    // How somebody confirmed: with one of these, or at a provider, with a second step or without.
+    private const string ByCode = "code";
+    private const string ByRecoveryCode = "recovery";
     private const string ByPassword = "password";
+    private const string WithSecondStep = "mfa:";
+    private const string WithSignIn = "sso:";
 
     public static readonly TimeSpan JustNow = TimeSpan.FromMinutes(10);
 
@@ -99,28 +104,36 @@ internal static class SignInProof
     /// The security stamp the person was confirmed under, which must still hold when the change is saved, or what's missing.
     /// A code and a remembered sign-in are used up.
     /// </summary>
-    public static async Task<(string? Stamp, SignInProofProblem Problem)> CheckAsync(HttpContext http, CurrentUser caller, string? code, string? password, bool justNow = true)
+    public static async Task<(string? Stamp, SignInProofProblem Problem)> CheckAsync(HttpContext http, CurrentUser caller, string? code, string? password, bool justNow = true) =>
+        await FindUserAsync(http.RequestServices, caller, http.RequestAborted) is { } user
+            ? await CheckAsync(http, caller, user, code, password, justNow) is var (how, problem) && how is not null ? (user.SecurityStamp, default) : (null, problem)
+            : (null, SignInProofProblem.Ask);
+
+    // How they confirmed (By…), or what's missing.
+    private static async Task<(string? How, SignInProofProblem Problem)> CheckAsync(
+        HttpContext http, CurrentUser caller, User user, string? code, string? password, bool justNow, bool onPage = false)
     {
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
-        if (await FindUserAsync(services, caller, cancellationToken) is not { } user)
-        {
-            return (null, SignInProofProblem.Ask);
-        }
-
-        var offer = await OfferAsync(services, caller, user, justNow, cancellationToken);
+        var offer = await OfferAsync(services, caller, user, justNow, cancellationToken, remembered: !onPage);
         if (offer.Confirmed)
         {
             services.GetRequiredService<IMemoryCache>().Remove(Key(caller.SessionId!));
             // Two requests at the same moment can't both use what's remembered.
-            return offer.Remembered?.Use() == false ? (null, SignInProofProblem.Ask) : (user.SecurityStamp, default);
+            return offer.Remembered?.Use() == false ? (null, SignInProofProblem.Ask) : (offer.Remembered?.How ?? string.Empty, default);
         }
 
         if (offer.Code && !string.IsNullOrWhiteSpace(code))
         {
-            return await FreshCode.CheckCodeAsync(AdminCall.ForPage(services, caller), user, code, CodePurpose, cancellationToken) switch
+            var call = AdminCall.ForPage(services, caller);
+            if (onPage && Totp.LooksLikeRecoveryCode(code))
             {
-                FreshCodeResult.Ok => (user.SecurityStamp, default),
+                return await UseRecoveryCodeAsync(call, user, code, cancellationToken) is { } refused ? (null, refused) : (ByRecoveryCode, default);
+            }
+
+            return await FreshCode.CheckCodeAsync(call, user, code, CodePurpose, cancellationToken) switch
+            {
+                FreshCodeResult.Ok => (ByCode, default),
                 FreshCodeResult.Limited => (null, SignInProofProblem.Wait),
                 FreshCodeResult.Used => (null, SignInProofProblem.UsedCode),
                 _ => (null, SignInProofProblem.WrongCode),
@@ -130,7 +143,7 @@ internal static class SignInProof
         if (offer.Password && !string.IsNullOrEmpty(password))
         {
             var (stamp, error) = await OwnerConfirmation.CheckAsync(http, user, password, string.Empty);
-            return (stamp, error?.Code switch
+            return (stamp == user.SecurityStamp ? ByPassword : null, error?.Code switch
             {
                 _ when error is null => default,
                 OwnerConfirmation.PasswordRefused => SignInProofProblem.WrongPassword,
@@ -142,23 +155,152 @@ internal static class SignInProof
         return (null, SignInProofProblem.Ask);
     }
 
-    /// <summary>The person just signed in again at a provider that was linked already (<see cref="OidcConfirm"/>).</summary>
-    public static void Remember(IServiceProvider services, string sessionId, string stamp, string providerId, string issuer) =>
-        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), new FreshSignIn(stamp, providerId, issuer), JustNow);
+    // Limited together with the codes from the app.
+    private static async Task<SignInProofProblem?> UseRecoveryCodeAsync(AdminCall call, User user, string code, CancellationToken cancellationToken)
+    {
+        var limits = call.Services.GetRequiredService<RequestLimits>();
+        var key = FreshCode.LimitKey(CodePurpose, user);
+        if (limits.IsLimited(key, FreshCode.Attempts, FreshCode.Window))
+        {
+            return SignInProofProblem.Wait;
+        }
 
-    /// <summary>The person just gave their password (<see cref="PagePath"/>).</summary>
-    public static void RememberPassword(IServiceProvider services, string sessionId, string stamp) => Remember(services, sessionId, stamp, ByPassword, string.Empty);
+        if (await call.Services.GetRequiredService<PasswordSignIn>().UseCodeAsync(user, code, user.SecurityStamp, cancellationToken) == SignInStatus.Success)
+        {
+            return null;
+        }
+
+        limits.Hit(key);
+        return SignInProofProblem.WrongCode;
+    }
 
     /// <summary>
-    /// For a change on an admin page: null when the person confirmed it's them, else the refusal to show. Checked inside the
-    /// change's write transaction. <paramref name="purpose"/> names the wrong-code limit.
+    /// What's typed in the box on a page (<c>ConfirmBox</c>): null when it's right and counts, else what's wrong. Before any
+    /// write transaction: a directory can be slow.
     /// </summary>
-    public static async Task<AdminError?> RequireAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken)
+    public static async Task<SignInProofProblem?> AnswerAsync(HttpContext http, CurrentUser caller, string? code, string? password)
     {
-        var error = await CheckOnPageAsync(call, code, purpose, cancellationToken);
+        if (await FindUserAsync(http.RequestServices, caller, http.RequestAborted) is not { } user)
+        {
+            return SignInProofProblem.Ask;
+        }
+
+        var (how, problem) = await CheckAsync(http, caller, user, code, password, justNow: false, onPage: true);
+        if (how is null)
+        {
+            return problem;
+        }
+
+        Keep(http.RequestServices, caller.SessionId!, new FreshSignIn(user.SecurityStamp, how, string.Empty));
+        await RecordAsync(http.RequestServices, caller.SessionId!, user, how, null, http.RequestAborted);
+        return null;
+    }
+
+    /// <summary>
+    /// The person just signed in again at a provider that was linked already (<see cref="OidcConfirm"/>): it counts for the next
+    /// change, and from <paramref name="at"/> for the setting's hours.
+    /// </summary>
+    public static async Task RememberAsync(
+        IServiceProvider services, CurrentUser caller, string providerId, string issuer, bool secondStep, DateTime at, CancellationToken cancellationToken)
+    {
+        if (await FindUserAsync(services, caller, cancellationToken) is { } user)
+        {
+            var how = (secondStep ? WithSecondStep : WithSignIn) + providerId;
+            Keep(services, caller.SessionId!, new FreshSignIn(user.SecurityStamp, how, issuer));
+            await RecordAsync(services, caller.SessionId!, user, how, at, cancellationToken);
+        }
+    }
+
+    /// <summary>The person just gave their password (<see cref="PagePath"/>), for the next change.</summary>
+    public static void RememberPassword(IServiceProvider services, string sessionId, string stamp) =>
+        Keep(services, sessionId, new FreshSignIn(stamp, ByPassword, string.Empty));
+
+    private static void Keep(IServiceProvider services, string sessionId, FreshSignIn fresh) =>
+        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), fresh, JustNow);
+
+    // From when it was given: nothing done later moves it.
+    private static async Task RecordAsync(IServiceProvider services, string sessionId, User user, string how, DateTime? at, CancellationToken cancellationToken)
+    {
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var given = at is { } time && time < now ? time : now;
+        var value = Stamped(how, user);
+        await services.GetRequiredService<HomePortDb>().Sessions.Where(s => s.Id == sessionId && s.UserId == user.Id && !s.Revoked)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ConfirmedProvider, value).SetProperty(x => x.ConfirmedAt, given), cancellationToken);
+    }
+
+    /// <summary>
+    /// A new session whose second step was entered just now starts the hours: with HomePort's <paramref name="code"/>, or the
+    /// provider's when it says so (<c>mfa</c> in <c>amr</c>) with the time of the sign-in, which can be older than the session.
+    /// </summary>
+    public static void Began(Session session, User user, DateTime now, string? code)
+    {
+        if (code is not null)
+        {
+            (session.ConfirmedProvider, session.ConfirmedAt) = (Stamped(Totp.LooksLikeRecoveryCode(code) ? ByRecoveryCode : ByCode, user), now);
+        }
+        else if (session is { SecondFactor: OidcAssurance.ByProvider, AuthTime: { } at } && session.Amr?.Split(' ').Contains("mfa", StringComparer.Ordinal) == true)
+        {
+            (session.ConfirmedProvider, session.ConfirmedAt) = (Stamped(WithSecondStep + OidcSessionInfo.ProviderOf(session.Method), user), at < now ? at : now);
+        }
+    }
+
+    // Bound to the account's security stamp and level as well as the session, so whatever changes one of them ends it.
+    private static string Stamped(string how, User user) =>
+        how + "#" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{user.SecurityStamp}|{user.GroupId}")))[..16];
+
+    // Whether an earlier confirmation of this session still counts.
+    private static async Task<bool> StandsAsync(IServiceProvider services, string sessionId, User user, StepUpSettings settings, ConfirmNeed need, CancellationToken cancellationToken)
+    {
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var session = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .Where(s => s.Id == sessionId && s.UserId == user.Id && !s.Revoked && !s.ScreenLocked && s.Expires > now)
+            .Select(s => new { s.ConfirmedProvider, s.ConfirmedAt }).FirstOrDefaultAsync(cancellationToken);
+        return session is { ConfirmedProvider: { } value, ConfirmedAt: { } at } && now - at < settings.Window() &&
+               value.Split('#')[0] is var how && value == Stamped(how, user) && await CountsAsync(services, sessionId, user, how, settings, need, cancellationToken);
+    }
+
+    // Whether this way of confirming is enough, and still one of theirs.
+    private static async Task<bool> CountsAsync(
+        IServiceProvider services, string sessionId, User user, string how, StepUpSettings settings, ConfirmNeed need, CancellationToken cancellationToken)
+    {
+        var strong = need == ConfirmNeed.SecondStep && settings.Required;
+        if (how == ByCode)
+        {
+            return true;
+        }
+
+        if (how == ByRecoveryCode)
+        {
+            return need != ConfirmNeed.NoRecoveryCode;
+        }
+
+        if (how == ByPassword)
+        {
+            return !strong && !await ShipMode.FollowsAsync(services.GetRequiredService<HomePortDb>(), user, cancellationToken);
+        }
+
+        if (how.StartsWith(WithSecondStep, StringComparison.Ordinal) &&
+            (await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, settings, cancellationToken)).Any(p => how == WithSecondStep + p.Id))
+        {
+            return true;
+        }
+
+        return !strong && how.Split(':') is [_, var provider] &&
+               (await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken)).Any(p => p.Id == provider);
+    }
+
+    /// <summary>
+    /// For a change on an admin page: null when the person confirmed it's them or needn't, else the refusal to show, with what
+    /// to ask for (<see cref="AdminError.Ask"/>). Checked inside the change's write transaction. <paramref name="purpose"/> names
+    /// the wrong-code limit.
+    /// </summary>
+    public static async Task<AdminError?> RequireAsync(
+        AdminCall call, ConfirmGroup group, string? code, string purpose, CancellationToken cancellationToken, ConfirmNeed need = ConfirmNeed.Any)
+    {
+        var error = await RequireAndKeepAsync(call, group, code, purpose, cancellationToken, need);
         if (error is null)
         {
-            Forget(call);
+            UsedUp(call.Services, call.Caller);
         }
 
         return error;
@@ -168,91 +310,64 @@ internal static class SignInProof
     /// As <see cref="RequireAsync"/>, for work that can't run in this call's transaction and may ask the person something first:
     /// what's remembered stays until <see cref="UsedUp"/>.
     /// </summary>
-    public static Task<AdminError?> RequireAndKeepAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken) =>
-        CheckOnPageAsync(call, code, purpose, cancellationToken);
+    public static async Task<AdminError?> RequireAndKeepAsync(
+        AdminCall call, ConfirmGroup group, string? code, string purpose, CancellationToken cancellationToken, ConfirmNeed need = ConfirmNeed.Any)
+    {
+        var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
+        return await RequireAsync(call, settings, settings.ChoiceFor(group), new ConfirmAsk(group, need), code, purpose, cancellationToken);
+    }
+
+    /// <summary>Loosening the settings themselves asks every time, also while they say that nothing does.</summary>
+    public static async Task<AdminError?> RequireToWeakenAsync(AdminCall call, string? code, CancellationToken cancellationToken)
+    {
+        var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
+        var error = await RequireAsync(call, settings, ConfirmChoice.EveryTime, new ConfirmAsk(ConfirmGroup.SignIn, ConfirmNeed.Any), code, "confirm-settings-code", cancellationToken);
+        if (error is null)
+        {
+            UsedUp(call.Services, call.Caller);
+        }
+
+        return error;
+    }
 
     /// <summary>The work <see cref="RequireAndKeepAsync"/> was for is done.</summary>
     public static void UsedUp(IServiceProvider services, CurrentUser caller)
     {
-        var cache = services.GetRequiredService<IMemoryCache>();
-        cache.Remove(Key(caller.SessionId!));
-        cache.Remove(CodeKey(caller.SessionId!));
-    }
-
-    /// <summary>The person just gave a right code for a setting.</summary>
-    public static void RememberCode(AdminCall call, string stamp)
-    {
-        if (call.Via.Kind == AdminVia.Ui && call.Caller.SessionId is { } sessionId)
+        if (caller.SessionId is { } sessionId)
         {
-            call.Services.GetRequiredService<IMemoryCache>().Set(CodeKey(sessionId), stamp, JustNow);
+            services.GetRequiredService<IMemoryCache>().Remove(Key(sessionId));
         }
     }
-
-    /// <summary>Whether a code given in this session within <see cref="JustNow"/> still counts for an account with this security stamp.</summary>
-    public static bool CodeCounts(IServiceProvider services, CurrentUser caller, string? stamp) =>
-        caller.SessionId is { } sessionId && services.GetRequiredService<IMemoryCache>().TryGetValue(CodeKey(sessionId), out string? given) && given == stamp;
-
-    /// <summary>
-    /// For the sign-in settings (<see cref="Confirmation"/>): as <see cref="RequireAsync"/>, but what's remembered counts for
-    /// the next save too, and single sign-on as long as an Admin set. With <paramref name="newCode"/> an earlier code doesn't.
-    /// </summary>
-    public static Task<AdminError?> RequireForSettingsAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken, bool newCode = false) =>
-        CheckOnPageAsync(call, code, purpose, cancellationToken, forSettings: true, newCode);
-
-    /// <summary>
-    /// Whether <paramref name="refusal"/> only means that nobody has confirmed it's them yet, so a page can ask and try again
-    /// (<c>ConfirmYouDialog.TryAsync</c>).
-    /// </summary>
-    public static bool Asks(AdminError refusal) => refusal.Code is "stepup.needs-2fa" or "stepup.code";
 
     /// <summary>
     /// An admin API call that makes a change which may ask (<see cref="AdminCall.ConfirmAsync"/>), with what its person sent
     /// checked. Before the write transaction: a directory can be slow. Tokens have their own rules.
     /// </summary>
-    public static async Task<AdminCall> ForCallAsync(AdminCall call, HttpContext http, string? code, string? password, string what)
+    public static async Task<AdminCall> ForCallAsync(AdminCall call, HttpContext http, ConfirmGroup group, string? code, string? password, string what)
     {
         if (call.IsToken)
         {
             return call;
         }
 
-        var (stamp, error) = await ForApiAsync(http, call.Caller, code, password, what);
+        var (stamp, error) = await ForApiAsync(http, call.Caller, group, code, password, what);
         // The check may have left the account tracked, as it was before the transaction.
         call.Db.ChangeTracker.Clear();
-        return call with { Confirmation = Confirmation.Checked(stamp, error) };
-    }
-
-    /// <summary>
-    /// As <see cref="RequireAsync"/>, for what a password alone doesn't do while sensitive actions are confirmed: then it takes
-    /// a second step (<see cref="FreshCode"/>), at most <see cref="JustNow"/> old. A code is a new one each time.
-    /// </summary>
-    public static async Task<AdminError?> RequireSecondStepAsync(AdminCall call, User owner, string? code, string purpose, CancellationToken cancellationToken)
-    {
-        if ((await StepUp.SettingsAsync(call.Services, cancellationToken)).Required)
-        {
-            return FreshCode.Refusal(await FreshCode.CheckAsync(call, owner, code, purpose, cancellationToken, JustNow));
-        }
-
-        var error = await CheckOnPageAsync(call, code, purpose, cancellationToken, newCode: true);
-        if (error is null)
-        {
-            Forget(call);
-        }
-
-        return error;
+        return call with { Confirmation = Confirmation.Checked(group, stamp, error) };
     }
 
     /// <summary>The refusal under the action's own codes: <c>stepup.code</c> as <c>token.high-code</c>, say.</summary>
     public static AdminError? Named(this AdminError? refusal, string prefix) =>
         refusal is null ? null : refusal with { Code = refusal.Code?.Replace("stepup.", prefix, StringComparison.Ordinal) };
 
-    /// <summary><see cref="RequireAsync"/>, then <paramref name="change"/>. A change that's refused leaves a remembered sign-in for the next try.</summary>
-    public static async Task<AdminError?> GuardAsync(AdminCall call, string? code, string purpose, Func<Task<AdminError?>> change, CancellationToken cancellationToken)
+    /// <summary><see cref="RequireAsync"/>, then <paramref name="change"/>. A change that's refused leaves what's remembered for the next try.</summary>
+    public static async Task<AdminError?> GuardAsync(
+        AdminCall call, ConfirmGroup group, string? code, string purpose, Func<Task<AdminError?>> change, CancellationToken cancellationToken)
     {
-        var error = await CheckOnPageAsync(call, code, purpose, cancellationToken) ?? await change();
+        var error = await RequireAndKeepAsync(call, group, code, purpose, cancellationToken) ?? await change();
         if (error is null)
         {
-            Forget(call);
+            UsedUp(call.Services, call.Caller);
         }
 
         return error;
@@ -260,13 +375,36 @@ internal static class SignInProof
 
     /// <summary>
     /// For an admin API call from a session: the stamp to pass to <see cref="StillAsync"/> in the write transaction, or why not.
-    /// The names are the body's fields.
+    /// The names are the body's fields. A token or the Organizr API key has no session, so nothing counts for it.
     /// </summary>
     public static async Task<(string? Stamp, AdminError? Error)> ForApiAsync(
-        HttpContext http, CurrentUser caller, string? code, string? password, string what, string codeField = "code", string passwordField = "currentPassword")
+        HttpContext http, CurrentUser caller, ConfirmGroup group, string? code, string? password, string what, string codeField = "code", string passwordField = "currentPassword")
     {
-        var (stamp, problem) = await CheckAsync(http, caller, code, password, justNow: false);
-        return stamp is not null ? (stamp, null) : (null, await RefusalAsync(http, caller, problem, what, codeField, passwordField, justNow: false));
+        var services = http.RequestServices;
+        var problem = SignInProofProblem.Ask;
+        if (!caller.IsScopedToken && await FindUserAsync(services, caller, http.RequestAborted) is { } user)
+        {
+            var settings = await StepUp.SettingsAsync(services, http.RequestAborted);
+            var choice = settings.ChoiceFor(group);
+            if (choice == ConfirmChoice.Never ||
+                (choice == ConfirmChoice.Follow && await StandsAsync(services, caller.SessionId!, user, settings, ConfirmNeed.Any, http.RequestAborted)))
+            {
+                return (user.SecurityStamp, null);
+            }
+
+            (var how, problem) = await CheckAsync(http, caller, user, code, password, justNow: false);
+            if (how is not null)
+            {
+                if (how is ByCode or ByPassword)
+                {
+                    await RecordAsync(services, caller.SessionId!, user, how, null, http.RequestAborted);
+                }
+
+                return (user.SecurityStamp, null);
+            }
+        }
+
+        return (null, await RefusalAsync(http, caller, problem, what, codeField, passwordField, justNow: false));
     }
 
     /// <summary>What helps while <see cref="SignInProofProblem.DirectoryDown"/>.</summary>
@@ -320,77 +458,91 @@ internal static class SignInProof
 
     private static string Minutes(TimeSpan time) => time.TotalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    // For the sign-in settings, single sign-on counts as long as an Admin set, and while no second step is asked for, someone
-    // with nothing else needs only a sign-in just now, as for setting up their own code.
-    private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken, bool forSettings = false, bool newCode = false)
+    private static async Task<AdminError?> RequireAsync(
+        AdminCall call, StepUpSettings settings, ConfirmChoice choice, ConfirmAsk ask, string? code, string purpose, CancellationToken cancellationToken)
     {
         if (call.IsToken || await FindUserAsync(call.Services, call.Caller, cancellationToken) is not { } user)
         {
             return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
         }
 
-        if (await RememberedAsync(call.Services, call.Caller.SessionId!, user, cancellationToken) is not null)
+        var sessionId = call.Caller.SessionId!;
+        if (choice == ConfirmChoice.Never ||
+            (await RememberedAsync(call.Services, sessionId, user, cancellationToken) is { } fresh &&
+             await CountsAsync(call.Services, sessionId, user, fresh.How, settings, ask.Need, cancellationToken)) ||
+            (choice == ConfirmChoice.Follow && await StandsAsync(call.Services, sessionId, user, settings, ask.Need, cancellationToken)))
         {
             return null;
         }
 
-        var (atMost, justNow) = Rule(await StepUp.SettingsAsync(call.Services, cancellationToken), forSettings);
-        var status = await StepUp.StatusAsync(call.Services, call.Caller, cancellationToken, atMost);
-        if (status.Counting is not null)
+        var offer = await OfferForPageAsync(call.Services, call.Caller, user, settings, ask.Need, cancellationToken);
+        if (offer.Confirmed)
         {
             return null;
         }
 
-        if (status.HasCode)
+        if (offer.Code)
         {
-            if (!newCode && call.Via.Kind == AdminVia.Ui && CodeCounts(call.Services, call.Caller, user.SecurityStamp))
-            {
-                return null;
-            }
-
             var result = await FreshCode.CheckCodeAsync(call, user, code, purpose, cancellationToken);
-            if (result == FreshCodeResult.Ok && forSettings && !newCode)
+            if (result == FreshCodeResult.Ok)
             {
-                RememberCode(call, user.SecurityStamp);
+                await RecordAsync(call.Services, sessionId, user, ByCode, null, cancellationToken);
             }
 
-            return FreshCode.Refusal(result);
+            return FreshCode.Refusal(result) is { } refusal ? refusal with { Ask = ask } : null;
         }
 
-        var offer = await OfferAsync(call.Services, call.Caller, user, justNow, cancellationToken);
-        return offer.Confirmed ? null
-            : new AdminError(StatusCodes.Status409Conflict, offer.SignInAgain ? offer.Missing : "Confirm it's you first.", Code: "stepup.needs-2fa");
+        return new AdminError(StatusCodes.Status409Conflict, offer.SignInAgain ? offer.Missing : "Confirm it's you first.", Code: "stepup.needs-2fa") { Ask = ask };
     }
 
-    /// <summary>
-    /// How old single sign-on may be at most besides the setting, and whether a sign-in just now does for someone with nothing
-    /// to confirm with. The same for the form that asks (<c>StepUpField</c>).
-    /// </summary>
-    public static (TimeSpan? AtMost, bool JustNow) Rule(StepUpSettings settings, bool forSettings) =>
-        (forSettings && settings.Required ? null : JustNow, forSettings && !settings.Required);
+    /// <summary>What the box on a page asks for (<c>ConfirmBox</c>); only for showing it.</summary>
+    /// <returns>Null when the session has ended.</returns>
+    public static async Task<SignInProofOffer?> OfferForPageAsync(IServiceProvider services, CurrentUser caller, ConfirmNeed need, CancellationToken cancellationToken)
+    {
+        if (await FindUserAsync(services, caller, cancellationToken) is not { } user)
+        {
+            return null;
+        }
 
-    private static void Forget(AdminCall call) => UsedUp(call.Services, call.Caller);
+        var settings = await StepUp.SettingsAsync(services, cancellationToken);
+        return await RememberedAsync(services, caller.SessionId!, user, cancellationToken) is { } fresh &&
+               await CountsAsync(services, caller.SessionId!, user, fresh.How, settings, need, cancellationToken)
+            ? SignInProofOffer.None with { Confirmed = true, Remembered = fresh }
+            : await OfferForPageAsync(services, caller, user, settings, need, cancellationToken);
+    }
 
-    // While following SHIP, only a sign-in there counts.
+    private static async Task<SignInProofOffer> OfferForPageAsync(
+        IServiceProvider services, CurrentUser caller, User user, StepUpSettings settings, ConfirmNeed need, CancellationToken cancellationToken)
+    {
+        // What's remembered was looked at already, and didn't do.
+        var offer = await OfferAsync(services, caller, user, justNow: true, cancellationToken, remembered: false);
+        return need == ConfirmNeed.SecondStep && settings.Required && !offer.SecondStep
+            ? SignInProofOffer.None with { SecondStep = true, Following = offer.Following }
+            : offer;
+    }
+
+    // While following SHIP, only a sign-in there counts, or a HomePort code.
     private static async Task<FreshSignIn?> RememberedAsync(IServiceProvider services, string sessionId, User user, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         return services.GetRequiredService<IMemoryCache>().TryGetValue(Key(sessionId), out FreshSignIn? fresh) && fresh!.Stamp == user.SecurityStamp &&
-            (!await ShipMode.FollowsAsync(db, user, cancellationToken) || await ShipMode.IsShipAsync(db, fresh.Provider, fresh.Issuer, cancellationToken)) ? fresh : null;
+            (fresh.How is ByCode or ByRecoveryCode || !await ShipMode.FollowsAsync(db, user, cancellationToken) ||
+             (fresh.How.Split(':') is [_, var provider] && await ShipMode.IsShipAsync(db, provider, fresh.Issuer, cancellationToken))) ? fresh : null;
     }
 
-    private static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, User user, bool justNow, CancellationToken cancellationToken)
+    private static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, User user, bool justNow, CancellationToken cancellationToken, bool remembered = true)
     {
         var sessionId = caller.SessionId!;
         var db = services.GetRequiredService<HomePortDb>();
         var following = await ShipMode.FollowsAsync(db, user, cancellationToken);
-        if (await RememberedAsync(services, sessionId, user, cancellationToken) is { } remembered)
+        // A recovery code only counts for what Admins do: one that was found mustn't get at the account's own.
+        if (remembered && await RememberedAsync(services, sessionId, user, cancellationToken) is { How: not ByRecoveryCode } fresh)
         {
-            return SignInProofOffer.None with { Confirmed = true, Remembered = remembered };
+            return SignInProofOffer.None with { Confirmed = true, Remembered = fresh };
         }
 
         var settings = await StepUp.SettingsAsync(services, cancellationToken);
-        var secondStep = (await StepUp.SsoAsync(services, user.Id, sessionId, settings, cancellationToken)).CanConfirm;
+        var secondStep = await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, settings, cancellationToken);
         if (Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken)))
         {
             return new(true, false, secondStep, true, false);
@@ -436,7 +588,7 @@ internal static class SignInProof
             ? await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken)
             : null;
 
-    internal sealed record FreshSignIn(string Stamp, string Provider, string Issuer)
+    internal sealed record FreshSignIn(string Stamp, string How, string Issuer)
     {
         private int _used;
 
@@ -444,6 +596,4 @@ internal static class SignInProof
     }
 
     private static string Key(string sessionId) => "sign-in-proof:" + sessionId;
-
-    private static string CodeKey(string sessionId) => "sign-in-proof-code:" + sessionId;
 }

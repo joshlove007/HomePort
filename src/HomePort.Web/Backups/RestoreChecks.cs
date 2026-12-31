@@ -182,6 +182,11 @@ internal static class RestoreChecks
                 {
                     notes.Add(addressNote);
                 }
+
+                if (PendingRestore.KeepConfirming(path, File.Exists(live) ? live : null) is { } confirmNote)
+                {
+                    notes.Add(confirmNote);
+                }
             }
             catch (Exception exception) when (exception is InvalidDataException or SqliteException)
             {

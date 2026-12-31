@@ -223,7 +223,7 @@ internal static class GateApiEndpoints
         if (patch.Upstream is not null || patch.Host is not null || patch.IdentityHeaders == true || patch.AcceptAnyCertificate == true ||
             patch.ForwardCookies is not null || patch.CookieAllowList is not null || patch.HeaderRules is not null)
         {
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "changing where an app leads or what it gets");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.Addresses, code, password, "changing where an app leads or what it gets");
         }
 
         var db = call.Db;
@@ -379,7 +379,7 @@ internal static class GateApiEndpoints
             return new(null, null, headers);
         }
 
-        if (GateAdmin.NeedsProof(db, app!) && await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+        if (GateAdmin.NeedsProof(db, app!) && await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken) is { } unconfirmed)
         {
             return new(null, null, unconfirmed);
         }
@@ -524,7 +524,7 @@ internal static class GateApiEndpoints
         (text, var code, var password) = TakeProof(call, text);
         if (!previewOnly)
         {
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "importing gate rules");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.Addresses, code, password, "importing gate rules");
         }
 
         var db = call.Db;

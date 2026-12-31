@@ -87,7 +87,7 @@ internal static class UserFormSave
         var user = userId is null ? null : await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
         // No such account is for the save itself to report.
         return (userId is null || user is not null) && NeedsProof(user, form)
-            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), form.ConfirmCode, ProofPurpose, save, cancellationToken)
+            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), ConfirmGroup.People, form.ConfirmCode, ProofPurpose, save, cancellationToken)
             : await save();
     }
 
@@ -95,7 +95,7 @@ internal static class UserFormSave
     public static async Task<AdminError?> GuardAdminAsync(
         IServiceProvider services, CurrentUser caller, int id, string? code, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
         await IsAdminAsync(services.GetRequiredService<HomePortDb>(), id, cancellationToken)
-            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), code, ProofPurpose, change, cancellationToken)
+            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), ConfirmGroup.People, code, ProofPurpose, change, cancellationToken)
             : await change();
 
     private const string ProofPurpose = "promote-code";
@@ -108,7 +108,7 @@ internal static class UserFormSave
     /// <paramref name="groupId"/> outside the Users page is refused: that has nowhere to confirm it's them.
     /// </summary>
     public static async Task<bool> PromotionNeedsPageAsync(IServiceProvider services, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
-        groupId <= GroupLevels.CoAdmin && groupId < fromGroupId && (await StepUp.SettingsAsync(services, cancellationToken)).Required;
+        groupId <= GroupLevels.CoAdmin && groupId < fromGroupId && (await StepUp.SettingsAsync(services, cancellationToken)).ChoiceFor(ConfirmGroup.People) != ConfirmChoice.Never;
 
     public static async Task<AdminError?> CreateAsync(HomePortDb db, CurrentUser caller, UserForm form, TimeProvider time, int minimumPasswordLength, CancellationToken cancellationToken)
     {

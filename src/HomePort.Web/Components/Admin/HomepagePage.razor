@@ -303,7 +303,7 @@
         var bytes = buffer.ToArray();
         await ChangeConfirmedAsync("HomePort then trusts every server with a certificate from this CA, for the apps set to use it.", async call =>
         {
-            if ((await call.ConfirmAsync(CancellationToken.None) ?? await HomepageRules.SaveCustomCaAsync(Options, bytes, CancellationToken.None)) is { } error)
+            if ((await call.ConfirmAsync(ConfirmGroup.Apps, CancellationToken.None) ?? await HomepageRules.SaveCustomCaAsync(Options, bytes, CancellationToken.None)) is { } error)
             {
                 return error;
             }

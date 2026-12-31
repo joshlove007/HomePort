@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Dock;
 using HomePort.Web.Gate.Proxy;
@@ -173,7 +174,7 @@ internal static class TabsApiEndpoints
     // What the person sent to confirm it's them, for an address on a new site (TabSites).
     private static async Task<AdminCall> WithProofAsync(AdminCall call, TabBody body, HashSet<string> sent, HttpContext http) =>
         sent.Contains("url") || sent.Contains("localUrl")
-            ? await Auth.Oidc.SignInProof.ForCallAsync(call, http, body.Code, body.CurrentPassword, "making a tab lead to a new site")
+            ? await Auth.Oidc.SignInProof.ForCallAsync(call, http, ConfirmGroup.Apps, body.Code, body.CurrentPassword, "making a tab lead to a new site")
             : call;
 
     /// <summary>
