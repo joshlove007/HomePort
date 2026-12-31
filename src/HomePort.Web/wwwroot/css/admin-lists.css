@@ -261,6 +261,22 @@
   gap: 20px;
 }
 
+/* What the main button is waiting for, on a line of its own over the buttons, so it's in sight wherever the form is scrolled. */
+.mud-dialog-actions:has(.hp-dialog-missing) {
+  flex-wrap: wrap;
+}
+
+.hp-dialog-missing {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  text-align: right;
+}
+
 .hp-dialog-section-title {
   margin: 0 0 8px;
   color: var(--mud-palette-text-secondary);

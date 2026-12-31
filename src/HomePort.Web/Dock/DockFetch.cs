@@ -29,7 +29,10 @@ internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : cla
     /// <summary>The app answered and said no (framing refused), as opposed to no usable answer at all.</summary>
     public bool Refused { get; init; }
 
+    /// <summary>The app was found, but its settings on HomePort's gate stand in the way (<see cref="GateFixes"/> when HomePort can change them).</summary>
     public bool GateProblem { get; init; }
+
+    public DockGateFixes? GateFixes { get; init; }
 }
 
 /// <summary>

@@ -39,7 +39,7 @@
 </InShip>
 @if (_access.SeesDirectory)
 {
-    <ShipChecking List="groups" Ship="_ship" Asks="_access.SeesButtons" Reload="ReloadIfAdminAsync" />
+    <ShipChecking @ref="_checking" List="groups" Ship="_ship" Asks="_access.SeesButtons" Reload="ReloadIfAdminAsync" />
 }
 
 @if (_groups is null)
@@ -137,7 +137,14 @@ else
                 @foreach (var group in _shipGroups)
                 {
                     <li data-hp-ship-row="@group.Id">
-                        <span class="hp-ship-name">@group.Name</span>
+                        @if (_access.SeesButtons && _ship?.GroupCard is { } card)
+                        {
+                            <button type="button" class="hp-ship-name hp-ship-open" aria-haspopup="dialog" aria-label="@($"Show {group.Name} in SHIP")" @onclick="() => OpenShipAsync(group, card)">@group.Name</button>
+                        }
+                        else
+                        {
+                            <span class="hp-ship-name">@group.Name</span>
+                        }
                         @foreach (var level in group.Levels)
                         {
                             <span class="hp-chip hp-chip-primary">Gives @level</span>
@@ -179,6 +186,7 @@ else
     private ShipDock? _ship;
     private ShipAccess _access = ShipAccess.None;
     private List<ShipGroupView> _shipGroups = [];
+    private ShipChecking? _checking;
 
     private protected override async Task LoadAsync()
     {
@@ -216,6 +224,27 @@ else
             return new ShipGroupView(g.Id, g.Name!, [.. inside.Order(StringComparer.CurrentCultureIgnoreCase), .. people.Select(p => p.DisplayName ?? p.Username).Order(StringComparer.CurrentCultureIgnoreCase)],
                 people.Count, [.. links.Where(l => l.ShipGroupId == g.Id).Select(l => GroupLabels.Name(l.GroupId, _groups ?? []))]);
         })];
+    }
+
+    // SHIP's card for a group, as Users has one for a person.
+    private async Task OpenShipAsync(ShipGroupView group, DockSurfaceView card)
+    {
+        var id = group.Id.ToString("D");
+        var parameters = new DialogParameters<ShipPersonDialog>
+        {
+            { d => d.Card, card },
+            { d => d.Name, group.Name },
+            { d => d.Kind, "group" },
+            { d => d.Subject, id },
+            { d => d.Edit, _ship?.Group(group.Id, "groups") },
+        };
+        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>($"{group.Name} in SHIP", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
+        await dialog.Result;
+        if (_checking is not null)
+        {
+            await _checking.FocusAsync(id);
+            await _checking.CheckAsync();
+        }
     }
 
     private static string Count(ShipGroupView group)
