@@ -1,7 +1,6 @@
 @page "/account/picture"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @using HomePort.Web.Components.Layout
-@using HomePort.Web.Components.Shared
 @using HomePort.Web.Users.Avatars
 @using Microsoft.EntityFrameworkCore
 @inject HomePortDb Db
@@ -22,7 +21,7 @@
         <h2 id="picture-heading" class="hp-visually-hidden">Your picture</h2>
         <div class="hp-picture">
             <div class="hp-picture-preview">
-                @* js/dropzone.js shows a chosen picture here, cut to the circle it's shown in, before it's uploaded. *@
+                @* The drop zone's script shows a chosen picture here, cut to the circle it's shown in, before it's uploaded. *@
                 <img id="avatar-preview" src="@_picture" alt="Your profile picture" width="96" height="96" referrerpolicy="no-referrer" hidden="@(_picture is null)" />
                 @if (_picture is null)
                 {
@@ -59,7 +58,7 @@
         }
     </section>
 </AccountShell>
-<script src="@Assets["js/dropzone.js"]"></script>
+<script src="@Assets["_content/OwnWaters.UI/ownwaters-dropzone.js"]"></script>
 
 @code {
     [CascadingParameter]

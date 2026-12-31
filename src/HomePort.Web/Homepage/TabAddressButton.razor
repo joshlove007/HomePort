@@ -1,0 +1,45 @@
+@inherits AdminPage
+
+@* Under a widget's address: fills it in from the app's tab (TabAddresses). Saves nothing. *@
+@if (!Disabled)
+{
+    @foreach (var found in _found)
+    {
+        var used = Same(found.Address, Value);
+        <div class="d-flex flex-wrap align-center gap-3 mt-2 hp-tab-address" @key="found.Address">
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@(used ? Icons.Material.Filled.Check : Icons.Material.Outlined.Tab)" OnClick="() => ValueChanged.InvokeAsync(found.Address)">Use the address of the tab @found.Tab</MudButton>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary hp-tab-address-text" role="status">
+                @found.Address@(used ? ", filled in." : found.Public ? ". It's the tab's public address: if it asks for a sign-in, the widget can't get in. An address on your own network works better." : string.Empty)
+            </MudText>
+        </div>
+    }
+}
+
+@code {
+    /// <summary>The app's name, as its tab would have it.</summary>
+    [Parameter, EditorRequired]
+    public string App { get; set; } = string.Empty;
+
+    /// <summary>What comes after the app's address, for a URL that isn't the app's own page.</summary>
+    [Parameter]
+    public string? Page { get; set; }
+
+    [Parameter]
+    public string? Value { get; set; }
+
+    [Parameter]
+    public EventCallback<string> ValueChanged { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    private IReadOnlyList<TabAddress> _found = [];
+
+    // Admins only, like the address itself. What's in the field already isn't offered; what was offered stays, for the keyboard.
+    private protected override async Task LoadAsync() =>
+        _found = await ReadAsync(async db => await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin }
+            ? [.. (await TabAddresses.ForAsync(db, App, Page)).Where(found => !Same(found.Address, Value))]
+            : Array.Empty<TabAddress>());
+
+    private static bool Same(string address, string? value) => string.Equals(address.TrimEnd('/'), value?.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+}

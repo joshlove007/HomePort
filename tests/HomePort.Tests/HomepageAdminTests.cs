@@ -60,9 +60,9 @@ public sealed class HomepageAdminTests : IDisposable
 
         // test-art has no URL yet; Welcome needs nothing; Pi-hole's latest load failed. One word and colour each.
         var shown = html[..html.IndexOf("Widget gallery", StringComparison.Ordinal)];
-        Assert.Matches("Test art</div>\\s*<span class=\"hp-status hp-status-setup\"[^>]*>Needs setup", shown);
-        Assert.Matches("Welcome</div>\\s*<span class=\"hp-status hp-status-ok\"[^>]*>OK", shown);
-        Assert.Matches("Pi-hole</div>\\s*<span class=\"hp-status hp-status-problem\"[^>]*>Problem", shown);
+        Assert.Matches("Test art</div>\\s*<span class=\"ow-status ow-status-setup\"[^>]*>Needs setup", shown);
+        Assert.Matches("Welcome</div>\\s*<span class=\"ow-status ow-status-ok\"[^>]*>OK", shown);
+        Assert.Matches("Pi-hole</div>\\s*<span class=\"ow-status ow-status-problem\"[^>]*>Problem", shown);
 
         // The gallery: a search box and category chips, then a tile per widget. Off ones offer Add and no settings
         // yet; ones on the homepage show their status and Settings. Each tile has the widget's logo.

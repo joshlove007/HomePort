@@ -201,6 +201,36 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
         Assert.Null(await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source).Select(s => s.SilentSince).SingleAsync(Cancel)));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_source_heard_while_the_clock_ran_ahead_is_still_noted_when_silent(bool heard)
+    {
+        using var sender = await PairAsync();
+        var (ahead, before) = (DateTime.UtcNow.AddDays(40), DateTime.UtcNow.AddHours(-2));
+        await SetAsync(heard ? before : ahead, heard ? ahead : null);
+        var notifier = _factory.Services.GetRequiredService<LogbookNotifier>();
+
+        // Not at once: its next heartbeat may be on the way.
+        await notifier.ScanAsync(Cancel);
+        Assert.Equal(0, await NotesAsync(sender.Source, LogbookSilence.SilentType));
+        var source = await SourceAsync();
+        Assert.InRange((source.LastHeard ?? source.Approved)!.Value, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(1));
+
+        await SetAsync(before, heard ? before : null);
+        await notifier.ScanAsync(Cancel);
+        Assert.Equal(1, await NotesAsync(sender.Source, LogbookSilence.SilentType));
+
+        // A heartbeat puts the time right too.
+        await SetAsync(before, ahead);
+        Assert.Equal((HttpStatusCode.Accepted, "accepted"), await sender.SendAsync(sender.Event(LogbookEvent.HeartbeatType, "info", new { queued = 0 })));
+        Assert.True((await SourceAsync()).LastHeard < DateTime.UtcNow.AddMinutes(1));
+
+        Task SetAsync(DateTime approved, DateTime? lastHeard) => _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Approved, approved).SetProperty(x => x.LastHeard, lastHeard), Cancel));
+        Task<LogbookSource> SourceAsync() => _factory.QueryAsync(db => db.LogbookSources.AsNoTracking().SingleAsync(s => s.Source == sender.Source, Cancel));
+    }
+
     private Task<int> NotesAsync(string source, string type) =>
         _factory.QueryAsync(db => db.LogbookEntries.CountAsync(e => e.Source == source && e.Type == type, Cancel));
 

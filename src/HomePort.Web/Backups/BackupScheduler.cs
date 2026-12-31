@@ -105,8 +105,8 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
         // Kept in settings, so deleting backups (by hand or by the retention) doesn't make the next one due early. Before
         // the first recorded run, the newest scheduled backup on disk stands in.
         // A time in the future, from a clock that ran ahead, doesn't count: nothing would be backed up until then.
-        var latest = state.LastRun is { } run && !BackupCatalog.IsAhead(run, now) ? run
-            : BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled && !BackupCatalog.IsAhead(b.Created, now)).Select(b => BackupCatalog.Stamp(b.Name)).Max();
+        var latest = state.LastRun is { } run && !ClockAhead.IsAhead(run, now) ? run
+            : BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled && !ClockAhead.IsAhead(b.Created, now)).Select(b => BackupCatalog.Stamp(b.Name)).Max();
         if (latest is { } last && now - last < interval - Slack)
         {
             return null;

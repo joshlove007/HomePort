@@ -1,3 +1,5 @@
+using HomePort.Web.Hosting;
+
 namespace HomePort.Web.Users.Avatars;
 
 /// <summary>
@@ -12,6 +14,9 @@ internal sealed class AvatarRefreshPlan
     private CronExpression? _cron;
     private DateTimeOffset? _pending;
 
+    // When _pending was worked out: from a clock that ran ahead, it may be far off.
+    private DateTimeOffset _asOf;
+
     /// <summary>Null when the refresh should run now (the next occurrence is then pending); otherwise how long to wait before polling again.</summary>
     public TimeSpan? Poll(AvatarSettings settings, DateTimeOffset now, TimeZoneInfo zone)
     {
@@ -21,9 +26,9 @@ internal sealed class AvatarRefreshPlan
             return AvatarRefreshService.CheckInterval;
         }
 
-        if (_pending is null || _schedule != settings.CronSchedule)
+        if (_pending is null || _schedule != settings.CronSchedule || ClockAhead.IsAhead(_asOf, now))
         {
-            (_schedule, _cron, _pending) = (settings.CronSchedule, cron, cron.Next(now, zone));
+            (_schedule, _cron, _pending, _asOf) = (settings.CronSchedule, cron, cron.Next(now, zone), now);
         }
 
         if (_pending is not { } due)
@@ -34,7 +39,7 @@ internal sealed class AvatarRefreshPlan
         if (due <= now)
         {
             // One run for however many occurrences passed while the timer slept; Completed moves on from the run's end.
-            _pending = cron.Next(now, zone);
+            (_pending, _asOf) = (cron.Next(now, zone), now);
             return null;
         }
 
@@ -47,7 +52,7 @@ internal sealed class AvatarRefreshPlan
     {
         if (_cron is not null)
         {
-            _pending = _cron.Next(now, zone);
+            (_pending, _asOf) = (_cron.Next(now, zone), now);
         }
     }
 }

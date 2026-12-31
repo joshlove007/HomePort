@@ -47,6 +47,7 @@
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="SHIP URL" Placeholder="https://ship.example.com" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="ShipAdmin.MaxUrlLength"
                                   HelperText="The address HomePort's server uses to reach SHIP. https, or plain http on your local network only." />
+                    <TabAddressButton App="SHIP" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                     @if (_fromDock is not null && _form.Url == _fromDock)
                     {
                         <MudText Typo="Typo.caption" Class="mud-text-secondary d-block" role="status">Filled in from the docked SHIP tab. Save to use it.</MudText>

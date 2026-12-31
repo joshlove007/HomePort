@@ -74,15 +74,15 @@ internal static class GateDockSignin
                 $"<a class=\"hp-button\" href=\"{html.Encode(outside)}\" target=\"_blank\" rel=\"noopener\">Open {name} in a new window</a>")
             : ("Sign in to HomePort", $"Then come back to {name}.",
                 $"<a class=\"hp-button\" href=\"{html.Encode(signin)}\" target=\"_blank\" rel=\"noopener\">Sign in to HomePort</a>");
-        var theme = SignInChrome.ThemeFrom(http.Request) is { } choice ? $" data-theme=\"{choice}\"" : string.Empty;
+        var theme = ThemeCookie.Chosen(http.Request) is { } choice ? $" data-theme=\"{choice}\"" : string.Empty;
         http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
         http.Response.Headers.XFrameOptions = "SAMEORIGIN";
         http.Response.Headers["Referrer-Policy"] = "no-referrer";
         return Results.Content($"""
             <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
             <meta name="color-scheme" content="light dark"><title>{title}</title>
-            <link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/signin.css"></head><body>
-            <div class="hp-signin-page"{theme}><main class="hp-signin-main"><section class="hp-card hp-signin">
+            {HomePortSignIn.Stylesheets(PathString.Empty)}</head><body>
+            <div class="ow-signin-page"{theme}><main class="ow-signin-main"><section class="ow-signin-card hp-signin">
             <h1>{title}</h1><p class="hp-signin-intro">{text}</p>
             <div class="hp-signin-sso">{action}
             <button type="button" class="hp-signin-secondary" data-hp-dock-reload>{(looping ? "Reload" : "Finished? Reload")}</button></div>

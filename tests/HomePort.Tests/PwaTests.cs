@@ -124,7 +124,7 @@ public sealed class PwaTests(HomePortFactory factory) : IClassFixture<HomePortFa
         using var response = await client.GetAsync(new Uri(PwaEndpoints.OfflinePath, UriKind.Relative), Cancel);
         var html = await response.Content.ReadAsStringAsync(Cancel);
         using var theme = await client.GetAsync(new Uri("/pwa/offline-theme.js", UriKind.Relative), Cancel);
-        using var font = await client.GetAsync(new Uri("/fonts/InterVariable.woff2", UriKind.Relative), Cancel);
+        using var font = await client.GetAsync(new Uri("/_content/OwnWaters.UI/fonts/InterVariable.woff2", UriKind.Relative), Cancel);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
@@ -133,12 +133,12 @@ public sealed class PwaTests(HomePortFactory factory) : IClassFixture<HomePortFa
         Assert.Equal(1, CountOf(html, "<script"));
         Assert.Contains("<script src=\"/pwa/offline-theme.js\"></script>", html, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(html, " src="));
-        Assert.Contains("src: url(\"/fonts/InterVariable.woff2\") format(\"woff2\");", html, StringComparison.Ordinal);
+        Assert.Contains("src: url(\"/_content/OwnWaters.UI/fonts/InterVariable.woff2\") format(\"woff2\");", html, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, theme.StatusCode);
         Assert.Contains("homeport_theme=(light|dark)", await theme.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, font.StatusCode);
         // With the network gone the worker answers both from the cache the page is in.
-        Assert.Contains("const OFFLINE_FONT_URL = '/fonts/InterVariable.woff2';", PwaEndpoints.Worker, StringComparison.Ordinal);
+        Assert.Contains("const OFFLINE_FONT_URL = '/_content/OwnWaters.UI/fonts/InterVariable.woff2';", PwaEndpoints.Worker, StringComparison.Ordinal);
         Assert.Contains("(url.pathname === OFFLINE_THEME_URL || url.pathname === OFFLINE_FONT_URL) && url.search === ''", PwaEndpoints.Worker, StringComparison.Ordinal);
         Assert.Contains("caches.match(url.pathname, { cacheName: CACHE })", PwaEndpoints.Worker, StringComparison.Ordinal);
     }
