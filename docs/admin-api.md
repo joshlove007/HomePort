@@ -205,7 +205,9 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `auth.required` | 401 | No token and no session. |
-| `auth.token-refused` | 401 | The token is unknown, ended, revoked, not allowed from this address, or its Admin can't sign in. |
+| `auth.token-revoked` | 401 | The token is genuine, but was revoked (also when it has expired since). |
+| `auth.token-expired` | 401 | The token is genuine, but has expired. |
+| `auth.token-refused` | 401 | Any other refused token: unknown, not allowed from this address, its Admin can't sign in, or too many refused tokens from this address. The [Logbook routes](logbook-events.md) answer this for the two above as well. |
 | `auth.scope` | 403 | The token lacks the endpoint's scope. |
 | `auth.high-risk` | 403 | A High-risk endpoint or change needs `admin:high`. |
 | `auth.level` | 403 | The session's group is too low (some endpoints are Admins only). |
@@ -960,23 +962,28 @@ Such a record has no `removedAt`, so it holds the last `connectedAt` Rigging saw
 needs an older `connectedAt` to come back with an older backup. If Rigging has no record of a removal, it may hand over a
 new token by itself. The restore page says so.
 
-**What a restore does to API tokens** ([backup.md](backup.md#restore)). They come back as they were in the backup, so
-one that was revoked since works again, and one that lost a scope since has it again. Three things don't come back: a
-restore turns [Apply without approval](#apply-without-approval) off on every token, deletes tokens with `admin:high`, and
+**What a restore does to API tokens** ([backup.md](backup.md#api-tokens-after-a-restore)). Over an existing install, a
+token from the backup works only if it still worked just before, and it gets back no scope it had lost. Every other token
+comes back revoked, also when its Admin had lost access or HomePort's database was damaged, and Rigging gets
+`auth.token-revoked` if its own is one of them. On a new server HomePort can't know what was revoked, so there tokens come
+back as they were in the backup. Either way a restore turns [Apply without approval](#apply-without-approval) off on every token, deletes tokens with `admin:high`, and
 gives a token that never expires an end, 90 days after the restore. Rigging's High-risk changes are then refused until an
 Admin turns **Apply without approval** on again. That isn't a removal.
 
 **So one window stays open.** If an Admin revokes Rigging's service token, or takes `integrations:credential` away from it,
-while Rigging is down, and HomePort is restored before Rigging calls again, Rigging never sees the refusal and may hand
-over a token without an Admin. The same goes for a token whose row was deleted before Rigging called (see
-`auth.token-refused` below). After such a restore, revoke the token or take the scope away again.
+while Rigging is down, and an older backup then goes onto a new server before Rigging calls again, Rigging never sees the
+refusal and may hand over a token without an Admin. The same goes for undoing a restore by copying the old database
+back by hand. After either, revoke the token or take the scope away again.
+
+A token whose row was deleted before Rigging called gets `auth.token-refused` (see below), which records nothing. Its
+Admin may have revoked it first, but Rigging can't tell. It can't hand anything over with that token either.
 
 **In HomePort** the token is stored encrypted, left out of exports, and never shown, logged or audited.
 
 ### What changes for today's calls
 
 - **Two new codes for a refused token,** on every call of this API except the [Logbook routes](logbook-events.md), which
-  keep answering `auth.token-refused` for all of these, as they do now. Today every call does.
+  keep answering `auth.token-refused` for all of these. HomePort answers them now.
   When several reasons apply, the first in this order wins:
   1. `401` `auth.token-revoked`: a genuine token that was revoked, also when it has expired since. Disconnecting Rigging
      revokes its tokens, so that counts.
