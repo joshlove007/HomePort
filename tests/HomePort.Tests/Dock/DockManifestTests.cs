@@ -203,6 +203,39 @@ public sealed class DockManifestTests
     }
 
     [Fact]
+    public void Pages_for_people_and_groups_take_an_id_and_stay_on_the_apps_address()
+    {
+        var id = Guid.Parse("0A1B2C3D-0000-4000-8000-00000000ABCD");
+        var manage = Valid(With("manage", """{"user":"/admin/users/{id}","group":"/admin/objects?id={id}","users/new":"/admin/new/user","groups/new":"/admin/new/group","later":"/x"}""")).Manage;
+
+        Assert.Equal("/admin/users/0a1b2c3d-0000-4000-8000-00000000abcd", DockManage.Path(manage.User, id, App));
+        Assert.Equal("/admin/objects?id=0a1b2c3d-0000-4000-8000-00000000abcd", DockManage.Path(manage.Group, id, App));
+        Assert.Equal(("/admin/new/user", "/admin/new/group"), (manage.NewUser, manage.NewGroup));
+        Assert.Null(DockManage.Path(manage.User, Guid.Empty, App));
+        Assert.Null(DockManage.Path(null, id, App));
+    }
+
+    [Theory]
+    [InlineData("""{"user":"/admin/users"}""")]
+    [InlineData("""{"user":"/admin/{id}/{id}"}""")]
+    [InlineData("""{"user":"https://evil.example/{id}"}""")]
+    [InlineData("""{"user":"//evil.example/{id}"}""")]
+    [InlineData("""{"user":"/admin/users/{id}#x"}""")]
+    [InlineData("""{"user":7,"group":null,"users/new":"/admin/{id}","groups/new":["/x"]}""")]
+    [InlineData("[]")]
+    [InlineData("\"/admin\"")]
+    public void A_page_that_breaks_the_rules_is_left_out_and_the_app_still_docks(string manage) =>
+        Assert.Equal(new DockManage(), Valid(With("manage", manage)).Manage);
+
+    [Fact]
+    public void An_update_shows_pages_for_people_that_go_somewhere_else()
+    {
+        var changes = new DockUpdate(Valid(With("manage", """{"user":"/people/{id}"}""")), Valid(With("manage", """{"user":"/admin/users/{id}"}"""))).Changes;
+
+        Assert.Contains(changes, change => change.Contains("Page for a person", StringComparison.Ordinal) && change.Contains("/admin/users/{id}", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void An_update_shows_a_section_that_now_goes_somewhere_else()
     {
         var old = Valid(FakeDockApp.DefaultManifest);

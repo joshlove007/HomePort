@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth.ShipDirectory;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users.Identity;
@@ -42,6 +43,13 @@ internal static class UserIdentity
     /// <summary><see cref="ManagedFields(IEnumerable{ExternalLogin}, IdentitySources)"/> for the account <paramref name="userId"/>, read now.</summary>
     public static async Task<IReadOnlyDictionary<IdentityField, ManagedField>> ManagedFieldsAsync(HomePortDb db, int userId, CancellationToken cancellationToken)
     {
+        // While HomePort follows SHIP, these three are SHIP's and nothing else is synced, linked or not.
+        if (await ShipMode.IsOnAsync(db, cancellationToken) && !await db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken))
+        {
+            return new[] { IdentityField.DisplayName, IdentityField.Username, IdentityField.Email }
+                .ToDictionary(field => field, field => new ManagedField(field, ShipMode.SourceKey, ShipMode.Label));
+        }
+
         var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).ToListAsync(cancellationToken);
         if (links.Count == 0)
         {

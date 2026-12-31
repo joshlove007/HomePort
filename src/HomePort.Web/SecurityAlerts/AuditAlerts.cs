@@ -65,6 +65,26 @@ internal static partial class AuditAlerts
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
                 break;
+            case Auth.ShipDirectory.ShipFollower.HeldAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Many people would lose access because of SHIP",
+                    $"That looks like a mistake in SHIP. {entry.Detail}. Whoever SHIP disabled or deleted is already shut out. The others keep what they have until an Admin says yes. " +
+                    "Check SHIP, then approve or leave them on Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:held", entry.Username)
+                { Always = true });
+                break;
+            case Auth.ShipDirectory.ShipFollower.MatchAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Is this the same person in SHIP?",
+                    $"{entry.Detail}. A user name can belong to somebody new, so nobody gets that account until an Admin says it's the same person, " +
+                    "on Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:match", entry.Username)
+                { Always = true });
+                break;
+            case Auth.ShipDirectory.ShipSwitch.OnAction or Auth.ShipDirectory.ShipSwitch.OffAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Users and groups from SHIP turned {(entry.Action == Auth.ShipDirectory.ShipSwitch.OnAction ? "on" : "off")}",
+                    $"{By(entry)} changed where HomePort gets its people and levels from. {entry.Detail} If that wasn't planned, check Admin > Single sign-on > Users and groups from SHIP.",
+                    entry.Time, "ship-directory:switch", entry.Username)
+                { Always = true });
+                break;
             case Auth.ShipDirectory.ShipSync.FailedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "HomePort can't read SHIP",
                     $"HomePort hasn't been able to read people and groups from SHIP for a while, so someone disabled there can still use HomePort. {entry.Detail} " +
@@ -200,6 +220,12 @@ internal static partial class AuditAlerts
                     $"{By(entry)} changed HomePort's address and network settings (public address, trusted proxies, frames, cookies or names). " +
                     "The audit log says what. Change it back on Admin > Address and network if this wasn't planned.",
                     entry.Time, "protection-off:address:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Https.HttpsAdmin.UpdateAction or Https.HttpsAdmin.ResetAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "HomePort's own HTTPS changed",
+                    $"{By(entry)} changed where HomePort answers on HTTPS itself. The audit log says how. Change it back on Admin > Gate > HTTPS if this wasn't planned.",
+                    entry.Time, "protection-off:https:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
             case Auth.StepUpAdmin.WeakenAction:
@@ -514,12 +540,15 @@ internal static partial class AuditAlerts
         }
 
         var (id, name, rest) = account;
+        // They were in the group all along, but blocked: whoever gets that account now is as good as a new Admin.
+        var back = entry.Action == "user.update" && rest.StartsWith(": enabled, from SHIP; ", StringComparison.Ordinal);
 
         // Only HomePort's own text after the name is read, so a name like "bob group 4 to 0" changes nothing.
         int? group = entry.Action switch
         {
             "user.delete" or Auth.LocalAccount.DeletedAction => int.MaxValue,
             "user.update" when GroupChange().Match(rest) is { Success: true } change => Level(change.Groups[2].Value),
+            "user.update" when back && CreatedIn().Match(rest) is { Success: true } again => Level(again.Groups[1].Value),
             "user.create" when rest.StartsWith(": Admin", StringComparison.Ordinal) => GroupLevels.Admin,
             "user.create" or "invite.redeem" when CreatedIn().Match(rest) is { Success: true } created => Level(created.Groups[1].Value),
             _ => null,
@@ -536,7 +565,7 @@ internal static partial class AuditAlerts
             return;
         }
 
-        if (notify && (!admins.TryGetValue(id, out var before) || before > to))
+        if (notify && (back || !admins.TryGetValue(id, out var before) || before > to))
         {
             scan.Raise(NewAdmin(id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
         }

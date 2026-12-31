@@ -77,7 +77,7 @@ internal static class LockCompatEndpoints
         }
 
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (await PasswordChange.OfferAsync(db, user, ldap, cancellationToken) == PasswordChangeOffer.NoPassword)
+        if (await PasswordChange.OfferAsync(db, user, ldap, cancellationToken) == PasswordChangeOffer.NoPassword || await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken))
         {
             return OrganizrResponse.Error("This account has no password. Sign in again instead.", StatusCodes.Status409Conflict);
         }

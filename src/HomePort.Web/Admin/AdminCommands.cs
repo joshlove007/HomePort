@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +51,7 @@ internal static class AdminCommands
         ["create-token", .. var rest] when AdminTokenCommand.Parse(rest) is { } token => new("create-token", Token: token),
         ["setup-token"] => new("setup-token"),
         ["reset-address"] => new("reset-address"),
+        ["reset-https"] => new("reset-https"),
         ["approve-plan", var plan] when !plan.StartsWith('-') => new("approve-plan", Plan: plan),
         ["approve-plan", var plan, "--code", var code] when !plan.StartsWith('-') && code.Length > 0 => new("approve-plan", Plan: plan, Code: code),
         ["approve-plan", var plan, "--for", var user] when !plan.StartsWith('-') && !user.StartsWith('-') => new("approve-plan", User: user, Plan: plan),
@@ -113,6 +115,20 @@ internal static class AdminCommands
                     : "HomePort already uses the Compose values for its address and network.") + Environment.NewLine +
                 $"Public address: {(string.IsNullOrWhiteSpace(compose.PublicUrl) ? "none" : compose.PublicUrl)}" + Environment.NewLine +
                 $"Trusted proxies: {(compose.TrustedProxyNetworks is { Count: > 0 } networks ? string.Join(", ", networks) : "this machine only")}");
+            return 0;
+        }
+
+        if (command.Name == "reset-https")
+        {
+            var reset = false;
+            await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
+            {
+                reset = await Https.HttpsAdmin.ResetAsync(AdminCall.ForCommandLine(scope), CancellationToken.None);
+                return null;
+            }, CancellationToken.None));
+            await output.WriteLineAsync(reset
+                ? "HomePort's own HTTPS is off, and its http port answers on every address again. A running HomePort picks this up within a few seconds."
+                : "HomePort's own HTTPS is already off, and its http port isn't closed on any address.");
             return 0;
         }
 
@@ -184,9 +200,11 @@ internal static class AdminCommands
             var ids = admins.Select(a => a.Id).ToList();
             var links = await db.ExternalLogins.AsNoTracking().Where(l => ids.Contains(l.UserId)).ToListAsync();
             var twoFactor = await UserSignIns.WithTwoFactorAsync(db, CancellationToken.None);
+            var following = await ShipMode.IsOnAsync(db, CancellationToken.None);
             var result = new List<string>
             {
-                ldap.UsedForSignIn
+                following ? $"HomePort takes its people from SHIP ({await ShipMode.AddressAsync(db, CancellationToken.None)}): they only sign in there. Only the Local account signs in with a password."
+                    : ldap.UsedForSignIn
                     ? $"Sign-in checks the directory ({PasswordSignIn.DirectoryIssuer(ldap)}), mode {ldap.Mode}."
                     : ldap.Mode == LdapSettings.External ? "Sign-in is set to the directory only, but no directory is set up: nobody signs in with a password." : "Sign-in checks HomePort passwords only.",
             };
@@ -205,7 +223,7 @@ internal static class AdminCommands
 
             if (usable == 0)
             {
-                result.Add($"No Admin can sign in right now. Use {OneOf(["create-admin", .. WaysIn(ldap)])} (see docs/admin-cli.md).");
+                result.Add($"No Admin can sign in right now. Use {(following ? "admin local-account" : OneOf(["create-admin", .. WaysIn(ldap)]))} (see docs/admin-cli.md).");
             }
 
             AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.list-admins", $"{admins.Count.ToString(CultureInfo.InvariantCulture)} account(s) listed");
@@ -315,6 +333,11 @@ internal static class AdminCommands
         if (PasswordProblem(password) is { } problem)
         {
             return Outcome.Refused(problem);
+        }
+
+        if (await ShipMode.IsOnAsync(db, CancellationToken.None))
+        {
+            return Outcome.Refused("HomePort takes its people from SHIP, so an Admin made here couldn't sign in. Use admin local-account to get in without SHIP.");
         }
 
         var time = scope.GetRequiredService<TimeProvider>();
@@ -498,7 +521,11 @@ internal static class AdminCommands
 
         var message = $"Password set for {user.Username}; {ended.ToString(CultureInfo.InvariantCulture)} session(s) signed out.";
         var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
-        if (ldap.Mode == LdapSettings.External)
+        if (await ShipMode.FollowsAsync(db, user, CancellationToken.None))
+        {
+            message += Environment.NewLine + "Note: HomePort takes its people from SHIP, so this password only works once that's turned off. To get in without SHIP, use admin local-account.";
+        }
+        else if (ldap.Mode == LdapSettings.External)
         {
             message += Environment.NewLine + "Note: sign-in is set to the directory only (external), so this password works once the mode is both or internal.";
         }
@@ -585,7 +612,14 @@ internal static class AdminCommands
         }
 
         var preset = OidcPresets.Find(command.Provider)!;
+        // Linking to SHIP by hand is how an Admin settles whose account it is.
+        var following = await ShipMode.IsOnAsync(db, CancellationToken.None);
         var subject = command.Subject!;
+        if (following && !await ShipMode.IsShipAsync(db, preset.Id, issuer, CancellationToken.None))
+        {
+            return Outcome.Refused((await ShipAccountSignIn.LinkProblemAsync(db, preset.Id, issuer, subject, user.Id, CancellationToken.None))!);
+        }
+
         var config = await OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None);
         var name = preset.NameFor(config.GetProvider(preset.Id));
 
@@ -607,6 +641,11 @@ internal static class AdminCommands
         {
             return Outcome.Refused($"{Printable(user.Username)} is already linked to a different {name} identity. Remove it first: " +
                                    (Quote(user.Username) is { } quoted ? $"admin unlink {quoted} {preset.Id}" : NameNeedsRenaming));
+        }
+
+        if (following && await ShipAccountSignIn.LinkProblemAsync(db, preset.Id, issuer, subject, user.Id, CancellationToken.None) is { } problem)
+        {
+            return Outcome.Refused(problem);
         }
 
         db.ExternalLogins.Add(new ExternalLogin { Provider = preset.Id, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = time.GetUtcNow().UtcDateTime });
@@ -656,6 +695,12 @@ internal static class AdminCommands
                 return Outcome.Refused(refusal + NameNeedsRenaming + " Or add --force.");
             }
 
+            if (await ShipMode.FollowsAsync(scope.GetRequiredService<HomePortDb>(), user, CancellationToken.None))
+            {
+                return Outcome.Refused(refusal + "HomePort takes its people from SHIP, and nothing else would tie this account to its person there. " +
+                                       "A password doesn't help while that's on. Or add --force.");
+            }
+
             var ways = WaysIn(ldap);
             return Outcome.Refused(refusal +
                                    (ways.Count > 0 ? $"Give the account another way in first ({OneOf([.. ways.Select(way => $"admin {way} {name}")])}), " : string.Empty) +
@@ -664,6 +709,7 @@ internal static class AdminCommands
         }
 
         return new Outcome($"Removed {user.Username}'s {command.Provider} link." +
+                           (removal.ComesBack ? Environment.NewLine + "Note: HomePort follows SHIP and still knows whose account this is, so their next sign-in with SHIP links it again." : string.Empty) +
                            (removal.CanStillSignIn ? string.Empty : Environment.NewLine + $"{user.Username} has no way to sign in now."));
     }
 

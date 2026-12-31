@@ -56,7 +56,7 @@ internal static class HostingSetup
         if (!app.Environment.IsDevelopment())
         {
             app.UseExceptionHandler("/Error", createScopeForErrors: true);
-            app.UseHsts();
+            app.UseWhen(Https.EdgeRequests.MaySendHsts, own => own.UseHsts());
         }
 
         app.UseHomePortSecurityHeaders(options);

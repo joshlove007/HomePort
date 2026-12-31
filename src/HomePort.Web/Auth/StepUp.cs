@@ -47,7 +47,8 @@ internal static class StepUp
     public static Task<StepUpSettings> SettingsAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         services.GetRequiredService<SettingsStore>().GetAsync<StepUpSettings>(StepUpSettings.Section, cancellationToken);
 
-    public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    /// <param name="atMost">How old a single sign-on may be at most, whatever the setting says; null for the setting alone.</param>
+    public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken, TimeSpan? atMost = null)
     {
         var settings = await SettingsAsync(services, cancellationToken);
         if (caller.Id is not { } userId)
@@ -55,27 +56,9 @@ internal static class StepUp
             return new StepUpStatus(settings.Required, null, false, []);
         }
 
-        var (counting, canConfirm) = await SsoAsync(services, userId, caller.SessionId, settings, cancellationToken);
+        var (counting, canConfirm) = await SsoAsync(services, userId, caller.SessionId, settings, cancellationToken, atMost);
         var secret = await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken);
         return new StepUpStatus(settings.Required, counting?.Name, Totp.IsUsableSecret(secret), canConfirm);
-    }
-
-    /// <summary>
-    /// The provider an Admin or Co-Admin has to confirm with before this session sets up a HomePort two-factor code, or
-    /// null when it may. A new code confirms sensitive actions, so when the person could already confirm with single
-    /// sign-on that has to count first: otherwise whoever holds the session gets a code of their own. Someone with nothing
-    /// to confirm with may set one up (it raises a security alert); anyone else needs nothing.
-    /// </summary>
-    public static async Task<StepUpProvider?> ConfirmBeforeCodeAsync(IServiceProvider services, int userId, int groupId, string? sessionId, CancellationToken cancellationToken)
-    {
-        var settings = await SettingsAsync(services, cancellationToken);
-        if (!GroupLevels.Allows(groupId, GroupLevels.CoAdmin) || !settings.Required)
-        {
-            return null;
-        }
-
-        var (counting, canConfirm) = await SsoAsync(services, userId, sessionId, settings, cancellationToken);
-        return counting is not null || canConfirm.Count == 0 ? null : canConfirm[0];
     }
 
     /// <summary>
@@ -85,7 +68,7 @@ internal static class StepUp
     /// second step was done there (at sign-in, or confirmed again since) within the window.
     /// </summary>
     public static async Task<(StepUpProvider? Counting, IReadOnlyList<StepUpProvider> CanConfirm)> SsoAsync(
-        IServiceProvider services, int userId, string? sessionId, StepUpSettings settings, CancellationToken cancellationToken)
+        IServiceProvider services, int userId, string? sessionId, StepUpSettings settings, CancellationToken cancellationToken, TimeSpan? atMost = null)
     {
         if (!settings.AcceptSso || sessionId is null)
         {
@@ -103,25 +86,61 @@ internal static class StepUp
             return (null, []);
         }
 
-        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
-        var linked = await db.ExternalLogins.AsNoTracking()
-            .Where(l => l.UserId == userId && l.Linked <= session.Created)
-            .Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
-        // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
-        // at a server of their own.
-        var changed = await db.Settings.AsNoTracking().Where(s => s.Updated > session.Created).Select(s => s.Name).ToListAsync(cancellationToken);
-        var providers = OidcPresets.All
-            .Where(p => linked.Contains(p.Id) && config.IsUsable(p.Id) && config.GetProvider(p.Id).TrustProviderTwoFactor &&
-                !changed.Contains(OidcProviderSettings.SectionFor(p.Id)))
-            .Select(p => new StepUpProvider(p.Id, p.NameFor(config.GetProvider(p.Id))))
-            .ToList();
+        var providers = await LinkedSinceAsync(services, userId, session.Created, secondStep: true, cancellationToken);
 
         var window = settings.Window();
+        if (atMost is { } cap && (window is null || window > cap))
+        {
+            window = cap;
+        }
+
         bool Fresh(DateTime at) => window is null || now - at <= window;
         var signedInWith = session.SecondFactor == OidcAssurance.ByProvider && Fresh(session.AuthTime ?? session.Created)
             ? OidcSessionInfo.ProviderOf(session.Method)
             : null;
         var confirmedWith = session.ConfirmedAt is { } confirmed && Fresh(confirmed) ? session.ConfirmedProvider : null;
         return (providers.Find(p => p.Id == confirmedWith) ?? providers.Find(p => p.Id == signedInWith), providers);
+    }
+
+    /// <summary>
+    /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SsoAsync"/>,
+    /// linked before the session began and not changed since.
+    /// </summary>
+    public static async Task<IReadOnlyList<StepUpProvider>> LinkedProvidersAsync(IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken)
+    {
+        var created = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked).Select(s => (DateTime?)s.Created).FirstOrDefaultAsync(cancellationToken);
+        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep: false, cancellationToken) : [];
+    }
+
+    private static async Task<List<StepUpProvider>> LinkedSinceAsync(
+        IServiceProvider services, int userId, DateTime sessionCreated, bool secondStep, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        // While HomePort follows SHIP, only that SHIP counts, and its second step does without being asked for.
+        var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
+        var address = await ShipDirectory.ShipMode.AddressAsync(db, cancellationToken);
+        var linked = await db.ExternalLogins.AsNoTracking()
+            .Where(l => l.UserId == userId && l.Linked <= sessionCreated && (!following || l.Issuer == address))
+            .Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
+        // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
+        // at a server of their own.
+        var changed = await db.Settings.AsNoTracking().Where(s => s.Updated > sessionCreated).Select(s => s.Name).ToListAsync(cancellationToken);
+        var counting = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in linked)
+        {
+            if (secondStep
+                ? await ShipDirectory.ShipMode.SecondStepCountsAsync(db, id, address, config.GetProvider(id), cancellationToken)
+                : !following || (address is not null && await ShipDirectory.ShipMode.IsShipAsync(db, id, address, cancellationToken)))
+            {
+                counting.Add(id);
+            }
+        }
+
+        return [.. OidcPresets.All
+            .Where(p => counting.Contains(p.Id) && config.IsUsable(p.Id) &&
+                !changed.Contains(OidcProviderSettings.SectionFor(p.Id)))
+            .Select(p => new StepUpProvider(p.Id, p.NameFor(config.GetProvider(p.Id))))];
     }
 }

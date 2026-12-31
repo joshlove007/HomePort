@@ -65,7 +65,7 @@ internal sealed class WildcardProbe(HttpClient client, WildcardProbes pending)
     /// <summary>Asks <paramref name="name"/> for a probe under way; the second value is the HTTP status or socket error, when there is one.</summary>
     private async Task<(Found Found, string Detail)> ProbeAsync(string name, Uri portal, CancellationToken cancellationToken)
     {
-        var (nonce, secret) = pending.Start();
+        var (nonce, secret) = pending.Start(name);
         try
         {
             using var response = await client.GetAsync(new Uri($"{portal.Scheme}://{name}{Port(portal)}{PathPrefix}{nonce}"), cancellationToken);
@@ -105,9 +105,10 @@ internal sealed class WildcardProbe(HttpClient client, WildcardProbes pending)
 /// <summary>The probes under way: nonce and the secret HomePort answers for it, for a minute at most.</summary>
 internal sealed class WildcardProbes(TimeProvider time)
 {
-    private readonly ConcurrentDictionary<string, (string Secret, DateTimeOffset Expires)> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string Secret, DateTimeOffset Expires, string? Name)> _pending = new(StringComparer.Ordinal);
 
-    public (string Nonce, string Secret) Start()
+    /// <param name="name">The host that's asked, for HomePort's own https to answer to it meanwhile (<see cref="Https.EdgeNames"/>).</param>
+    public (string Nonce, string Secret) Start(string? name = null)
     {
         foreach (var (key, value) in _pending)
         {
@@ -119,11 +120,14 @@ internal sealed class WildcardProbes(TimeProvider time)
 
         var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-        _pending[nonce] = (secret, time.GetUtcNow().AddMinutes(1));
+        _pending[nonce] = (secret, time.GetUtcNow().AddMinutes(1), name is null ? null : GateSettings.NormalizeHostName(name));
         return (nonce, secret);
     }
 
     public void Finish(string nonce) => _pending.TryRemove(nonce, out _);
+
+    /// <summary>Whether HomePort is asking <paramref name="name"/> (normalized) right now.</summary>
+    public bool IsUnderWay(string name) => _pending.Values.Any(probe => probe.Name == name && probe.Expires >= time.GetUtcNow());
 
     /// <summary>The secret for a probe under way, or null.</summary>
     public string? SecretFor(string nonce) =>

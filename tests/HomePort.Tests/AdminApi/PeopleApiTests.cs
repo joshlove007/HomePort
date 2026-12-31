@@ -118,6 +118,16 @@ public sealed class PeopleApiTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.NoContent, withHigh.StatusCode);
         Assert.Equal(HttpStatusCode.OK, promoted.StatusCode);
         Assert.Equal(GroupLevels.CoAdmin, await _factory.QueryAsync(db => db.Users.Where(u => u.Id == person.Id).Select(u => u.GroupId).SingleAsync(Cancel)));
+
+        // Whatever its scopes, never an Admin's or Co-Admin's, nor its own owner's.
+        var owner = await _factory.QueryAsync(db => db.ApiTokens.OrderByDescending(t => t.Id).Select(t => t.UserId).FirstAsync(Cancel));
+        foreach (var id in new[] { person.Id, admin.Id, owner })
+        {
+            using var set = await SendAsync(HttpMethod.Put, $"/users/{id}/password", high, """{ "password": "Synthetic-pass-3" }""");
+            using var reset = await SendAsync(HttpMethod.Post, $"/users/{id}/reset-2fa", high);
+            Assert.Equal((HttpStatusCode.Forbidden, "auth.not-for-tokens"), (set.StatusCode, await CodeAsync(set)));
+            Assert.Equal((HttpStatusCode.Forbidden, "auth.not-for-tokens"), (reset.StatusCode, await CodeAsync(reset)));
+        }
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 @page "/signin"
 @layout SignInLayout
 @using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Auth.ShipDirectory
 @using Microsoft.EntityFrameworkCore
 @inject PasswordSignIn PasswordSignIn
 @inject SignInHooks Hooks
@@ -93,7 +94,7 @@ else
                 @PasswordForm
             </details>
         }
-        else
+        else if (!_following || HttpMethods.IsPost(HttpContext.Request.Method))
         {
             <div id="local" class="hp-signin-local" hidden="@(!_showLocal)">
                 @PasswordForm
@@ -206,6 +207,10 @@ else
     private string? _autoRedirect;
     private string _returnTo = "/";
     private bool _showLocal;
+
+    // While HomePort follows SHIP, the password form would refuse everybody, so it isn't there. A form posted from an
+    // older page still gets its answer.
+    private bool _following;
     private bool _remember;
     private string? _error;
     private string? _notice;
@@ -265,6 +270,16 @@ else
             ? SigninSettings.LayoutClassic
             : layout;
         _showLocal = Local == "1";
+        if (await ShipMode.IsOnAsync(Db, Aborted))
+        {
+            _following = true;
+            var ship = await ShipMode.ProviderIdAsync(Db, Aborted);
+            _buttons = [.. _buttons.Where(b => b.Key == $"oidc:{ship}")];
+            (_layout, _showLocal, _links) = (SigninSettings.LayoutSsoOnly, false, [.. _links, new(LocalAccount.SignInPath, "Local account", false)]);
+            autoRedirect = ship is not null && Local != "1" && autoRedirect?.StartsWith(OidcFlow.AuthorizePath(ship), StringComparison.Ordinal) == true ? autoRedirect : null;
+            _notice = _buttons.Count == 0 ? "Signing in with SHIP isn't set up right now. An admin can get in with the Local account." : null;
+        }
+
         // Only a fresh page goes on to the provider. signin.js does it, unless the address ends in #local or #noredirect,
         // which only the browser sees.
         _autoRedirect = HttpMethods.IsGet(HttpContext.Request.Method) && !_showLocal && autoRedirect is not null
@@ -355,7 +370,7 @@ else
         var check = await PasswordSignIn.CheckPasswordAsync(HttpContext, _settings, Username, password, Aborted);
         if (check.Status != SignInStatus.Success || check.User is not { } user)
         {
-            _error = Failure(check.Status);
+            (_error, _showLocal) = _following ? ("HomePort takes no passwords here now. Sign in with SHIP.", false) : (Failure(check.Status), true);
             return;
         }
 

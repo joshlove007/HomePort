@@ -287,6 +287,12 @@
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary">
                                     HomePort never swaps a database that's in use: the files are staged now and swapped in when HomePort next starts.
                                 </MudText>
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+                                    <strong>API tokens:</strong> one in the archive keeps working only if it still works here now, and then with no more access than it
+                                    has now. The others come back revoked, and tokens made after the export are gone. If this server's database is damaged, all of
+                                    them come back revoked. A new server can't
+                                    know what was revoked, so there they all work again: check the <a href="/admin/api-tokens">API tokens</a> page afterwards.
+                                </MudText>
                                 <div class="hp-backup-actions">
                                     <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" OnClick="StageAsync"
                                                Disabled="@(_busy || _upload?.Rehearsal is not { Passed: true })">Restore…</MudButton>

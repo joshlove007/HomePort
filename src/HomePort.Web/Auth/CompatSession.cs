@@ -208,7 +208,7 @@ internal static class CompatSession
         }
 
         var ip = http.Connection.RemoteIpAddress;
-        return !settings.MatchUserIp || IsLocal(ip) || session.IpAddress == ip?.ToString();
+        return !settings.MatchUserIp || (IsLocal(ip) && !(ip is null && Https.EdgeRequests.Is(http))) || session.IpAddress == ip?.ToString();
     }
 
     internal static bool IsLocal(System.Net.IPAddress? address)

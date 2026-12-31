@@ -24,6 +24,9 @@ public sealed partial class OrganizrImport(
     /// <summary>Settings section with every config key the importer didn't map, kept verbatim (secrets excepted).</summary>
     public const string UnmappedSection = SettingsMap.UnmappedSection;
 
+    /// <summary>Why nothing may be imported now, or null. Asked once the import holds its lock.</summary>
+    public Func<CancellationToken, Task<string?>>? Refused { get; set; }
+
     public Task<ImportReport> DryRunAsync(string databasePath, string configPath, string dataPath, ImportOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(databasePath, configPath, dataPath, options ?? new ImportOptions(), apply: false, cancellationToken);
 
@@ -36,6 +39,12 @@ public sealed partial class OrganizrImport(
 
         // One import at a time (wizard or command): held until the images are in place.
         using var importLock = AcquireLock(dataPath);
+        // Asked while the lock is held: whatever takes it too can't change the answer before this import is done.
+        if (Refused is not null && await Refused(cancellationToken) is { } reason)
+        {
+            throw new ImportException(reason);
+        }
+
         var config = OrganizrConfig.Load(configPath);
         if (string.IsNullOrEmpty(Loose.Text(config.Values.GetValueOrDefault("organizrHash"))) ||
             string.IsNullOrEmpty(Loose.Text(config.Values.GetValueOrDefault("uuid"))))
@@ -124,7 +133,7 @@ public sealed partial class OrganizrImport(
     /// An exclusive lock file in the import folder. The OS releases it if the process dies, so a crash can't leave
     /// imports blocked.
     /// </summary>
-    private static FileStream AcquireLock(string dataPath)
+    public static FileStream AcquireLock(string dataPath)
     {
         var path = Path.Combine(OwnerOnlyDirectory.Create(Path.Combine(dataPath, WorkFolderName)), LockFileName);
         try

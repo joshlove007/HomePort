@@ -202,7 +202,8 @@ On the way to the app HomePort:
   import or the admin API) turns these headers off for one app: with it off the app gets none, whoever is signed in.
   Turning it on is High risk, because an app that trusts these headers signs in whoever they name: such an app must
   not be reachable except through HomePort, or anyone could send the headers themselves;
-- sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
+- sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in. For a visitor HomePort
+  doesn't know on its [own HTTPS](https.md#the-address-homeport-sees), the client is `192.88.99.1`, which is nobody's;
 - drops HomePort's own credentials: the HomePort session cookie (`__Host-homeport_session`, or `homeport_session`
   over http and from older versions), the gate's handshake and
   host cookies (`__Host-homeport_gate_state`, `__Host-homeport_gate`, or the names without `__Host-`), Jellyfin's
@@ -1150,8 +1151,8 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 
 ## Certificates
 
-HomePort doesn't answer on HTTPS itself yet, so the reverse proxy in front of it serves the certificates for these hosts.
-*Certificates* on the gate page is where HomePort's own are kept ready: [certificates.md](certificates.md).
+The reverse proxy in front of HomePort serves the certificates for these hosts. HomePort can also answer on HTTPS itself, for
+now to try it out next to the proxy: [HomePort's own HTTPS](https.md), with [its own certificates](certificates.md).
 
 ## Who can change it
 

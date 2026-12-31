@@ -248,18 +248,27 @@ public sealed class LdapCertificateTests
         Assert.Contains("Upload CA certificate", page, StringComparison.Ordinal);
         Assert.Contains("turning this off only works on Windows", page, StringComparison.Ordinal);
 
-        async Task<string?> UploadAsync(User user) => await WithDbAsync(factory, async db =>
-            await SigninSettingsPage.SaveLdapCaAsync(db, await CallerAsync(db, user), TimeProvider.System, authority, ca.RawData, Cancel));
+        async Task<string?> SaveAsync(User user, byte[]? upload)
+        {
+            var caller = await WithDbAsync(factory, db => CallerAsync(db, user));
+            return (await AdminPage.RunAsCallerAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), caller, TimeProvider.System, (services, current) =>
+                HomePort.Web.Auth.SigninSettingsAdmin.SaveCaAsync(HomePort.Web.Admin.AdminCall.ForPage(services, current), upload, null, _ => { }, Cancel)))?.Message;
+        }
+
+        Task<string?> UploadAsync(User user) => SaveAsync(user, ca.RawData);
 
         Assert.Equal("Only admins can do that.", await UploadAsync(coAdmin));
         Assert.False(authority.IsUploaded);
 
+        // An Admin confirms it's them first.
+        Assert.NotNull(await UploadAsync(admin));
+        Assert.False(authority.IsUploaded);
+        HomePort.Web.Auth.Oidc.SignInProof.RememberPassword(factory.Services, (await WithDbAsync(factory, db => CallerAsync(db, admin))).SessionId!, admin.SecurityStamp);
         Assert.Null(await UploadAsync(admin));
         Assert.True(authority.IsUploaded);
         Assert.Equal(Path.Combine(factory.DataPath, "certs", "ldap-ca.pem"), authority.FilePath);
 
-        Assert.Equal("Only admins can do that.", await WithDbAsync(factory, async db =>
-            await SigninSettingsPage.RemoveLdapCaAsync(db, await CallerAsync(db, coAdmin), TimeProvider.System, authority, Cancel)));
+        Assert.Equal("Only admins can do that.", await SaveAsync(coAdmin, null));
         Assert.True(authority.IsUploaded);
 
         // Demoted since the page opened: refused too.

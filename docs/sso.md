@@ -215,16 +215,119 @@ one.
 
 ## Users and groups from SHIP
 
-**Admin → Single sign-on → Users and groups from SHIP** (Admins only) shows what would change if HomePort followed the
-people and groups in SHIP. It's a preview for now: it never changes an account, and HomePort can't be switched over yet.
+**Admin → Single sign-on → Users and groups from SHIP** (Admins only) lets SHIP manage people and groups, and HomePort
+follows. It's off until an Admin turns it on, and nothing changes before that. You can turn it off again.
 
-1. Set up SHIP sign-in (above). In SHIP, open **Settings, Apps** and turn on **Directory feed (read-only)** for
-   the HomePort app.
-2. Choose **Read from SHIP**. HomePort uses the same client ID and secret as for sign-in, and keeps the answer only
-   while the page is open.
-3. Choose the SHIP group for each HomePort level. When someone is in several, the best level counts, and groups inside
-   groups count too. Saving keeps only these choices. The page warns when a group holds
+### Turn it on
+
+![The checklist before HomePort follows SHIP](screenshots/admin-ship-checklist-light.png)
+
+The page shows what's left to do, with a button for each step:
+
+1. **Sign in with SHIP.** Set up SHIP sign-in (above).
+2. **SHIP shares its people with HomePort.** In SHIP, open **Settings, Apps** and turn on **Directory feed (read-only)**
+   for the HomePort app. HomePort uses the same client ID and secret as for sign-in.
+3. **Choose which group gives which level.** When someone is in several, the best level counts, and groups inside groups
+   count too. HomePort suggests groups with obvious names, but never one for Admins. The page warns when a group holds
    everybody or nearly everybody, as Domain Users does. Never use such a group for Admin or Co-Admin.
+4. **Make the Local account.** It's the way in when SHIP is down: it signs in at `/signin/local` with its own password
+   and a code. SHIP never changes it.
+5. **Sort out who can't be matched,** and tick the Admins and Co-Admins that are only matched by user name. The page shows
+   what HomePort knows about the account and what SHIP knows about the person.
+6. **At least one Admin can sign in with SHIP.** Somebody who is locked or disabled doesn't count. The page names every
+   Admin who would stop being one. If you're locked in SHIP yourself, it warns you, and you tick that you know.
+
+Accounts that are blocked when you turn it on **stay blocked**, whatever blocked them. The page names the ones SHIP would
+let in, and you tick who may come back.
+
+**For you** on that page says whether you stay signed in and how you sign in next time. If you've never signed in with
+SHIP, **Link my account to SHIP** tries it out first.
+
+Then read through **What would change** and choose **Turn on**. Right above the last button you see once more who loses
+access, who gets another level and who is new. HomePort makes a backup, reads SHIP once more and checks everything again.
+If anything is different from what you saw, or something goes wrong, nothing changes. It can't be turned on while an
+import from Organizr runs.
+
+Everybody who isn't signed in with SHIP has to sign in again. Only the Local account and the Admin who turns it on stay
+signed in, the Admin for a day at most.
+
+### While it's on
+
+HomePort reads SHIP every minute, when somebody signs in, and when you come back from
+[SHIP's pages](#ships-pages-and-cards-in-homeport). New people get an account, and levels, names and
+email addresses follow. People who have no access any more are disabled, never deleted, and their sessions, API tokens
+and open connections stop. HomePort passwords no longer work, except for the Local account.
+
+**When many people lose something,** that looks like a mistake in SHIP, so the changes wait for an Admin, with an alert.
+That happens with more than:
+
+| Within | People who lose access or a level | Or this share of the accounts, if that's more |
+| --- | --- | --- |
+| an hour | 2 | a fifth |
+| a day | 4 | a third |
+| a week | 8 | half |
+
+The last Admin from SHIP never stops being one without an Admin's yes either. Each change waits on its own under
+**Waiting for you** and never holds up later ones. If it was a mistake, put it right in SHIP, and it leaves the list.
+
+- Somebody **disabled or deleted in SHIP** is out at once, also while the change waits.
+- Everybody else who waits keeps what they have. That includes people SHIP **no longer shares** with HomePort, because one
+  wrong choice in SHIP would otherwise shut everybody out. To shut somebody out at once, disable them in SHIP.
+
+**Somebody who was shut out and comes back** gets what SHIP gives them now, not what they had.
+
+**An account you disable by hand** stays disabled, whatever SHIP says. **An old account that was nobody's in SHIP** may
+have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
+person. Until then nobody gets in with it.
+
+### SHIP's pages and cards in HomePort
+
+While HomePort takes its people from SHIP, **Admin → Users** and **Admin → Groups** stay the place to look, and what you
+do there happens in SHIP:
+
+- Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
+  card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
+- **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
+  a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
+- People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
+  HomePort's own.
+- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
+  SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
+
+When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
+for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
+of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
+lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
+
+Who sees what:
+
+| | People without an account, SHIP's groups and members | SHIP's buttons |
+| --- | --- | --- |
+| HomePort Admin | Yes | When SHIP calls them an admin |
+| Co-Admin whom SHIP calls an admin | Yes | Yes |
+| Any other Co-Admin | No, only HomePort's own accounts and groups | No |
+
+SHIP says who its admins are when they sign in, and only the SHIP that HomePort follows counts. If you just became one, or
+HomePort was just switched to SHIP, sign in with SHIP again. Somebody who stops being one in SHIP keeps this view until
+HomePort checks their sign-in again or they sign in again. They can't change anything with it: SHIP checks everybody
+itself.
+
+When SHIP is docked, its buttons are only for people who can open its tab. When it isn't, the buttons can take a moment to
+appear after HomePort has started, because the page doesn't wait for SHIP. An older SHIP says less about its pages, and
+HomePort then leaves those buttons out. If SHIP was docked before it had these pages, open its tab in **Admin → Tabs** and press **Check for updates**.
+
+### Turn it off
+
+HomePort manages its own people again, and HomePort passwords work again. Choose what happens to the accounts:
+
+- **Keep everyone as they are now.** Accounts that came from SHIP have no password, so they keep signing in with SHIP.
+- **Put back as before.** Levels, names and accounts go back to what they were, and accounts that came from SHIP are
+  disabled. The page lists all of it first. People SHIP disabled stay disabled unless you tick them.
+
+If you turn it on again, whoever was blocked only by "Put back as before" is listed separately, with one button that ticks
+them all.
+
+### How it works
 
 **Who is who.** An account that has signed in with SHIP, or that came from the same directory, is matched by its id
 there, also when SHIP's address has changed since. Any other account is matched by its user name, if HomePort trusts
@@ -233,15 +336,16 @@ hint. If SHIP gives an old user name to somebody new, the preview shows it as so
 person never gets the old account. If none of the ids HomePort knows is in SHIP's answer, SHIP is probably connected
 to a different directory, and the page says so.
 
-**What following SHIP will mean.** Someone disabled in SHIP loses access; a lockout there only blocks new sign-ins.
-Someone in none of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
+**What SHIP decides.** Someone disabled in SHIP loses access; a lockout there only blocks new sign-ins. Someone in none
+of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
 changes in HomePort too, so apps that know people by user name may see a new person. If somebody else in HomePort
 already has the new name, or it's longer than 100 characters, the old one stays and the preview shows it as something
 to sort out. That only stops the rename: someone who is disabled in SHIP or loses a level still does. The same goes
 for an account that's tied to two people: it never keeps more than the better of the two would have.
 
 **The list** starts with what matters most: people who would lose access or get a lower level, then new Admins and
-Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search finds people by
+Co-Admins, Admins and Co-Admins matched by user name, blocked accounts with the same user name as somebody in SHIP,
+and what needs sorting out. Search finds people by
 their name in HomePort and in SHIP.
 
 **When a group is missing.** If SHIP no longer lists a level's group, or a group that was inside it when you saved the
@@ -258,8 +362,35 @@ keep them out, take them out of the linked groups in SHIP.
 renamed. The page says when SHIP needs an update for that.
 
 **When SHIP can't be read,** can't find one of the groups in its settings for HomePort, or its answer is incomplete,
-HomePort throws the whole answer away and says what to fix. If something changes while HomePort is reading, it reads
-again, up to three times.
+HomePort throws the whole answer away, says what to fix and which person or group it's about, and keeps what it knew.
+Nobody loses access because of it. After 15 minutes there's an alert. If something changes while HomePort is reading, it
+reads again, up to three times.
+
+**What's different while HomePort follows SHIP:**
+
+- People sign in with SHIP only. HomePort passwords, the directory and other providers are refused, on the sign-in page
+  and in `POST /api/v2/login`. Apps that send HomePort a password, or that HomePort signs people in to with the password
+  they typed, stop working for them. The Local account keeps its own page.
+- SHIP's id decides whose account it is, never a name, an email address or a group in the sign-in. HomePort asks SHIP
+  for news first, so a new person gets in at once. If SHIP doesn't answer, or HomePort can't use or save the answer, the
+  last good copy decides. Before there is one, only the Local account gets in. An account that's tied to two people
+  signs neither in until an Admin sorts it out.
+- Only the SHIP at the saved address counts, compared exactly. A provider that's called SHIP but has another address
+  signs nobody in, and neither does its second step count. Sessions from another provider end when it's turned on.
+- A second step done at SHIP is enough, so HomePort's own code isn't asked as well, whatever **Trust the provider's
+  two-factor** says. When somebody needs one and SHIP didn't confirm it, whoever has a HomePort code is asked for that.
+  Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
+  Somebody who has no second step in SHIP either is told to set one up there.
+- A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
+  names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.
+- When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
+- The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
+  account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.
+- User name, display name, email address and level are read-only in HomePort, on its pages and in its APIs. Other email
+  addresses, the profile picture and blocking somebody by hand still work here.
+- Adding users, invites, self-registration, password reset by email and importing are off, and links already sent don't
+  work. What was set up for them is kept. An account SHIP blocks can't be turned on here, and somebody SHIP still gives
+  access can't be deleted here. API tokens keep working while their owner is an active Admin.
 
 The page also lists what would stop working, such as signing in with a HomePort password and API tokens whose owner
 would no longer be an Admin. Saving the levels writes each level and its group, before and after, to the audit log.
@@ -384,8 +515,9 @@ Some actions ask a signed-in Admin to confirm it's them, however old their sessi
 loosening these settings, and the sign-in changes [below](#what-else-asks-for-it). **Admin > Sign-in > Confirming
 sensitive actions** (Admins only) sets how:
 
-- **Ask for a second factor** (on by default). Off: those actions only ask you to tick a box, so one stray click does
-  nothing.
+- **Ask for a second factor** (on by default). Off: approving a plan, HomePort's certificates and its address only ask you
+  to tick a box, so one stray click does nothing. What changes who can sign in still asks who you are, without a second
+  step: see [below](#what-else-asks-for-it).
 - **Accept single sign-on MFA instead of a HomePort code** (on by default), and how long it **counts for**: 15 minutes,
   1 hour (default), 12 hours or the whole session.
 
@@ -420,26 +552,58 @@ them. On the server, `admin approve-plan` can't use single sign-on: it takes a c
 
 ### What else asks for it
 
-Anything that could later stand in for a HomePort code asks for the same check:
+What changes who can sign in asks for this whether **Ask for a second factor** is on or off. You confirm with:
+
+- a HomePort code if you have one, or single sign-on with a second step that counts;
+- else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session.
+  **Confirm with your password** and **Confirm with {provider}** open a new tab, so what you filled in stays. It counts for
+  10 minutes, in that session only;
+- with none of these (you only ever signed in with Plex, say) you can't go on. Sign out and in again, then set up a
+  HomePort code at Account › Security within 10 minutes, or use the [`admin` command](admin-cli.md) on the server. While
+  **Ask for a second factor** is off, a sign-in of the last 10 minutes is enough for the sign-in settings.
+
+While HomePort follows SHIP, only SHIP counts, not a password.
+
+**The sign-in settings.** Single sign-on counts for as long as you set above, and one confirmation covers every save within
+its 10 minutes:
 
 - **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
-  asks for nothing. One confirmation covers SHIP setup's two saves (the provider and turning single sign-on on).
+  asks for nothing. HomePort tries an enabled provider right after saving and says so when it can't be used: if that's how
+  you sign in, correct it while your confirmation still counts. After that, `admin set-password` on the server lets you in.
 - **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
   the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
   so a page opened before someone else's change doesn't undo it.
+- **Loosening these settings**, SHIP's groups for HomePort's levels, and starting or stopping to follow SHIP.
 - **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
+- **Admin › Sign-in**: how passwords are checked, the directory, its lookup password and CA certificate, how long sessions
+  last and which hosts people may return to. What the sign-in page says and links to doesn't ask. `PUT /api/v2/config`
+  with a session asks for the same as `current_password` or `code`, and for every key but the portal's and the homepage's.
 - **Linking a sign-in to an Admin or Co-Admin account.** The page checks it. Every link carries a one-time ticket for this
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
-  on the error page repeats the link. Someone with nothing to confirm with yet (no code, no single sign-on that could
-  count) links without one.
-- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). A session through
-  the admin API or the Organizr-compatible API is refused for this and told to use the Users page; tokens still need
-  [`admin:high`](admin-api.md#adminhigh).
-- **Setting up a HomePort two-factor code** as an Admin or Co-Admin while single sign-on could confirm for you: you
-  confirm with it first (**Confirm with {provider}** on Account › Security). With nothing to confirm with, you set one
-  up as before.
+  on the error page repeats the link.
 
-These are recorded in the audit log. All but `oidc.global` also raise a security alert:
+**Accounts and tokens.** Single sign-on counts for 10 minutes at most, or as long as you set if that's shorter, and a
+password or a fresh sign-in covers one change:
+
+- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). While **Ask for a
+  second factor** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use
+  the Users page; tokens still need [`admin:high`](admin-api.md#adminhigh).
+- **An Admin's or Co-Admin's user name, email addresses or principal name**, your own included, and **setting another
+  one's password or resetting their two-factor sign-in**. Helping anyone else asks for nothing more. In the
+  [admin API](admin-api.md#people-and-groups) and the Organizr-compatible one, a session sends its password or code along.
+- **The [Local account](#the-local-account)**: making, changing or deleting it.
+- **Linking an Admin or Co-Admin to the directory** on the Users page.
+- **A new Organizr API key** on Admin › Sign-in.
+- **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
+  `certificates:write`, never expiring and Apply without approval take a second step while one is asked for.
+  Revoking a token or taking something away never asks.
+- **Setting up a HomePort two-factor code**, for everyone: you confirm it's you first on Account › Security, whatever
+  **Confirm sensitive actions** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider
+  that was linked before this session (**Confirm with {provider}**). An Admin or Co-Admin whose single sign-on confirms
+  sensitive actions needs that, with its second step. Someone with neither a password nor a linked provider signs out and
+  in again and has 10 minutes. While HomePort follows SHIP, only SHIP counts here.
+
+The sign-in settings are recorded in the audit log like this. All but `oidc.global` also raise a security alert:
 
 | Audit action | When |
 |---|---|

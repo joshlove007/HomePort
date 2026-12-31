@@ -146,6 +146,19 @@ public abstract class AdminPage : ComponentBase
         await InvokeAsync(StateHasChanged);
     }
 
+    /// <summary>
+    /// Reads the page again because something changed elsewhere, not because of the caller. Somebody who may no longer
+    /// administer gets nothing new.
+    /// </summary>
+    private protected async Task ReloadIfAdminAsync()
+    {
+        if (await IsStillAdminAsync())
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
     private async Task<bool> IsStillAdminAsync() =>
         await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null;
 

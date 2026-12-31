@@ -137,7 +137,7 @@ public sealed class TokenUpdateTests(HomePortFactory factory) : IClassFixture<Ho
     private async Task<int> MakeAsync(User owner, string kind, string? ownerScope, string[] scopes, string? networks)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         var request = new ApiTokensAdmin.TokenRequest(Unique("token"), 10, scopes) { Kind = kind, AgentName = "service", OwnerScope = ownerScope, AllowedNetworks = networks };
         var (created, error) = await ApiTokensAdmin.CreateAsync(call, request, Cancel);
         Assert.Null(error);
@@ -147,7 +147,7 @@ public sealed class TokenUpdateTests(HomePortFactory factory) : IClassFixture<Ho
     private async Task<AdminError?> UpdateAsync(User owner, int id, string[] scopes, string? networks, string? code = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, "page"));
         return await ApiTokensAdmin.UpdateAsync(call, id, scopes, networks, code, Cancel);
     }
 

@@ -18,6 +18,7 @@ using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Health;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
+using HomePort.Web.Https;
 using HomePort.Web.Import;
 using HomePort.Web.Mail;
 using HomePort.Web.Mcp;
@@ -64,6 +65,7 @@ builder.AddHomePortIdentity();
 builder.AddHomePortForwardAuth();
 builder.AddHomePortGate();
 builder.AddHomePortCertificates();
+builder.AddHomePortHttps();
 builder.AddHomePortSessionConsole();
 builder.AddHomePortSso();
 builder.AddHomePortPlexSso();
@@ -87,10 +89,13 @@ await app.ApplyPendingRestoreAsync();
 await app.MigrateHomePortDataAsync();
 // Before the first request: the address settings saved on the admin page, over the Compose values.
 await AddressSettings.LoadAsync(app.Services, options, CancellationToken.None);
+await app.Services.GetRequiredService<EdgeListeners>().LoadAsync(CancellationToken.None);
 // While the audit entries that show where old password hashes came from are still there (auth-and-sso.md §9 item 20).
 await HomePort.Web.Auth.DirectoryPasswordCopy.RecordAllAsync(app.Services, CancellationToken.None);
 
+app.UseEdgeRequests();
 app.UseHomePortHosting(options);
+app.UseVisitorLog();
 app.UseGate();
 app.UseForwardAuth();
 app.UseHomePortAdminApi();
@@ -110,6 +115,7 @@ app.MapAdminApiEndpoints();
 app.MapHomePortMcp();
 app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
+app.MapDockChanged();
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapSigninBackgroundEndpoints();

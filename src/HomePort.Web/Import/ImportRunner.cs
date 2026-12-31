@@ -23,6 +23,11 @@ internal static partial class ImportRunner
         await using var scope = scopes.CreateAsyncScope();
         try
         {
+            if (await RefusedAsync(scope.ServiceProvider, cancellationToken) is { } refused)
+            {
+                return (null, refused);
+            }
+
             var importer = Create(scope.ServiceProvider);
             var report = apply
                 ? await importer.ApplyAsync(databasePath, configPath, dataPath, options, cancellationToken)
@@ -41,9 +46,17 @@ internal static partial class ImportRunner
     }
 
     /// <summary>The importer, with the credential binding rule it needs to skip secrets (<see cref="CredentialBindings.KeepForImport"/>).</summary>
-    internal static OrganizrImport Create(IServiceProvider services) =>
-        ActivatorUtilities.CreateInstance<OrganizrImport>(services, (KeepCredentialAddresses)CredentialBindings.KeepForImport,
+    internal static OrganizrImport Create(IServiceProvider services)
+    {
+        var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(services, (KeepCredentialAddresses)CredentialBindings.KeepForImport,
             (ServerAddresses)CredentialBindings.ServerAddressesForImport, (SecretAddresses)CredentialBindings.SecretAddressesForImport);
+        // Turning SHIP's users on takes the import's lock as well, so asked again here the answer holds until the import is done.
+        importer.Refused = token => RefusedAsync(services, token);
+        return importer;
+    }
+
+    private static async Task<string?> RefusedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        await Auth.ShipDirectory.ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken) ? Auth.ShipDirectory.ShipMode.NoImport : null;
 
     /// <summary>
     /// Whether <paramref name="caller"/> may still import: their session is active and they're in the Admin group now,

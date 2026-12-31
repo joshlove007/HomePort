@@ -180,7 +180,7 @@ internal static class ShipSignIn
         // A first setup: what the suite's sign-in profile asks for.
         if (provider.TwoFactorAcr.Length == 0)
         {
-            provider.TwoFactorAcr = "mfa";
+            provider.TwoFactorAcr = ShipDirectory.ShipMode.SecondStepAcr;
         }
 
         provider.TwoFactor = !request.AdminsNeedSecondStep ? OidcProviderSettings.TwoFactorNone

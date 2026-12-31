@@ -36,7 +36,8 @@ internal static class ClientLists
         var address = http.Connection.RemoteIpAddress;
         if (address is null)
         {
-            return "127.0.0.1";
+            // On HomePort's own https that's a visitor who can't be told apart, not this machine.
+            return Https.EdgeRequests.Is(http) ? "unknown" : "127.0.0.1";
         }
 
         return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();

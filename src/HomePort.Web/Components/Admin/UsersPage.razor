@@ -5,6 +5,7 @@
 @inherits AdminPage
 @using HomePort.Web.Admin
 @using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Components.Admin.Oidc
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Identity
@@ -12,6 +13,7 @@
 @using HomePort.Web.Hosting
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
+@inject ShipRoles Roles
 
 <PageTitle>Users · Admin · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
@@ -20,9 +22,34 @@
 <BrowserZone>
 <AdminPageShell Title="Users" Wide="true" Description="Everyone who can sign in to HomePort, their group and how they sign in.">
 <Actions>
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
+    @if (!_following)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
+    }
+    else if (_shipAdmin && _ship?.NewUser("users") is { } add)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" Href="@add.Href" Target="@add.Target" Rel="@add.Rel"
+                   data-hp-ship="" data-enhance-nav="false">Add user</MudButton>
+    }
 </Actions>
 <ChildContent>
+
+<InShip Address="@_shipAddress" Ship="_ship">
+    People, their names and their level come from SHIP. Add or change them there.
+    @if (CallerIsAdmin)
+    {
+        <MudLink Href="@ShipMode.PagePath">Settings</MudLink><text> · </text>
+    }
+    <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="CallerIsAdmin" />
+</InShip>
+@if (_shipProblem is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-4">@_shipProblem</MudAlert>
+}
+@if (_access.SeesDirectory)
+{
+    <ShipChecking @ref="_checking" List="users" Ship="_ship" Asks="_shipAdmin" Search="@_search" Group="_groupFilter" Returned="ReturnTo" Reload="ReloadIfAdminAsync" />
+}
 
 <div class="hp-access-filters">
     <MudTextField T="string" @bind-Value="_search" Placeholder="Search by name or email" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
@@ -58,7 +85,7 @@
     </HeaderContent>
     <RowTemplate>
         <MudTd DataLabel="Person">
-            <div class="hp-access-person">
+            <div class="hp-access-person" data-hp-ship-row="@context.Ship?.Id">
                 <MudAvatar Size="Size.Medium" Class="hp-access-avatar">
                     @* Synced, uploaded and imported pictures are stored as images/avatars/<file>: resolve them like the portal does. *@
                     @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(context.User.Image) is { } image)
@@ -85,9 +112,17 @@
                         {
                             <span class="hp-access-pill hp-access-pill-warn">Locked</span>
                         }
+                        @if (context.Ship is { Locked: true })
+                        {
+                            <span class="hp-access-pill hp-access-pill-warn">Locked in SHIP</span>
+                        }
                         @if (context.User.Disabled)
                         {
-                            <span class="hp-access-pill hp-access-pill-error">Disabled</span>
+                            <span class="hp-access-pill hp-access-pill-error">@(_blocked.TryGetValue(context.User.Id, out var reason) ? ShipMode.Describe(reason) : "Disabled")</span>
+                        }
+                        else if (context.Ship is { Enabled: false })
+                        {
+                            <span class="hp-access-pill hp-access-pill-error">@ShipMode.Describe(ShipReasons.Disabled)</span>
                         }
                     </div>
                     @* The user name under the display name: what people sign in with and other apps see. *@
@@ -120,9 +155,9 @@
                 {
                     <span class="hp-access-pill hp-access-method"><MudIcon Icon="@Icons.Material.Outlined.Shield" Size="Size.Small" aria-hidden="true" />Two-factor</span>
                 }
-                @if (context.Methods.Count == 0)
+                @if (context.Methods.Count == 0 && !(_following && context.User.Disabled))
                 {
-                    <span class="hp-access-pill hp-access-pill-warn">No way to sign in yet</span>
+                    <span class="hp-access-pill hp-access-pill-warn">@(_following ? "Can't sign in with SHIP" : "No way to sign in yet")</span>
                 }
             </div>
         </MudTd>
@@ -138,17 +173,43 @@
         </MudTd>
         @if (_status is { } rowStatus)
         {
-            <MudTd DataLabel="@rowStatus.TabName"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context.User) ?? string.Empty)"></span></MudTd>
+            <MudTd DataLabel="@rowStatus.TabName"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)"></span></MudTd>
         }
         <MudTd Class="hp-access-actions">
             @* Clicks here are the buttons' own, not the row's. *@
             <div class="hp-access-actions-inner" @onclick:stopPropagation="true">
-                @if (context.Facts.CanManage)
+                @if (EditInShip(context) is { } edit)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Href="@edit.Href" Target="@edit.Target" Rel="@edit.Rel" data-hp-ship="@context.Ship!.Id" data-enhance-nav="false"
+                               aria-label="@($"Edit {context.User.Username} in SHIP")">Edit</MudButton>
+                }
+                else if (context.Facts.CanManage)
                 {
                     <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => EditAsync(context.User)" aria-label="@($"Edit {context.User.Username}")">Edit</MudButton>
                 }
                 <MudMenu @ref="_menus[context.User.Id]" Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More actions for {context.User.Username}")" Size="Size.Small"
                          AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true">
+                    @if (EditInShip(context) is { } theirs)
+                    {
+                        @* SHIP's card has all of these; without it, its page for the person has them. *@
+                        @foreach (var (label, icon) in ShipActions(context.Ship!))
+                        {
+                            @if (_ship?.UserCard is not null)
+                            {
+                                <MudMenuItem Icon="@icon" OnClick="() => PickShipAsync(context)">@label</MudMenuItem>
+                            }
+                            else
+                            {
+                                <MudMenuItem Icon="@icon" Href="@theirs.Href" Target="@theirs.Target" rel="@theirs.Rel" data-hp-ship="@context.Ship!.Id" data-enhance-nav="false">@label</MudMenuItem>
+                            }
+                        }
+                        <MudMenuItem Icon="@Icons.Material.Outlined.Groups" Href="@theirs.Href" Target="@theirs.Target" rel="@theirs.Rel" data-hp-ship="@context.Ship!.Id" data-enhance-nav="false">Groups in SHIP</MudMenuItem>
+                        <MudDivider />
+                        @if (context.Facts.CanManage)
+                        {
+                            <MudMenuItem Icon="@Icons.Material.Outlined.Badge" OnClick="() => PickDetailsAsync(context)">HomePort details…</MudMenuItem>
+                        }
+                    }
                     @foreach (var item in context.Menu)
                     {
                         @if (item.Destructive)
@@ -176,6 +237,43 @@
         </div>
     </NoRecordsContent>
 </MudTable>
+
+@if (_withoutAccount.Count > 0 && _groupFilter == AllGroups)
+{
+    var others = _withoutAccount.Where(p => IsFound(p.Username, p.DisplayName, p.Email)).ToList();
+    <section class="hp-ship-section" aria-labelledby="ship-without-account">
+        <h2 id="ship-without-account">In SHIP, without a HomePort account</h2>
+        <p>They can't sign in to HomePort. A group in SHIP that's linked to a level gives them an account.</p>
+        @if (others.Count > 0)
+        {
+            <ul class="hp-ship-list">
+                @foreach (var person in others.Take(MostShown))
+                {
+                    <li data-hp-ship-row="@person.Id">
+                        <span class="hp-ship-name">@(person.DisplayName ?? person.Username)<small>@person.Username · @(person.Email ?? "No email")</small></span>
+                        @if (!person.Enabled)
+                        {
+                            <span class="hp-access-pill hp-access-pill-error">Disabled in SHIP</span>
+                        }
+                        @if (person.Locked)
+                        {
+                            <span class="hp-access-pill hp-access-pill-warn">Locked in SHIP</span>
+                        }
+                        @if (_shipAdmin && _ship?.User(person.Id, "users") is { } edit)
+                        {
+                            <MudButton Variant="Variant.Text" Size="Size.Small" Href="@edit.Href" Target="@edit.Target" Rel="@edit.Rel" data-hp-ship="@person.Id" data-enhance-nav="false"
+                                       aria-label="@($"Edit {person.Username} in SHIP")">Edit</MudButton>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (others.Count == 0 || others.Count > MostShown)
+        {
+            <p>@(others.Count == 0 ? "None of them match your search." : $"{others.Count - MostShown} more. Search to find them.")</p>
+        }
+    </section>
+}
 </ChildContent>
 </AdminPageShell>
 </BrowserZone>
@@ -183,7 +281,13 @@
 @code {
     private const int AllGroups = -1;
 
-    private sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu);
+    private sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
+    {
+        // The same person after a read is the same row to the table, so it keeps the row, with the focus and an open menu.
+        public bool Equals(UserRow? other) => other?.User.Id == User.Id;
+
+        public override int GetHashCode() => User.Id;
+    }
 
     private List<UserRow> _rows = [];
     private List<Group> _groups = [];
@@ -192,9 +296,25 @@
     private HashSet<int> _twoFactor = [];
     private bool _directoryReady;
 
+    // While HomePort follows SHIP: the accounts SHIP gives no access, and why.
+    private bool _following;
+    private string? _shipProblem;
+    private string? _shipAddress;
+    private Dictionary<int, string> _blocked = [];
+
+    // SHIP's own pages and card, for people SHIP called an admin. SHIP checks them again whatever shows here.
+    private const int MostShown = 50;
+    private ShipDock? _ship;
+    private ShipAccess _access = ShipAccess.None;
+    private bool _shipAdmin => _access.SeesButtons;
+    private List<ShipPersonRow> _withoutAccount = [];
+    private ShipChecking? _checking;
+
     // A docked app granted status, and whether HomePort's directory ids are objectGUIDs (Active Directory) it can ask about.
     private DockStatusSource? _status;
     private bool _objectGuids;
+
+    private string? StatusId(UserRow row) => _access.SeesDirectory ? row.Ship?.Id.ToString("D") : StatusId(row.User);
 
     private string? StatusId(User user) =>
         _objectGuids && user.DirectoryObjectId is { } id && id != Guid.Empty ? id.ToString("D") : null;
@@ -236,6 +356,16 @@
             return (await DockStatus.FindAsync(db, store, Caller.GroupId, new Uri(Navigation.BaseUri), CancellationToken.None, scope.ServiceProvider), ldap.DirectoryType == "activeDirectory");
         });
 
+        _following = await ReadAsync(db => ShipMode.IsOnAsync(db, CancellationToken.None));
+        _shipAddress = await ReadAsync(db => ShipMode.AddressAsync(db, CancellationToken.None));
+        _shipProblem = await ReadAsync(db => ShipMode.AddressProblemAsync(db, CancellationToken.None));
+        var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None)) : null;
+        // Nobody gets in with SHIP while the page says why not.
+        var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
+        _blocked = _following
+            ? await ReadAsync(db => db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).ToDictionaryAsync(a => a.UserId, a => a.BlockedReason!))
+            : [];
+        var people = await LoadShipAsync(scope.ServiceProvider, loaded.Users);
         _groups = loaded.Groups;
         _twoFactor = loaded.TwoFactor;
         _directoryReady = loaded.Directory?.UsedForSignIn == true;
@@ -253,27 +383,105 @@
                 // Stricter than editing: a co-admin can't sign out admins, co-admins or themselves here (see SessionConsole.CheckCanRevoke).
                 CanSignOut: SessionConsole.CheckCanRevoke(Caller, user) is null,
                 CallerIsAdmin,
-                HasPassword: UserRules.HasHomePortPassword(user) && !user.IsLocalAccount,
+                 HasPassword: UserRules.HasHomePortPassword(user) && !user.IsLocalAccount && !_following,
                 HasTwoFactor: _twoFactor.Contains(user.Id) && !user.IsLocalAccount,
-                CanLinkDirectory: _directoryReady && !directoryLinked && !user.IsLocalAccount,
-                CanMakeLocal: user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider),
-                HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)));
+                CanLinkDirectory: _directoryReady && !_following && !directoryLinked && !user.IsLocalAccount,
+                CanMakeLocal: !_following && (user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider)),
+                HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)),
+                FollowsShip: _following && !user.IsLocalAccount,
+                IsAdmin: user.GroupId <= GroupLevels.CoAdmin);
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
             {
                 lastActive = login;
             }
 
-            return new UserRow(user, GroupName(user.GroupId), UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames, loaded.DirectoryOnly), lastActive, facts, UserMenu.For(facts));
+            var methods = ties is null
+                ? UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames, loaded.DirectoryOnly)
+                : UserSignInMethods.Following(user, ties.CanSignIn(user.Id), ship);
+            return new UserRow(user, GroupName(user.GroupId), methods, lastActive, facts, UserMenu.For(facts), people.GetValueOrDefault(user.Id));
         })];
+    }
+
+    // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open. SHIP's list
+    // is only read for whoever may see it (ShipAccess).
+    private async Task<Dictionary<int, ShipPersonRow>> LoadShipAsync(IServiceProvider services, List<User> users)
+    {
+        if (!_following)
+        {
+            (_ship, _access, _withoutAccount) = (null, ShipAccess.None, []);
+            return [];
+        }
+
+        _access = await ReadAsync(db => Roles.AccessAsync(db, Caller.Id, CancellationToken.None));
+        _ship = await ShipDock.FindAsync(services, Caller.GroupId, _shipAdmin ? new Uri(Navigation.BaseUri) : null, CancellationToken.None);
+        if (!_access.SeesDirectory)
+        {
+            _withoutAccount = [];
+            return [];
+        }
+
+        var (people, ids) = await ReadAsync(async db => (
+            await db.ShipPeople.AsNoTracking().Where(p => p.RemovedReason == null).OrderBy(p => p.Username).ToListAsync(),
+            await db.ShipAccounts.AsNoTracking().Where(a => a.ShipId != null).ToDictionaryAsync(a => a.UserId, a => a.ShipId!.Value)));
+        var byId = people.ToDictionary(p => p.Id);
+        var ship = new Dictionary<int, ShipPersonRow>();
+        foreach (var user in users.Where(u => !u.IsLocalAccount))
+        {
+            if ((ids.TryGetValue(user.Id, out var id) ? id : user.DirectoryObjectId) is { } shipId && byId.TryGetValue(shipId, out var person))
+            {
+                ship[user.Id] = person;
+            }
+        }
+
+        var matched = ship.Values.Select(p => p.Id).ToHashSet();
+        _withoutAccount = [.. people.Where(p => !matched.Contains(p.Id))];
+        return ship;
+    }
+
+    private ShipLink? EditInShip(UserRow row) => _shipAdmin ? _ship?.User(row.Ship?.Id, "users") : null;
+
+    private static IEnumerable<(string Label, string Icon)> ShipActions(ShipPersonRow person)
+    {
+        yield return ("Reset password…", Icons.Material.Outlined.Password);
+        yield return person.Enabled ? ("Disable…", Icons.Material.Outlined.Block) : ("Enable…", Icons.Material.Outlined.CheckCircle);
+        if (person.Locked)
+        {
+            yield return ("Unlock…", Icons.Material.Outlined.LockOpen);
+        }
+
+        yield return ("Reset authenticator…", Icons.Material.Outlined.PhonelinkErase);
+    }
+
+    private void ReturnTo((string? Search, int? Group) place) => (_search, _groupFilter) = (place.Search, place.Group ?? AllGroups);
+
+    private async Task OpenShipAsync(UserRow row, DockSurfaceView card)
+    {
+        var parameters = new DialogParameters<ShipPersonDialog>
+        {
+            { d => d.Card, card },
+            { d => d.Name, row.User.NameToShow },
+            { d => d.Subject, row.Ship!.Id.ToString("D") },
+            { d => d.Edit, EditInShip(row) },
+        };
+        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>($"{row.User.NameToShow} in SHIP", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
+        await dialog.Result;
+        if (_checking is not null)
+        {
+            await _checking.FocusAsync(row.Ship.Id.ToString("D"));
+            await _checking.CheckAsync();
+        }
     }
 
     private bool Matches(UserRow row) =>
         (_groupFilter == AllGroups || row.User.GroupId == _groupFilter) &&
-        (string.IsNullOrWhiteSpace(_search) ||
-         row.User.Username.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
-         row.User.DisplayName?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true ||
-         row.User.Email?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true);
+        IsFound(row.User.Username, row.User.DisplayName, row.User.Email);
+
+    private bool IsFound(string username, string? displayName, string? email) =>
+        string.IsNullOrWhiteSpace(_search) ||
+        username.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        displayName?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true ||
+        email?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
     private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? "Unknown group";
@@ -292,7 +500,11 @@
             return;
         }
 
-        if (row.Facts.CanManage)
+        if (EditInShip(row) is not null && _ship?.UserCard is { } card)
+        {
+            await OpenShipAsync(row, card);
+        }
+        else if (row.Facts.CanManage)
         {
             await EditAsync(row.User);
         }
@@ -307,12 +519,31 @@
     // A menu stays open until its item's handler returns, so close it before asking anything.
     private async Task PickAsync(UserRow row, UserMenuItem item)
     {
+        await CloseMenuAsync(row);
+        await RunAsync(row, item);
+    }
+
+    private async Task PickShipAsync(UserRow row)
+    {
+        await CloseMenuAsync(row);
+        if (_ship?.UserCard is { } card)
+        {
+            await OpenShipAsync(row, card);
+        }
+    }
+
+    private async Task PickDetailsAsync(UserRow row)
+    {
+        await CloseMenuAsync(row);
+        await EditAsync(row.User);
+    }
+
+    private async Task CloseMenuAsync(UserRow row)
+    {
         if (_menus.TryGetValue(row.User.Id, out var menu))
         {
             await menu.CloseMenuAsync();
         }
-
-        await RunAsync(row, item);
     }
 
     private Task<bool> AskAsync(UserConfirmation question) => UserConfirmDialog.AskAsync(Dialogs, question);
@@ -352,6 +583,8 @@
             { d => d.CallerIsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Groups, _groups },
             { d => d.Managed, managed },
+            { d => d.LevelFromShip, _following && user is { IsLocalAccount: false } },
+            { d => d.BlockedReason, user is null ? null : _blocked.GetValueOrDefault(user.Id) },
             { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };
@@ -360,26 +593,28 @@
 
     private Task<AdminError?> CreateAsync(UserForm form) =>
         ChangeInScopeAsync(async (services, caller) =>
-            await UserFormSave.ConfirmPromotionAsync(services, caller, null, form, CancellationToken.None) ??
-            await UserFormSave.CreateAsync(services.GetRequiredService<HomePortDb>(), caller, form, Time, PasswordDialog.MinimumLength, CancellationToken.None), $"Added {form.Username.Trim()}");
+            await UserFormSave.GuardAsync(services, caller, null, form, () =>
+                UserFormSave.CreateAsync(services.GetRequiredService<HomePortDb>(), caller, form, Time, PasswordDialog.MinimumLength, CancellationToken.None), CancellationToken.None), $"Added {form.Username.Trim()}");
 
     private Task<AdminError?> UpdateAsync(int id, UserForm form) =>
         ChangeInScopeAsync(async (services, caller) =>
-            await UserFormSave.ConfirmPromotionAsync(services, caller, id, form, CancellationToken.None) ??
-            await UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), "Saved");
+            await UserFormSave.GuardAsync(services, caller, id, form, () =>
+                UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), CancellationToken.None), "Saved");
 
     private async Task ResetPasswordAsync(User user)
     {
         var parameters = new DialogParameters<PasswordDialog>
         {
             { d => d.Username, user.Username },
-            { d => d.Save, async password => await SetPasswordAsync(user.Id, password) is null },
+            { d => d.IsAdmin, user.GroupId <= GroupLevels.CoAdmin },
+            { d => d.Save, async (password, code) => await SetPasswordAsync(user.Id, password, code) is null },
         };
         await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
     }
 
-    private Task<AdminError?> SetPasswordAsync(int id, string password) =>
-        ChangeAsync((db, caller) => UserFormSave.SetPasswordAsync(db, caller, id, password, Time, CancellationToken.None), "Password set");
+    private Task<AdminError?> SetPasswordAsync(int id, string password, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, id, code, () =>
+            UserFormSave.SetPasswordAsync(services.GetRequiredService<HomePortDb>(), caller, id, password, Time, CancellationToken.None), CancellationToken.None), "Password set");
 
     // These run once UserMenu.RunAsync has the person's confirmation.
     private Task SignOutEverywhereAsync(User user) =>
@@ -390,12 +625,39 @@
     private Task DeleteAsync(User user) =>
         ChangeAsync((db, caller) => UserFormSave.DeleteAsync(db, caller, user.Id, Time, CancellationToken.None), $"Deleted {user.Username}");
 
-    private Task ResetTwoFactorAsync(User user) =>
-        ChangeInScopeAsync((services, caller) => UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None),
+    // For an Admin or Co-Admin the dialog that confirms it's you is the question.
+    private async Task ResetTwoFactorAsync(User user)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
+        {
+            await ResetTwoFactorAsync(user, null);
+            return;
+        }
+
+        await ConfirmYouDialog.AskAsync(Dialogs, "Reset two-factor sign-in", UserMenu.ResetTwoFactorQuestion(user.Username), "Reset",
+            async code => await ResetTwoFactorAsync(user, code) is null);
+    }
+
+    private Task<AdminError?> ResetTwoFactorAsync(User user, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+            UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"Two-factor sign-in turned off for {user.Username}");
 
-    private Task LinkDirectoryAsync(User user) =>
-        ChangeInScopeAsync((services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None),
+    private async Task LinkDirectoryAsync(User user)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
+        {
+            await LinkDirectoryAsync(user, null);
+            return;
+        }
+
+        await ConfirmYouDialog.AskAsync(Dialogs, "Link to directory", UserMenu.LinkDirectoryQuestion(user.Username), "Link",
+            async code => await LinkDirectoryAsync(user, code) is null);
+    }
+
+    private Task<AdminError?> LinkDirectoryAsync(User user, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+            UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} now signs in through the directory");
 
     private Task MakeLocalAsync(User user) =>

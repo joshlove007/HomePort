@@ -113,9 +113,17 @@ internal static class OidcAssurance
         return acr.Length == 0 || (discovery.AcrValuesSupported is { } supported && !supported.Contains(acr, StringComparer.Ordinal)) ? null : acr;
     }
 
+    /// <summary>The refusal when SHIP was asked for a second step and said no, with SHIP's own <paramref name="reason"/> when it gave one.</summary>
+    public static string NoSecondStepInShip(string? reason) =>
+        "HomePort needs a second sign-in step (like an authenticator app) for your account, and SHIP didn't confirm one." +
+        (string.IsNullOrWhiteSpace(reason) ? null : $" SHIP says: \"{reason.Trim()}\"") + " Sign in to SHIP itself, set it up in your account there, then sign in here again.";
+
     /// <summary>The refusal shown when a second step is required and nothing could prove one.</summary>
-    public static string RefusalMessage(OidcProviderSettings provider, string providerName) =>
-        provider.TrustProviderTwoFactor
+    public static string RefusalMessage(OidcProviderSettings provider, string providerName, bool followsShip = false) =>
+        // While HomePort follows SHIP there's no other way in to set anything up here first.
+        followsShip
+            ? $"HomePort needs a second sign-in step (like an authenticator app) for your account, and {providerName} didn't confirm one. Set it up in {providerName}, then sign in again."
+        : provider.TrustProviderTwoFactor
             ? $"HomePort needs a second sign-in step (like an authenticator app) for your account, and {providerName} didn't confirm one. Turn on two-step verification at {providerName}, or set up two-factor sign-in in HomePort, then sign in again."
             : $"HomePort needs its own two-factor sign-in for your account after {providerName}, and you haven't set it up. Sign in another way and turn it on under Account › Security, or ask an admin.";
 }

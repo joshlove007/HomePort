@@ -387,7 +387,7 @@ internal static partial class GateHeaderRules
     public static bool IsHsts(string? name) => string.Equals(name?.Trim(), "Strict-Transport-Security", StringComparison.OrdinalIgnoreCase);
 
     private static string? Filled(GateRouteHeader rule, GateRoute route, HttpContext http) =>
-        Filled(rule, route.Host, http.Request.IsHttps, http.Connection.RemoteIpAddress);
+        Filled(rule, route.Host, http.Request.IsHttps, Https.EdgeRequests.ForApps(http));
 
     /// <summary>The value with its placeholders filled in, once (what they fill in is never read as a placeholder); a secret goes out exactly as typed.</summary>
     private static string? Filled(GateRouteHeader rule, string host, bool https, System.Net.IPAddress? client) =>

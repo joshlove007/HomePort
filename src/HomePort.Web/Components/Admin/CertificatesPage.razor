@@ -8,6 +8,7 @@
 @using HomePort.Web.Admin
 @using HomePort.Web.Certificates
 @using HomePort.Web.Components.Shared
+@inject HomePort.Web.Https.EdgeListeners Listeners
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject CertificateHousekeeping Housekeeping
@@ -34,8 +35,15 @@
     </Help>
     <ChildContent>
         <MudAlert Severity="Severity.Info" Class="mb-4">
-            <strong>Not in use yet.</strong> This version of HomePort can't turn HTTPS on, so nothing here changes how people reach
-            it. Your reverse proxy keeps serving its own certificate. You can get certificates ready here for when it can.
+            @if (Listeners.Settings.State == HomePort.Web.Https.HttpsState.Off)
+            {
+                <span><strong>Not in use now.</strong> HomePort's own <MudLink Href="@HttpsPage.Path">HTTPS</MudLink> is off, so your reverse proxy
+                keeps serving its own certificate.</span>
+            }
+            else
+            {
+                <span>HomePort's own <MudLink Href="@HttpsPage.Path">HTTPS</MudLink> uses these. Your reverse proxy keeps serving its own certificate.</span>
+            }
         </MudAlert>
 
         @if (_notice is not null)
@@ -194,7 +202,7 @@
                                         }
                                         @if (row.Item.Owner == "rigging")
                                         {
-                                            <div class="hp-certificate-line">Rigging gets and renews it. HomePort keeps it, but doesn't use it yet.</div>
+                                            <div class="hp-certificate-line">Rigging gets and renews it.</div>
                                         }
                                         @foreach (var note in Notes(row))
                                         {
