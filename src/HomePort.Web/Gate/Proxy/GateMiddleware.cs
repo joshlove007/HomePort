@@ -311,7 +311,8 @@ internal static partial class GateMiddleware
     internal static Task<ForwardAuthIdentity> CallerAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken) =>
         route.HostOnlyCookie
             ? GateHandshake.ReadHostCookieAsync(http, route, cancellationToken)
-            : ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: http.Request.Headers["Sec-Fetch-Site"].ToString() != "cross-site", cancellationToken);
+            : ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !GateRules.IsCrossSite(http.Request, http.Request.Host.Host,
+                http.RequestServices.GetRequiredService<GateConfig>().SharedCookieDomain), cancellationToken);
 
     // YARP notes Kestrel's "request body too large" as a client error, alone or with the failed copy to the app (inner exceptions included).
     private static bool IsTooLarge(Exception? e) => e switch

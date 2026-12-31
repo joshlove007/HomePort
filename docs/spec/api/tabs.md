@@ -84,7 +84,8 @@ user's own uploads from `data/userTabs`).
   unique (**409** `"Tab name: X is already taken"`), <= 50 chars (**409**); at least one of
   `url`/`url_local` (**422** `"Tab url or url_local was not supplied"`); `image` required (**422**
   `"Tab image was not supplied"`). HomePort also refuses (**422**) an address of a type 1 or 2 tab that is neither a full
-  http(s) URL nor a path starting with `/`; Organizr saves it. Empty body -> **422** `"no data was sent"`.
+  http(s) URL nor a path starting with `/`, also when an update only changes the type;
+  Organizr saves it. Empty body -> **422** `"no data was sent"`.
 * **200**, `message: "Tab added"`, `data: null` (new id is not returned).
 
 ## PUT /api/v2/tabs (reorder)

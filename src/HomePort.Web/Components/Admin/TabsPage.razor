@@ -199,6 +199,8 @@ else
     private static readonly string CategoriesDescription =
         $"The headings that group tabs in the menu. Click one to edit it; drag it by its handle to move it. New tabs go into the default category, and tabs without one show as {CategoryRules.UnsortedName}.";
 
+    // As last read: moving a tab changes the ones on screen before it's saved.
+    private List<Tab> _lastRead = [];
     private CategoriesSection? _categoriesSection;
     private bool _categoriesView;
 
@@ -245,6 +247,14 @@ else
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
         var docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
         _docked = [.. _tabs.Where(t => docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
+        _lastRead = [.. _tabs.Select(t => t.Copy())];
+        _container?.Refresh();
+    }
+
+    private protected override void ShowLastRead()
+    {
+        _tabs?.Clear();
+        _tabs?.AddRange(_lastRead.Select(t => t.Copy()));
         _container?.Refresh();
     }
 
@@ -584,7 +594,8 @@ else
 
     private async Task OnDroppedAsync(MudItemDropInfo<Tab> drop)
     {
-        if (_tabs is null || drop.Item is not { } item || drop.DropzoneIdentifier is not { } targetZone)
+        // Found by id: a reload during the drag makes new rows.
+        if (_tabs?.Find(t => t.Id == drop.Item?.Id) is not { } item || drop.DropzoneIdentifier is not { } targetZone)
         {
             return;
         }
