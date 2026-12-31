@@ -342,9 +342,10 @@ public sealed class HomepageChromeTests
     [Fact]
     public void The_error_bar_is_announced_and_takes_the_keyboard()
     {
-        Assert.Contains("id=\"blazor-error-ui\" role=\"alert\"",
+        Assert.Contains("id=\"blazor-error-ui\" role=\"alert\" tabindex=\"-1\"",
             File.ReadAllText(Path.Combine(WebRoot(), "..", "Components", "Layout", "AdminLayout.razor")), StringComparison.Ordinal);
-        Assert.Contains("focus(bar.querySelector('.reload'))", File.ReadAllText(Path.Combine(WebRoot(), "js", "admin-focus.js")), StringComparison.Ordinal);
+        // What it does with it is in accessibility.test.mjs.
+        Assert.Contains("focus(bar)", File.ReadAllText(Path.Combine(WebRoot(), "js", "admin-focus.js")), StringComparison.Ordinal);
     }
 
     private static string WebRoot()

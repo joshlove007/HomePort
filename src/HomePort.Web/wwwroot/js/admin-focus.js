@@ -73,7 +73,8 @@
 
   // Blazor's error bar (#blazor-error-ui): the page is broken and its live connection may be gone, so this has to work in
   // the browser alone. An open dialog can't close any more, but still keeps Tab inside and, being modal, hides the bar
-  // from screen readers. So focus goes to Reload, and back again if someone closes the bar to copy what they typed.
+  // from screen readers. So focus goes to the bar, and back again if someone closes it to copy what they typed. Not to
+  // Reload: somebody may still be typing, and their next Enter would reload the page and lose it. One Tab gets there.
   let errorShown = false;
   let beforeError = null;
   let modals = [];
@@ -88,7 +89,7 @@
       beforeError = usable(document.activeElement) && document.activeElement !== document.body ? document.activeElement : lastFocused;
       modals = [...document.querySelectorAll('[aria-modal="true"]')].filter(modal => modal.getClientRects().length > 0);
       modals.forEach(modal => modal.removeAttribute('aria-modal'));
-      focus(bar.querySelector('.reload'));
+      focus(bar);
     } else {
       modals.forEach(modal => modal.setAttribute('aria-modal', 'true'));
       focus(beforeError);
@@ -98,12 +99,15 @@
   };
 
   // The open dialog would take the focus back for good, so Tab stays on the bar until it's closed or the page reloads.
+  // Without one only the first Tab is ours: Safari's own would pass over the Reload link.
   document.addEventListener('keydown', event => {
-    const bar = event.target instanceof Element && event.key === 'Tab' && errorShown && modals.length > 0 ? event.target.closest('#blazor-error-ui') : null;
-    if (bar) {
+    const bar = event.target instanceof Element && event.key === 'Tab' && errorShown ? event.target.closest('#blazor-error-ui') : null;
+    if (bar && (modals.length > 0 || (event.target === bar && !event.shiftKey))) {
       const controls = [...bar.querySelectorAll(fields)];
       event.preventDefault();
-      controls[(controls.indexOf(event.target) + (event.shiftKey ? controls.length - 1 : 1)) % controls.length].focus();
+      // On the bar itself: Tab to the first, Shift+Tab to the last.
+      const at = controls.indexOf(event.target);
+      controls.at(event.shiftKey ? Math.max(at, 0) - 1 : (at + 1) % controls.length).focus();
     }
   });
 
