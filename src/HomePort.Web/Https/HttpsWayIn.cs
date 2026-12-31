@@ -9,9 +9,10 @@ namespace HomePort.Web.Https;
 /// </summary>
 /// <param name="Url">The address without a path, or null when HomePort can't know it.</param>
 /// <param name="Words">Follows the address, or stands for it: what it is, what it looks like and what it needs.</param>
-internal sealed record HttpsWayIn(string? Url, string Words)
+/// <param name="Closes">The page stops working; false when it goes on, but the change can't be confirmed there.</param>
+internal sealed record HttpsWayIn(string? Url, string Words, bool Closes = true)
 {
-    /// <summary>Null when the page's own address goes on working.</summary>
+    /// <summary>Null when the change can be confirmed at the page's own address.</summary>
     /// <param name="page">The page's address in the browser.</param>
     /// <param name="door">How the request for the page came in; null when that isn't known.</param>
     /// <param name="portalHost">HomePort's public name: a change is only confirmed there.</param>
@@ -27,9 +28,10 @@ internal sealed record HttpsWayIn(string? Url, string Words)
                 ? ThroughProxy(page, chosen, publicUrl, httpPorts) : null;
         }
 
-        if (next.State == HttpsState.Off)
+        // Over the https that stops being the way in, confirming shows nothing (EdgeListeners.Problem).
+        if (next.State == HttpsState.Off || (before.State == HttpsState.On && next.State != HttpsState.On))
         {
-            return ThroughProxy(page, chosen, publicUrl, httpPorts);
+            return ThroughProxy(page, chosen, publicUrl, httpPorts) with { Closes = next.State == HttpsState.Off };
         }
 
         if (next.Port == before.Port && next.Address == before.Address)

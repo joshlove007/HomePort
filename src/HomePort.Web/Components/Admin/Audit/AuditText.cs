@@ -170,6 +170,8 @@ internal static partial class AuditText
         ["gate.import"] = "Imported gate rules",
         ["certificate.install"] = "Added a certificate",
         ["certificate.renew"] = "Renewed a certificate",
+        ["certificate.expiring"] = "Certificate expires soon",
+        ["certificate.unusable"] = "Certificate can't be used",
         ["certificate.chain"] = "Changed a certificate's intermediates",
         ["certificate.request"] = "Made a certificate signing request",
         ["certificate.request-cancel"] = "Cancelled a certificate signing request",
@@ -316,7 +318,7 @@ internal static partial class AuditText
     public const string UnknownAccount = "Unknown account";
 
     // Written by HomePort itself, never on someone's behalf.
-    private static readonly HashSet<string> SystemActions = new(StringComparer.Ordinal) { "audit.prune", "certificate.request-expired" };
+    private static readonly HashSet<string> SystemActions = new(StringComparer.Ordinal) { "audit.prune", "certificate.request-expired", "certificate.expiring", "certificate.unusable" };
 
     // The areas whose "group N" is who may see something (a widget's or a tab's threshold). Anywhere else, like a
     // group mapping or an account's group, it's the one group someone is put in.
@@ -376,6 +378,7 @@ internal static partial class AuditText
                 : m.Value);
             text = FieldName().Replace(text, m => m.Groups[1].Length == 0 && !visibility ? "group" : "who sees it");
             text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · {Address(m.Groups[2].Value)}");
+            text = AtHomeAddress().Replace(text, m => $" · at the server's address {m.Groups[1].Value}");
             text = SignInMethod().Replace(text, m => Method(m.Groups[1].Value));
             parts[i] = ClientAddress().Replace(text, m => Address(m.Groups[1].Value));
         }
@@ -506,6 +509,9 @@ internal static partial class AuditText
 
     [GeneratedRegex(@"^(Signed in with|Linked) ([a-z]+)$")]
     private static partial Regex SignedInWith();
+
+    [GeneratedRegex(@" at=([0-9a-fA-F.:]+)$")]
+    private static partial Regex AtHomeAddress();
 
     [GeneratedRegex(@"\bmethod=(\S+) ip=(\S+)")]
     private static partial Regex MethodAndAddress();

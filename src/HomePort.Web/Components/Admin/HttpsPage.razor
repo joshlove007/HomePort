@@ -8,6 +8,7 @@
 @using HomePort.Web.Address
 @using HomePort.Web.Admin
 @using HomePort.Web.Https
+@using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Hosting
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
@@ -29,6 +30,10 @@
         <p>
             <strong>Testing</strong> opens HomePort's own HTTPS port next to the way people reach it now. Nothing is redirected and your reverse proxy
             keeps working, so you can try addresses and certificates first.
+        </p>
+        <p>
+            <strong>On</strong> makes it the way in: plain http sends people to HTTPS. HomePort lists what has to work first, and goes back by itself after two
+            minutes unless you confirm. Once you have, browsers remember to use nothing but HTTPS here.
         </p>
         <p>In a container, the ports also have to be published in Compose, once. The guide has the lines to add.</p>
     </Help>
@@ -52,14 +57,21 @@
                         {
                             @* js/reconnect.js offers this link too, once this page has lost its connection. *@
                             <span data-hp-next>
-                                <strong>This page stops working in a moment.</strong> To confirm or undo it, open
+                                <strong>@Stays(_wayIn, "This page stops working in a moment.")</strong> To confirm or undo it, open
                                 <a class="mud-typography mud-link mud-primary-text mud-link-underline-always" href="@(url + AddressEndpoints.PagePath)" data-enhance-nav="false">@url</a> @_wayIn.Words
                             </span>
                         }
                         else
                         {
-                            <span data-hp-next><strong>This page stops working in a moment.</strong> To confirm or undo it, open @_wayIn.Words</span>
+                            <span data-hp-next><strong>@Stays(_wayIn, "This page stops working in a moment.")</strong> To confirm or undo it, open @_wayIn.Words</span>
                         }
+                    </MudAlert>
+                }
+                @if (_home?.Lost is { } lost)
+                {
+                    <MudAlert Severity="Severity.Error" id="hp-https-lost">
+                        <strong>There's no way in left at home for when the name or its certificate breaks.</strong> HomePort knows of no Admin who can sign in at this
+                        server's own address now. @lost
                     </MudAlert>
                 }
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-state">
@@ -72,8 +84,20 @@
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3" role="alert">@problem</MudAlert>
                     }
-                    <MudSwitch T="bool" Value="@(_state == HttpsState.Testing)" ValueChanged="on => _state = on ? HttpsState.Testing : HttpsState.Off" Color="Color.Primary"
-                               Disabled="Locked" Label="Test HTTPS next to the reverse proxy" id="hp-https-testing" />
+                    <MudRadioGroup T="HttpsState" @bind-Value="_state" Disabled="Locked" Class="hp-radio-stack" aria-label="HomePort's own HTTPS">
+                        <MudRadio T="HttpsState" Value="HttpsState.Off" Color="Color.Primary">
+                            <span class="hp-radio-title">Off</span>
+                            <span class="hp-radio-hint">People come in through your reverse proxy.</span>
+                        </MudRadio>
+                        <MudRadio T="HttpsState" Value="HttpsState.Testing" Color="Color.Primary">
+                            <span class="hp-radio-title">Testing</span>
+                            <span class="hp-radio-hint">HomePort answers on HTTPS next to the reverse proxy. Nobody is sent there.</span>
+                        </MudRadio>
+                        <MudRadio T="HttpsState" Value="HttpsState.On" Color="Color.Primary" Disabled="@(!CanTurnOn)">
+                            <span class="hp-radio-title">On</span>
+                            <span class="hp-radio-hint">@(CanTurnOn ? "HTTPS is the way in, and plain http sends people to it." : _saved.State == HttpsState.Off ? "Test it first." : "Not yet: see what's missing below.")</span>
+                        </MudRadio>
+                    </MudRadioGroup>
                     @if (_state != HttpsState.Off && Options.Address.PortalHost is null)
                     {
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
@@ -82,6 +106,61 @@
                         </MudAlert>
                     }
                 </MudPaper>
+
+                @if (_saved.State == HttpsState.Testing)
+                {
+                    <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-ready">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="hp-settings-card-title">Before you turn it on</MudText>
+                        <MudText Class="hp-settings-card-help">
+                            HomePort checks these itself. None can be skipped but the last: they keep you from being locked out.
+                        </MudText>
+                        <ul class="hp-checklist">
+                            @foreach (var step in _steps)
+                            {
+                                <li class="@(step.Done ? "hp-checklist-done" : null)">
+                                    <div class="d-flex pa-2" style="gap: .75rem">
+                                        <span class="hp-checklist-mark" aria-hidden="true">
+                                            <MudIcon Icon="@(step.Done ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Circle)" Size="Size.Small" />
+                                        </span>
+                                        <span class="hp-checklist-text">
+                                            <span class="hp-checklist-title">@step.Title@(step.Required ? null : " (advice)")<span class="hp-visually-hidden">@(step.Done ? " (done)" : " (to do)")</span></span>
+                                            <span class="hp-checklist-hint">@step.Help</span>
+                                        </span>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="ReadStepsAsync" Disabled="_busy">Check again</MudButton>
+                    </MudPaper>
+                }
+
+                @if (_saved.State != HttpsState.Off)
+                {
+                    <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-tunnel">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="hp-settings-card-title">Does a tunnel or another proxy on your network send visitors here?</MudText>
+                        <MudText Class="hp-settings-card-help">
+                            Such as cloudflared, a VPN relay or nginx. Its visitors arrive with its address, which is one at home, so they'd pass for people at home. HomePort needs an
+                            answer before HTTPS can be turned on.
+                        </MudText>
+                        <MudRadioGroup T="bool?" @bind-Value="_hasTunnel" Disabled="Locked" Class="hp-radio-stack" aria-label="Does a tunnel or another proxy on your network send visitors here?">
+                            <MudRadio T="bool?" Value="false" Color="Color.Primary"><span class="hp-radio-title">No</span><span class="hp-radio-hint">Visitors come straight here.</span></MudRadio>
+                            <MudRadio T="bool?" Value="true" Color="Color.Primary"><span class="hp-radio-title">Yes</span><span class="hp-radio-hint">Some of them come through one.</span></MudRadio>
+                        </MudRadioGroup>
+                        @if (_hasTunnel == true)
+                        {
+                            <MudTextField T="string" @bind-Value="_tunnels" Immediate="true" Label="Where it comes from" Placeholder="192.168.1.20" Class="mt-3" Disabled="Locked"
+                                          HelperText="Its addresses, also the IPv6 ones. Whoever comes from there is unknown to HomePort and never counts as at home. Open a page through it to find its address under Latest visitors." />
+                            @if (Routers is { } routers)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3" id="hp-https-router">
+                                    <strong>@routers</strong> looks like your router. Everybody who comes in through it then counts as unknown, also people at home.
+                                    <MudCheckBox T="bool" Value="@(_routerAccepted == routers)" ValueChanged="@(yes => _routerAccepted = yes ? routers : null)" Color="Color.Primary" Dense="true"
+                                                 Disabled="Locked" Label="Yes, count everybody who comes through it as unknown" />
+                                </MudAlert>
+                            }
+                        }
+                    </MudPaper>
+                }
 
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card">
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="hp-settings-card-title">Where it answers</MudText>
@@ -106,6 +185,12 @@
                         <MudTextField T="string" @bind-Value="_localAddress" Immediate="true" Label="This server's address at home" Placeholder="@(SuggestedAddress ?? "192.168.1.10")" Class="mt-3" Disabled="Locked"
                                       HelperText="Where you can still sign in from home when the public name or its certificate doesn't work. HomePort can't find this out from inside a container." />
                     }
+                    @if (_home?.Proven is { } proven)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3" id="hp-https-proven">
+                            An Admin last signed in at this server's own address <LocalTime Value="proven" />. That's the way in when the name or its certificate breaks.
+                        </MudText>
+                    }
                     @if (_saved.State != HttpsState.Off && _saved.LocalUrl is { } local)
                     {
                         <MudText Typo="Typo.body2" Class="mt-3">
@@ -118,16 +203,18 @@
                 @if (Dirty)
                 {
                     <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-save">
-                        @if (_saved.State != HttpsState.Off)
+                        @if (_saved.State != HttpsState.Off && (_state != _saved.State || _port != _saved.Port || _address != (_saved.Address ?? string.Empty)))
                         {
                             <MudText Typo="Typo.body2" Class="mb-3">
-                                Turning HTTPS off, or changing its port or address, undoes itself after two minutes unless you confirm that you can still open HomePort.
+                                @(_state == HttpsState.On && _saved.State != HttpsState.On
+                                    ? $"HomePort goes back to testing after two minutes unless you confirm, over its own HTTPS at {Options.PublicUrl}, that it works."
+                                    : "Turning HTTPS off, or changing its port or address, undoes itself after two minutes unless you confirm that you can still open HomePort.")
                             </MudText>
                         }
                         @if (Next is { } next)
                         {
                             <MudText Typo="Typo.body2" Class="mb-3" id="hp-https-next">
-                                <strong>This page stops working then.</strong> To confirm, open
+                                <strong>@Stays(next, "This page stops working then.")</strong> To confirm, open
                                 @if (next.Url is not null)
                                 {
                                     <strong>@($"{next.Url} ")</strong>
@@ -166,8 +253,8 @@
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" id="hp-https-proxies">
                             <strong>@string.Join(", ", proxies)</strong> passes on other people's requests, like a reverse proxy or a tunnel, so HomePort can't tell who they are
-                            and nobody coming from there counts as at home. If that's yours, send it to HomePort's http port and add its address on
-                            <MudLink Href="@AddressEndpoints.PagePath">Address and network</MudLink> under Trusted proxies. If it isn't, find out what it is. HomePort
+                            and nobody coming from there counts as at home. If that's yours, answer the question
+                            above with its address, or send it to HomePort's http port and add it on <MudLink Href="@AddressEndpoints.PagePath">Address and network</MudLink> under Trusted proxies. If it isn't, find out what it is. HomePort
                             forgets this an hour after the last such request.
                         </MudAlert>
                     }
@@ -283,6 +370,11 @@
     private EdgeStatus _status = EdgeStatus.Closed;
     private IReadOnlyList<VisitorSeen> _latest = [];
     private IReadOnlyList<string> _choices = [];
+    private IReadOnlyList<HttpsStep> _steps = [];
+    private bool? _hasTunnel;
+    private string? _tunnels;
+    private string? _routerAccepted;
+    private HomeWayIn? _home;
     private HttpsState _state;
     private int _port;
     private int _redirectPort;
@@ -307,8 +399,23 @@
 
     private bool Locked => _busy || _waiting;
 
-    private bool Dirty => _saved is { } saved && (_state != saved.State || _port != saved.Port || _redirectPort != saved.RedirectPort ||
+    /// <summary>This page was opened at the public address, over HomePort's own https.</summary>
+    private bool OverIt => You?.Door == VisitorDoor.Https && GateFramingRewrite.NormalizeOrigin(new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority)) == Options.Address.PortalOrigin;
+
+    private bool CanTurnOn => _saved!.State == HttpsState.On || (_saved.State == HttpsState.Testing && _hasTunnel is not null && _steps.Count > 0 && _steps.All(step => step.Done || !step.Required));
+
+    private static string TunnelText(HttpsSettings settings) => string.Join(", ", settings.Tunnels ?? []);
+
+    private bool Dirty => _saved is { } saved && (_state != saved.State || _hasTunnel != HasTunnel(saved) || (_hasTunnel == true && (_tunnels ?? string.Empty).Trim() != TunnelText(saved)) || _port != saved.Port || _redirectPort != saved.RedirectPort ||
         _address != (saved.Address ?? string.Empty) || (_address.Length == 0 && (_localAddress ?? string.Empty).Trim() != (saved.LocalAddress ?? string.Empty)));
+
+    private static string Stays(HttpsWayIn way, string closes) => way.Closes ? closes : "This can't be confirmed over the HTTPS that stops being the way in.";
+
+    private string? LocalToSave => _address.Length == 0 ? _localAddress : _address == _saved!.Address ? _saved.LocalAddress : null;
+
+    // New ones that look like the router, for which the Admin has to tick that it's meant.
+    private string? Routers => _hasTunnel == true
+        ? HttpsAdmin.RoutersIn(Services, _tunnels, string.IsNullOrWhiteSpace(LocalToSave) ? _address : LocalToSave, _saved!.Tunnels) : null;
 
     // Where HomePort is opened after what's filled in now is saved, when that isn't here.
     private HttpsWayIn? Next => HttpsWayIn.After(_saved!, new HttpsSettings { State = _state, Port = _port, Address = _address.Length == 0 ? null : _address },
@@ -316,12 +423,13 @@
 
     private (AdminStatus Status, string Label) Badge =>
         _saved!.State == HttpsState.Off ? (AdminStatus.Off, "Off")
-        : _status is { Https: true, Redirect: true } ? (AdminStatus.Ok, "Testing")
+        : _status is { Https: true, Redirect: true } ? (AdminStatus.Ok, _saved.State == HttpsState.On ? "On" : "Testing")
         : _status.Problem is null ? (AdminStatus.NeedsSetup, "Opening the ports")
         : (AdminStatus.NeedsSetup, "Not answering");
 
     private string StateWords => _saved!.State == HttpsState.Off
         ? "Off: people reach HomePort through your reverse proxy, as before."
+        : _saved.State == HttpsState.On ? "On: HomePort answers on HTTPS for its own names and your apps' names, and plain http sends people to it."
         : "HomePort answers on HTTPS for its own names and your apps' names. Nothing sends people there, and everything that worked still does.";
 
     protected override async Task OnInitializedAsync()
@@ -352,11 +460,34 @@
         _waiting = pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true;
         (_state, _port, _redirectPort) = (_saved.State, _saved.Port, _saved.RedirectPort);
         (_address, _localAddress) = (_saved.Address ?? string.Empty, _saved.LocalAddress);
+        (_hasTunnel, _tunnels, _routerAccepted) = (HasTunnel(_saved), TunnelText(_saved), null);
         _choices = [.. HttpsAdmin.Choices(Services).Concat(_saved.Address is { } chosen ? [chosen] : []).Distinct()];
         _status = Listeners.Status;
         _latest = Visitors.Latest();
         _server ??= _saved.LocalAddress;
         (_ready, _attempt) = (false, _attempt + 1);
+        await ReadStepsAsync();
+    }
+
+    private static bool? HasTunnel(HttpsSettings settings) => settings.Tunnels is { } tunnels ? tunnels.Count > 0 : null;
+
+    private async Task ReadStepsAsync()
+    {
+        var saved = _saved!;
+        if (saved.State == HttpsState.Off)
+        {
+            (_steps, _home) = ([], null);
+            return;
+        }
+
+        await using var scope = Scopes.CreateAsyncScope();
+        if (saved.State == HttpsState.On)
+        {
+            (_steps, _home) = ([], await HttpsReadiness.WayInAsync(scope.ServiceProvider, saved, CancellationToken.None));
+            return;
+        }
+
+        (_steps, _home) = (await HttpsReadiness.ReadAsync(scope.ServiceProvider, saved, OverIt, CancellationToken.None), null);
     }
 
     // Only shown as an example: the Admin decides.
@@ -369,8 +500,8 @@
         try
         {
             var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
-            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, _address.Length == 0 ? _localAddress : null, _saved!.Version());
-            var (host, wayIn) = (new Uri(Navigation.BaseUri).IdnHost, Next);
+            var edit = new HttpsEdit(_state, _port, _redirectPort, _address, LocalToSave, _saved!.Version(), _hasTunnel, _tunnels, OverIt, You?.Address, _routerAccepted);
+            var (host, wayIn) = (new Uri(Navigation.BaseUri).HostName(), Next);
             if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
             {
                 await Changing.RefreshAsync();
@@ -429,9 +560,14 @@
         }
     }
 
-    private void OnChanged() => _ = InvokeAsync(() =>
+    private void OnChanged() => _ = InvokeAsync(async () =>
     {
         _status = Listeners.Status;
+        if (_saved is not null)
+        {
+            await ReadStepsAsync();
+        }
+
         StateHasChanged();
     });
 
@@ -461,6 +597,7 @@
         UnknownPeer.Gateway => $"HomePort only sees a gateway ({visitor.Peer}), which hides your address. That's Docker or your router",
         UnknownPeer.ContainerNetwork => $"HomePort only sees an address in the container's own network ({visitor.Peer}), which hides yours",
         UnknownPeer.UnlistedProxy => $"HomePort only sees {visitor.Peer}, which passes on other people's requests, so it can't tell who you are",
+        UnknownPeer.Tunnel => $"HomePort only sees {visitor.Peer}, which you said is a tunnel or proxy, so it can't tell who you are",
         UnknownPeer.CannotTell => $"HomePort can't tell whether {visitor.Peer} is your address, because it can't read this server's networks",
         _ => "HomePort sees no address at all",
     };
