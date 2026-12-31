@@ -30,6 +30,19 @@ public sealed class SettingsConfirmTests : IDisposable
 
     public void Dispose() => _test.Dispose();
 
+    [Fact]
+    public async Task The_config_api_leaves_an_admin_a_way_in()
+    {
+        var admin = await PersonAsync("alice", GroupLevels.Admin);
+        using var client = await _test.SignedInClientAsync(admin);
+
+        var (status, message) = await PutAsync(client, new() { ["authBackend"] = "ldap", ["authBackendHost"] = "ldaps://dc.example.test", ["authType"] = "external", ["current_password"] = Password });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(SignInMethods.NoAdminLeft, message);
+        Assert.False((await SettingsAsync<LdapSettings>(LdapSettings.Section)).Enabled);
+    }
+
     public static TheoryData<string, string> AskingKeys => new()
     {
         { ConfigUpdate.ApiKeyKey, "abcdefghij0123456789" },

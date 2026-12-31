@@ -175,7 +175,7 @@ internal static class ConfigUpdate
             db.ChangeTracker.Clear();
         }
 
-        var saved = await AdminWrite.RunAsync(db, async () =>
+        var saved = await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, SecretFiles.UnknownCount, SigninSettingsAdmin.NoAdminLeft, async () =>
         {
             var now = time.GetUtcNow().UtcDateTime;
             if (await plan.ApplyAsync(db, services.GetRequiredService<SecretStore>(), now, cancellationToken) is { } error)
@@ -204,7 +204,7 @@ internal static class ConfigUpdate
             }
 
             return null;
-        }, cancellationToken);
+        }, cancellationToken), cancellationToken);
 
         // The gate hands Jellyfin's session to Jellyfin's host (JellyfinHandoff), so it reads those settings again. The
         // settings are committed: reload even if the caller has gone, and before anything else that can be cancelled,

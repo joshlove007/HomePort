@@ -34,7 +34,14 @@ internal static class SigninSettingsAdmin
 
     /// <summary>Saves the page's form. <paramref name="moved"/> hears how many directory accounts went to the new address.</summary>
     /// <param name="reenter">What to say when the stored lookup password may not go to the new servers.</param>
-    public static async Task<AdminError?> SaveAsync(
+    public static Task<AdminError?> SaveAsync(
+        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken) =>
+        SignInMethods.KeepAnAdminWayInAsync(call.Services, SecretFiles.UnknownCount, NoAdminLeft,
+            () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken);
+
+    internal static AdminError NoAdminLeft(string message) => new(StatusCodes.Status409Conflict, message, Code: "signin.no-admin-left");
+
+    private static async Task<AdminError?> SaveFormAsync(
         AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken)
     {
         if (call.Caller.GroupId != GroupLevels.Admin)

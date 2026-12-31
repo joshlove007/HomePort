@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Net;
 using HomePort.Data;
-using HomePort.Web.Components.Shared;
+using OwnWaters.UI.Controls;
 using HomePort.Web.Users;
 using HomePort.Web.Users.Avatars;
 
@@ -141,14 +141,14 @@ public sealed class AccountPagesTests : IClassFixture<HomePortFactory>
 
         var html = WebUtility.HtmlDecode(await client.GetStringAsync(new Uri(AvatarEndpoints.PagePath, UriKind.Relative), Ct));
 
-        Assert.Contains("<div class=\"hp-dropzone\" data-hp-dropzone=\"\"", html, StringComparison.Ordinal);
-        Assert.Contains("<input type=\"file\" id=\"avatar-picture\" name=\"picture\" class=\"hp-dropzone-input\" accept=\"image/jpeg,image/png,image/gif,image/webp\" required", html, StringComparison.Ordinal);
+        Assert.Contains("<div class=\"ow-dropzone\" data-ow-dropzone=\"\"", html, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"file\" id=\"avatar-picture\" name=\"picture\" class=\"ow-dropzone-input\" accept=\"image/jpeg,image/png,image/gif,image/webp\" required", html, StringComparison.Ordinal);
         Assert.Contains($"data-max-bytes=\"{AvatarFiles.MaxBytes.ToString(CultureInfo.InvariantCulture)}\"", html, StringComparison.Ordinal);
-        Assert.Contains("<label for=\"avatar-picture\" class=\"hp-dropzone-face\">", html, StringComparison.Ordinal);
-        Assert.Contains("Drop a picture here or <span class=\"hp-dropzone-browse\">browse</span>", html, StringComparison.Ordinal);
+        Assert.Contains("<label for=\"avatar-picture\" class=\"ow-dropzone-face\">", html, StringComparison.Ordinal);
+        Assert.Contains("Drop a picture here or <span class=\"ow-dropzone-browse\">browse</span>", html, StringComparison.Ordinal);
         Assert.Contains("JPEG, PNG, GIF or WebP, up to 5 MB", html, StringComparison.Ordinal);
         Assert.Contains("data-preview=\"avatar-preview\"", html, StringComparison.Ordinal);
-        Assert.Contains("js/dropzone", html, StringComparison.Ordinal);
+        Assert.Contains("_content/OwnWaters.UI/ownwaters-dropzone.", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -159,19 +159,19 @@ public sealed class AccountPagesTests : IClassFixture<HomePortFactory>
         var import = WebUtility.HtmlDecode(await admin.GetStringAsync(new Uri("/admin/import", UriKind.Relative), Ct));
         var signin = WebUtility.HtmlDecode(await admin.GetStringAsync(new Uri("/admin/signin", UriKind.Relative), Ct));
 
-        Assert.Contains("<label for=\"import-database\" class=\"hp-dropzone-face\">", import, StringComparison.Ordinal);
+        Assert.Contains("<label for=\"import-database\" class=\"ow-dropzone-face\">", import, StringComparison.Ordinal);
         Assert.Contains("Drop organizr.db here or", import, StringComparison.Ordinal);
         Assert.Contains(".db, .sqlite or .sqlite3, up to 256 MB", import, StringComparison.Ordinal);
-        Assert.Contains("<label for=\"import-config\" class=\"hp-dropzone-face\">", import, StringComparison.Ordinal);
+        Assert.Contains("<label for=\"import-config\" class=\"ow-dropzone-face\">", import, StringComparison.Ordinal);
         Assert.Contains("Drop config.php here or", import, StringComparison.Ordinal);
-        Assert.Contains("<label for=\"signin-background\" class=\"hp-dropzone-face\">", signin, StringComparison.Ordinal);
+        Assert.Contains("<label for=\"signin-background\" class=\"ow-dropzone-face\">", signin, StringComparison.Ordinal);
         Assert.Contains("JPEG, PNG or WebP, up to 8 MB", signin, StringComparison.Ordinal);
         foreach (var page in new[] { import, signin })
         {
             // Interactive pages use Blazor's InputFile, not the static page script.
-            Assert.Contains("class=\"hp-dropzone-input\"", page, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-hp-dropzone=", page, StringComparison.Ordinal);
-            Assert.Contains("css/dropzone", page, StringComparison.Ordinal);
+            Assert.Contains("class=\"ow-dropzone-input\"", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-ow-dropzone=", page, StringComparison.Ordinal);
+            Assert.Contains("_content/OwnWaters.UI/ownwaters-dropzone.", page, StringComparison.Ordinal);
         }
     }
 

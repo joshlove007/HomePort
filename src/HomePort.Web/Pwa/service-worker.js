@@ -12,7 +12,7 @@ const CACHE = PREFIX + VERSION;
 const OFFLINE_URL = '/pwa/offline.html';
 // The offline page's one script (light or dark from the homeport_theme cookie) and its font, kept with it.
 const OFFLINE_THEME_URL = '/pwa/offline-theme.js';
-const OFFLINE_FONT_URL = '/fonts/InterVariable.woff2';
+const OFFLINE_FONT_URL = '/_content/OwnWaters.UI/fonts/InterVariable.woff2';
 
 // Never answered by this worker, not even passed through it: the API, forward auth and sign-in, the gate's own paths
 // and handshake, Blazor's live connection and framework files, and sign-out. Each is a whole first path segment,

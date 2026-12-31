@@ -25,8 +25,8 @@ public sealed class EmptyStateTests : IClassFixture<HomePortFactory>
 
         var html = await admin.GetStringAsync(new Uri(path, UriKind.Relative), Cancel);
 
-        Assert.Contains("data-hp-empty", html, StringComparison.Ordinal);
-        Assert.Contains($"<p class=\"hp-empty-text\">{sentence}", html, StringComparison.Ordinal);
+        Assert.Contains("data-ow-empty", html, StringComparison.Ordinal);
+        Assert.Contains($"<p class=\"ow-empty-text\">{sentence}", html, StringComparison.Ordinal);
         Assert.DoesNotContain("mud-alert-text-info", html, StringComparison.Ordinal);
     }
 
@@ -56,7 +56,7 @@ public sealed class EmptyStateTests : IClassFixture<HomePortFactory>
 
         var html = await admin.GetStringAsync(new Uri("/admin/forward-auth", UriKind.Relative), Cancel);
 
-        Assert.DoesNotContain("data-hp-empty", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-ow-empty", html, StringComparison.Ordinal);
         Assert.Contains("sonarr.example.test", html, StringComparison.Ordinal);
     }
 }

@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HomePort.Tests;
 
 /// <summary>The homepage's shared card chrome, the "needs setup" strip, page header and status colours.</summary>
-public sealed class HomepageChromeTests
+public sealed partial class HomepageChromeTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -202,7 +202,7 @@ public sealed class HomepageChromeTests
     [Fact]
     public void Status_colours_are_defined_for_both_themes_and_readable_as_small_text()
     {
-        var css = File.ReadAllText(Path.Combine(WebRoot(), "app.css"));
+        var css = LibraryCss();
         string[] names = ["ok", "warn", "error", "info"];
         var blocks = new[]
         {
@@ -221,7 +221,7 @@ public sealed class HomepageChromeTests
                 var colour = Token(block, name);
                 foreach (var behind in new[] { surface, background, Token(block, name + "-bg") })
                 {
-                    Assert.True(Contrast(colour, behind) >= 4.5, $"--hp-{name} {colour} on {behind}: {Contrast(colour, behind):0.00}");
+                    Assert.True(Contrast(colour, behind) >= 4.5, $"--ow-{name} {colour} on {behind}: {Contrast(colour, behind):0.00}");
                 }
             }
         }
@@ -230,7 +230,7 @@ public sealed class HomepageChromeTests
     [Fact]
     public void The_focus_ring_and_field_outlines_stand_out_in_both_themes()
     {
-        var css = File.ReadAllText(Path.Combine(WebRoot(), "app.css"));
+        var css = LibraryCss();
         var blocks = new[]
         {
             Block(css, ":root {"),
@@ -247,7 +247,7 @@ public sealed class HomepageChromeTests
                 foreach (var behind in new[] { Token(block, "surface"), Token(block, "bg") })
                 {
                     var colour = Token(block, name);
-                    Assert.True(Contrast(colour, behind) >= 3, $"--hp-{name} {colour} on {behind}: {Contrast(colour, behind):0.00}");
+                    Assert.True(Contrast(colour, behind) >= 3, $"--ow-{name} {colour} on {behind}: {Contrast(colour, behind):0.00}");
                 }
             }
         }
@@ -255,6 +255,39 @@ public sealed class HomepageChromeTests
         Assert.Equal("#1d4ed8", Token(blocks[0], "focus"));
         Assert.Equal("#60a5fa", Token(blocks[3], "focus"));
     }
+
+    /// <summary>
+    /// app.css's own names for the library's variables: every one that differs between light and dark is named again where
+    /// data-theme sets a theme, or it would keep the page's colour there, and none points to a variable the library lacks.
+    /// </summary>
+    [Fact]
+    public void HomePorts_names_follow_the_librarys_variables_in_every_theme()
+    {
+        var library = LibraryCss();
+        var themed = LibraryVariable().Matches(Block(library, "[data-theme=\"dark\"] {")).Select(m => m.Groups[1].Value).ToList();
+        var css = File.ReadAllText(Path.Combine(WebRoot(), "app.css")).ReplaceLineEndings("\n");
+        var inEveryTheme = Block(css, ":root,\n[data-theme] {");
+
+        Assert.Contains("bg", themed);
+        Assert.All(themed, name => Assert.Contains($"--hp-{name}: var(--ow-{name});", inEveryTheme, StringComparison.Ordinal));
+        Assert.All(UsedVariable().Matches(css).Select(m => m.Groups[1].Value), name => Assert.Contains($"--ow-{name}:", library, StringComparison.Ordinal));
+        // MudBlazor's dialogs sit outside the element with the admin's choice.
+        foreach (var theme in new[] { "light", "dark" })
+        {
+            var chosen = Block(library, $"[data-theme=\"{theme}\"] {{");
+            var dialogs = Block(css, $":root:has(.hp-admin[data-theme=\"{theme}\"]) {{");
+            foreach (var name in themed.Where(name => Regex.IsMatch(name, "^(ok|warn|error|info)(-bg)?$")))
+            {
+                Assert.Equal(Token(chosen, name), Token(dialogs, name));
+            }
+        }
+    }
+
+    [GeneratedRegex(@"--ow-([a-z-]+):")]
+    private static partial Regex LibraryVariable();
+
+    [GeneratedRegex(@"var\(--ow-([a-z-]+)\)")]
+    private static partial Regex UsedVariable();
 
     [Fact]
     public void Hidden_table_headings_stay_inside_their_table_on_every_admin_page()
@@ -308,8 +341,8 @@ public sealed class HomepageChromeTests
 
     private static string Token(string block, string name)
     {
-        var match = Regex.Match(block, $@"--hp-{Regex.Escape(name)}:\s*(#[0-9a-fA-F]{{6}});");
-        Assert.True(match.Success, $"--hp-{name} isn't a #rrggbb colour in {block[..Math.Min(60, block.Length)]}");
+        var match = Regex.Match(block, $@"--ow-{Regex.Escape(name)}:\s*(#[0-9a-fA-F]{{6}});");
+        Assert.True(match.Success, $"--ow-{name} isn't a #rrggbb colour in {block[..Math.Min(60, block.Length)]}");
         return match.Groups[1].Value;
     }
 
@@ -347,6 +380,10 @@ public sealed class HomepageChromeTests
         // What it does with it is in accessibility.test.mjs.
         Assert.Contains("focus(bar)", File.ReadAllText(Path.Combine(WebRoot(), "js", "admin-focus.js")), StringComparison.Ordinal);
     }
+
+    /// <summary>The shared library's variables; app.css only gives them HomePort's names.</summary>
+    private static string LibraryCss() =>
+        File.ReadAllText(Path.Combine(WebRoot(), "..", "..", "..", "external", "OwnWaters", "src", "OwnWaters.UI", "wwwroot", "ownwaters.css")).ReplaceLineEndings("\n");
 
     private static string WebRoot()
     {
