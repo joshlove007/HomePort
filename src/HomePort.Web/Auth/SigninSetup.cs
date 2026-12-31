@@ -20,6 +20,8 @@ internal static class SigninSetup
         services.AddSingleton(new SignInReturnHosts());
         services.AddScoped<LdapDirectory>();
         services.AddScoped<PasswordSignIn>();
+        services.AddSingleton<LocalSignInLimits>();
+        services.AddScoped<LocalSignIn>();
         services.AddScoped<CompatKeys>();
         services.AddScoped<SigninBackground>();
 

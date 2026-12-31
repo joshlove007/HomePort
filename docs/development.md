@@ -865,6 +865,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   with native radio buttons; its `MoreChoices` slot is where other features add answers such as Docked), which also says
   whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
+- **The Local account** (`Auth/LocalAccount.cs`, `Auth/LocalSignIn.cs`, `User.IsLocalAccount`): the emergency Admin for
+  when people sign in with SHIP. `PasswordSignIn.CheckPasswordAsync` treats it as an unknown name; only `LocalSignIn`
+  signs it in, with limits of its own. Anything new that disables, demotes, links or matches accounts must leave it
+  alone.
 - **Users and groups from SHIP** (`Auth/ShipDirectory`, preview only): `ShipFeed` reads a snapshot,
   `ShipSnapshotBuilder` refuses anything incomplete, and `ShipPlanner` works out the changes without a database.
   Nothing there writes an account. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it

@@ -174,14 +174,21 @@
         else if (_hasTwoFactor)
         {
             <p>You're asked for a code from your authenticator app after your password.</p>
-            <form method="post" @formname="totp-disable" @onsubmit="DisableAsync" class="hp-account-form">
-                <AntiforgeryToken />
-                <label for="totp-disable-code">To turn it off, enter a current code or a recovery code</label>
-                <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required @attributes="@FormError.Attributes(_error, "totp-disable-code")" />
-                <div class="hp-account-actions">
-                    <button type="submit" class="hp-account-button">Turn off two-factor sign-in</button>
-                </div>
-            </form>
+            @if (_user?.IsLocalAccount == true)
+            {
+                <p class="hp-account-small hp-muted">@LocalAccount.KeepsTwoFactor</p>
+            }
+            else
+            {
+                <form method="post" @formname="totp-disable" @onsubmit="DisableAsync" class="hp-account-form">
+                    <AntiforgeryToken />
+                    <label for="totp-disable-code">To turn it off, enter a current code or a recovery code</label>
+                    <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required @attributes="@FormError.Attributes(_error, "totp-disable-code")" />
+                    <div class="hp-account-actions">
+                        <button type="submit" class="hp-account-button">Turn off two-factor sign-in</button>
+                    </div>
+                </form>
+            }
         }
         else if (_enrollSecret is not null)
         {
@@ -488,6 +495,12 @@
     {
         if (_user is null || !_hasTwoFactor)
         {
+            return;
+        }
+
+        if (_user.IsLocalAccount)
+        {
+            _error = new FormError("security-error", LocalAccount.KeepsTwoFactor);
             return;
         }
 

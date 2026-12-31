@@ -56,6 +56,9 @@ internal static partial class AuditText
     {
         ["signin.ok"] = "Signed in",
         ["signin.failed"] = "Sign-in failed",
+        [Auth.LocalAccount.UsedAction] = "Signed in with the Local account",
+        [Auth.LocalAccount.WrongCodeAction] = "Right Local account password, wrong code",
+        [Auth.LocalAccount.RenewedAction] = "Set up the Local account again",
         ["signin.blocked"] = "Sign-in locked out after failures",
         ["signin.oidc"] = "Signed in with single sign-on",
         ["signin.recovery-code"] = "Signed in with a recovery code",
@@ -408,6 +411,7 @@ internal static partial class AuditText
     private static string Method(string method) => method switch
     {
         Auth.PasswordSignIn.LocalMethod => "Password",
+        Auth.LocalAccount.Method => "Local account",
         Auth.PasswordSignIn.LdapMethod => "Directory password",
         _ when method.StartsWith("oidc:", StringComparison.Ordinal) => $"{ProviderName(method["oidc:".Length..])}",
         _ => Capitalise(method),

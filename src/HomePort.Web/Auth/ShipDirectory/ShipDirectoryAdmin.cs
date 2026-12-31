@@ -66,6 +66,7 @@ internal static class ShipDirectoryAdmin
                 u.Disabled,
                 u.IdentifiersTrusted,
                 u.DirectoryObjectId,
+                u.IsLocalAccount,
                 OwnPassword = u.PasswordHash != null && u.PasswordFromDirectory != true,
             })
             .ToListAsync(cancellationToken);
@@ -75,7 +76,7 @@ internal static class ShipDirectoryAdmin
         return new ShipLocalState(
             [
                 .. users.Select(u => new ShipPlanAccount(u.Id, u.Username, u.PrincipalName, u.Email, u.GroupId, u.Disabled, u.IdentifiersTrusted, u.OwnPassword,
-                    ShipIds(u.DirectoryObjectId, links[u.Id]), [.. tokens[u.Id]])),
+                    ShipIds(u.DirectoryObjectId, links[u.Id]), [.. tokens[u.Id]], u.IsLocalAccount)),
             ],
             ldap.UsedForSignIn, jellyfin.Enabled, jellyfin.QuickConnectForOidc, seerr.Enabled);
     }

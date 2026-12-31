@@ -29,6 +29,11 @@ internal static class UserSignIns
         }
 
         var db = services.GetRequiredService<HomePortDb>();
+        if (await db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, LocalAccount.KeepsTwoFactor);
+        }
+
         return await TwoFactorReset.ResetAsync(db, services.GetRequiredService<SecretStore>(), services.GetRequiredService<TimeProvider>(), userId, caller, cancellationToken)
             ? null
             : NotFound;

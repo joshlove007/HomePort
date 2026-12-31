@@ -44,6 +44,16 @@
             {
                 <MudAlert Severity="Severity.Warning" Class="mb-4">@problem</MudAlert>
             }
+            @if (!_hasLocalAccount)
+            {
+                <MudAlert Severity="Severity.Info" Class="mb-4">
+                    HomePort can't follow SHIP without a way in when SHIP is down. <MudLink Href="@LocalAccountPage.Path">Set up the Local account</MudLink> first.
+                </MudAlert>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2" Class="mb-4">When SHIP is down, the <MudLink Href="@LocalAccountPage.Path" Typo="Typo.body2">Local account</MudLink> still gets in.</MudText>
+            }
 
             @if (_snapshot is not null)
             {
@@ -204,6 +214,7 @@
     private string? _problem;
     private bool _busy;
     private bool _reading;
+    private bool _hasLocalAccount;
     private StepUpField? _field;
     private bool _confirmReady;
 
@@ -218,8 +229,9 @@
 
     private protected override async Task LoadAsync()
     {
-        (_stored, _groups) = await ReadAsync(async db =>
-            (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
+        (_stored, _groups, _hasLocalAccount) = await ReadAsync(async db =>
+            (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+                await db.Users.AnyAsync(u => u.IsLocalAccount)));
         Discard();
     }
 

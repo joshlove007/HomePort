@@ -3,7 +3,7 @@ namespace HomePort.Web.Auth.ShipDirectory;
 /// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: every SHIP person it's already tied to.</summary>
 internal sealed record ShipPlanAccount(
     int Id, string Username, string? PrincipalName, string? Email, int GroupId, bool Disabled, bool NameTrusted, bool HasOwnPassword, IReadOnlyList<Guid> ShipIds,
-    IReadOnlyList<string> Tokens);
+    IReadOnlyList<string> Tokens, bool IsLocal = false);
 
 internal enum ShipOutcome
 {

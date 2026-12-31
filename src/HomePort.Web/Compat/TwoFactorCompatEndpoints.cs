@@ -192,6 +192,11 @@ internal static class TwoFactorCompatEndpoints
             return OrganizrResponse.NotAuthorized();
         }
 
+        if (user.IsLocalAccount)
+        {
+            return OrganizrResponse.Error(LocalAccount.KeepsTwoFactor, StatusCodes.Status409Conflict);
+        }
+
         // As on the account page: a current code or a recovery code, counted towards the sign-in lockout.
         var body = await CompatBody.ReadAsync(http.Request);
         var code = body.Text("code") ?? body.Text("tfaCode");

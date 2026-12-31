@@ -33,6 +33,35 @@ public sealed class DatabaseTests
     }
 
     [Fact]
+    public async Task What_following_SHIP_did_to_an_account_goes_with_it_and_one_person_has_one_account()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        using var factory = new HomePortFactory();
+        var one = await factory.AddUserAsync("ship-one", GroupLevels.User);
+        var two = await factory.AddUserAsync("ship-two", GroupLevels.User);
+        var person = Guid.NewGuid();
+        await factory.UpdateAsync(async db =>
+        {
+            // Members can be named before their group or person is known. An unknown reason is only text.
+            db.ShipGroupMembers.Add(new ShipGroupMember { GroupId = Guid.NewGuid(), MemberId = person });
+            db.ShipAccounts.Add(new ShipAccount { UserId = one.Id, ShipId = person, BlockedReason = "from-the-future" });
+            db.ShipAccounts.Add(new ShipAccount { UserId = two.Id });
+            await db.SaveChangesAsync(cancel);
+        });
+        await factory.UpdateAsync(db => Assert.ThrowsAsync<DbUpdateException>(async () =>
+        {
+            (await db.ShipAccounts.SingleAsync(a => a.UserId == two.Id, cancel)).ShipId = person;
+            await db.SaveChangesAsync(cancel);
+        }));
+
+        await factory.UpdateAsync(async db =>
+        {
+            await HomePort.Web.Users.UserRules.DeleteAsync(db, await db.Users.SingleAsync(u => u.Id == one.Id, cancel), cancel);
+            Assert.Equal(two.Id, (await db.ShipAccounts.AsNoTracking().SingleAsync(cancel)).UserId);
+        });
+    }
+
+    [Fact]
     public async Task Tabs_that_existed_before_iframe_presets_become_recommended()
     {
         var cancel = TestContext.Current.CancellationToken;

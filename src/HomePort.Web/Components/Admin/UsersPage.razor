@@ -77,6 +77,10 @@
                         {
                             <span class="hp-access-pill">You</span>
                         }
+                        @if (context.User.IsLocalAccount)
+                        {
+                            <span class="hp-access-pill" title="Emergency Admin account, signs in only at @LocalAccount.SignInPath">Local account</span>
+                        }
                         @if (context.User.Locked)
                         {
                             <span class="hp-access-pill hp-access-pill-warn">Locked</span>
@@ -250,8 +254,8 @@
                 CanSignOut: SessionConsole.CheckCanRevoke(Caller, user) is null,
                 CallerIsAdmin,
                 HasPassword: UserRules.HasHomePortPassword(user),
-                HasTwoFactor: _twoFactor.Contains(user.Id),
-                CanLinkDirectory: _directoryReady && !directoryLinked,
+                HasTwoFactor: _twoFactor.Contains(user.Id) && !user.IsLocalAccount,
+                CanLinkDirectory: _directoryReady && !directoryLinked && !user.IsLocalAccount,
                 CanMakeLocal: user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider),
                 HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)));
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;

@@ -73,6 +73,14 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<LogbookHeartbeat> LogbookHeartbeats => Set<LogbookHeartbeat>();
 
+    public DbSet<ShipPersonRow> ShipPeople => Set<ShipPersonRow>();
+
+    public DbSet<ShipGroupRow> ShipGroups => Set<ShipGroupRow>();
+
+    public DbSet<ShipGroupMember> ShipGroupMembers => Set<ShipGroupMember>();
+
+    public DbSet<ShipAccount> ShipAccounts => Set<ShipAccount>();
+
     // An account's identifier rows are read and written in one write-locked transaction (the caller's, else one of its
     // own), so two saves changing the same account at once can't both keep the key they wrote.
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
@@ -362,6 +370,14 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         });
 
         modelBuilder.Entity<LogbookHeartbeat>().HasIndex(h => new { h.Source, h.EventId }).IsUnique();
+
+        modelBuilder.Entity<ShipGroupMember>().HasKey(m => new { m.GroupId, m.MemberId });
+        modelBuilder.Entity<ShipAccount>(account =>
+        {
+            // Unique when set (SQLite allows any number of NULLs in a unique index).
+            account.HasIndex(a => a.ShipId).IsUnique();
+            account.HasOne<User>().WithOne().HasForeignKey<ShipAccount>(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>

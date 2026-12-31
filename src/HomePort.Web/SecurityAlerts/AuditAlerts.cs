@@ -65,6 +65,28 @@ internal static partial class AuditAlerts
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
                 break;
+            case Auth.LocalAccount.UsedAction:
+                // Every time: it's for emergencies, so nobody should be surprised to hear about it.
+                scan.Raise(new SecurityAlert(SecurityEvent.NewDevice, "The Local account signed in",
+                    $"{Name(entry.Username)}, HomePort's emergency Admin account, signed in from {AddressWords(IpOf(entry.Detail))}. If that wasn't you, end its " +
+                    "sessions on Admin > Users and set the account up again.",
+                    entry.Time, "local-account:used:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username, IpOf(entry.Detail))
+                { Always = true, Privileged = true });
+                break;
+            case Auth.LocalAccount.WrongCodeAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.FailedSignIns, "Someone knows the Local account's password",
+                    $"The right password for {Name(entry.Username)} was entered from {AddressWords(IpOf(entry.Detail))}, but with a wrong code. If that wasn't you, set the " +
+                    "Local account up again with a new password.",
+                    entry.Time, "local-account:code", entry.Username, IpOf(entry.Detail))
+                { Always = true, Privileged = true });
+                break;
+            case Auth.LocalAccount.RenewedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account was set up again",
+                    $"{By(entry)} gave HomePort's emergency Admin account a new password, authenticator and recovery codes. The old ones stopped working. " +
+                    "If this wasn't planned, set it up again yourself.",
+                    entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case "user.2fa.off":
                 await TwoFactorOffAsync(scan, entry, UserIdIn(entry.Detail) ?? entry.UserId, cancellationToken);
                 break;

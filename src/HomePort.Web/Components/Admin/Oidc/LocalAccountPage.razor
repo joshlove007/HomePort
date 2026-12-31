@@ -1,0 +1,194 @@
+@page "/admin/oidc/ship/local-account"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Local account", Icon = Icons.Material.Filled.Key, Group = "Sign-in", Parent = "/admin/oidc", Order = 33)]
+@inherits AdminPage
+@using HomePort.Web.Hosting
+@using QRCoder
+@inject HomePortOptions Options
+
+<PageTitle>Local account · Admin · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
+
+<AdminPageShell Parent="/admin/oidc" Title="Local account"
+                Description="One emergency Admin that can always sign in, also when SHIP is down or set up wrong."
+                Docs="sso.md#the-local-account">
+    <Help>
+        <p>
+            It signs in at its own address with a password and a code from an authenticator app, never through SHIP, a directory
+            or single sign-on. Every sign-in sends a security alert.
+        </p>
+        <p>Keep the password and the recovery codes somewhere you can reach when HomePort is all you have.</p>
+    </Help>
+    <ChildContent>
+        @if (!_loaded)
+        {
+            <div aria-busy="true">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" Class="hp-access-skeleton" />
+            </div>
+        }
+        else if (_recoveryCodes is not null)
+        {
+            <MudAlert Severity="Severity.Success" Class="mb-4">The Local account is ready.</MudAlert>
+            <MudCard Outlined="true">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Keep these recovery codes</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-3">Each works once if you lose your phone. They won't be shown again.</MudText>
+                    <ul class="ml-4">
+                        @foreach (var code in _recoveryCodes)
+                        {
+                            <li><code>@code</code></li>
+                        }
+                    </ul>
+                    <MudText Typo="Typo.body2" Class="mt-3">Sign in at <strong>@SignInUrl</strong>. Save that address too, and try it once in a private window.</MudText>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="DoneAsync">I've saved them</MudButton>
+                </MudCardContent>
+            </MudCard>
+        }
+        else if (_account is { } account && _secret is null)
+        {
+            <div class="d-flex align-center gap-2 mb-4"><StatusBadge Status="@(_usable ? AdminStatus.On : AdminStatus.Problem)" Detail="@(_usable ? null : "its two-factor sign-in is missing, so it can't sign in")" /></div>
+            <MudCard Outlined="true">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">@account.Username</MudText>
+                    <MudText Typo="Typo.body2">Signs in at <strong>@SignInUrl</strong>.</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        @if (account.LastLogin is { } last)
+                        {
+                            <LocalTime Value="last" Prefix="Last used " />
+                        }
+                        else
+                        {
+                            <text>Never used. Try it once in a private window.</text>
+                        }
+                    </MudText>
+                    <MudButton Variant="Variant.Outlined" Class="mt-4" OnClick="Start">Set it up again</MudButton>
+                    <MudText Typo="Typo.caption" Class="d-block mt-2 mud-text-secondary">For a lost phone or password: a new password, authenticator and recovery codes. To remove the account, delete it on the Users page.</MudText>
+                </MudCardContent>
+            </MudCard>
+        }
+        else if (_secret is null)
+        {
+            <div class="d-flex align-center gap-2 mb-4"><StatusBadge Status="AdminStatus.NeedsSetup" Detail="there's no Local account yet" /></div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Start">Set up the Local account</MudButton>
+        }
+        else
+        {
+            <MudCard Outlined="true">
+                <MudCardContent>
+                    <MudStack Spacing="4">
+                        <MudTextField @bind-Value="_username" Immediate="true" Label="User name" MaxLength="UserRules.UsernameLimit" Disabled="@(_account is not null)"
+                                      HelperText="Pick a name nobody has in SHIP." UserAttributes="@Autocomplete("username")" />
+                        <MudTextField @bind-Value="_password" Immediate="true" Label="Password" InputType="InputType.Password" MaxLength="UserRules.PasswordLimit"
+                                      HelperText="@($"At least {PasswordDialog.MinimumLength} characters. A few unrelated words are easy to keep.")" UserAttributes="@Autocomplete("new-password")" />
+                        <MudTextField @bind-Value="_again" Immediate="true" Label="Password again" InputType="InputType.Password" MaxLength="UserRules.PasswordLimit"
+                                      Error="@(_again.Length > 0 && _again != _password)" ErrorText="The two passwords don't match." UserAttributes="@Autocomplete("new-password")" />
+                        <div>
+                            <MudText Typo="Typo.subtitle1" HtmlTag="h2">Authenticator app</MudText>
+                            <MudText Typo="Typo.body2" Class="mb-2">Scan this with an authenticator app, then enter the code it shows.</MudText>
+                            <img src="@_qr" alt="QR code for your authenticator app" width="200" height="200" />
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">Can't scan it? Enter this key instead: <code>@_secret</code></MudText>
+                        </div>
+                        <MudTextField @bind-Value="_code" Immediate="true" Label="Code from the app" MaxLength="8" InputMode="InputMode.numeric" UserAttributes="@Autocomplete("off")" />
+                        <div>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">This account is an Admin, so confirm it's you with your own second factor.</MudText>
+                            <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                        </div>
+                    </MudStack>
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(!CanSave)">@(_account is null ? "Create the Local account" : "Save")</MudButton>
+                    <MudButton OnClick="Forget" Disabled="_busy">Cancel</MudButton>
+                </MudCardActions>
+            </MudCard>
+        }
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    public const string Path = "/admin/oidc/ship/local-account";
+
+    private bool _loaded;
+    private bool _usable;
+    private bool _busy;
+    private User? _account;
+    private IReadOnlyList<string>? _recoveryCodes;
+
+    // What's being set up. The key stays on the server and in the picture until it's saved.
+    private string? _secret;
+    private string? _qr;
+    private string _username = string.Empty;
+    private string _password = string.Empty;
+    private string _again = string.Empty;
+    private string? _code;
+    private StepUpField? _field;
+    private bool _confirmReady;
+
+    private bool CanSave => !_busy && _confirmReady && !string.IsNullOrWhiteSpace(_username) && _password.Length >= PasswordDialog.MinimumLength && _password == _again && !string.IsNullOrWhiteSpace(_code);
+
+    private string SignInUrl => (Options.PublicUrl is { Length: > 0 } url ? url : SignInNavigation.BaseUri).TrimEnd('/') + LocalAccount.SignInPath;
+
+    private static Dictionary<string, object?> Autocomplete(string value) => new() { ["autocomplete"] = value };
+
+    private protected override async Task LoadAsync()
+    {
+        (_account, _usable) = await ReadAsync(async db =>
+        {
+            var account = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.IsLocalAccount);
+            var name = account is null ? null : PasswordSignIn.TotpSecretName(account.Id);
+            return (account, name is not null && await db.Secrets.AnyAsync(s => s.Name == name));
+        });
+        _loaded = true;
+    }
+
+    private void Start()
+    {
+        _username = _account?.Username ?? string.Empty;
+        _secret = Totp.NewSecret();
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(Totp.OtpAuthUri("HomePort", "Local account", _secret), QRCodeGenerator.ECCLevel.M);
+        _qr = "data:image/png;base64," + Convert.ToBase64String(new PngByteQRCode(data).GetGraphic(6));
+    }
+
+    private void Forget() => (_secret, _qr, _password, _again, _code, _confirmReady) = (null, null, string.Empty, string.Empty, null, false);
+
+    private async Task SaveAsync()
+    {
+        if (!CanSave || _secret is not { } secret)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var confirm = _field is null ? null : await _field.TakeCodeAsync();
+            IReadOnlyList<string>? codes = null;
+            var error = await ChangeInScopeAsync(async (services, caller) =>
+            {
+                (codes, var refused) = await LocalAccount.SaveAsync(AdminCall.ForPage(services, caller), _username, _password, secret, _code, confirm, CancellationToken.None);
+                return refused;
+            }, "Local account saved");
+            if (error is null)
+            {
+                Forget();
+                _recoveryCodes = codes;
+            }
+            else
+            {
+                _code = null;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task DoneAsync()
+    {
+        _recoveryCodes = null;
+        return LoadAsync();
+    }
+}

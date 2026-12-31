@@ -55,7 +55,7 @@ internal static class ShipPlanner
             }
         }
 
-        foreach (var account in accounts.Where(a => !a.Disabled && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
+        foreach (var account in accounts.Where(a => !a.Disabled && !a.IsLocal && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
             var row = new ShipPlanRow(ShipOutcome.LosesAccess, account.Username, account.Id, null, account.GroupId, null) { Detail = "No one in SHIP matches this account. It would be disabled, not deleted." };
             rows.Add(Keep(row, frozen));
@@ -176,7 +176,7 @@ internal static class ShipPlanner
         var after = rows.Where(r => r.AccountId is not null).GroupBy(r => r.AccountId!.Value).ToDictionary(g => g.Key, g => g.First());
         var stopped = new List<(string, string)>();
         var passwords = new List<string>();
-        foreach (var account in accounts.Where(a => !a.Disabled).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
+        foreach (var account in accounts.Where(a => !a.Disabled && !a.IsLocal).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
             var row = after.GetValueOrDefault(account.Id);
             // A token works only while its owner is an active Admin.
@@ -193,6 +193,8 @@ internal static class ShipPlanner
 
         return new ShipPlan(rows, levels, stopped, passwords, rows.Any(r => r is { ShipId: not null, After: GroupLevels.Admin, Outcome: not (ShipOutcome.Conflict or ShipOutcome.CantTell) }));
     }
+
+    private static readonly string TooLong = $"The user name is longer than the {IdentityValues.UsernameLimit} characters HomePort allows. Shorten it in SHIP.";
 
     private const string LockedNote = "Locked in SHIP: they can't sign in until that ends.";
 
@@ -234,9 +236,16 @@ internal static class ShipPlanner
                 var account = known[0];
                 return account.ShipIds.Distinct().Count() > 1
                     ? (known, true, $"\"{account.Username}\" is tied to two different people in SHIP. Unlink SHIP from it and let them sign in again.")
+                    : person.Username.Length > IdentityValues.UsernameLimit ? (known, true, $"{TooLong} They keep the old one until then.")
                     : UserIdentity.Key(account.Username) != key && (nameUsedTwice || _byAnyName[key].Any(a => a.Id != account.Id))
                         ? (known, true, $"Their new user name \"{person.Username}\" already belongs to somebody else in HomePort, so they keep the old one. Change one of the two.")
                         : (known, true, null);
+            }
+
+            // Never shortened: two long names could end up the same.
+            if (person.Username.Length > IdentityValues.UsernameLimit)
+            {
+                return ([], false, TooLong);
             }
 
             // From here only the user name could tie them to an account.
@@ -249,13 +258,14 @@ internal static class ShipPlanner
             var same = named.FirstOrDefault(a => UserIdentity.Key(a.Username) == key);
             var problem =
                 nameUsedTwice ? "Two people in SHIP have this user name."
+                : named.Any(a => a.IsLocal) ? "This is the name of HomePort's Local account, which nobody in SHIP may take. Rename one of the two."
                 : same is null ? $"The user name is already the email or sign-in name of \"{named[0].Username}\"."
                 : named.Count > 1 ? "More than one HomePort account uses this name."
                 : same.ShipIds.Count > 0 ? "The account with this user name belongs to somebody else in SHIP. SHIP gave the name to a new person, who must not get the old account."
                 : !same.NameTrusted ? "HomePort can't be sure this account is theirs, because nobody vouched for its user name. Check who it is, then link it to SHIP."
                 : null;
             // An account that already belongs to another person isn't this one's to report on.
-            return (same is null || same.ShipIds.Count > 0 ? [] : [same], false, problem);
+            return (same is null || same.IsLocal || same.ShipIds.Count > 0 ? [] : [same], false, problem);
         }
     }
 }
