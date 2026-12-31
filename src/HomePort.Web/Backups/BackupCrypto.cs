@@ -48,7 +48,7 @@ internal static class BackupCrypto
         RandomNumberGenerator.Fill(header.AsSpan(14, SaltSize));
         RandomNumberGenerator.Fill(header.AsSpan(30, NoncePrefixSize));
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(37), ChunkSize);
-        var (key, check) = DeriveKeys(passphrase, header.AsSpan(14, SaltSize), iterations);
+        var (key, check) = DeriveKeys(Normalized(passphrase), header.AsSpan(14, SaltSize), iterations);
         check.CopyTo(header, 41);
         output.Write(header);
         return new EncryptingStream(output, header, key, ChunkSize);
@@ -78,7 +78,15 @@ internal static class BackupCrypto
             throw new BackupArchiveException("The archive is damaged or was changed.");
         }
 
-        var (key, check) = DeriveKeys(passphrase, header.AsSpan(14, SaltSize), (int)iterations);
+        var normalized = Normalized(passphrase);
+        var (key, check) = DeriveKeys(normalized, header.AsSpan(14, SaltSize), (int)iterations);
+        // An archive from before HomePort had ICU has the passphrase as it was typed.
+        if (!CryptographicOperations.FixedTimeEquals(check, header.AsSpan(41, CheckSize)) && normalized != passphrase)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            (key, check) = DeriveKeys(passphrase, header.AsSpan(14, SaltSize), (int)iterations);
+        }
+
         if (!CryptographicOperations.FixedTimeEquals(check, header.AsSpan(41, CheckSize)))
         {
             CryptographicOperations.ZeroMemory(key);
@@ -88,9 +96,22 @@ internal static class BackupCrypto
         return new DecryptingStream(input, header, key, (int)chunkSize);
     }
 
+    private static string Normalized(string passphrase)
+    {
+        try
+        {
+            return passphrase.Normalize(NormalizationForm.FormC);
+        }
+        catch (ArgumentException)
+        {
+            // Not valid Unicode (a lone surrogate): as it was typed.
+            return passphrase;
+        }
+    }
+
     private static (byte[] Key, byte[] Check) DeriveKeys(string passphrase, ReadOnlySpan<byte> salt, int iterations)
     {
-        var password = Encoding.UTF8.GetBytes(passphrase.Normalize(NormalizationForm.FormC));
+        var password = Encoding.UTF8.GetBytes(passphrase);
         var secret = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, 32);
         try
         {

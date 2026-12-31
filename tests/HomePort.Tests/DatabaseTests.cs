@@ -450,6 +450,29 @@ public sealed class DatabaseTests
             Assert.Equal(2, await UserIdentifier.FillAsync(db, cancel));
             Assert.Equal(0, await UserIdentifier.FillAsync(db, cancel));
             Assert.Equal(["email:bob@example.test", "username:bob"], await KeysAsync(db, 7));
+
+            // Keys an earlier version made are brought in line at startup, with the one it looks for kept; the accounts
+            // don't change, also when two now have the same key.
+            await InsertAsync(db.Database.GetDbConnection(), "Users", new() { ["Id"] = 8, ["Username"] = "Zoe\u0308" }, cancel);
+            await InsertAsync(db.Database.GetDbConnection(), "Users", new() { ["Id"] = 9, ["Username"] = "Zo\u00eb" }, cancel);
+            db.ChangeTracker.Clear();
+            db.UserIdentifiers.AddRange(
+                new UserIdentifier { UserId = 8, Kind = "username", Key = "zoe\u0308" },
+                new UserIdentifier { UserId = 9, Kind = "username", Key = "zo\u00eb" },
+                new UserIdentifier { UserId = 9, Kind = "email", Key = "gone@example.test" });
+            await db.SaveChangesAsync(cancel);
+            db.ChangeTracker.Clear();
+            Assert.Equal(1, await UserIdentifier.FillAsync(db, cancel));
+            Assert.Equal(0, await UserIdentifier.FillAsync(db, cancel));
+            Assert.Equal(["username:zoe\u0308", "username:zo\u00eb"], await KeysAsync(db, 8));
+            Assert.Equal(["username:zo\u00eb"], await KeysAsync(db, 9));
+            Assert.Equal(["Zoe\u0308", "Zo\u00eb"], await db.Users.Where(u => u.Id > 7).OrderBy(u => u.Id).Select(u => u.Username).ToListAsync(cancel));
+
+            // A save keeps both keys too.
+            var chloe = new User { Username = "Chloe\u0308" };
+            db.Users.Add(chloe);
+            await db.SaveChangesAsync(cancel);
+            Assert.Equal(["username:chloe\u0308", "username:chlo\u00eb"], await KeysAsync(db, chloe.Id));
         }
         finally
         {

@@ -1,5 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using HomePort.Web.Backups;
 
@@ -29,6 +31,40 @@ public sealed class BackupArchiveTests
             BackupArchive.ExtractAsync(new MemoryStream(archive), "not the passphrase", Fresh(temp), Ct));
         Assert.True(wrong.WrongPassphrase);
         Assert.DoesNotContain(Passphrase, wrong.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_passphrase_opens_the_archive_however_its_accents_are_written()
+    {
+        const string Joined = "passphrase caf\u00e9 for tests";
+        const string Apart = "passphrase cafe\u0301 for tests";
+        using var output = new MemoryStream();
+        using (var encrypted = BackupCrypto.Encrypt(output, Apart, BackupCrypto.MinIterations))
+        {
+            encrypted.Write("synthetic"u8);
+        }
+
+        foreach (var typed in (string[])[Joined, Apart])
+        {
+            using var opened = new StreamReader(BackupCrypto.Decrypt(new MemoryStream(output.ToArray()), typed));
+            Assert.Equal("synthetic", opened.ReadToEnd());
+        }
+
+        // An earlier version used the passphrase as it was typed: the same header with that key's check, and one chunk.
+        var header = output.ToArray()[..BackupCrypto.HeaderSize];
+        var secret = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(Apart), header[14..30], BackupCrypto.MinIterations, HashAlgorithmName.SHA256, 32);
+        HKDF.Expand(HashAlgorithmName.SHA256, secret, 16, "HomePort backup v1 passphrase check"u8.ToArray()).CopyTo(header, 41);
+        var chunk = new byte["synthetic"u8.Length];
+        var tag = new byte[BackupCrypto.TagSize];
+        using (var aes = new AesGcm(HKDF.Expand(HashAlgorithmName.SHA256, secret, 32, "HomePort backup v1 aes-256-gcm"u8.ToArray()), tag.Length))
+        {
+            aes.Encrypt([.. header[30..37], 0, 0, 0, 0, 1], "synthetic"u8, chunk, tag, header);
+        }
+
+        byte[] earlier = [.. header, .. chunk, .. tag];
+        using var old = new StreamReader(BackupCrypto.Decrypt(new MemoryStream(earlier), Apart));
+        Assert.Equal("synthetic", old.ReadToEnd());
+        Assert.True(Assert.Throws<BackupArchiveException>(() => BackupCrypto.Decrypt(new MemoryStream(earlier), Joined)).WrongPassphrase);
     }
 
     [Fact]
