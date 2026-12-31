@@ -338,6 +338,162 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     }
 
     [Fact]
+    public async Task A_finish_that_fails_can_be_tried_again_on_the_same_pairing()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair again"));
+
+        // More often than address checks are allowed in a minute: finishing isn't one of them.
+        for (var i = 0; i < HomePort.Web.Tabs.FrameCheckGate.ChecksPerMinute + 2; i++)
+        {
+            var failed = await FinishAsync(admin, query["state"], "allowed", "theme");
+            Assert.True(failed.CanRetry);
+            Assert.Contains("frame-ancestors", failed.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Null((await SavedAsync("Pair again")).Tab);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var outcome = await FinishAsync(admin, query["state"], "allowed", "theme");
+
+        Assert.True(outcome.Succeeded, outcome.Message);
+        Assert.Equal("theme", (await SavedAsync("Pair again")).Dock!.Grants);
+        var used = await FinishAsync(admin, query["state"], "allowed", "theme navigate");
+        Assert.False(used.Succeeded || used.CanRetry);
+        Assert.Contains("already used", used.Message, StringComparison.Ordinal);
+        Assert.Equal("theme", (await SavedAsync("Pair again")).Dock!.Grants);
+        // Nor do they use up the checks: looking at the address still works.
+        Assert.NotNull(await ManifestAsync(admin));
+    }
+
+    [Fact]
+    public async Task Of_two_clicks_or_tabs_only_one_finishes()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), Draft("Pair twice"));
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        DockOutcome? second = null;
+        _fixture.BeforeFrame = async () => second = await FinishAsync(admin, query["state"], "allowed", "theme");
+
+        var first = await FinishAsync(admin, query["state"], "allowed", "theme");
+
+        Assert.True(first.Succeeded, first.Message);
+        Assert.False(second!.Succeeded);
+        Assert.Contains("already finishing", second.Message, StringComparison.Ordinal);
+        Assert.False((await FinishAsync(admin, query["state"], "allowed", "theme")).Succeeded);
+        Assert.Equal(1, await InScopeAsync(services => services.GetRequiredService<HomePortDb>().Tabs.CountAsync(t => t.Name == "Pair twice", Ct)));
+    }
+
+    [Fact]
+    public async Task An_app_that_answers_after_the_time_limit_is_docked_by_the_next_try()
+    {
+        await using var app = new FakeDockApp();
+        var slow = new SlowOnce(app.Handler);
+        await using var host = new HomePortFactory
+        {
+            Settings = [("HomePort:PublicUrl", "https://homepage.example.test")],
+            TestServices = services => services.AddSingleton(new DockFetchSettings(TimeSpan.FromSeconds(2), (_, _) => new KeptHandler(slow))),
+        };
+        var user = await host.AddUserAsync("dock-late", GroupLevels.Admin);
+        using var client = await host.SignedInClientAsync(user);
+        string? session = null;
+        await host.UpdateAsync(async db => session = await db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        var admin = new CurrentUser(user.Id, user.Username, GroupLevels.Admin, session);
+        var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest, FakeDockApp.Origin, out _)!;
+        app.FrameAncestors.Add("https://homepage.example.test");
+        await using var scope = host.Services.CreateAsyncScope();
+        var (url, error) = await DockConnect.StartAsync(scope.ServiceProvider, admin, Host, manifest, Everything(manifest), Draft("Late"), Confirmed.Passed, Ct);
+        Assert.True(url is not null, error);
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(url!).Query)["state"].ToString();
+
+        slow.Late = true;
+        var late = await DockConnect.FinishAsync(scope.ServiceProvider, admin, state, "allowed", "theme", null, Ct);
+        await slow.Answered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var tabs = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Tabs.CountAsync(t => t.Name == "Late", Ct);
+        var again = await DockConnect.FinishAsync(scope.ServiceProvider, admin, state, "allowed", "theme", null, Ct);
+
+        Assert.Equal("The app didn't answer in time.", late.Message);
+        Assert.True(late.CanRetry);
+        // Its answer came after all, but nobody was waiting for it any more.
+        Assert.Equal(0, tabs);
+        Assert.True(again.Succeeded, again.Message);
+    }
+
+    /// <summary>Answers one request only after whoever asked gave up.</summary>
+    private sealed class SlowOnce(HttpMessageHandler inner) : HttpMessageHandler
+    {
+        private readonly HttpMessageInvoker _invoker = new(inner, disposeHandler: false);
+
+        public bool Late { get; set; }
+
+        public TaskCompletionSource Answered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Late)
+            {
+                Late = false;
+                var givenUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                await using var registration = cancellationToken.Register(givenUp.SetResult);
+                await givenUp.Task;
+                Answered.SetResult();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            return await _invoker.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task After_cancelling_in_the_app_the_editor_gets_back_what_was_filled_in()
+    {
+        var user = await _fixture.Host.AddUserAsync("dock-back-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.Admin);
+        using var client = await _fixture.Host.SignedInClientAsync(user);
+        string? session = null;
+        await _fixture.Host.UpdateAsync(async db => session = await db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        var admin = new CurrentUser(user.Id, user.Username, GroupLevels.Admin, session);
+        var manifest = await ManifestAsync(admin);
+        var draft = Draft("Pair cancelled");
+        draft.Url = "https://ship.example.test";
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest) with { Capabilities = ["theme"] }, draft);
+
+        var html = await client.GetStringAsync(new Uri($"/admin/dock/return?state={query["state"]}&result=denied", UriKind.Relative), Ct);
+        var pairing = _fixture.Host.Services.GetRequiredService<DockPairing>();
+
+        Assert.Contains("Docking was cancelled on Fake SHIP&#x27;s page.", html, StringComparison.Ordinal);
+        Assert.Contains("Back to the tab", html, StringComparison.Ordinal);
+        Assert.True(pairing.GiveUp(query["state"], admin, keep: true));
+        Assert.False((await FinishAsync(admin, query["state"], "allowed", "theme")).Succeeded);
+        var back = pairing.TakeReturning(admin)!;
+        Assert.Equal(("Pair cancelled", "https://ship.example.test"), (back.Draft.Name, back.Draft.Url));
+        Assert.Equal(["theme"], back.Request.Capabilities);
+    }
+
+    [Theory]
+    [InlineData(404, "text/html", "", nameof(DockMiss.NoManifest))]
+    [InlineData(200, "text/html", "<html>", nameof(DockMiss.NoManifest))]
+    [InlineData(502, "text/html", "", nameof(DockMiss.Unreachable))]
+    [InlineData(200, "application/json", "{}", nameof(DockMiss.Broken))]
+    [InlineData(0, "", "", nameof(DockMiss.Unreachable))]
+    public async Task A_look_tells_an_app_that_cant_dock_from_one_that_doesnt_answer(int status, string type, string body, string expected)
+    {
+        var fetch = new DockFetch(new DockFetchSettings(TimeSpan.FromMinutes(1), (_, _) => new Fixed(status, type, body)), Microsoft.Extensions.Logging.Abstractions.NullLogger<DockFetch>.Instance);
+
+        var found = await fetch.ManifestAsync(new Uri("https://app.example.test/"), Host, Ct);
+
+        Assert.Null(found.Value);
+        Assert.Equal(expected, found.Miss.ToString());
+    }
+
+    private sealed class Fixed(int status, string type, string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => status == 0
+            ? Task.FromException<HttpResponseMessage>(new HttpRequestException("Connection refused"))
+            : Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)status) { Content = new StringContent(body, System.Text.Encoding.UTF8, type) });
+    }
+
+    [Fact]
     public async Task State_only_works_for_the_admin_and_session_that_started_it()
     {
         var admin = await SignInAsync();
@@ -648,21 +804,73 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         return (await HomePort.Web.Tabs.TabFrameHints.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab, Host);
     });
 }
-/// <summary>The pairing store on its own: expiry and the single use.</summary>
+
+/// <summary>The pairing store on its own: expiry, one try at a time, and what goes back into the editor.</summary>
 public sealed class DockPairingStoreTests
 {
-    [Fact]
-    public void A_pairing_expires_after_ten_minutes()
-    {
-        var clock = new ManualClock(DateTimeOffset.UtcNow);
-        var pairing = new DockPairing(clock);
-        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, "session-1");
-        var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest, FakeDockApp.Origin, out _)!;
-        var state = pairing.Start(admin, new Uri("https://homepage.example.test/"), manifest, new DockRequest([], [], [], false), new Tab { Name = "x" });
+    private static readonly CurrentUser Admin = new(1, "admin", GroupLevels.Admin, "session-1");
 
-        clock.Advance(TimeSpan.FromMinutes(9));
-        Assert.NotNull(pairing.Peek(state, admin));
-        clock.Advance(TimeSpan.FromMinutes(2));
-        Assert.Null(pairing.Take(state, admin));
+    private readonly ManualClock _clock = new(DateTimeOffset.UtcNow);
+
+    private (DockPairing Pairing, string State) Started()
+    {
+        var pairing = new DockPairing(_clock);
+        var manifest = DockManifest.Parse(FakeDockApp.DefaultManifest, FakeDockApp.Origin, out _)!;
+        return (pairing, pairing.Start(Admin, new Uri("https://homepage.example.test/"), manifest, new DockRequest([], [], [], false), new Tab { Name = "x" }));
+    }
+
+    [Fact]
+    public void A_pairing_expires_after_ten_minutes_and_what_was_filled_in_after_an_hour()
+    {
+        var (pairing, state) = Started();
+
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        Assert.Equal(DockTurn.Open, pairing.Look(state, Admin).Turn);
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(DockTurn.Over, pairing.Begin(state, Admin).Turn);
+        Assert.True(pairing.GiveUp(state, Admin, keep: true));
+        _clock.Advance(TimeSpan.FromMinutes(50));
+        Assert.Null(pairing.TakeReturning(Admin));
+    }
+
+    [Fact]
+    public void A_failed_try_doesnt_make_a_pairing_last_longer()
+    {
+        var (pairing, state) = Started();
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        pairing.End(pairing.Begin(state, Admin).Pending!, DockTurn.Open);
+
+        _clock.Advance(TimeSpan.FromMinutes(2));
+
+        Assert.Equal(DockTurn.Over, pairing.Begin(state, Admin).Turn);
+    }
+
+    [Fact]
+    public void A_pairing_that_is_being_finished_or_is_done_cant_be_begun_or_given_up()
+    {
+        var (pairing, state) = Started();
+
+        var (turn, pending) = pairing.Begin(state, Admin);
+        Assert.Equal(DockTurn.Open, turn);
+        Assert.Equal(DockTurn.Busy, pairing.Begin(state, Admin).Turn);
+        Assert.False(pairing.GiveUp(state, Admin, keep: true));
+        pairing.End(pending!, DockTurn.Done);
+        Assert.Equal(DockTurn.Done, pairing.Begin(state, Admin).Turn);
+        Assert.False(pairing.GiveUp(state, Admin, keep: true));
+    }
+
+    [Fact]
+    public void Only_the_session_that_started_a_pairing_gets_anything_back_and_only_once()
+    {
+        var (pairing, state) = Started();
+        var other = Admin with { SessionId = "session-2" };
+
+        Assert.Equal((DockTurn.Unknown, null), pairing.Look(state, other));
+        Assert.False(pairing.GiveUp(state, other, keep: true));
+        Assert.True(pairing.GiveUp(state, Admin, keep: true));
+        Assert.Null(pairing.TakeReturning(other));
+        Assert.NotNull(pairing.TakeReturning(Admin));
+        Assert.Null(pairing.TakeReturning(Admin));
+        Assert.Equal(DockTurn.Unknown, pairing.Begin(state, Admin).Turn);
     }
 }

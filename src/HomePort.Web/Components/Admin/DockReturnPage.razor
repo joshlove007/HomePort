@@ -10,31 +10,47 @@
 
 <PageTitle>Docking · Admin · HomePort</PageTitle>
 
-@* Where an app's approval page sends the admin back (protocol §10.3-10.4). Opening it changes nothing: the pairing is
-   used up and the tab saved only when the admin presses Finish, never on the GET the app redirected to. *@
+@* Where an app's approval page sends the admin back (protocol §10.3-10.4). Opening it changes nothing: the tab is saved
+   only when the admin presses Finish, never on the GET the app redirected to. A try that fails leaves the pairing as it
+   was, so the same button tries again. *@
 <AdminPageShell Title="Docking an app" Parent="/admin/tabs">
-    @if (_outcome is { } outcome)
+    <div role="status">
+        @if (_outcome is { } outcome)
+        {
+            <MudAlert Severity="@(outcome.Succeeded ? Severity.Success : Severity.Warning)" Class="mb-3">@outcome.Message</MudAlert>
+        }
+    </div>
+    @if (_outcome is { Succeeded: true } || _turn == DockTurn.Done)
     {
-        <MudAlert Severity="@(outcome.Succeeded ? Severity.Success : Severity.Warning)" role="status">@outcome.Message</MudAlert>
-        <div class="hp-dock-actions mt-3">
-            @if (outcome.Succeeded && _tabName is { } name)
-            {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Components.Portal.TabLink.Href(name)">Open @name</MudButton>
-            }
+        @if (_outcome is null)
+        {
+            <MudAlert Severity="Severity.Info" Class="mb-3">This pairing is finished: @_pending!.Manifest.Name was docked as the tab @TabName.</MudAlert>
+        }
+        <div class="hp-dock-actions">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Components.Portal.TabLink.Href(TabName)">Open @TabName</MudButton>
             <MudButton Variant="Variant.Text" Href="/admin/tabs">Back to Tabs</MudButton>
         </div>
     }
     else if (_pending is not { } pending)
     {
-        <MudAlert Severity="Severity.Warning">This pairing has expired, was already used, or was started by someone else. Start again from the tab's editor.</MudAlert>
+        @if (_outcome is null)
+        {
+            <MudAlert Severity="Severity.Warning">This pairing has expired, was already used, or was started by someone else. Start again from the tab's editor.</MudAlert>
+        }
         <MudButton Class="mt-3" Variant="Variant.Text" Href="/admin/tabs">Back to Tabs</MudButton>
     }
-    else if (Result != "allowed")
+    else if (Result != "allowed" || _turn == DockTurn.Over)
     {
         <MudAlert Severity="Severity.Warning">
-            @(Result == "denied" ? $"{pending.Manifest.Name}'s admin didn't approve docking it." : $"{pending.Manifest.Name} couldn't finish pairing.") Nothing was changed.
+            @(Result == "denied" ? $"Docking was cancelled on {pending.Manifest.Name}'s page."
+              : Result != "allowed" ? $"{pending.Manifest.Name} couldn't finish pairing."
+              : _outcome is not null ? "This pairing can't be finished any more."
+              : "This pairing took longer than 10 minutes, so it has expired.")
+            Nothing was changed, and what you filled in is still here.
         </MudAlert>
-        <MudButton Class="mt-3" Variant="Variant.Text" OnClick="CancelAsync">Back to Tabs</MudButton>
+        <div class="hp-dock-actions mt-3">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="BackToTabAsync">Back to the tab</MudButton>
+        </div>
     }
     else
     {
@@ -45,8 +61,8 @@
         <p>HomePort grants what you asked for and @pending.Manifest.Name approved: @(Grants(pending) is { Count: > 0 } grants ? string.Join(", ", grants) : "nothing beyond showing it").</p>
         <p class="mud-text-secondary">Finish checks that @pending.Manifest.Name now allows HomePort to show it, then saves the tab.</p>
         <div class="hp-dock-actions">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="FinishAsync">@(_busy ? "Checking…" : "Finish")</MudButton>
-            <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CancelAsync">Cancel</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="FinishAsync">@(_busy ? "Checking…" : _outcome is null ? "Finish" : "Try again")</MudButton>
+            <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="BackToTabAsync">Back to the tab</MudButton>
         </div>
     }
 </AdminPageShell>
@@ -75,7 +91,7 @@
 
     private PendingDock? _pending;
     private DockOutcome? _outcome;
-    private string? _tabName;
+    private DockTurn _turn;
     private bool _busy;
 
     protected override async Task OnInitializedAsync()
@@ -87,7 +103,16 @@
             http.Response.Headers.CacheControl = "no-store";
         }
 
-        _pending = Pairing.Peek(State, CurrentUser.From((await AuthenticationState).User));
+        await LookAsync();
+    }
+
+    private string TabName => _pending!.Draft.Name.Trim();
+
+    private async Task LookAsync()
+    {
+        var (turn, pending) = Pairing.Look(State, CurrentUser.From((await AuthenticationState).User));
+        // Kept on the page if it's gone from the store meanwhile (given up in another tab).
+        (_turn, _pending) = (turn, turn == DockTurn.Unknown && _outcome is { Succeeded: true } ? _pending : pending);
     }
 
     private List<string> Grants(PendingDock pending)
@@ -98,12 +123,17 @@
 
     private async Task FinishAsync()
     {
+        if (_busy)
+        {
+            return;
+        }
+
         _busy = true;
         try
         {
-            _tabName = _pending?.Draft.Name.Trim();
             await using var scope = Scopes.CreateAsyncScope();
             _outcome = await DockConnect.FinishAsync(scope.ServiceProvider, CurrentUser.From((await AuthenticationState).User), State, Result, Capabilities, Surfaces, CancellationToken.None, Gated);
+            await LookAsync();
         }
         finally
         {
@@ -111,9 +141,7 @@
         }
     }
 
-    private async Task CancelAsync()
-    {
-        Pairing.Take(State, CurrentUser.From((await AuthenticationState).User));
-        Navigation.NavigateTo("/admin/tabs");
-    }
+    // Into the tab's editor again, with everything filled in as it was.
+    private async Task BackToTabAsync() =>
+        Navigation.NavigateTo(Pairing.GiveUp(State, CurrentUser.From((await AuthenticationState).User), keep: true) ? "/admin/tabs?docking=back" : "/admin/tabs");
 }

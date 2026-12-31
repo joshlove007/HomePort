@@ -29,7 +29,7 @@
         </p>
     </Help>
     <Actions>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ReadShipAsync" Disabled="@(_busy || _saved is null)">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ReadShipAsync" Disabled="@(_busy || _saved is null || NotSetUp)">
             @(_reading ? "Reading SHIP…" : _stored.On ? "Read now" : _snapshot is null ? "Read from SHIP" : "Read again")
         </MudButton>
     </Actions>
@@ -47,7 +47,7 @@
             </div>
             @if (_problem is { } problem)
             {
-                <MudAlert Severity="Severity.Warning" Class="mb-4">@problem</MudAlert>
+                <MudAlert Severity="@(NotSetUp ? Severity.Info : Severity.Warning)" Class="mb-4">@problem</MudAlert>
             }
             @if (_stored.On)
             {
@@ -278,8 +278,12 @@
 
     private object Snapshot => _choices;
 
+    // Nothing is broken then, and there's nothing to read from yet: HomePort doesn't know SHIP's address or its client.
+    private bool NotSetUp => !_stored.On && _issuer is null && _setupProblem is not null;
+
     private (AdminStatus Status, string? Label, string? Detail) State =>
-        _problem is not null ? (AdminStatus.Problem, null, Sync.Status.Problem is null && _stored.On ? "nobody can sign in with SHIP" : "SHIP couldn't be read")
+        NotSetUp ? (AdminStatus.NeedsSetup, null, "SHIP sign-in comes first")
+        : _problem is not null ? (AdminStatus.Problem, null, Sync.Status.Problem is null && _stored.On ? "nobody can sign in with SHIP" : "SHIP couldn't be read")
         : _plan?.Levels.Any(l => l.Frozen) == true ? (AdminStatus.Problem, null, "a group is missing")
         : _plan?.Rows.Any(r => r.NeedsSorting) == true ? (AdminStatus.Problem, null, "some people need sorting out")
         : _stored.Links.Count == 0 ? (AdminStatus.NeedsSetup, null, "no levels linked yet")
