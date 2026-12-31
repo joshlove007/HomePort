@@ -159,12 +159,13 @@
         _saved.Take(Snapshot);
     }
 
-    public async Task SaveAsync()
+    /// <param name="confirmation">Shared by the cards the page saves together.</param>
+    internal async Task SaveAsync(HomePort.Web.Auth.Confirmation confirmation)
     {
         _busy = true;
         try
         {
-            if (await SsoAdmin.SaveJellyfinAsync(Scopes, _caller, _settings!, _apiKey, CancellationToken.None) is { } refused)
+            if (await SsoAdmin.SaveJellyfinAsync(Scopes, _caller, _settings!, _apiKey, confirmation, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused is SsoAdmin.AdminOnly or SsoAdmin.NotAllowed)

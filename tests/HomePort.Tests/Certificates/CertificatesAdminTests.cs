@@ -705,7 +705,7 @@ public sealed class CertificatesAdminTests : IDisposable
             var (report, error) = await BackupsAdmin.RehearseAsync(scope.ServiceProvider, admin, upload, Ct);
             Assert.Null(error);
             Assert.True(report!.Passed, string.Join(' ', report.Problems));
-            Assert.Null((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Ct)).Error);
+            Assert.Null((await BackupsAdmin.StageAsync(scope.ServiceProvider, admin, upload, Confirmed.Again(scope.ServiceProvider, admin), Ct)).Error);
         }
 
         await _factory.DisposeAsync();

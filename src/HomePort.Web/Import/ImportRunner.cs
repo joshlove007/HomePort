@@ -1,6 +1,8 @@
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
 
@@ -43,6 +45,32 @@ internal static partial class ImportRunner
             LogFailed(scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ImportRunner)), exception);
             return (null, UnexpectedError);
         }
+    }
+
+    /// <summary>
+    /// The wizard's import, for an Admin who confirms it's them: it brings accounts and sign-in settings. Refused before
+    /// anything runs. One that stopped over something to agree to leaves a remembered confirmation for the next try.
+    /// </summary>
+    public static async Task<(ImportReport? Report, string? Error, AdminError? Refused)> ApplyAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, string? code,
+        string databasePath, string configPath, string dataPath, ImportOptions options, CancellationToken cancellationToken = default)
+    {
+        var refused = await AdminPage.RunAsCallerAsync(scopes, caller, time, (services, current) => current.GroupId != GroupLevels.Admin
+            ? Task.FromResult<AdminError?>(new AdminError(StatusCodes.Status403Forbidden, "Only admins can do that."))
+            : SignInProof.RequireAndKeepAsync(AdminCall.ForPage(services, current), code, "import-code", cancellationToken));
+        if (refused is not null)
+        {
+            return (null, null, refused);
+        }
+
+        var (report, error) = await RunAsync(scopes, apply: true, databasePath, configPath, dataPath, options, cancellationToken);
+        if (report?.Applied == true)
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            SignInProof.UsedUp(scope.ServiceProvider, caller);
+        }
+
+        return (report, error, null);
     }
 
     /// <summary>The importer, with the credential binding rule it needs to skip secrets (<see cref="CredentialBindings.KeepForImport"/>).</summary>
