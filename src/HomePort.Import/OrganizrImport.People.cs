@@ -50,6 +50,11 @@ public sealed partial class OrganizrImport
         var own = groups.Values.Where(g => !made.ContainsKey(g.Id) && !madeLevels.ContainsKey(g.Id) &&
             !HomePortDb.DefaultGroups.Any(d => d.Id == g.Id && d.Name == g.Name && g.Image is null)).ToHashSet();
         count.Kept = own.Count;
+        foreach (var group in own)
+        {
+            run.OwnGroups[group.Id] = (group.Name, null);
+        }
+
         var ownDefault = groups.Values.FirstOrDefault(g => g.IsDefault && !HomePortDb.DefaultGroups.Any(d => d.IsDefault && d.Id == g.Id) &&
             run.Made.Of(MadeDefaultGroup).GetValueOrDefault(0, -1) != g.Id);
         var keptNames = new List<string>();
@@ -68,6 +73,7 @@ public sealed partial class OrganizrImport
             if (groups.TryGetValue(groupId, out var held) && own.Contains(held))
             {
                 count.Skipped++;
+                run.OwnGroups[groupId] = (held.Name, name);
                 if (!SameName(held.Name, name))
                 {
                     keptNames.Add($"'{held.Name}' (level {groupId.ToString(CultureInfo.InvariantCulture)}, '{name}' in Organizr)");
@@ -147,6 +153,22 @@ public sealed partial class OrganizrImport
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    // First in the report, so it's read before anyone confirms: this is about access, not names.
+    private static void WarnJoining(Run run, SortedDictionary<int, List<string>> joining)
+    {
+        const int Shown = 10;
+        foreach (var (level, names) in joining.Reverse())
+        {
+            var (name, inOrganizr) = run.OwnGroups[level];
+            var people = names.Count == 1 ? "1 person from Organizr gets" : $"{names.Count.ToString(CultureInfo.InvariantCulture)} people from Organizr get";
+            var why = inOrganizr is null ? "their level in Organizr, where no group has it" : $"the level of their Organizr group '{inOrganizr}'";
+            var more = names.Count > Shown ? $" and {(names.Count - Shown).ToString(CultureInfo.InvariantCulture)} more" : string.Empty;
+            run.Report.Warnings.Insert(0, new(ImportSeverity.Warning,
+                $"{people} HomePort's group '{name}' and can open everything that group can, because it has level {level.ToString(CultureInfo.InvariantCulture)}, {why}: " +
+                $"{string.Join(", ", names.Take(Shown))}{more}. If they shouldn't, move them to another group in Organizr before you import."));
+        }
+    }
+
     private async Task ImportUsersAsync(Run run, CancellationToken cancellationToken)
     {
         var count = run.Report.Count("Users");
@@ -183,6 +205,8 @@ public sealed partial class OrganizrImport
             }
         }
 
+        // People who land in a group HomePort's Admin set up for others, because it has the level of their Organizr group.
+        var joining = new SortedDictionary<int, List<string>>();
         var bcryptCount = 0;
         var lockScreenCount = 0;
         var rows = run.Snapshot.Read("users");
@@ -272,6 +296,17 @@ public sealed partial class OrganizrImport
 
             idsByName[FoldAscii(username)] = userId;
             run.ImportedUserIds.Add(userId);
+            if (run.OwnGroups.TryGetValue(groupId.Value, out var ownGroup) && Int(row, "group_id") == groupId &&
+                (ownGroup.InOrganizr is null || !SameName(ownGroup.Name, ownGroup.InOrganizr)))
+            {
+                if (!joining.TryGetValue(groupId.Value, out var names))
+                {
+                    joining[groupId.Value] = names = [];
+                }
+
+                names.Add($"'{username}'");
+            }
+
             run.People[id.Value] = userId;
             var email = Text(row, "email");
             if (email is not null && keptIdentifiers.TryGetValue(UserIdentifier.KeyOf(email), out var emailHolder))
@@ -339,6 +374,7 @@ public sealed partial class OrganizrImport
 
         await db.SaveChangesAsync(cancellationToken);
 
+        WarnJoining(run, joining);
         if (lockScreenCount > 0)
         {
             run.Report.Info($"{lockScreenCount} user(s) had Organizr's lock screen on (an idle tab). That isn't carried over: HomePort's lock is an admin's block, so they can sign in as usual.");

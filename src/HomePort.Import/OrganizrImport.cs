@@ -238,6 +238,9 @@ public sealed partial class OrganizrImport(
         /// <summary>What earlier imports from this install made; this run adds its own.</summary>
         public Made Made { get; set; } = new([], beforeRecord: false);
 
+        /// <summary>Groups made or renamed in HomePort, by level, with Organizr's name for that level (null: it has none).</summary>
+        public Dictionary<int, (string Name, string? InOrganizr)> OwnGroups { get; } = [];
+
         /// <summary>Organizr category id to HomePort's <see cref="Category.CategoryId"/>.</summary>
         public Dictionary<int, int> Categories { get; } = [];
 

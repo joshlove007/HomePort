@@ -141,7 +141,9 @@ HomePort kept that record are recognised by the same id and the same name (or, f
 - **Default category, start-up tab, default bookmark category:** HomePort's own stays.
 - **An imported tab the gate, Dock or another service uses now** isn't updated any more: its address is theirs.
 - **Groups** can't move, because a group's id is its level. One made or renamed in HomePort keeps its name and image, and
-  the people and tabs Organizr has at that level belong to it. The report lists them.
+  the people and tabs Organizr has at that level belong to it. The report lists them. When that gives people a group
+  that isn't theirs in Organizr, the check says so first, before anything is written: which group, how many people, who
+  (the first 10), and that they can open everything the group can.
 
 [Settings](#settings) and [homepage widgets](#homepage-widgets) are different: there's one of each, so Organizr's
 replace what's there. The wizard says so before it runs, and the report names each one that changes.

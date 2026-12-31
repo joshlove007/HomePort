@@ -1042,6 +1042,45 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task The_check_says_who_would_get_a_homeport_groups_access_before_anything_is_written()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Groups.AddRange(new Group { Id = 5, Name = "Contractors" }, new Group { Id = 42, Name = "Board" }, new Group { Id = 50, Name = "Empty" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
+        organizr.Execute("INSERT INTO users SELECT id + 100, 'person' || id, password, NULL, NULL, 'Family', 5, 0, NULL, NULL, 'internal' FROM users");
+
+        var check = await RunAsync(factory, organizr, apply: false);
+
+        Assert.False(check.Applied);
+        await factory.UpdateAsync(async db => Assert.False(await db.Users.AnyAsync(u => u.Username == "alice", Cancel)));
+        Assert.StartsWith("4 people from Organizr get HomePort's group 'Contractors' and can open everything that group can, because it has level 5, the level of their Organizr group 'Family': 'alice', 'person1'", check.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.StartsWith("1 person from Organizr gets HomePort's group 'Board' and can open everything that group can, because it has level 42, their level in Organizr, where no group has it: 'carol'.", check.Warnings[1].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(check.Warnings, w => w.Message.Contains("'Empty'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Nobody_is_said_to_get_a_group_that_is_the_same_in_organizr()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 5, Name = "family" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
+
+        var check = await RunAsync(factory, organizr, apply: false);
+
+        Assert.DoesNotContain(check.Warnings, w => w.Message.Contains("can open everything", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_default_group_chosen_in_homeport_stays_and_a_start_up_tab_nobody_chose_is_reported()
     {
         using var factory = new HomePortFactory();
