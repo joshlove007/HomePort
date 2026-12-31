@@ -121,6 +121,9 @@ public sealed class RegistrationTests : IClassFixture<SelfServiceFixture>
         var html = await RegisterAsync(client, SigninFixture.NewIp(), username, email);
 
         Assert.Contains(message, html, StringComparison.Ordinal);
+        // Focus opens on the field to change, wherever the first one is.
+        var field = message.Contains("email", StringComparison.Ordinal) ? "register-email" : "register-username";
+        Assert.Matches($"<input id=\"{field}\"[^>]* aria-describedby=\"register-error[^>]* aria-invalid=\"true\" autofocus", html);
         Assert.Equal(email == "taken@example.test" ? 1 : 0, await CountAsync(email));
     }
 

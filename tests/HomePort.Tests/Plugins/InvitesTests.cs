@@ -261,6 +261,32 @@ public sealed partial class InvitesTests : IClassFixture<SelfServiceFixture>
         Assert.Equal(to, await _fixture.Factory.QueryAsync(db => db.Users.Where(u => u.Username == "robin-invited").Select(u => u.Email).SingleAsync(Cancel)));
     }
 
+    /// <summary>
+    /// A browser posts <c>Origin: null</c> from a page with <c>Referrer-Policy: no-referrer</c>, and the form refuses
+    /// that. So the page's own policy decides which Origin this sends.
+    /// </summary>
+    [Fact]
+    public async Task The_page_lets_a_browser_send_its_own_form()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+        var code = await CreateAsync(admin, new { });
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        var username = CompatCalls.Unique("browser");
+        var path = $"{InviteRules.RedeemPath}?code={code}";
+
+        using var get = await guest.GetAsync(new Uri(path, UriKind.Relative), Cancel);
+        var policy = get.Headers.GetValues("Referrer-Policy").Single();
+        guest.DefaultRequestHeaders.Add("Origin", policy == "no-referrer" ? "null" : guest.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        guest.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        var done = await SelfServiceFixture.TextAsync(await SelfServiceFixture.PostPageAsync(guest, ip, InviteRules.RedeemPath, "invite",
+            [("Code", code), ("Username", username), ("Email", $"{username}@example.test"), ("Password", Password), ("Confirm", Password)]));
+
+        Assert.Equal("same-origin", policy);
+        Assert.Contains("Account created", done, StringComparison.Ordinal);
+    }
+
     private Task UseAsync(InvitesSettings settings) => _fixture.Signin.SaveAsync(InvitesSettings.Section, settings);
 
     private async Task<HttpClient> SignInAsync(int group) =>

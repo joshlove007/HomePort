@@ -33,25 +33,25 @@
         <h1>Create an account</h1>
         @if (_error is not null)
         {
-            <p class="hp-signin-error" role="alert" id="register-error">@_error</p>
+            <p class="hp-signin-error" role="alert" id="@_error.Id">@_error.Message</p>
         }
 
-        <form method="post" @formname="register" @onsubmit="RegisterAsync" class="hp-signin-form" aria-describedby="@(_error is null ? null : "register-error")">
+        <form method="post" @formname="register" @onsubmit="RegisterAsync" class="hp-signin-form">
             <AntiforgeryToken />
             <label for="register-username">User name</label>
             <input id="register-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false"
-                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+" aria-describedby="register-username-hint" autofocus />
+                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+" @attributes="@FormError.Attributes(_error, "register-username", hint: "register-username-hint", first: true)" />
             <p class="hp-signin-hint" id="register-username-hint">Letters, digits, dots, dashes and underscores.</p>
             <label for="register-email">Email</label>
             <input id="register-email" name="Email" type="email" value="@Email" autocomplete="email" spellcheck="false" required maxlength="@UserRules.EmailLimit"
-                   aria-describedby="@(_state.VerifiesEmail ? "register-email-hint" : null)" />
+                   @attributes="@FormError.Attributes(_error, "register-email", hint: _state.VerifiesEmail ? "register-email-hint" : null)" />
             @if (_state.VerifiesEmail)
             {
                 <p class="hp-signin-hint" id="register-email-hint">We'll send a link there to confirm it's yours.</p>
             }
             <label for="register-password">Password</label>
             <input id="register-password" name="Password" type="password" autocomplete="new-password" required
-                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" aria-describedby="register-password-hint" />
+                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" @attributes="@FormError.Attributes(_error, "register-password", hint: "register-password-hint")" />
             <p class="hp-signin-hint" id="register-password-hint">At least @PasswordDialog.MinimumLength characters.</p>
             <label for="register-confirm">Password again</label>
             <input id="register-confirm" name="Confirm" type="password" autocomplete="new-password" required
@@ -59,7 +59,7 @@
             @if (_state.NeedsPassword)
             {
                 <label for="register-code">Registration password</label>
-                <input id="register-code" name="RegistrationPassword" type="password" autocomplete="off" required aria-describedby="register-code-hint" />
+                <input id="register-code" name="RegistrationPassword" type="password" autocomplete="off" required @attributes="@FormError.Attributes(_error, "register-code", hint: "register-code-hint")" />
                 <p class="hp-signin-hint" id="register-code-hint">The password your administrator gave you for creating accounts.</p>
             }
             <button type="submit" class="hp-button">Create account</button>
@@ -89,7 +89,7 @@
 
     private RegistrationState _state = new(false, false, false, null);
     private RegistrationResult? _result;
-    private string? _error;
+    private FormError? _error;
 
     // Blazor only runs a form's handler if that form is on the page, so a post always renders it first.
     private bool _posting;
@@ -104,7 +104,7 @@
     {
         _result = await Registration.RegisterAsync(HttpContext, new RegistrationForm(Username, Email, Password, Confirm, RegistrationPassword));
         _posting = false;
-        _error = _result switch
+        var message = _result switch
         {
             RegistrationResult.Limited => "That's a lot of attempts. Please try again later.",
             RegistrationResult.WrongPassword => "That registration password isn't right.",
@@ -118,6 +118,15 @@
             RegistrationResult.CrossSite => "Please submit the form from this page.",
             _ => null,
         };
+        _error = message is null ? null : new FormError("register-error", message, _result switch
+        {
+            RegistrationResult.WrongPassword => "register-code",
+            RegistrationResult.BadUsername or RegistrationResult.UsernameTaken => "register-username",
+            RegistrationResult.BadEmail or RegistrationResult.EmailTaken => "register-email",
+            // Neither password comes back in the page, so both are typed again from the first one.
+            RegistrationResult.TooShort or RegistrationResult.TooLong or RegistrationResult.Mismatch => "register-password",
+            _ => null,
+        });
         if (_result == RegistrationResult.NotOffered)
         {
             _state = _state with { Open = false };

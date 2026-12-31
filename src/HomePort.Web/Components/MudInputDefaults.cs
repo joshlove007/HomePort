@@ -8,7 +8,8 @@ namespace HomePort.Web.Components;
 /// Creates the UI's components (in place of the framework's activator) and gives every MudBlazor text field, numeric
 /// field, select, autocomplete and picker the admin form look before its parameters are set: outlined and dense. So
 /// all forms match without each page saying so, and a page that passes its own <c>Variant</c> or <c>Margin</c> still
-/// gets it. MudBlazor 9 has no global input defaults of its own.
+/// gets it. MudBlazor 9 has no global input defaults of its own. It also names the loading bars ("Loading") for screen
+/// readers, unless a page gives one an <c>aria-label</c> of its own.
 /// </summary>
 internal sealed class MudInputDefaults(IServiceProvider services) : IComponentActivator
 {
@@ -34,6 +35,13 @@ internal sealed class MudInputDefaults(IServiceProvider services) : IComponentAc
 
     private static Action<IComponent>? FindDefaults(Type type)
     {
+        if (type == typeof(MudProgressLinear))
+        {
+            // A dictionary each: it belongs to the component. Attributes written on the page replace it as a whole.
+            var attributes = type.GetProperty(nameof(MudProgressLinear.UserAttributes))!;
+            return component => attributes.SetValue(component, new Dictionary<string, object?> { ["aria-label"] = "Loading" });
+        }
+
         for (var current = type; current is not null; current = current.BaseType)
         {
             if (current.IsGenericType &&

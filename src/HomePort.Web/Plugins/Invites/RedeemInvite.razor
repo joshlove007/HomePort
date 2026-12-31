@@ -25,27 +25,27 @@
         <p class="hp-signin-intro">Enter the code you were given and choose how you'll sign in.</p>
         @if (_error is not null)
         {
-            <p class="hp-signin-error" role="alert" id="invite-error">@_error</p>
+            <p class="hp-signin-error" role="alert" id="@_error.Id">@_error.Message</p>
         }
 
-        <form method="post" action="@InviteRules.RedeemPath" @formname="invite" @onsubmit="RedeemAsync" class="hp-signin-form" aria-describedby="@(_error is null ? null : "invite-error")">
+        <form method="post" action="@InviteRules.RedeemPath" @formname="invite" @onsubmit="RedeemAsync" class="hp-signin-form">
             <AntiforgeryToken />
             <label for="invite-code">Invite code</label>
             <input id="invite-code" name="Code" value="@Code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="64"
-                   aria-describedby="invite-code-hint" autofocus="@(string.IsNullOrEmpty(Code))" />
+                   @attributes="@FormError.Attributes(_error, "invite-code", hint: "invite-code-hint", first: string.IsNullOrEmpty(Code))" />
             <p class="hp-signin-hint" id="invite-code-hint">Like ABCD-EFGH-JKLM. Dashes and spaces don't matter.</p>
             <label for="invite-username">User name</label>
             <input id="invite-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false"
-                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+" aria-describedby="invite-username-hint"
-                   autofocus="@(!string.IsNullOrEmpty(Code))" />
+                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+"
+                   @attributes="@FormError.Attributes(_error, "invite-username", hint: "invite-username-hint", first: !string.IsNullOrEmpty(Code))" />
             <p class="hp-signin-hint" id="invite-username-hint">Letters, digits, dots, dashes and underscores.</p>
             <label for="invite-email">Email</label>
             <input id="invite-email" name="Email" type="email" value="@Email" autocomplete="email" spellcheck="false" required maxlength="@UserRules.EmailLimit"
-                   aria-describedby="invite-email-hint" />
+                   @attributes="@FormError.Attributes(_error, "invite-email", hint: "invite-email-hint")" />
             <p class="hp-signin-hint" id="invite-email-hint">If the invite was emailed to you, your account gets that address.</p>
             <label for="invite-password">Password</label>
             <input id="invite-password" name="Password" type="password" autocomplete="new-password" required
-                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" aria-describedby="invite-password-hint" />
+                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" @attributes="@FormError.Attributes(_error, "invite-password", hint: "invite-password-hint")" />
             <p class="hp-signin-hint" id="invite-password-hint">At least @PasswordDialog.MinimumLength characters.</p>
             <label for="invite-confirm">Password again</label>
             <input id="invite-confirm" name="Confirm" type="password" autocomplete="new-password" required
@@ -81,19 +81,20 @@
 
     private RedeemResult? _result;
     private bool _offered;
-    private string? _error;
+    private FormError? _error;
 
     protected override async Task OnInitializedAsync()
     {
-        // The code is a credential: never cached, never sent on as a referrer.
+        // The code is a credential: never cached, never sent on to another site (same-origin, not no-referrer, which would
+        // make the browser send "Origin: null" with the form and fail the same-origin check).
         HttpContext.Response.Headers.CacheControl = "no-store";
-        HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+        HttpContext.Response.Headers["Referrer-Policy"] = "same-origin";
         _offered = await InviteRules.IsOfferedAsync(HttpContext.RequestServices, HttpContext.RequestAborted);
         if (HttpMethods.IsGet(HttpContext.Request.Method) && !string.IsNullOrWhiteSpace(LinkCode) && _offered)
         {
             Code = InviteRules.Format(LinkCode);
             var (result, invite) = await InviteRules.CheckAsync(HttpContext, LinkCode);
-            _error = Message(result);
+            _error = Error(result);
             Email ??= invite?.Email;
         }
     }
@@ -103,8 +104,18 @@
         var (result, _) = await InviteRules.RedeemAsync(HttpContext, new RedeemForm(Code, Username, Email, Password, Confirm));
         _result = result;
         _offered = result != RedeemResult.NotOffered;
-        _error = Message(result);
+        _error = Error(result);
     }
+
+    private static FormError? Error(RedeemResult result) => Message(result) is not { } message ? null : new FormError("invite-error", message, result switch
+    {
+        RedeemResult.InvalidCode => "invite-code",
+        RedeemResult.BadUsername or RedeemResult.UsernameTaken => "invite-username",
+        RedeemResult.BadEmail or RedeemResult.EmailTaken => "invite-email",
+        // Neither password comes back in the page, so both are typed again from the first one.
+        RedeemResult.TooShort or RedeemResult.TooLong or RedeemResult.Mismatch => "invite-password",
+        _ => null,
+    });
 
     private static string? Message(RedeemResult result) => result switch
     {

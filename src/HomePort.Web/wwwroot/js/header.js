@@ -107,7 +107,7 @@
     });
     const empty = panel.querySelector('[data-hp-launcher-empty]');
     if (empty) {
-      empty.textContent = shown > 0 ? '' : 'No apps match';
+      empty.textContent = shown > 0 ? '' : empty.dataset.hpNoMatch;
     }
   };
 

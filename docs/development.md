@@ -493,6 +493,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
   the next render (`AdminPage.OnAfterRenderAsync`; a page overriding it calls the base).
+- **Loading bars** (`MudProgressLinear`) are called "Loading" for screen readers without the page saying so
+  (`MudInputDefaults.cs`); give one an `aria-label` when it stands for something else ("Working").
 - **Destructive actions** look the same everywhere: a grey outline icon (`Class="hp-danger-icon"` on a
   `MudIconButton`, or `hp-menu-danger` on a kebab menu's Delete) that turns red only when pointed at or focused, and
   a confirm dialog whose button is the one red thing (`AdminPage.ConfirmAsync`, `UserConfirmDialog`: a filled
@@ -1126,16 +1128,23 @@ response change belongs there too, with a test in `tests/HomePort.Tests/Gate/Gat
 
 ### UI language and accessibility
 
-The page is still English (`<html lang="en">`). The shared quick switcher and skip links can also use French when the
-browser's `Accept-Language` requests it; translated fragments declare their own `lang`. Other UI is English, and missing
+The page is still English (`<html lang="en">`). The shared header (its menus, the app launcher and the theme choice), the
+quick switcher and the skip links can also use French when the browser's `Accept-Language` requests it; translated fragments declare their own `lang`. Other UI is English, and missing
 translations fall back to English. This scaffold deliberately doesn't change the web project's invariant globalization
 or require ICU in the Docker image.
 
 Add a key and English value to `Components/UiText-en.json`, and its French value to `UiText-fr.json`. Read it in
 static Razor with `UiText.For(HttpContext.Request)`, or use `HeaderModel.UiLanguage` when a header survives into
 interactive rendering. Keep user-supplied names and unlocalized app content out of translated containers (`lang="und"`
-means unknown). Set the document language only once its main content is translated. The quick switcher keeps its combobox
+means unknown; `UiText.NameLanguageAttribute` gives it where the text around a name is translated). A script takes its
+words from a `data-` attribute the page rendered, never from its own source. Set the document language only once its main content is translated. The quick switcher keeps its combobox
 and opener in sync, traps focus, and announces result counts; the portal and admin have a keyboard skip link.
+
+A static form that comes back refused (setup, sign-up, invites, password reset, account) says what's wrong with a
+`FormError` (`Components/Portal/FormError.cs`): the message, and the id of the field to fix. Put
+`@attributes="@FormError.Attributes(_error, "field-id", hint: "hint-id")"` on each field that can be to blame, in place of
+`aria-describedby` and `autofocus`. That field takes focus when the page opens, is marked `aria-invalid`, and is
+described by the message. An error about no field ("Too many attempts") goes with the field marked `first`.
 
 ### Header
 

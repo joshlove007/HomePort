@@ -356,8 +356,13 @@ public sealed class SetupTokenTests
         Assert.Contains("Finish setting up HomePort", card, StringComparison.Ordinal);
         Assert.Contains("docker logs homeport 2&gt;&amp;1 | grep &quot;Setup token&quot;", card, StringComparison.Ordinal);
         Assert.DoesNotContain(token, card, StringComparison.Ordinal);
-        Assert.Contains("That setup token didn&#x27;t work", await wrong.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
-        Assert.Contains("The two passwords don&#x27;t match", await mismatch.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        var wrongPage = await wrong.Content.ReadAsStringAsync(Cancel);
+        var mismatchPage = await mismatch.Content.ReadAsStringAsync(Cancel);
+        Assert.Contains("That setup token didn&#x27;t work", wrongPage, StringComparison.Ordinal);
+        Assert.Matches("<input id=\"firstrun-token\"[^>]* aria-describedby=\"firstrun-error\" aria-invalid=\"true\" autofocus", wrongPage);
+        Assert.Contains("The two passwords don&#x27;t match", mismatchPage, StringComparison.Ordinal);
+        Assert.Matches("<input id=\"firstrun-password\"[^>]* aria-describedby=\"firstrun-error firstrun-password-hint\" aria-invalid=\"true\" autofocus", mismatchPage);
+        Assert.DoesNotContain("autofocus", card, StringComparison.Ordinal);
         Assert.False(nobodyYet);
         // The new Admin is signed in and lands on the Overview.
         Assert.Equal(HttpStatusCode.Redirect, made.StatusCode);
