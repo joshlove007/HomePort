@@ -603,6 +603,7 @@ public sealed class AdminOverviewTests : IDisposable
     private Task EnableFlakyAsync() => _factory.UpdateAsync(db =>
     {
         db.HomepageItems.Add(new HomepageItem { Type = FlakyWidget.TypeId, Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+        db.Tabs.Add(new Tab { Name = "Homepage", Url = "/homepage", Type = TabType.Internal, Enabled = true });
         return db.SaveChangesAsync(Ct);
     });
 

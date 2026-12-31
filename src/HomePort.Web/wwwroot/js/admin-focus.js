@@ -69,5 +69,12 @@
       opener = null;
       focus(element);
     },
+    // Something new on the page (what Test connection found): scrolled into view, clear of the header and the
+    // unsaved-changes bar (scroll-margin in admin-pages.css), without moving the focus.
+    reveal(element) {
+      if (element instanceof HTMLElement && element.isConnected) {
+        element.scrollIntoView({ block: 'nearest' });
+      }
+    },
   };
 })();

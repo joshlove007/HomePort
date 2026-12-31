@@ -64,10 +64,7 @@
                 </MudCardActions>
             </MudCard>
 
-            @if (_test is { } test)
-            {
-                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)">@test.Message</MudAlert>
-            }
+            <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />

@@ -66,10 +66,7 @@
                 {
                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save the client id and secret first.</MudText>
                 }
-                @if (_test is { } test)
-                {
-                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
-                }
+                <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" Class="mt-4" />
             </MudPaper>
 
             <MudPaper Outlined="true" Class="pa-4">

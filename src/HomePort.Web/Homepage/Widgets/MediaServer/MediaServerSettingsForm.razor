@@ -112,10 +112,7 @@
                     </MudCardContent>
                 </MudCard>
 
-                @if (_test is { } test)
-                {
-                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)">@test.Message</MudAlert>
-                }
+                <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />
 
                 <div>
                 </div>

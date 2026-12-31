@@ -11,6 +11,7 @@
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @inject HomepageWidgets Widgets
+@inject WidgetHealth Health
 @inject HomePortOptions Options
 
 <PageTitle>Homepage · Admin · HomePort</PageTitle>
@@ -23,6 +24,7 @@
         }
         else
         {
+            <HomepageTabNotice Class="mb-6" />
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">On your homepage</MudText>
             <MudText Class="mud-text-secondary mb-3">
                 In this order; drag a row by its handle to move it. Widgets that need setup stay hidden until their settings are
@@ -51,7 +53,7 @@
                                 }
                                 else
                                 {
-                                    <StatusBadge Status="context.Status" />
+                                    <WidgetStatusBadge Status="context.Status" Unchecked="context.Unchecked" />
                                 }
                             </div>
                             @if (context.Parts is { } parts)
@@ -107,7 +109,7 @@
                         <div class="hp-gallery-actions">
                             @if (row.Enabled)
                             {
-                                <StatusBadge Status="row.Status" />
+                                <WidgetStatusBadge Status="row.Status" Unchecked="row.Unchecked" />
                                 @if (href is not null)
                                 {
                                     <MudButton Href="@href" Variant="Variant.Text" Size="Size.Small" aria-label="@($"{row.Title} settings")">Settings</MudButton>
@@ -252,7 +254,7 @@
         ChangeAsync(HomepageWidgetRows.SaveItem(row, row.Enabled, groupId, Time), $"Saved who sees {row.Title}");
 
     private Task SetRefreshAsync(WidgetRow row, int? seconds) =>
-        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time), $"Saved how often {row.Title} refreshes");
+        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time, Health), $"Saved how often {row.Title} refreshes");
 
     private async Task OnDroppedAsync(MudItemDropInfo<WidgetRow> drop)
     {

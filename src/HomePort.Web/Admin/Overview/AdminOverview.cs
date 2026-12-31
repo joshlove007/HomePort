@@ -80,6 +80,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         // Front door only has no homepage, so its widgets are neither a step nor a health row.
         var frontDoor = await PortalMode.IsFrontDoorAsync(settings, cancellationToken);
+        var homepageShown = (await HomepageTab.FindAsync(db, settings, cancellationToken)).Shown;
         var setup = new List<SetupStep>
         {
             new("Add your apps as tabs", tabs > 0 ? $"{HumanText.Count(tabs, "tab")} in the menu." : "Tabs are the apps in the portal's menu.", "/admin/tabs", tabs > 0),
@@ -87,8 +88,10 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         if (!frontDoor)
         {
             setup.Add(new("Turn on homepage widgets",
-                widgetTypes.Count > 0 ? $"{HumanText.Count(widgetTypes.Count, "widget")} on." : "Live cards for media, downloads, calendars and more.",
-                "/admin/homepage", widgetTypes.Count > 0));
+                widgetTypes.Count == 0 ? "Live cards for media, downloads, calendars and more."
+                    : homepageShown ? $"{HumanText.Count(widgetTypes.Count, "widget")} on."
+                    : $"{HumanText.Count(widgetTypes.Count, "widget")} on, but no tab shows the homepage yet.",
+                "/admin/homepage", widgetTypes.Count > 0 && homepageShown));
         }
 
         setup.Add(new("Choose how people sign in", SignInHint(sso, ldap), "/admin/signin", sso.Count > 0 || ldap.UsedForSignIn || signinSaved));
@@ -132,7 +135,8 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         if (!frontDoor)
         {
-            health.Add(WidgetRow(widgetTypes, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
+            var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => (DateTime?)s.Updated, cancellationToken);
+            health.Add(WidgetRow(widgetTypes, homepageShown, saved, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
         }
         if (SsoRow(oidc, services.GetRequiredService<EntraCertificate>(), now) is { } ssoRow)
         {
@@ -377,15 +381,22 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         : ldap.UsedForSignIn ? "Passwords are checked against your directory."
         : "HomePort passwords, a directory (LDAP) or single sign-on.";
 
-    private static HealthRow WidgetRow(List<string> enabled, WidgetHealth health, HomepageWidgets widgets, DateTime now)
+    private static HealthRow WidgetRow(
+        List<string> enabled, bool shown, Dictionary<string, DateTime?> saved, WidgetHealth health, HomepageWidgets widgets, DateTime now)
     {
         if (enabled.Count == 0)
         {
             return new("Homepage widgets", "None on", HealthLevel.Neutral, Href: "/admin/homepage", LinkText: "Set up");
         }
 
+        if (!shown)
+        {
+            return new("Homepage widgets", $"{enabled.Count} on, but nobody can see them", HealthLevel.Warn, "No tab shows the homepage", "/admin/homepage", "Fix");
+        }
+
         var loads = health.Snapshot().Where(load => enabled.Contains(load.Key)).ToList();
-        var failing = loads.Where(load => load.Value.Failing).Select(load => widgets.Find(load.Key)?.Title ?? load.Key).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var failing = loads.Where(load => load.Value.Failing && load.Value.Holds(widgets.Find(load.Key) is { } widget ? saved.GetValueOrDefault(widget.SettingsSection) : null))
+            .Select(load => widgets.Find(load.Key)?.Title ?? load.Key).Order(StringComparer.OrdinalIgnoreCase).ToList();
         var lastGood = loads.Select(load => load.Value.LastSuccess).Max();
         var failures = loads.Sum(load => load.Value.Failures);
         var lastGoodText = lastGood is { } good ? $"Last good load {HumanText.Ago(good, now)}" : "No good load yet";

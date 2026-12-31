@@ -58,6 +58,10 @@ public partial class SpeedtestWidget
             ? null
             : "speedtestURL";
 
+    /// <summary>Without a tracker the card shows the Speedtest plugin's results, which HomePort keeps itself.</summary>
+    public override async Task<bool> ReadsAppAsync(HomepageWidgetContext context) =>
+        SpeedtestFeed.ServerFor(await ReadSavedAsync(context)) is not null;
+
     /// <summary>The settings as the gate read them (<see cref="HomepageWidgetContext.SnapshotAsync"/>): the tracker the card then calls.</summary>
     internal static Task<SpeedtestSettings> ReadSavedAsync(HomepageWidgetContext context) =>
         context.SnapshotAsync(() => context.GetSettingsAsync<SpeedtestSettings>());

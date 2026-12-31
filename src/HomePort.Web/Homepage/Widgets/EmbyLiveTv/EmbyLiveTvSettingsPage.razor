@@ -44,10 +44,7 @@
                 <div class="mt-4">
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
                 </div>
-                @if (_test is { } test)
-                {
-                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
-                }
+                <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" Class="mt-4" />
             </MudPaper>
             <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
         }

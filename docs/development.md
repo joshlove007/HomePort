@@ -1719,6 +1719,8 @@ How it fits together:
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
   and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
+  Without an enabled homepage tab nobody sees any of it (`Homepage/HomepageTab.cs`): *Admin > Portal > Homepage*, the
+  settings page of a widget that's on and the Overview say so, and the first two offer to add the tab or turn it on.
   Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
   so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
   need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>
@@ -1803,7 +1805,12 @@ How it fits together:
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
   `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
   `@attribute [AdminNav("<Name>", Icon = Icons.Material.Filled.<Icon>, Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
-  widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`.
+  widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`. *Test connection* shows its
+  result with `<ConnectionResult Result="_test" Unsaved="_saved.IsDirty(Snapshot)" />`: it scrolls clear of the
+  unsaved-changes bar, and a test of the saved settings also sets the widget's status.
+- **Status on the admin pages.** OK means the app answered the last time it was asked, by the homepage or by a test of
+  the saved settings (`WidgetHealth`). Until then, and again after its settings are saved, a widget says "Not checked
+  yet". One made of HomePort's own data overrides `ReadsAppAsync` with false and is OK at once.
 - **Images.** `GET /api/v2/homepage/image?source=<type>&img=..&height=..&width=..&key=..[&type=..]` checks the gate of
   the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Height and
   width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be

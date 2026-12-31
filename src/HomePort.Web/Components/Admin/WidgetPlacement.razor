@@ -4,12 +4,17 @@
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @inject HomepageWidgets Widgets
+@inject WidgetHealth Health
 
 @* At the top of a widget's settings page (AdminLayout puts it there): whether its widgets are on the homepage, who
    sees them and how often they refresh. The same switches as on the Homepage page. It reloads when the page saves, so
    "Needs setup" follows the page's own settings. *@
 @if (_rows is { Count: > 0 })
 {
+    @if (_rows.Exists(row => row.Enabled))
+    {
+        <HomepageTabNotice Class="mb-4" />
+    }
     <MudPaper Outlined="true" Class="pa-3 mb-6 hp-admin-placement">
         @foreach (var row in _rows)
         {
@@ -17,7 +22,7 @@
                 <span class="hp-list-tile"><TabIconView Icon="@(row.Widget is { } widget ? TabIcons.Known(widget.Icon) : TabIcon.Fallback)" /></span>
                 <div class="hp-admin-card-body" style="min-width: 10rem">
                     <div class="hp-admin-card-title">@row.Title</div>
-                    <StatusBadge Status="row.Status" />
+                    <WidgetStatusBadge Status="row.Status" Unchecked="row.Unchecked" />
                 </div>
                 <WidgetRowControls @key="(row.Type, Refusals)" Title="@row.Title" Enabled="row.Enabled" GroupId="row.GroupId" RefreshSeconds="row.RefreshSeconds"
                                    DefaultRefreshSeconds="row.Widget?.Attribute.RefreshSeconds" ShowRefresh="ShowRefresh" GroupChoices="_groupChoices"
@@ -77,7 +82,7 @@
         ChangeAsync(HomepageWidgetRows.SaveItem(row, row.Enabled, groupId, Time), $"Saved who sees {row.Title}");
 
     private Task SetRefreshAsync(WidgetRow row, int? seconds) =>
-        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time), $"Saved how often {row.Title} refreshes");
+        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time, Health), $"Saved how often {row.Title} refreshes");
 
     public void Dispose() => Changes.Saved -= OnSaved;
 }

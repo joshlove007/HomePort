@@ -90,10 +90,7 @@
                 </MudCardActions>
             </MudCard>
 
-            @if (_result is not null)
-            {
-                <MudAlert Severity="_resultOk ? Severity.Success : Severity.Error" Class="mt-4" role="status">@_result</MudAlert>
-            }
+            <ConnectionResult Result="_result" Unsaved="_saved.IsDirty(Snapshot)" Class="mt-4" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -119,8 +116,7 @@
     private bool _hasPassword;
     private bool _isAdmin;
     private IReadOnlyList<UnifiSite> _sites = [];
-    private string? _result;
-    private bool _resultOk;
+    private (bool Ok, string Message)? _result;
 
     private IntegrationServer? Server => IntegrationServer.Create(_url, _disableCertCheck, _useCustomCertificate);
 
@@ -242,5 +238,5 @@
         }
     }
 
-    private void Show(bool ok, string message) => (_resultOk, _result) = (ok, message);
+    private void Show(bool ok, string message) => _result = (ok, message);
 }

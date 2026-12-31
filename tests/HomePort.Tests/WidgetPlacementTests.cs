@@ -121,13 +121,13 @@ public sealed class WidgetPlacementTests : IDisposable
         // The page redraws on its own once told; the limit only turns a page that never does into a failure.
         var html = string.Empty;
         var until = DateTime.UtcNow.AddMinutes(2);
-        while (!html.Contains("hp-status-ok", StringComparison.Ordinal) && DateTime.UtcNow < until)
+        while (!html.Contains("Not checked yet", StringComparison.Ordinal) && DateTime.UtcNow < until)
         {
             await Task.Delay(50, Ct);
             html = await renderer.Dispatcher.InvokeAsync(output.ToHtmlString);
         }
 
-        Assert.Contains("hp-status-ok", html, StringComparison.Ordinal);
+        Assert.Contains("Not checked yet", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Needs setup", html, StringComparison.Ordinal);
     }
 

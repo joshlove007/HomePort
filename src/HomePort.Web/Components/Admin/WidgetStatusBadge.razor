@@ -1,0 +1,18 @@
+@* A homepage widget's status. OK means its app answered the last time it was asked; until it was, the badge says so. *@
+@if (Status == AdminStatus.Ok && Unchecked)
+{
+    <StatusBadge Status="AdminStatus.Off" Label="Not checked yet" Title="HomePort hasn't asked this app anything with these settings yet. The homepage does when somebody opens it, and so does Test connection." />
+}
+else
+{
+    <StatusBadge Status="Status" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminStatus Status { get; set; }
+
+    /// <summary>Its app hasn't been asked anything with the settings it has now (<see cref="WidgetRow"/>).</summary>
+    [Parameter, EditorRequired]
+    public bool Unchecked { get; set; }
+}

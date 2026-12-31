@@ -43,10 +43,7 @@
                     <div>
                         <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
                     </div>
-                    @if (_test is { } test)
-                    {
-                        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-                    }
+                    <ConnectionResult Result="_test" Unsaved="_saved.IsDirty(_form)" />
                 </MudStack>
             </MudPaper>
 
