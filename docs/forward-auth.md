@@ -402,6 +402,10 @@ first asks SQLite whether anything was committed since it last looked (`PRAGMA d
 keeps open for this, no table read) and only then reads that stamp again, once for all the checks waiting on it. Only
 a change made directly in the database waits up to 5 seconds.
 
+Checks cover new requests only. Your proxy holds the connections, so a WebSocket, stream or download that's already
+open stays open after someone signs out or loses access. The built-in gate does end those
+([When access ends](gate.md#when-access-ends)).
+
 ## How this differs from Organizr
 
 - The client address comes from `X-Forwarded-For` only when the request comes from a trusted proxy, and then it is the

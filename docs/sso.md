@@ -236,9 +236,9 @@ to a different directory, and the page says so.
 **What following SHIP will mean.** Someone disabled in SHIP loses access; a lockout there only blocks new sign-ins.
 Someone in none of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
 changes in HomePort too, so apps that know people by user name may see a new person. If somebody else in HomePort
-already has the new name, the old one stays and the preview shows it as something to sort out. That only stops the
-rename: someone who is disabled in SHIP or loses a level still does. The same goes for an account that's tied to two
-people: it never keeps more than the better of the two would have.
+already has the new name, or it's longer than 100 characters, the old one stays and the preview shows it as something
+to sort out. That only stops the rename: someone who is disabled in SHIP or loses a level still does. The same goes
+for an account that's tied to two people: it never keeps more than the better of the two would have.
 
 **The list** starts with what matters most: people who would lose access or get a lower level, then new Admins and
 Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search finds people by
@@ -263,6 +263,24 @@ again, up to three times.
 
 The page also lists what would stop working, such as signing in with a HomePort password and API tokens whose owner
 would no longer be an Admin. Saving the levels writes each level and its group, before and after, to the audit log.
+
+### The Local account
+
+One emergency Admin that can always sign in, also when SHIP is down or set up wrong. Set it up under **Admin → Single
+sign-on → Local account** (Admins only): pick a user name nobody has in SHIP, a password, and scan the code with an
+authenticator app. Keep the recovery codes and the address somewhere you can reach without HomePort.
+
+- It signs in only at `/signin/local`, with the password and a code together. Everywhere else its name is unknown:
+  the normal sign-in page, the API, the directory, single sign-on and password reset by email.
+- Every sign-in sends a security alert, whatever the alert switches say. So does a right password with a wrong code.
+- Each address gets 10 tries in 15 minutes. The account itself is never locked, since anyone could then shut it out;
+  tries only get a few seconds slower while they keep failing. Too many wrong codes after the right password do pause
+  it, for up to 15 minutes, but that takes knowing the password. Setting it up again ends that pause.
+- Nobody can disable, lock or demote it, link it to anything, or turn off its two-factor sign-in. Its user name and
+  password can't be changed on the Users page or through the API. An Admin can set it up again or delete it on its own
+  page, after confirming it's them, and both send a security alert.
+- Lost the phone or the password? **Set it up again** on the same page, or run
+  [`admin local-account`](admin-cli.md#commands) on the server when nobody can sign in.
 
 ## Signing in to HomePort with an identity provider
 

@@ -175,6 +175,35 @@ public sealed class ShipPlannerTests : IDisposable
     }
 
     [Fact]
+    public void A_user_name_that_is_too_long_is_a_conflict_and_never_shortened()
+    {
+        var known = _ship.Person(new string('a', 101));
+        var added = _ship.Person(new string('b', 101));
+        var fits = _ship.Person(new string('c', 100));
+        var family = _ship.Group("Family", [known, added, fits]);
+
+        var plan = Plan([Link(GroupLevels.User, family)], Account(1, "alex", GroupLevels.User, known));
+
+        var kept = Assert.Single(plan.Rows, r => r.ShipId == known);
+        Assert.Equal((ShipOutcome.Conflict, GroupLevels.User), (kept.Outcome, kept.After!.Value));
+        Assert.Equal(ShipOutcome.Conflict, Assert.Single(plan.Rows, r => r.ShipId == added).Outcome);
+        Assert.Equal(ShipOutcome.NewAccount, Assert.Single(plan.Rows, r => r.ShipId == fits).Outcome);
+    }
+
+    [Fact]
+    public void The_local_account_is_left_alone_and_nobody_gets_its_name()
+    {
+        var family = _ship.Group("Family", [_ship.Person("rescue")]);
+
+        var plan = Plan([Link(GroupLevels.User, family)], Account(1, "Rescue", GroupLevels.Admin) with { IsLocal = true, HasOwnPassword = true, Tokens = ["Backup script"] });
+
+        var row = Assert.Single(plan.Rows);
+        Assert.Equal((ShipOutcome.Conflict, (int?)null), (row.Outcome, row.AccountId));
+        Assert.Empty(plan.PasswordUsers);
+        Assert.Empty(plan.StoppedTokens);
+    }
+
+    [Fact]
     public void Search_finds_an_account_by_its_names_in_ship_too()
     {
         var alex = _ship.Person("alexandra");

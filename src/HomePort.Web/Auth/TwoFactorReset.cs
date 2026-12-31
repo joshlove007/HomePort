@@ -24,12 +24,12 @@ internal static class TwoFactorReset
             return await ResetAsync(db, secrets, time, id, CurrentUser.From(http), http.RequestAborted) ? Results.NoContent() : Results.NotFound();
         }).RequireGroup(GroupLevels.Admin);
 
-    /// <summary>Removes the user's TOTP secret, recovery codes and last used step, and records who did it. False when there's no such user.</summary>
+    /// <summary>Removes the user's TOTP secret, recovery codes and last used step, and records who did it. False when there's no such user, or it's the Local account, which always needs it.</summary>
     public static async Task<bool> ResetAsync(HomePortDb db, SecretStore secrets, TimeProvider time, int userId, CurrentUser admin, CancellationToken cancellationToken)
     {
         var stamp = User.NewSecurityStamp();
         var changed = await db.Users
-            .Where(u => u.Id == userId)
+            .Where(u => u.Id == userId && !u.IsLocalAccount)
             .ExecuteUpdateAsync(u => u
                 .SetProperty(x => x.TotpRecoveryCodes, (string?)null)
                 .SetProperty(x => x.TotpLastStep, (long?)null)

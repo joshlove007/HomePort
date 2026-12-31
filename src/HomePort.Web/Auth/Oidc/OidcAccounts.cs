@@ -310,6 +310,10 @@ internal static partial class OidcAccounts
     {
         var user = await db.Users.FindAsync([userId], cancellationToken) ?? throw new OidcSignInException(OidcErrors.CannotLink);
         CheckCanSignIn(user);
+        if (user.IsLocalAccount)
+        {
+            throw new OidcSignInException(LocalAccount.NoOtherSignIn);
+        }
 
         var existing = await db.ExternalLogins.FirstOrDefaultAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);

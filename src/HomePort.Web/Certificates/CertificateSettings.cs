@@ -70,6 +70,9 @@ internal sealed class StoredCertificate
 
     public CertificateRequested? Pending { get; set; }
 
+    /// <summary>Why the last chain sent through the API for <see cref="Pending"/> was refused.</summary>
+    public CertificateRefusal? LastRefusal { get; set; }
+
     /// <summary>
     /// Stands for the keys it has now. A page sends the one it showed with a change that replaces or deletes keys, so an
     /// out-of-date page can't delete one it never showed.
@@ -102,11 +105,26 @@ internal sealed class CertificateVersion
 
     /// <summary>One of <see cref="CertificateTrust"/>'s words, as judged when it was added.</summary>
     public string Trust { get; set; } = string.Empty;
+
+    /// <summary>SHA-256 over the stored certificate and its intermediates, so another chain for the same certificate shows.</summary>
+    public string Chain { get; set; } = string.Empty;
+
+    /// <summary>The request it answered (<see cref="CertificateRequested.Id"/>), for a <c>PUT</c> that's sent again.</summary>
+    public string? RequestId { get; set; }
+
+    /// <summary>It took the place of one with the same names.</summary>
+    public bool Routine { get; set; }
 }
 
 /// <summary>A key HomePort made and its signing request (public), waiting for the certificate.</summary>
 internal sealed class CertificateRequested
 {
+    /// <summary>Its id in the API: <c>cr_</c> and random hex digits.</summary>
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>The API token that asked for it, for the limit per token.</summary>
+    public int? TokenId { get; set; }
+
     /// <summary>As <see cref="CertificateVersion.File"/>; the certificate that answers the request keeps it.</summary>
     public string File { get; set; } = string.Empty;
 
@@ -118,6 +136,9 @@ internal sealed class CertificateRequested
 
     public DateTime Expires { get; set; }
 }
+
+/// <summary>A chain that was refused: the problem's code and sentence, never anything from the chain itself but its names.</summary>
+internal sealed record CertificateRefusal(string Code, string Message, DateTime Time);
 
 /// <summary>Who trusts a certificate, for the page's warnings.</summary>
 internal static class CertificateTrust

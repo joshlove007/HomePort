@@ -84,7 +84,7 @@ internal static class LockCompatEndpoints
 
         // The sign-in's own check: the same backends, lockout (per account and address) and audit of failures.
         var signinSettings = await signIn.GetSettingsAsync(cancellationToken);
-        var check = await signIn.CheckPasswordAsync(http, signinSettings, user.Username, body["password"], cancellationToken);
+        var check = await signIn.CheckPasswordAsync(http, signinSettings, user.Username, body["password"], cancellationToken, signedInAs: user.Id);
         if (check.Status == SignInStatus.LockedOut)
         {
             return OrganizrResponse.Error("User is locked out", StatusCodes.Status403Forbidden);
@@ -111,8 +111,9 @@ internal static class LockCompatEndpoints
         // While locked the browser counted as signed out, so the compat cookie and the app SSO cookies (Jellyfin, Seerr,
         // Plex) were cleared as stale. The signed-in hooks set them again, as after a fresh password sign-in.
         http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, sessionId);
+        // The Local account's password is for HomePort alone, so other apps never get it.
         await hooks.RunSignedInAsync(
-            new SignInEvent(http, check.User!, check.Method ?? PasswordSignIn.LocalMethod, body["password"], new Dictionary<string, string>()), cancellationToken);
+            new SignInEvent(http, check.User!, check.Method ?? PasswordSignIn.LocalMethod, user.IsLocalAccount ? null : body["password"], new Dictionary<string, string>()), cancellationToken);
         return OrganizrResponse.Success(message: "User unlocked");
     }
 }
