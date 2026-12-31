@@ -89,6 +89,13 @@ internal static class ShipMode
             ? issuer is not null && await IsShipAsync(db, providerId, issuer, cancellationToken)
             : provider.TrustProviderTwoFactor;
 
+    /// <summary>Whether a saved link is to SHIP, also one from an address it had before: the same links <see cref="ShipTies"/> goes by.</summary>
+    public static async Task<bool> HasShipLinkAsync(HomePortDb db, IEnumerable<ExternalLogin> links, CancellationToken cancellationToken)
+    {
+        var (address, providers) = (await AddressAsync(db, cancellationToken), await ProviderIdsAsync(db, cancellationToken));
+        return address is not null && links.Any(l => l.Issuer == address || l.Provider == OidcPresets.Ship || providers.Contains(l.Provider));
+    }
+
     /// <summary>The providers that point at the SHIP HomePort follows, the one people sign in through first. Empty while it's off.</summary>
     public static async Task<IReadOnlyList<string>> ProviderIdsAsync(HomePortDb db, CancellationToken cancellationToken)
     {
@@ -97,23 +104,34 @@ internal static class ShipMode
             return [];
         }
 
+        return ProvidersAt(await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken), discovery);
+    }
+
+    /// <summary>Why nobody could sign in with the SHIP at <paramref name="address"/>, or null: single sign-on or its provider is switched off.</summary>
+    public static async Task<string?> SignInProblemAsync(HomePortDb db, string address, CancellationToken cancellationToken)
+    {
         var config = await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
-        return
+        return Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery) && ProvidersAt(config, discovery).Any(config.IsUsable)
+            ? null
+            : "Sign-in with SHIP is switched off, so only the Local account could get in. Turn it on in the SHIP sign-in settings.";
+    }
+
+    private static List<string> ProvidersAt(OidcConfig config, Uri discovery) =>
         [
             .. OidcPresets.All.Select(preset => (preset.Id, Settings: config.GetProvider(preset.Id), Url: preset.DiscoveryUrlFor(config.GetProvider(preset.Id))))
                 .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId) && Uri.TryCreate(p.Url, UriKind.Absolute, out var url) && url == discovery)
                 .OrderByDescending(p => p.Settings.Enabled).ThenByDescending(p => p.Id == OidcPresets.Ship)
                 .Select(p => p.Id),
         ];
-    }
 
     /// <summary>The provider people sign in with SHIP through, or null when none points at the SHIP HomePort follows.</summary>
     public static async Task<string?> ProviderIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
         await ProviderIdsAsync(db, cancellationToken) is [var first, ..] ? first : null;
 
-    /// <summary>What to fix when nobody can sign in with SHIP because its address isn't the one HomePort follows, or null.</summary>
+    /// <summary>What to fix when nobody can sign in with SHIP, or null: it's switched off, or its address isn't the one HomePort follows.</summary>
     public static async Task<string?> AddressProblemAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        !await IsOnAsync(db, cancellationToken) || await ProviderIdAsync(db, cancellationToken) is not null ? null
+        !await IsOnAsync(db, cancellationToken) ? null
+            : await ProviderIdAsync(db, cancellationToken) is not null ? await SignInProblemAsync(db, (await AddressAsync(db, cancellationToken))!, cancellationToken)
             : $"HomePort follows SHIP at {await AddressAsync(db, cancellationToken) ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
               "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
 
