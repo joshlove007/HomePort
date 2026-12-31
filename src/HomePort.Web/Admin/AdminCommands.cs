@@ -48,6 +48,7 @@ internal static class AdminCommands
         ["set-ldap-ca", var path] when path.Length > 0 => new("set-ldap-ca", CertificatePath: path),
         ["create-token", .. var rest] when AdminTokenCommand.Parse(rest) is { } token => new("create-token", Token: token),
         ["setup-token"] => new("setup-token"),
+        ["reset-address"] => new("reset-address"),
         ["approve-plan", var plan] when !plan.StartsWith('-') => new("approve-plan", Plan: plan),
         ["approve-plan", var plan, "--code", var code] when !plan.StartsWith('-') && code.Length > 0 => new("approve-plan", Plan: plan, Code: code),
         ["approve-plan", var plan, "--for", var user] when !plan.StartsWith('-') && !user.StartsWith('-') => new("approve-plan", User: user, Plan: plan),
@@ -90,6 +91,23 @@ internal static class AdminCommands
         if (command.Name == "setup-token")
         {
             return await SetupTokenAsync(services, command, output);
+        }
+
+        if (command.Name == "reset-address")
+        {
+            var reset = false;
+            await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
+            {
+                reset = await Address.AddressChanges.ResetAsync(AdminCall.ForCommandLine(scope), CancellationToken.None);
+                return null;
+            }, CancellationToken.None));
+            var compose = services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().Compose;
+            await output.WriteLineAsync((reset
+                    ? "HomePort uses the Compose values for its address and network again. A running HomePort picks this up within a few seconds."
+                    : "HomePort already uses the Compose values for its address and network.") + Environment.NewLine +
+                $"Public address: {(string.IsNullOrWhiteSpace(compose.PublicUrl) ? "none" : compose.PublicUrl)}" + Environment.NewLine +
+                $"Trusted proxies: {(compose.TrustedProxyNetworks is { Count: > 0 } networks ? string.Join(", ", networks) : "this machine only")}");
+            return 0;
         }
 
         if (command.Name == "approve-plan")

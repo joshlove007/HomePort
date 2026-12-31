@@ -75,7 +75,14 @@ cat timings/*/*.txt | LC_ALL=C sort -t "$(printf '\t')" -k2,2gr -k1,1 > .github/
 ### Bootstrap settings
 
 Read from the `HomePort` configuration section, so environment variables are `HomePort__<Name>`. Everything else is
-edited in the UI and stored in the database.
+edited in the UI and stored in the database. `PublicUrl`, `TrustedProxyNetworks`, `FrameAncestors`, `CookieDomain` and
+`AdditionalHosts` can be changed there too ([Address and network](deploy.md#address-and-network), folder `Address/`):
+`HomePortOptions` returns the values in use now, so read them each time and don't keep a copy. Decisions about one
+request's proxy use `TrustedProxy.Networks(http, options)`, which stay the same for the whole request.
+
+Another feature's setting that could lock people out can use the same "undone unless confirmed": register an
+`ITriedSetting` for its settings section and save through `AddressChanges.TryAsync`. The change waits, is confirmed and is
+undone on Address and network.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -338,6 +345,11 @@ other host is refused.
 The session cookie (`Auth/SessionCookie.cs`) is always host-only, whatever `CookieDomain` says: `__Host-homeport_session`
 (`Secure`, `Path=/`, no `Domain`) over https, and for requests to the https `PublicUrl`'s host; `homeport_session`
 over plain http (a LAN address), where a browser would drop a `Secure` cookie. Chunks keep the name (`...C1`, `...C2`).
+While a change between http and https waits to be confirmed, each address keeps its own cookie. Use
+`AddressSnapshot.PublicUrlFor(http)` for a link or cookie that belongs to one request, and `FlowCookies` for the short-lived
+cookies of a sign-in in progress. A cookie issued over plain http says so inside. One from HomePort's
+public host, or from the host it had over http, never counts over https once HomePort is at an https address; from that
+former host, Organizr-compatible cookies issued before the move was confirmed count nowhere (`SessionCookie.PlainCounts`).
 Older versions put `homeport_session` on the cookie domain: a request carrying only that is signed in once, the same
 ticket is reissued under the current name, and the old cookie is expired on the cookie domain and on the host. Tickets
 issued since carry a marker, so one that arrives under the old name over https (planted by a sibling subdomain) is
@@ -828,10 +840,16 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `TabLink.razor`). It repeats what `GateHealth`'s last round saw (unknown before the first one, and after a timeout), so
   a tab the gate doesn't check has no dot and nothing is contacted for it. The tab's address must be the app's, with
   HomePort's own scheme and port (another port is another service, `PortalMenu.HealthRouteFor`), and the gate must let the
-  person in there (`GateRules.LetsIn`); `Tab.PingUrl` is only kept for the
+  person in there (`GateRules.LetsIn`). An app in maintenance is `off` for the people it would let in, on every tab, with
+  or without the setting: greyed and marked "Off", and without the setting `portal.js` takes that away once it's over
+  (`data-hp-health-off-only`). *Admin > Tabs* switches the dots of all the tabs the gate checks at once (`TabDots`, one
+  `tab.dots` audit entry). `Tab.PingUrl` is only kept for the
   Organizr-compatible routes and the API. Each state has its own shape, and its words follow the name for screen readers.
-  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"unknown"}`, the caller's own tabs only) once a
+  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"off"|"unknown"}`, the caller's own tabs only) once a
   minute while the page is visible; that request never renews the session cookie or counts as "Last active" (`SessionCookie.IsUnattended`). No answer turns the dots to unknown.
+- **Apps without a tab.** `StartPageApps` adds the gated apps with "Show on the start page" on (`GatedApp.ShowOnStartPage`)
+  to `PortalMenu` as new-window entries, after the front door's filter, so the start page, the menu, Ctrl K and the HomePort
+  bar all show them. Their `Tab` isn't in the database: its id is the app's, negative.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
   `portal.js` shows the failure panel straight away instead of loading the app ("<app> can't be shown inside
@@ -1983,6 +2001,25 @@ previewed (`RestoreChecks.OpenAsync`), rehearsed on a throwaway copy (`RestoreCh
 database is never replaced. A new table that holds sign-ins or one-time links (anything that must not come back from
 an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads under the data folder goes in
 `BackupArchive.FileFolders`, or exports leave it out.
+
+### Certificates
+
+`Certificates/` ([certificates.md](certificates.md)) holds the certificates HomePort will serve. Nothing listens on HTTPS
+yet.
+
+- `CertificatesAdmin` makes every change: an Admin on the page, confirmed with `FreshCode`, never a token. The `certificates`
+  settings section (`CertificateSettings`) holds only public facts.
+- `CertificateFiles` is the only code that reads or writes private keys, in `<DataPath>/tls/`. File names are made there;
+  an id someone typed is never part of a path. Don't add `tls` to `BackupArchive.FileFolders`: a test checks it stays out.
+- `CertificateReader` reads uploads. It limits sizes, counts and passphrase rounds before decoding, and answers with its own
+  sentences, never an exception's text.
+- `CertificateUploads` lets one upload be read at a time, and an upload has one passphrase at most.
+- Changes run one after the other (`AdminWrite` takes the database's write lock first), and each takes what the page showed
+  (`StoredCertificate.Version`), so an out-of-date page is refused instead of deleting a newer key.
+- `CertificateChooser` has the rules for which certificate a name uses.
+- A change that lets go of a key puts its file in `CertificateSettings.Discard` in the same save, and its caller runs
+  `CertificateHousekeeping.RunAsync` after the commit, which deletes it. A crash in between only delays that to the next
+  start.
 
 ## Secrets
 

@@ -25,7 +25,7 @@
                         <MudText Class="mud-text-secondary">
                             Proxies HomePort trusts to forward client addresses and the original URL:
                             <code>@string.Join(", ", Options.TrustedProxyNetworks.Count > 0 ? [.. Options.TrustedProxyNetworks] : HomePort.Web.Hosting.HomePortOptions.DefaultTrustedProxyNetworks)</code>.
-                            Sign-in links use <code>@(string.IsNullOrWhiteSpace(Options.PublicUrl) ? "the address the proxy called HomePort by (set HomePort__PublicUrl to fix it)" : Options.PublicUrl)</code>.
+                            Sign-in links use <code>@(string.IsNullOrWhiteSpace(Options.PublicUrl) ? "the address the proxy called HomePort by (set the public address on Address and network to fix it)" : Options.PublicUrl)</code>.
                         </MudText>
                     </MudCardContent>
                 </MudCard>

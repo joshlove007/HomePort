@@ -1,0 +1,102 @@
+/* Admin > Access > Gate > Certificates (Components/Admin/CertificatesPage.razor). Colours come from the shared tokens
+   (app.css) and MudBlazor's palette, which follow the light/dark choice. */
+
+.hp-certificate-list {
+  --hp-list-grid: minmax(0, 1fr) auto;
+}
+
+.hp-certificate-row {
+  align-items: start;
+  padding-block: 10px;
+  cursor: default;
+}
+
+.hp-certificate-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.hp-certificate-line,
+.hp-certificate-note {
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+
+.hp-certificate-note {
+  margin-top: 4px;
+  color: var(--hp-warn);
+}
+
+.hp-certificate-more {
+  margin-top: 4px;
+  font-size: .8125rem;
+}
+
+.hp-certificate-more summary {
+  width: fit-content;
+  color: var(--hp-info);
+  cursor: pointer;
+}
+
+.hp-certificate-more dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 6px 0 0;
+}
+
+.hp-certificate-more dt {
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-certificate-more dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hp-certificate-pem {
+  max-height: 220px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 8px;
+  background: var(--hp-bg);
+  font-family: var(--hp-font-mono);
+  font-size: .75rem;
+  overflow: auto;
+  user-select: all;
+}
+
+.hp-certificate-address {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-certificate-host {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.hp-certificate-why {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
+.hp-certificate-why-bad {
+  color: var(--hp-warn);
+}
+
+@media (max-width: 599.98px) {
+  .hp-certificate-address,
+  .hp-certificate-more dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

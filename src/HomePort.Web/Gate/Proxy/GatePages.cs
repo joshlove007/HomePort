@@ -99,7 +99,7 @@ internal static class GatePages
     /// so these pages must be allowed in that frame too.
     /// </summary>
     internal static string FrameAncestors(HttpContext http) =>
-        Uri.TryCreate(http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl, UriKind.Absolute, out var portal) &&
+        Uri.TryCreate(http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http), UriKind.Absolute, out var portal) &&
         portal.Scheme is "http" or "https"
             ? $"'self' {portal.GetLeftPart(UriPartial.Authority)}"
             : "'self'";

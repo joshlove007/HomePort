@@ -368,6 +368,22 @@ blocks the redirect as mixed content and the tab stays blank. With **Fix http://
 any other host, relative ones and anything on plain http requests are left alone. Fixing the app's own proxy settings
 is still better.
 
+### On the start page
+
+An app added on Admin > Gate has no tab, so nobody finds it unless they know its address. Turn on **Show on the start
+page** (off by default) and it shows without one:
+
+- [Front door only](deploy.md#front-door-only): a tile on the start page and in the app launcher.
+- The full portal has no start page, so there it's in the menu, the sidebar or the app launcher, after the tabs without a
+  category.
+
+It's also in Ctrl K search and in the HomePort bar's app list. Signed-in people see it when the gate would let them open
+its first page from where they are, so an app that only opens on your LAN isn't there for them elsewhere. Guests never see
+it. Its name comes from its address (`home-assistant.example.com` is "Home Assistant"), or its path in path mode; when
+that's the name of something else on the page too, the address shows instead. With the HomePort bar on it opens in the same
+window, without it in a new one. For your own name, icon and category, add a tab for it. Someone who already has a tab for the app
+only sees the tab, and an app HomePort made for a tab doesn't have the setting.
+
 ### Frame hint
 
 When someone signed in and allowed opens a gated app inside a frame (`Sec-Fetch-Dest: iframe`) and the full HTML
@@ -1106,6 +1122,11 @@ HomePort as the proxy. Those options say **Needs HomePort as the proxy** in the 
 | Access log | With `app=` | Each check is a line in the [access log](#access-log); denials per hour aren't counted. |
 | Unknown hosts get a 404 | No | HomePort only sees the names your proxy sends it. |
 
+## Certificates
+
+HomePort doesn't answer on HTTPS itself yet, so the reverse proxy in front of it serves the certificates for these hosts.
+*Certificates* on the gate page is where HomePort's own are kept ready: [certificates.md](certificates.md).
+
 ## Who can change it
 
 Only Admins change the gate (it decides who reaches other apps); Co-Admins can see the page. Scripts can do the same
@@ -1160,6 +1181,7 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
       "framing": "allow-homeport",        // app-decides | allow-homeport | only-homeport
       "extraFrameAncestors": ["https://dash.example.com"],
       "fixHttpRedirects": true,
+      "showOnStartPage": false,           // show it on the start page or in the menu; no use for an app made for a tab
       "injectBar": false,                 // the HomePort bar (keeps the app's bar style)
       "forwardCookies": "only-named",     // all | only-named
       "cookieAllowList": ["SonarrAuth", "app_*"],
