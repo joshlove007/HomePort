@@ -449,6 +449,17 @@ Keycloak and any other provider that follows the standards. All of them are stor
 (`oidc.<id>`, for example `oidc.keycloak`): `pinnedKeys`, `twoFactor`, `trustProviderTwoFactor`, `twoFactorAcr`, `signOutAtProvider`,
 `backChannelLogout`, `frontChannelLogout` and `recheckHours`.
 
+### The last way in stays
+
+HomePort doesn't save a change to single sign-on, a provider, the directory or how passwords are checked when no Admin could sign in
+after it, while one could before. That goes for the pages and for `PUT /api/v2/config`. Set up
+[the Local account](#the-local-account) first, or give an Admin another way in that stays on.
+
+Only what HomePort knows itself counts: accounts that aren't locked or disabled, with a password (and a code they can
+still give, if two-factor sign-in is on), a directory link while the directory is used, or a link to a provider that's on and
+completely set up. It never asks the provider or the directory, so an outage doesn't stop you from repairing the settings.
+It also can't see a wrong address or client id: test those before you turn the other ways off.
+
 ### Signing-key pins
 
 HomePort checks every ID token's signature against the keys the provider publishes (its `jwks_uri`). For Entra ID set

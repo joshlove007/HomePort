@@ -74,7 +74,7 @@ internal static class OidcAdminActions
     public static Task<string?> SaveGlobalAsync(
         IServiceScopeFactory scopes, CurrentUser caller, OidcSettings submitted, OidcSettings? loaded, Confirmation confirmation,
         CancellationToken cancellationToken) =>
-        InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
+        InScopeAsync(scopes, (db, services) => KeepingAWayInAsync(db, services, SecretFiles.UnknownCount, async () =>
         {
             var group = await CurrentGroupAsync(db, caller, Now(services), cancellationToken);
             if (group is not { } current || !GroupLevels.Allows(current, GroupLevels.CoAdmin))
@@ -138,7 +138,7 @@ internal static class OidcAdminActions
     public static Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
         CancellationToken cancellationToken) =>
-        InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
+        InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
         {
             if (!await IsAdminAsync(db, caller, Now(services), cancellationToken))
             {
@@ -338,6 +338,18 @@ internal static class OidcAdminActions
 
         return error;
     }
+
+    // As above, and refused when it would leave no Admin a way to sign in.
+    private static Task<string?> KeepingAWayInAsync(
+        HomePortDb db, IServiceProvider services, SecretFiles files, Func<Task<string?>> change, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, files, message => message, change, cancellationToken), cancellationToken);
+
+    // Before the write lock, since a file can be slow; and only for an Admin, who may name one.
+    private static async Task<SecretFiles> FileOfAsync(
+        HomePortDb db, IServiceProvider services, CurrentUser caller, string providerId, OidcProviderSettings submitted, CancellationToken cancellationToken) =>
+        await IsAdminAsync(db, caller, Now(services), cancellationToken)
+            ? await SignInMethods.PrepareSaveAsync(services.GetRequiredService<SecretStore>(), providerId, submitted, cancellationToken)
+            : SecretFiles.UnknownCount;
 
     private static DateTime Now(IServiceProvider services) => services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
 
