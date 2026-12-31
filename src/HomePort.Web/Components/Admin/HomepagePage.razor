@@ -23,7 +23,7 @@
         }
         else
         {
-            <HomepageTabNotice Class="mb-6" />
+            <HomepageTabNotice Class="mb-6" SaysOff="true" />
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">On your homepage</MudText>
             <MudText Class="mud-text-secondary mb-3">
                 In this order; drag a row by its handle to move it. Widgets that need setup stay hidden until their settings are
@@ -35,7 +35,7 @@
             }
             else
             {
-                <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8 hp-widget-list">
+                <MudDropContainer T="WidgetRow" @ref="_container" ItemDraggingClass="hp-dragging" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8 hp-widget-list">
                     <ChildContent>
                         <MudDropZone T="WidgetRow" Identifier="widgets" AllowReorder="true" Class="d-flex flex-column gap-2" />
                     </ChildContent>

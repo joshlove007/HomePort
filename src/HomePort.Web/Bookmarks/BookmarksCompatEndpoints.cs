@@ -196,7 +196,7 @@ internal static class BookmarksCompatEndpoints
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             var bookmark = await BookmarkRules.NewAsync(db, cancellationToken);
-            if ((Apply(body, bookmark, out _) ?? await BookmarkRules.ValidateAsync(db, bookmark, cancellationToken)) is { } invalid)
+            if ((Apply(body, bookmark, out _) ?? await BookmarkRules.ValidateAsync(db, bookmark, BookmarkRules.Words.Organizr, cancellationToken)) is { } invalid)
             {
                 return invalid;
             }
@@ -234,11 +234,11 @@ internal static class BookmarksCompatEndpoints
             }
 
             var invalid = Apply(body, bookmark, out var changed)
-                ?? (body.Has("name") ? await BookmarkRules.CheckNameAsync(db, bookmark.Name, bookmark.Id, cancellationToken) : null)
-                ?? (body.Has("url") ? BookmarkRules.CheckUrl(bookmark.Url) : null)
-                ?? (body.Has("image") ? BookmarkRules.CheckImage(bookmark.Image) : null)
-                ?? (body.Has("background_color") ? BookmarkRules.CheckColor(bookmark.BackgroundColor, "background") : null)
-                ?? (body.Has("text_color") ? BookmarkRules.CheckColor(bookmark.TextColor, "text") : null);
+                ?? (body.Has("name") ? await BookmarkRules.CheckNameAsync(db, bookmark.Name, bookmark.Id, BookmarkRules.Words.Organizr, cancellationToken) : null)
+                ?? (body.Has("url") ? BookmarkRules.CheckUrl(bookmark.Url, BookmarkRules.Words.Organizr) : null)
+                ?? (body.Has("image") ? BookmarkRules.CheckImage(bookmark.Image, BookmarkRules.Words.Organizr) : null)
+                ?? (body.Has("background_color") ? BookmarkRules.CheckColor(bookmark.BackgroundColor, BookmarkRules.Words.Organizr.BackgroundColor) : null)
+                ?? (body.Has("text_color") ? BookmarkRules.CheckColor(bookmark.TextColor, BookmarkRules.Words.Organizr.TextColor) : null);
             if (invalid is not null)
             {
                 return invalid;

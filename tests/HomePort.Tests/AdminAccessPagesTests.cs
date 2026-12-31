@@ -28,6 +28,12 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
             Assert.Contains("bob", items[action].Confirm!.Message, StringComparison.Ordinal);
         }
 
+        // For an Admin's or Co-Admin's sign-in, the question is in the dialog that also confirms who's asking.
+        var admin = UserMenu.For(Everything with { IsAdmin = true }).ToDictionary(i => i.Action);
+        foreach (var action in new[] { UserAction.ResetTwoFactor, UserAction.LinkDirectory, UserAction.MakeLocal, UserAction.RemoveSsoLinks })
+        {
+            Assert.Null(admin[action].Confirm);
+        }
     }
 
     [Fact]

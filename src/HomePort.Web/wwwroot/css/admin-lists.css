@@ -261,6 +261,22 @@
   gap: 20px;
 }
 
+/* What the main button is waiting for, on a line of its own over the buttons, so it's in sight wherever the form is scrolled. */
+.mud-dialog-actions:has(.hp-dialog-missing) {
+  flex-wrap: wrap;
+}
+
+.hp-dialog-missing {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  text-align: right;
+}
+
 .hp-dialog-section-title {
   margin: 0 0 8px;
   color: var(--mud-palette-text-secondary);
@@ -685,4 +701,26 @@ a.hp-list-title {
   border-color: transparent;
   background: rgba(var(--mud-palette-warning-rgb), .16);
   color: var(--mud-palette-warning-darken);
+}
+
+/* What asks to confirm it's you (Admin > Sign-in). */
+.hp-confirm-list {
+  margin-bottom: 16px;
+  font-size: .875rem;
+}
+
+.hp-confirm-list > summary {
+  width: fit-content;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hp-confirm-list h3 {
+  margin: 12px 0 4px;
+  font-size: .875rem;
+}
+
+.hp-confirm-list ul {
+  margin: 0;
+  padding-left: 1.25rem;
 }

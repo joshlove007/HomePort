@@ -78,6 +78,7 @@ internal static partial class AuditText
         ["user.password-reset"] = "Reset password",
         ["user.2fa.on"] = "Turned on two-factor sign-in",
         ["user.2fa.off"] = "Turned off two-factor sign-in",
+        [Auth.RecoveryCodes.RenewedAction] = "Made new recovery codes",
         ["user.2fa.reset"] = "Reset two-factor sign-in",
         ["user.screen-lock"] = "Locked the screen",
         ["user.screen-unlock"] = "Unlocked the screen",
@@ -261,6 +262,9 @@ internal static partial class AuditText
         ["deny"] = "Declined a media request",
         ["delete"] = "Deleted a media request",
     };
+
+    /// <summary>Every action with words of its own here; the Overview has some for each of them too (<c>ActivityText</c>).</summary>
+    internal static IReadOnlyCollection<string> KnownActions => Phrases.Keys;
 
     public static AuditArea AreaOf(string action) => Areas.FirstOrDefault(a => action.StartsWith(a.Prefix, StringComparison.Ordinal)) ?? Other;
 

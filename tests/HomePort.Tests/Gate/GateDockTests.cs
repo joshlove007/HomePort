@@ -265,6 +265,49 @@ public sealed class GateDockTests
         Assert.EndsWith("frame-ancestors 'none'", status, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_app_that_says_nothing_about_framing_is_only_homeports_to_show_until_it_is_docked()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        await using var factory = await FactoryAsync();
+        await factory.UpdateAsync(async db =>
+        {
+            var app = db.GatedApps.Single();
+            (app.BackendUrl, app.AllowLocalBackend, app.Mode, app.Framing) = (backend.Url, true, GateMode.Open, GateFraming.AppOrHomePort);
+            await db.SaveChangesAsync(Ct);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        using var client = factory.AnonymousClient();
+        const string Path = "/page?h=ETag:%22v1%22";
+
+        async Task<(string? Csp, string? Tag)> PageAsync()
+        {
+            using var page = await SendAsync(client, HttpMethod.Get, Path);
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            return (page.Headers.TryGetValues("Content-Security-Policy", out var csp) ? string.Join(" | ", csp) : null, page.Headers.ETag?.Tag);
+        }
+
+        Task DockAsync(Action<DockApps> change) => factory.UpdateAsync(async db =>
+        {
+            await DockApps.UpdateAsync(db, new SettingsStore(db, TimeProvider.System), apps =>
+            {
+                change(apps);
+                return Task.FromResult(true);
+            }, Ct);
+        });
+
+        // Docked through the gate: exactly what the app sent (Dock 13.7).
+        Assert.Equal((null, "\"v1\""), await PageAsync());
+
+        // The pairing doesn't count any more, then it's gone.
+        await DockAsync(apps => apps.Apps.Values.Single().GatedChanged = true);
+        var (changed, tag) = await PageAsync();
+        Assert.Equal($"frame-ancestors 'self' {Portal}", changed);
+        Assert.StartsWith("\"v1-hpf", tag, StringComparison.Ordinal);
+        await DockAsync(apps => apps.Apps.Clear());
+        Assert.Equal($"frame-ancestors 'self' {Portal}", (await PageAsync()).Csp);
+    }
+
     private static async Task<HomePortFactory> FactoryAsync(int minGroup = GroupLevels.User)
     {
         var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", Portal)] };

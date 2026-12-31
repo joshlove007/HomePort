@@ -460,7 +460,7 @@ internal static class GateImport
             }
             else
             {
-                problems.Add($"framing \"{item.Framing}\" isn't app-decides, allow-homeport or only-homeport.");
+                problems.Add($"framing \"{item.Framing}\" isn't app-decides, app-or-homeport, allow-homeport or only-homeport.");
             }
         }
 
@@ -736,6 +736,7 @@ internal static class GateImport
         "app-decides" => GateFraming.AppDecides,
         "allow-homeport" => GateFraming.AllowHomePort,
         "only-homeport" => GateFraming.OnlyHomePort,
+        "app-or-homeport" => GateFraming.AppOrHomePort,
         _ => null,
     };
 
@@ -878,6 +879,7 @@ internal static class GateImport
     {
         GateFraming.AllowHomePort => "allow-homeport",
         GateFraming.OnlyHomePort => "only-homeport",
+        GateFraming.AppOrHomePort => "app-or-homeport",
         _ => "app-decides",
     };
 

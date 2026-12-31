@@ -5,7 +5,9 @@ How to build, run and test HomePort, and the conventions every feature follows. 
 
 ## Build, run, test
 
-Requires the .NET 11 SDK (see `global.json`). Docker is only needed for the image, the parity tests and the LDAP TLS tests.
+Requires the .NET 11 SDK (see `global.json`) and the shared library, a git submodule: clone with
+`git clone --recurse-submodules`, or run `git submodule update --init` in an existing clone or a new worktree
+([Shared library](#shared-library)). Docker is only needed for the image, the parity tests and the LDAP TLS tests.
 
 ```bash
 dotnet build HomePort.slnx -c Release          # TreatWarningsAsErrors is on: a warning fails the build
@@ -54,6 +56,46 @@ The suite runs on busy machines and in random order, so a test never depends on 
 - Wait for events (a `TaskCompletionSource`, a signal from the fake), not for a fixed delay. A time limit on such a
   wait is only a guard that turns a hang into a failure, minutes rather than seconds.
 - Tests sharing a factory (`IClassFixture`) seed the users, tabs and settings they rely on themselves.
+
+### Shared library
+
+The look HomePort shares with the other OwnWaters apps lives in
+[OwnWaters](https://github.com/joshlove007/OwnWaters) (`src/OwnWaters.UI`,
+[design](https://github.com/joshlove007/OwnWaters/blob/main/docs/design-common-library.md)) and comes in as a git
+submodule at `external/OwnWaters`, pinned to the commit of a `lib-v*` tag. HomePort.Web builds it as a project reference.
+
+- **A missing submodule** stops restore, build, run and test with the command to run (`Directory.Build.targets`), and the
+  Docker build in its first step.
+- **After a pull or a branch switch** that moves the pointer, run `git submodule update --init` again: git doesn't move it
+  by itself. Until you do, `git status` shows `external/OwnWaters` as changed, and `git commit -am` or `git add -A` takes the
+  library back to your old version. Don't set `submodule.recurse` to avoid this: in a new worktree, git commands then fail.
+- **Branches from before the library** leave `external/` behind as an untracked folder, and `git add -A` there adds it as an
+  embedded repository. Run this once per clone (it also counts for the clone's worktrees). It doesn't hide the submodule
+  on branches that have it:
+
+  ```bash
+  echo /external/OwnWaters >> "$(git rev-parse --git-common-dir)/info/exclude"
+  ```
+- **Removing a worktree** that has the library needs `git worktree remove --force`, which also throws away unsaved work. Look
+  at `git status` and at unpushed commits there first.
+- **CI checks the pointer** ("Shared library", `.github/scripts/check_library_pointer.py`): it has to be the commit of a
+  `lib-v*` tag on OwnWaters' `main`, `.gitmodules` has to stay as it is, and nothing else may be a submodule. A pull request that changes the
+  version gets a notice with both. One that goes back to an older version fails; if that's meant, add a line such as
+  `Library step back: lib-v0.1.0` to its text and run the job again.
+- **Never change files in `external/OwnWaters`.** A change goes to the OwnWaters repository, which releases it, and HomePort
+  then takes the new tag. Dependabot proposes the newest release (the `lib-release` branch) once a day. By hand:
+
+  ```bash
+  git -C external/OwnWaters fetch --tags && git -C external/OwnWaters checkout lib-v0.1.0
+  dotnet restore HomePort.slnx && git add external/OwnWaters '*packages.lock.json'
+  ```
+- **The library's projects aren't in `HomePort.slnx`,** only behind the project reference: a solution that lists a
+  missing project fails while loading, before the message above.
+- **It builds by its own rules** (its `Directory.Build.props`, `Directory.Packages.props` and `.editorconfig`). HomePort may
+  use a newer package than the library does, never an older one. App settings such as `InvariantGlobalization` are
+  HomePort's own: CI's `--check-text` checks the image.
+- **Which commit an image has:** its label `io.github.joshlove007.ownwaters.revision`
+  (`docker inspect`); HomePort's own commit is in its version.
 
 ### Packages and CI test shards
 
@@ -253,7 +295,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
 - **Confirming it's you** for who can sign in (`Auth/Oidc/SignInProof.cs`): `RequireAsync` or `GuardAsync` for a change to
   an account or token on a page, `Confirmation` for the sign-in settings, `ForApiAsync` then `StillAsync` in an API. The
-  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match.
+  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match. `OnEnter` does what
+  its button does, `CanEnter` is what else the button waits for, and `Why` says why it asks when the page doesn't. A new page
+  or route that asks also goes in `ConfirmedChanges`, the list Admin › Sign-in shows (`AdminConfirmListTests`).
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
@@ -498,6 +542,10 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   failure with a 4xx, as the Plex, Emby and Jellyfin compat reads do with 401 "API error" and 422 "connection error":
   they call `UpstreamReads.Failed(http)`, which gate refusals with the same statuses never do). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
+  The checklist's optional steps can be hidden ("Not for me"). "Keep a backup" can't: it's done when the newest
+  copy in `backups/` is at most 30 days old, or with automatic backups on at most two rounds old (2 days or 2 weeks), so
+  a schedule that fails shows. For an hour after the backup settings were saved the first copy may still be on its way.
+  Times in the future (the clock ran ahead) don't count, here, for the schedule and for the retention.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
   links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
@@ -507,7 +555,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
@@ -1065,7 +1113,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
   people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
-  three HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
+  ones HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
   framing check on each one's page, leaving out any that fail (`DockApp.Surfaces`). `DockSurfaces.FindAsync` finds
   the surface for a caller's group: an enabled tab they can see, docked with the `surfaces` capability and that surface
   granted. Account › Security shows `account.security` instead of "Managed by your directory", Account › Profile shows
@@ -1079,7 +1127,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `same-origin-allow-popups`, as the portal does. So the card doesn't pop in after the page, an account page stays
   hidden until it says hello (plus 100 ms to draw), at most 0.8 s (`app.css`); past that the card shows a placeholder.
   `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
-  implicitly takes `user`. The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
+  always takes `user` and `admin.group` always takes `group`, and no other surface takes those (`DockSurface.OwnSubject`). The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
   New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.
 - **Browser badges** (§8.5; `DockedTab.BadgesUrl`, `js/dock-ui.js`). The browser reads at most once a minute while
   a visible menu entry exists and no frame has welcomed; it never reads from the host server. The portal widens
@@ -1123,11 +1171,16 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 ### SHIP's pages while HomePort follows it
 
 `ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,
-else links and the `admin.user` card for the caller. The addresses come from the manifest's `manage` object
+else links and the `admin.user` and `admin.group` cards for the caller. The addresses come from the manifest's `manage` object
 (`DockManage`, Dock protocol §11.5). For a docked SHIP that's the approved snapshot, and nothing for somebody who can't
 open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHIP behind the page when that's older than
 10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
 button out.
+
+Admin pages that aren't about SHIP's directory use `DockManageLinks.FindAsync`: one link for each docked app that has the
+page, so nothing there is about SHIP alone. The user editor has "Manage in <tab>" (`user`) and Admin › Tabs has "Connect
+an app to <tab>" (`apps/connect`). A manifest whose `manage` isn't an object or has more than 8 entries is refused; a bad
+entry is only left out. A stored snapshot with a wrong `manage` still counts, since apps docked before 1.4 could have one.
 
 - Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
   (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back (`ShipCheck`: quiet, one round at a time).
@@ -1275,6 +1328,9 @@ exactly) so moving between the portal and admin feels like one app.
   `upload-`, which is how sync tells them apart); admins set the rules on `/admin/profiles` (Profile pictures). While sync is on, an
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
+  Gravatar has a switch (`AvatarSettings.Gravatar`): off on a new install, on where it was never saved
+  (`HomePort.Data/NewInstallDefaults.cs`). Never send `users.Image` out as it is: go through `PortalMenu.AvatarUrl` or
+  `Users/Avatars/Gravatar.cs`, which leave a Gravatar address out while it's off.
 
 ### Status colours
 
@@ -1502,7 +1558,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
@@ -1735,6 +1791,10 @@ How it fits together:
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
   Without an enabled homepage tab nobody sees any of it (`Homepage/HomepageTab.cs`): *Admin > Portal > Homepage*, the
   settings page of a widget that's on and the Overview say so, and the first two offer to add the tab or turn it on.
+  An Admin who doesn't want it says "I don't use the homepage" on the Overview: its tabs go off, nothing asks about it
+  any more, and `HomepageGate` answers for its widgets as if they were off, so no app is asked. The choice is the
+  `overview` settings section (`Admin/Overview/SetupChoices.cs`, which also holds the hidden import and gate steps) and
+  counts only while no tab shows the homepage. *Admin > Portal > Homepage* has the way back.
   Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
   so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
   need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>

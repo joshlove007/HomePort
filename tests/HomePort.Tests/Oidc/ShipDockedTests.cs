@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
@@ -72,6 +73,62 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.Contains($"src=\"{FakeIdp.Issuer}/admin/users/{_robin}\"", tab, StringComparison.Ordinal);
         Assert.Contains("<a class=\"hp-pane-back\" href=\"/admin/users\">", tab, StringComparison.Ordinal);
         Assert.DoesNotContain("hp-pane-back", await GetAsync(client, "/tab/SHIP?back=https%3A%2F%2Fevil.example"), StringComparison.Ordinal);
+    }
+
+    private const string WithConnect = """{"user":"/admin/users/{id}","group":"/admin/objects/{id}","apps/connect":"/admin/apps/connect"}""";
+
+    [Fact]
+    public async Task A_group_opens_its_card_only_when_the_card_is_allowed()
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        using var client = await ShipAdminAsync();
+        Assert.DoesNotContain("Show Family in SHIP", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+
+        await DockAsync(AllPages, surfaces: "admin.user admin.group");
+        Assert.Contains("Show Family in SHIP", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+
+        using var helpdesk = await SignInAsync(["helpdesk"]);
+        Assert.DoesNotContain("Show Family in SHIP", await GetAsync(helpdesk, "/admin/groups"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, GroupLevels.Admin, "admin", Docking.Granted, true)]
+    [InlineData(true, GroupLevels.CoAdmin, "admin", Docking.Granted, true)]
+    [InlineData(true, GroupLevels.Admin, "helpdesk", Docking.Granted, false)]
+    [InlineData(true, GroupLevels.Admin, null, Docking.Granted, false)]
+    [InlineData(false, GroupLevels.Admin, null, Docking.Granted, true)]
+    [InlineData(false, GroupLevels.CoAdmin, null, Docking.Granted, true)]
+    [InlineData(false, GroupLevels.CoAdmin, null, Docking.AdminsOnly, false)]
+    [InlineData(false, GroupLevels.Admin, null, Docking.Off, false)]
+    [InlineData(false, GroupLevels.Admin, null, Docking.Paused, false)]
+    public async Task Connecting_an_app_is_offered_to_whoever_may_open_it(bool following, int level, string? role, Docking docking, bool offered)
+    {
+        await FollowAsync();
+        await DockAsync(WithConnect, docking);
+        using var client = await SignInAsync(role is null ? [] : [role], level);
+        await SetAsync(following);
+
+        var tabs = await GetAsync(client, "/admin/tabs");
+
+        Assert.Equal(offered, tabs.Contains("/tab/SHIP?at=%2Fadmin%2Fapps%2Fconnect&amp;back=tabs", StringComparison.Ordinal));
+        Assert.Equal(offered, tabs.Contains("Connect an app to SHIP", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, WithConnect, true)]
+    [InlineData(GroupLevels.CoAdmin, WithConnect, true)]
+    [InlineData(GroupLevels.User, WithConnect, false)]
+    [InlineData(GroupLevels.Admin, null, false)]
+    public async Task Any_docked_app_can_have_a_page_for_a_person_and_only_admins_get_the_link(int level, string? manage, bool offered)
+    {
+        await DockAsync(manage, origin: "https://other.example.test");
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var caller = new CurrentUser(1, "caller", level, null);
+
+        var links = await DockManageLinks.FindAsync(scope.ServiceProvider, caller, app => DockManage.Path(app.Manage.User, _robin, app.Origin), null, Ct);
+
+        Assert.Equal(offered ? [new DockManageLink("SHIP", new ShipLink($"/tab/SHIP?at=%2Fadmin%2Fusers%2F{_robin}", false))] : [], links);
     }
 
     [Fact]
@@ -275,6 +332,24 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.True(await first);
         Assert.All(await Task.WhenAll(later), Assert.True);
         Assert.Equal(2, updates);
+    }
+
+    [Fact]
+    public async Task Pages_hear_of_every_read_that_worked_and_of_none_that_didnt()
+    {
+        await FollowAsync();
+        var sync = _test.App.Services.GetRequiredService<ShipSync>();
+        var worked = 0;
+        sync.Worked += () => Interlocked.Increment(ref worked);
+
+        Assert.True(await sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(1, worked);
+        Feed.Instead = _ => new HttpResponseMessage(HttpStatusCode.BadGateway);
+        Assert.False(await sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(1, worked);
+        Feed.Instead = null;
+        Assert.True(await sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(2, worked);
     }
 
     [Theory]
@@ -570,7 +645,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         var node = JsonNode.Parse(FakeDockApp.DefaultManifest)!.AsObject();
         node["capabilities"]!.AsArray().Add("surfaces");
         node["surfaces"] = JsonNode.Parse("""
-            { "account.profile": { "path": "/dock/surface/profile" }, "account.security": { "path": "/dock/surface/security" }, "admin.user": { "path": "/dock/surface/user" } }
+            { "account.profile": { "path": "/dock/surface/profile" }, "account.security": { "path": "/dock/surface/security" }, "admin.user": { "path": "/dock/surface/user" }, "admin.group": { "path": "/dock/surface/group" } }
             """);
         if (manage is not null)
         {

@@ -70,7 +70,7 @@ internal static class BarProfile
                 var hasCookie = route.HostOnlyCookie && GateHandshake.ReadCookie(http, GateHandshake.CookieName(http, GateHandshake.HostCookie)) is not null;
                 bool? signedIn = route.HostOnlyCookie && !hasCookie ? null : false;
                 var signInUrl = route.HostOnlyCookie ? basePath + SignInPath : SignInLinks.SignInUrl(http, basePath + "/");
-                await http.Response.WriteAsJsonAsync(new { signedIn, signInUrl, theme = HeaderTheme.From(http) }, http.RequestAborted);
+                await http.Response.WriteAsJsonAsync(new { signedIn, signInUrl, theme = ThemeCookie.From(http) }, http.RequestAborted);
             }
             return;
         }
@@ -104,7 +104,7 @@ internal static class BarProfile
         }
 
         var portal = SignInLinks.PortalBase(http);
-        var fallback = PortalMenu.AvatarUrl(user.Image);
+        var fallback = await PortalMenu.AvatarUrlAsync(http.RequestServices.GetRequiredService<SettingsStore>(), user.Image, http.RequestAborted);
         var avatar = local is { } image ? $"{basePath}{AvatarPath}?v={Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(image.File)))[..12]}" :
             fallback is not null && Uri.TryCreate(new Uri(portal + "/"), fallback, out var address) && address.Scheme is "http" or "https" ? address.AbsoluteUri : null;
         await http.Response.WriteAsJsonAsync(new
@@ -112,7 +112,7 @@ internal static class BarProfile
             signedIn = true,
             avatar,
             admin = GroupLevels.Allows(caller.GroupId, GroupLevels.CoAdmin) ? portal + "/admin" : null,
-            theme = HeaderTheme.From(http),
+            theme = ThemeCookie.From(http),
         }, http.RequestAborted);
     }
 

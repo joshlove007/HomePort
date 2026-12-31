@@ -15,6 +15,7 @@
 @inject GateResponseIssues Issues
 
 <PageTitle>Gate · Admin · HomePort</PageTitle>
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 <link rel="stylesheet" href="@Assets["css/gate-admin.css"]" />
 
 <AdminPageShell Title="Built-in gate" Wide="true" Docs="gate.md"
@@ -100,7 +101,11 @@
                             }
                         </MudAlert>
                     }
-                    <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true" Class="hp-gate-table">
+                    else if (Config.LoadProblem is { } problem)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@problem</MudAlert>
+                    }
+                    <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm" Class="hp-access-table hp-gate-table">
                         <HeaderContent>
                             <MudTh>Web address</MudTh>
                             <MudTh>Where the app listens</MudTh>
@@ -173,7 +178,7 @@
                             {
                                 <MudTd DataLabel="Response fixes this hour">@(IssuesText(context.Id) ?? "None")</MudTd>
                             }
-                            <MudTd Style="text-align: right; white-space: nowrap">
+                            <MudTd Class="hp-access-actions">
                                 @if (_isAdmin)
                                 {
                                     <MudIconButton @ref="_pencils[context.Id]" Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Host}")" OnClick="() => Edit(context)" />
@@ -376,6 +381,8 @@
         return Health.Status(app.Id) switch
         {
             null => null,
+            // The note above the table has the whole sentence.
+            { Problem: { } problem } when problem == Config.LoadProblem => (AdminStatus.Problem, "nobody gets in"),
             { Up: true } status => (AdminStatus.Ok, status.StatusCode?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             { } status => (AdminStatus.Problem, status.Problem),
         };

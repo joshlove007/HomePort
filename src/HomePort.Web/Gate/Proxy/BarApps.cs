@@ -7,6 +7,7 @@ using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using HomePort.Web.Tabs;
 using Microsoft.Net.Http.Headers;
+using OwnWaters.UI.Theme;
 
 namespace HomePort.Web.Gate.Proxy;
 
@@ -47,7 +48,7 @@ internal static class BarApps
         var caller = CurrentUser.From(http);
         if (!caller.IsSignedIn)
         {
-            await response.WriteAsJsonAsync(new SignedOut(false, SignInLinks.SignInUrl(http, app.Address), HeaderTheme.From(http)), http.RequestAborted);
+            await response.WriteAsJsonAsync(new SignedOut(false, SignInLinks.SignInUrl(http, app.Address), ThemeCookie.From(http)), http.RequestAborted);
             return;
         }
 
@@ -59,7 +60,7 @@ internal static class BarApps
             // The tab the app was made for, when the person sees it: the top bar's title and icon. Several tabs may point at
             // the same host; this one is the app's own.
             Here = app.TabId is { } tabId && menu.Tabs.FirstOrDefault(tab => tab.Tab.Id == tabId) is { } own ? ToApp(own, portal, docks, app.IsCurrent) : null,
-            Theme = HeaderTheme.From(http),
+            Theme = ThemeCookie.From(http),
             Avatar = menu.Avatar is { } avatar && Uri.TryCreate(new Uri(portal + "/"), avatar, out var image) &&
                      image.Scheme is "http" or "https" ? image.AbsoluteUri : null,
             Admin = menu.Caller.Meets(GroupLevels.CoAdmin) ? portal + "/admin" : null,
@@ -68,7 +69,7 @@ internal static class BarApps
 
     /// <summary>
     /// <c>POST ?host=|?path=&amp;theme=light|dark|system</c>: the bar's theme choice becomes HomePort's own
-    /// (<see cref="HeaderTheme.Cookie"/>, as js/header.js writes it), for HomePort's pages and every app's bar. Only from a
+    /// (<see cref="ThemeCookie.Name"/>, as js/header.js writes it), for HomePort's pages and every app's bar. Only from a
     /// gated app's page with the bar on, like the list; nothing else changes.
     /// </summary>
     private static IResult SetTheme(HttpContext http, GateConfig gate, HomePortOptions options, string? theme)
@@ -78,20 +79,20 @@ internal static class BarApps
             return Results.Empty;
         }
 
-        if (theme is not (HeaderTheme.Light or HeaderTheme.Dark or HeaderTheme.System))
+        if (theme is not (ThemeChoice.Light or ThemeChoice.Dark or ThemeChoice.System))
         {
             return Results.BadRequest();
         }
 
         var cookie = new CookieOptions { Path = "/", SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax, Secure = http.Request.IsHttps, HttpOnly = false };
-        if (theme == HeaderTheme.System)
+        if (theme == ThemeChoice.System)
         {
-            http.Response.Cookies.Delete(HeaderTheme.Cookie, cookie);
+            http.Response.Cookies.Delete(ThemeCookie.Name, cookie);
         }
         else
         {
             cookie.MaxAge = TimeSpan.FromDays(365);
-            http.Response.Cookies.Append(HeaderTheme.Cookie, theme, cookie);
+            http.Response.Cookies.Append(ThemeCookie.Name, theme, cookie);
         }
 
         return Results.NoContent();
@@ -230,7 +231,7 @@ internal static class BarApps
         [property: JsonPropertyName("groups")] List<BarGroup> Groups)
     {
         [JsonPropertyName("theme")]
-        public string Theme { get; init; } = HeaderTheme.System;
+        public string Theme { get; init; } = ThemeChoice.System;
 
         [JsonPropertyName("avatar")]
         public string? Avatar { get; init; }

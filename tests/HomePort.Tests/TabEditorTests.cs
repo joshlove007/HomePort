@@ -24,6 +24,76 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void Each_page_the_editor_offers_is_one_the_portal_shows()
+    {
+        foreach (var page in HomePortPages.All)
+        {
+            var tab = new Tab { Name = string.Empty, Type = TabType.Internal };
+
+            HomePortPages.Choose(tab, page);
+
+            Assert.Equal((page.Path, page.Name, page.Icon), (tab.Url, tab.Name, tab.Image));
+            Assert.Equal(page, HomePortPages.Of(tab));
+            Assert.Null(TabRules.CheckUrls(tab));
+            Assert.NotEqual(TabKind.OtherInternal, PortalMenu.KindOf(tab.Type, tab.Url));
+            Assert.NotNull(TabIcons.Resolve(page.Icon));
+        }
+    }
+
+    [Fact]
+    public void Another_page_brings_its_own_name_and_icon_but_never_over_chosen_ones()
+    {
+        var (homepage, bookmarks) = (HomePortPages.All[0], HomePortPages.All[1]);
+        var tab = new Tab { Name = string.Empty, Type = TabType.Internal };
+
+        HomePortPages.Choose(tab, homepage);
+        HomePortPages.Choose(tab, bookmarks);
+        Assert.Equal((bookmarks.Name, bookmarks.Icon), (tab.Name, tab.Image));
+
+        (tab.Name, tab.Image) = ("Our links", "dashboard-icons::plex");
+        HomePortPages.Choose(tab, homepage);
+        Assert.Equal((homepage.Path, "Our links", "dashboard-icons::plex"), (tab.Url, tab.Name, tab.Image));
+    }
+
+    [Fact]
+    public void A_new_tab_for_the_admin_page_starts_at_admins_and_a_chosen_group_stays()
+    {
+        var (homepage, adminPage) = (HomePortPages.All[0], HomePortPages.All.Single(page => page.Kind == TabKind.AdminSettings));
+        var tab = new Tab { Name = string.Empty, Type = TabType.Internal };
+        var byPage = HomePortPages.Choose(tab, adminPage);
+        Assert.True(byPage);
+        Assert.Equal(GroupLevels.Admin, tab.GroupId);
+        Assert.False(HomePortPages.Choose(tab, homepage, byPage));
+        Assert.Equal(GroupLevels.User, tab.GroupId);
+
+        // Admins picked by hand, before the Admin page.
+        tab.GroupId = GroupLevels.Admin;
+        byPage = HomePortPages.Choose(tab, adminPage);
+        Assert.False(byPage);
+        HomePortPages.Choose(tab, homepage, byPage);
+        Assert.Equal(GroupLevels.Admin, tab.GroupId);
+
+        tab.GroupId = GroupLevels.CoAdmin;
+        HomePortPages.Choose(tab, adminPage);
+        Assert.Equal(GroupLevels.CoAdmin, tab.GroupId);
+        HomePortPages.Choose(tab, homepage);
+        Assert.Equal(GroupLevels.CoAdmin, tab.GroupId);
+
+        var saved = new Tab { Id = 7, Name = "Start", Type = TabType.Internal, GroupId = GroupLevels.User };
+        HomePortPages.Choose(saved, adminPage);
+        Assert.Equal(GroupLevels.User, saved.GroupId);
+    }
+
+    [Theory]
+    [InlineData(TabType.Internal, "api/v2/page/homepage", null, "/homepage")]
+    [InlineData(TabType.Internal, null, "/bookmarks", "/bookmarks")]
+    [InlineData(TabType.Internal, null, "http://homepage.example.test", null)]
+    [InlineData(TabType.Internal, "/nothing-here", null, null)]
+    [InlineData(TabType.Iframe, "/homepage", null, null)]
+    public void A_tab_made_elsewhere_shows_as_the_page_it_is(TabType type, string? url, string? local, string? page) =>
+        Assert.Equal(page, HomePortPages.Of(new Tab { Name = string.Empty, Type = type, Url = url, LocalUrl = local })?.Path);
+
+    [Fact]
     public async Task Lists_show_who_sees_a_tab_in_words_not_group_numbers()
     {
         await _factory.UpdateAsync(async db =>

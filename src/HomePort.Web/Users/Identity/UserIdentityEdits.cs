@@ -57,12 +57,12 @@ internal static class UserIdentityEdits
 
             if (trimmed.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) || User.IsReservedEmail(trimmed))
             {
-                return new AdminError(StatusCodes.Status409Conflict, "A principal name can't contain spaces or control characters");
+                return new AdminError(StatusCodes.Status409Conflict, "A long sign-in name can't contain spaces or control characters");
             }
 
             if (await UserIdentity.TakenByAsync(db, trimmed, user.Id, cancellationToken) is not null)
             {
-                return new AdminError(StatusCodes.Status409Conflict, $"Principal name: {trimmed} is already taken");
+                return new AdminError(StatusCodes.Status409Conflict, $"Long sign-in name: {trimmed} is already taken");
             }
         }
 

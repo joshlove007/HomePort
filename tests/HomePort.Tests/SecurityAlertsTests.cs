@@ -296,6 +296,23 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task New_recovery_codes_alert_for_an_admin_and_not_for_someone_else()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-codes-admin", GroupLevels.Admin);
+        var member = await Factory.AddUserAsync("alerts-codes-user", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        foreach (var user in new[] { admin, member })
+        {
+            await AuditAsync(HomePort.Web.Auth.RecoveryCodes.RenewedAction, HomePort.Web.Admin.AdminAudit.Describe("User", user.Id, user.Username), user);
+        }
+
+        Assert.Equal("New recovery codes for admin alerts-codes-admin", Assert.Single(await ScanAsync()).Title);
+    }
+
+    [Fact]
     public async Task The_gate_switched_off_alerts_even_when_retention_removed_the_entry_that_turned_it_on()
     {
         await UseSettingsAsync();

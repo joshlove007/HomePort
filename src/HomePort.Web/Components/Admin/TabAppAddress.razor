@@ -91,6 +91,10 @@
                 @NameStatus(offer)
                 @LocalBackendSwitch(offer)
             }
+            else if (offer.NeedsAddress)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@offer.Problem</MudText>
+            }
             else if (offer.Problem is { } blocked)
             {
                 <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">@blocked</MudAlert>
@@ -110,7 +114,11 @@
     {
         var plan = _plan;
         <div role="status">
-            @if (plan.Problem is { } problem && plan.Name is null)
+            @if (plan.NeedsAddress)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@plan.Problem</MudText>
+            }
+            else if (plan.Problem is { } problem && plan.Name is null)
             {
                 <MudAlert Severity="Severity.Warning" Dense="true">@problem</MudAlert>
                 @if (!plan.NeedsBackend)
@@ -118,14 +126,14 @@
                     @WildcardTest(plan)
                 }
             }
-            else if (plan.Prefix is not null && plan.Existing is null && !_usePath && !State.Request.ConfirmTrust)
+            else if (plan.Prefix is not null && plan.Existing is null && !State.Request.UsePath && !State.Request.ConfirmTrust)
             {
                 @* No subdomains yet: say what's missing; HomePort's own address is the last resort, one click away. *@
                 <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true">
                     It can't have an address of its own yet: @plan.NoSubdomains
                 </MudAlert>
                 @WildcardTest(plan)
-                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => _usePath = true">
+                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => State.Request.UsePath = true">
                     Use HomePort's address instead (@plan.Prefix/)
                 </MudButton>
             }
@@ -182,7 +190,7 @@
                     @if (plan.Existing is not { SameOriginConfirmed: true })
                     {
                         <MudCheckBox T="bool" Value="State.Request.ConfirmTrust" ValueChanged="SetTrustAsync" Color="Color.Primary"
-                                     Label="@($"{Tab.Name}'s pages will run as part of HomePort, so they could act as you in HomePort. Only do this for apps you run yourself.")" />
+                                     Label="@($"I trust {AppName}: its pages will run as part of HomePort, so they could act as you in HomePort. Only do this for apps you run yourself.")" />
                         @if (plan.NeedsTrust && _saveTried)
                         {
                             <MudText Typo="Typo.body2" Color="Color.Error">Tick this to use HomePort's address, or give it a subdomain instead.</MudText>
@@ -301,6 +309,8 @@
         (GateBarChoice.Off, "Off", "The app's pages as they are."),
     ];
 
+    private string AppName => string.IsNullOrWhiteSpace(Tab.Name) ? "this app" : Tab.Name;
+
     private AppAddressPlan? _plan;
 
     // For the links that open the app (DockApps.Outside); a save can dock it, so they're read again after one.
@@ -313,9 +323,6 @@
 
     private object? _planned;
     private bool _defaultsLoaded;
-
-    // "Use HomePort's address instead": the path is the last resort, shown only once asked for.
-    private bool _usePath;
 
     // A save was refused for want of the path's consent: say so next to the box, not only in a snackbar.
     private bool _saveTried;
@@ -375,7 +382,7 @@
             // The bar a new app starts with is the gate's default style; an existing app keeps its own (TabDialog loads it).
             _defaultsLoaded = true;
             var gate = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section);
-            State.Request.Bar ??= gate.BarStyle == Data.GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
+            State.Request.Bar ??= State.DefaultBar = gate.BarStyle == Data.GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
         }
 
         var shown = _plan.Wanted ? _plan : _offer;
@@ -511,7 +518,7 @@
     public void SaveRefused()
     {
         _saveTried = true;
-        _usePath |= _plan is { NeedsTrust: true };
+        State.Request.UsePath |= _plan is { NeedsTrust: true };
         StateHasChanged();
     }
 

@@ -66,6 +66,15 @@ internal static class SelfServiceEmails
         contact your HomePort administrator right away.
         """);
 
+    /// <summary>Someone made new recovery codes (<c>RecoveryCodes</c>).</summary>
+    public static OutgoingMail NewRecoveryCodes(string to, string username) => new(to, "New recovery codes for your HomePort account",
+        $"""
+        New recovery codes were just made for the HomePort account "{username}". The old ones don't work any more.
+
+        If that wasn't you, sign in to HomePort, make new ones under Account > Security and change your password. If you
+        can't, contact your HomePort administrator right away.
+        """);
+
     public static OutgoingMail ConfirmRegistration(string to, string username, string link) => new(to, "Confirm your HomePort account",
         $"""
         Someone asked to create the HomePort account "{username}" with this email address.

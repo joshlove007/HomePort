@@ -307,6 +307,7 @@ do there happens in SHIP:
 
 - Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
   card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
+- Press a SHIP group's name to see it in SHIP's card. This needs the **Group editor card** (SHIP 1.5.5 or newer).
 - **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
   a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
 - People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
@@ -318,6 +319,7 @@ When you come back, HomePort asks SHIP again at once and once more after about 1
 for that long. You only see **Checking with SHIP** when SHIP takes longer than a second to answer. A newer SHIP that may tell HomePort about changes (**News
 of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
 lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
+The reason is above the list until a read works again (on a phone, **More** shows all of it).
 
 Who sees what:
 
@@ -423,11 +425,12 @@ would no longer be an Admin. Saving the levels writes each level and its group, 
 
 One emergency Admin that can always sign in, also when SHIP is down or set up wrong. Set it up under **Admin → Single
 sign-on → Local account** (Admins only): pick a user name nobody has in SHIP, a password, and scan the code with an
-authenticator app. Keep the recovery codes and the address somewhere you can reach without HomePort.
+authenticator app. Keep the recovery codes and the address somewhere you can reach without HomePort. The page says how
+many codes are left, and makes new ones once you confirm it's you; the password and the authenticator stay.
 
 - It signs in only at `/signin/local`, with the password and a code together. Everywhere else its name is unknown:
   the normal sign-in page, the API, the directory, single sign-on and password reset by email.
-- Every sign-in sends a security alert, whatever the alert switches say. So does a right password with a wrong code.
+- Every sign-in sends a security alert, whatever the alert switches say. So does a right password with a code that's wrong or was used already.
 - Each address gets 10 tries in 15 minutes. The account itself is never locked, since anyone could then shut it out;
   tries only get a few seconds slower while they keep failing. Too many wrong codes after the right password do pause
   it, for up to 15 minutes, but that takes knowing the password. Setting it up again ends that pause.
@@ -598,7 +601,8 @@ is shown while the provider is switched off.
 
 ### What else asks for it
 
-What changes who can sign in asks for this whether **Ask for a second factor** is on or off. You confirm with:
+What changes who can sign in asks for this whether **Ask for a second factor** is on or off. **What asks** under Admin ›
+Sign-in › Confirming sensitive actions is the short list. You confirm with:
 
 - a HomePort code if you have one, or single sign-on with a second step that counts;
 - else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session.
@@ -661,9 +665,9 @@ password, a code or a fresh sign-in covers one change:
   second factor** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use
   the Users page; tokens still need [`admin:high`](admin-api.md#adminhigh).
 - **An Admin's or Co-Admin's user name, email addresses or principal name**, your own included, and **setting another
-  one's password or resetting their two-factor sign-in**. Helping anyone else asks for nothing more. In the
+  one's password, resetting their two-factor sign-in or removing their sign-ins** (single sign-on or the directory). Helping anyone else asks for nothing more. In the
   [admin API](admin-api.md#people-and-groups) and the Organizr-compatible one, a session sends its password or code along.
-- **The [Local account](#the-local-account)**: making, changing or deleting it.
+- **The [Local account](#the-local-account)**: making, changing or deleting it, and its new recovery codes.
 - **Linking an Admin or Co-Admin to the directory** on the Users page.
 - **A new Organizr API key** on Admin › Sign-in.
 - **Backup & restore**: downloading a backup, making an export and restoring one.
@@ -677,6 +681,11 @@ password, a code or a fresh sign-in covers one change:
   sensitive actions needs that, with its second step. Someone with neither a password nor a linked provider signs out and
   in again and has 10 minutes. While HomePort follows SHIP, only SHIP counts here.
 
+- **New recovery codes**, for everyone with a HomePort code: Account › Security says how many are left and makes ten new
+  ones. That takes the current code from the authenticator app, or a sign-in at a provider that confirms sensitive actions,
+  never a recovery code. The old ones stop working at once, the new ones are shown once (**Copy** or **Download** them), and
+  you get an email. When the app's codes can't be checked any more, an Admin resets two-factor sign-in instead.
+
 The sign-in settings are recorded in the audit log like this. All but `oidc.global` also raise a security alert:
 
 | Audit action | When |
@@ -686,6 +695,7 @@ The sign-in settings are recorded in the audit log like this. All but `oidc.glob
 | `oidc.admin-groups` | Single sign-on may now make people Admins or Co-Admins in a new way. |
 | `oidc.link` | A sign-in was linked to an account (the alert is only for Admins and Co-Admins). |
 | `user.2fa.on` | An Admin or Co-Admin set up a HomePort code (the alert is only for them). |
+| `user.2fa.codes` | Someone made new recovery codes (the alert is only for an Admin's or Co-Admin's). |
 
 Someone who holds an admin session but can't pass the check can no longer point a provider at their own server, link
 their own identity or make a second admin to get past it.

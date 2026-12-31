@@ -97,6 +97,9 @@ internal static class HomePortTheme
             AppbarHeight = "64px",
             DrawerWidthLeft = "260px",
         },
+        // Menus, lists and calendars go over the header (100 above MudBlazor's own): near the top of a small screen they open
+        // upwards, and the header would cover their first lines. MudBlazor only sees to that for its own app bar.
+        ZIndex = new ZIndex { Popover = 1310 },
         Typography = new Typography
         {
             Default = new DefaultTypography { FontFamily = FontStack },

@@ -71,6 +71,18 @@ internal sealed class ShipCheck(Func<bool, Task<bool>> read, Func<string?> probl
         }
     }
 
+    /// <summary>HomePort read SHIP by itself. True when that took a problem away, so the list is behind.</summary>
+    public bool Worked()
+    {
+        if (IsSlow || Problem is null || closed.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        Show(slow: false, why: null);
+        return true;
+    }
+
     private async Task FirstAsync()
     {
         var reading = ReadAsync(person: true);

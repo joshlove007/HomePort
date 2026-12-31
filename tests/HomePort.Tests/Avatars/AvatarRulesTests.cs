@@ -45,5 +45,5 @@ public sealed class AvatarRulesTests
     [InlineData("images/avatars/abc.png?v=<script>", "/images/avatars/abc.png")]
     [InlineData("images/avatars/../keys.png", null)]
     public void The_menu_shows_stored_pictures_with_their_version(string image, string? expected) =>
-        Assert.Equal(expected, PortalMenu.AvatarUrl(image));
+        Assert.Equal(expected, PortalMenu.AvatarUrl(image, gravatar: false));
 }

@@ -51,6 +51,13 @@ internal static class UserMenu
     public static string LinkDirectoryQuestion(string name) =>
         $"Let the directory account named '{name}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.";
 
+    public static string MakeLocalQuestion(string name) =>
+        $"Remove {name}'s directory link and stop directory sign-in for this account? They keep their HomePort password and any single sign-on links. That password may be a copy of their directory password (from a directory sign-in, or imported from Organizr), so set a new one if the directory password shouldn't work here.";
+
+    public static string RemoveSsoLinksQuestion(string name, bool followsShip) => followsShip
+        ? $"Remove {name}'s single sign-on links? Sessions they started that way end. While HomePort takes its people from SHIP, the SHIP link comes back at their next sign-in if HomePort knows whose account this is another way. If it doesn't, they can't sign in until an admin links them again."
+        : $"Remove {name}'s single sign-on links? Signing in with those providers stops working for them, sessions they started that way end, and it isn't linked again automatically by their name or email: they or an admin have to link it explicitly.";
+
     // Changing their own password or turning off their own two-factor sign-in is on the account page, which asks for the
     // current password or a code.
     public static IReadOnlyList<UserMenuItem> For(UserMenuFacts user)
@@ -88,15 +95,13 @@ internal static class UserMenu
         if (user.CallerIsAdmin && user.CanMakeLocal)
         {
             items.Add(new(UserAction.MakeLocal, "Make local (unlink directory)…", MudBlazor.Icons.Material.Outlined.LinkOff,
-                new("Make this account local", $"Remove {name}'s directory link and stop directory sign-in for this account? They keep their HomePort password and any single sign-on links. That password may be a copy of their directory password (from a directory sign-in, or imported from Organizr), so set a new one if the directory password shouldn't work here.", "Make local")));
+                user.IsAdmin ? null : new("Make this account local", MakeLocalQuestion(name), "Make local")));
         }
 
         if (user.CallerIsAdmin && user.HasSsoLinks && !user.IsSelf)
         {
             items.Add(new(UserAction.RemoveSsoLinks, "Remove single sign-on links…", MudBlazor.Icons.Material.Outlined.LinkOff,
-                new("Remove single sign-on links", user.FollowsShip
-                    ? $"Remove {name}'s single sign-on links? Sessions they started that way end. While HomePort takes its people from SHIP, the SHIP link comes back at their next sign-in if HomePort knows whose account this is another way. If it doesn't, they can't sign in until an admin links them again."
-                    : $"Remove {name}'s single sign-on links? Signing in with those providers stops working for them, sessions they started that way end, and it isn't linked again automatically by their name or email: they or an admin have to link it explicitly.", "Remove")));
+                user.IsAdmin ? null : new("Remove single sign-on links", RemoveSsoLinksQuestion(name, user.FollowsShip), "Remove")));
         }
 
         if (user.CanManage && !user.IsSelf)
