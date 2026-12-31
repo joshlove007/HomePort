@@ -28,6 +28,7 @@
                 <MudStack Spacing="3" Class="mt-2">
                     <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Monitorr URL" Placeholder="http://monitorr.lan" Disabled="!_isAdmin"
                                   MaxLength="MonitorrAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach Monitorr, including any sub-path." />
+                    <TabAddressButton App="Monitorr" @bind-Value="_form.Url" Disabled="!_isAdmin" />
                     <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
                     <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
                                Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
