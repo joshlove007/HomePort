@@ -4,7 +4,7 @@
 **/artifacts/
 **/TestResults/
 **/App_Data/
-.git/
+**/.git
 .github/
 .vs/
 .vscode/
@@ -13,3 +13,9 @@ docs/
 tests/
 *.md
 !README.md
+# The shared library's own documents and tests
+external/OwnWaters/.github/
+external/OwnWaters/docs/
+external/OwnWaters/todo/
+external/OwnWaters/tests/
+external/OwnWaters/*.md

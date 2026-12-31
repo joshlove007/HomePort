@@ -10,7 +10,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <HomePort.Web.Components.Layout.ThemeColor />
+    <ThemeColor CookieName="@Layout.ThemeCookie.Name" />
     <base href="/" />
     <ResourcePreloader />
     <link rel="icon" type="image/svg+xml" href="@Assets["homeport-logo.svg"]" />
@@ -53,7 +53,7 @@
     {
         @* The admin pages' quick switcher (AdminSwitcher): static, outside the live page. Tab links load the portal;
            admin page links stay in the live admin. header.js keeps data-theme current. *@
-        <div class="hp-admin-switcher" data-hp-theme-root data-theme="@(_theme == Layout.HeaderTheme.System ? null : _theme)">
+        <div class="hp-admin-switcher" data-hp-theme-root data-theme="@(_theme == ThemeChoice.System ? null : _theme)">
             <HomePort.Web.Components.Portal.QuickSwitcher Entries="_adminSwitcher" />
         </div>
     }
@@ -96,7 +96,7 @@
         HttpContext.GetEndpoint()?.Metadata.GetMetadata<RenderModeAttribute>()?.Mode;
 
     private IReadOnlyList<HomePort.Web.Components.Portal.QuickSwitcherEntry> _adminSwitcher = [];
-    private string _theme = Layout.HeaderTheme.System;
+    private string _theme = ThemeChoice.System;
     private bool _ready;
     private bool _failed;
     private bool _pwa = true;
@@ -119,7 +119,7 @@
         if (PageRenderMode is not null && HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null)
         {
             _adminSwitcher = await Layout.AdminSwitcher.ForRequestAsync(HttpContext);
-            _theme = Layout.HeaderTheme.From(HttpContext);
+            _theme = Layout.ThemeCookie.From(HttpContext);
         }
 
         _ready = true;
