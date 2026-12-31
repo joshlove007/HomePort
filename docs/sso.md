@@ -465,7 +465,7 @@ its 10 minutes:
 - **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
   the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
   so a page opened before someone else's change doesn't undo it.
-- **Loosening these settings**, and SHIP's groups for HomePort's levels.
+- **Loosening these settings**, SHIP's groups for HomePort's levels, and starting or stopping to follow SHIP.
 - **A directory group mapping** that changes who becomes an Admin or Co-Admin (after the "Give admin rights?" question).
 - **Linking a sign-in to an Admin or Co-Admin account.** The page checks it. Every link carries a one-time ticket for this
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
