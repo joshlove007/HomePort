@@ -35,7 +35,7 @@ else
                 <div><dt>Created</dt><dd><LocalTime Value="token.Created" /></dd></div>
                 <div><dt>Last used</dt><dd>@if (token.LastUsed is { } used) { <LocalTime Value="used" /> } else { <span class="mud-text-secondary">Never</span> }</dd></div>
                 <div><dt>From where</dt><dd>@(token.LastUsedFrom ?? "Not recorded")</dd></div>
-                <div><dt>Ends</dt><dd><LocalTime Value="token.Expires" /></dd></div>
+                <div><dt>Ends</dt><dd>@if (token.Expires is { } ends) { <LocalTime Value="ends" /> } else { <text>Never expires</text> }</dd></div>
                 <div><dt>Status</dt><dd>
                     @if (token.Revoked is { } revoked) { <StatusBadge Status="AdminStatus.Off" Label="Revoked" /> <span class="mud-text-secondary">on <LocalTime Value="revoked" /></span> }
                     else if (token.Status == "expired") { <StatusBadge Status="AdminStatus.Off" Label="Expired" /> }
@@ -84,6 +84,10 @@ else
                         <MudText>On since <LocalTime Value="since" />.</MudText>
                         <MudButton Variant="Variant.Outlined" OnClick="() => TrustAsync(false)" Disabled="_busy">Turn off</MudButton>
                     }
+                    else if (token.Expires is null)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true">A token that never expires can't have this. Give it an end date first, under Expiry.</MudAlert>
+                    }
                     else if (_owns)
                     {
                         <StepUpField @key="@($"trust-{_attempt}")" @bind-Code="_trustCode" @bind-Ready="_trustReady" ConfirmLabel="Yes, let it apply without approval" Class="hp-token-code" />
@@ -129,8 +133,10 @@ else
                 <MudText Typo="Typo.h6" HtmlTag="h2" id="token-networks">Allowed networks</MudText>
                 @if (_owns)
                 {
-                    <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="Only from (optional)" Disabled="_busy"
-                                  HelperText="Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere. Removing or widening this asks you to confirm." />
+                    <MudTextField T="string" Immediate="true" @bind-Value="_networks" Label="@(token.Expires is null ? "Only from (needed: it never expires)" : "Only from (optional)")" Disabled="_busy"
+                                  HelperText="@(token.Expires is null
+                                      ? "Networks it may be used from, like 192.168.1.10/32, separated by spaces. None wider than /8. Widening this asks you to confirm."
+                                      : "Networks it may be used from, like 192.168.1.0/24, separated by spaces. Empty: anywhere. Removing or widening this asks you to confirm.")" />
                 }
                 else
                 {
@@ -153,6 +159,10 @@ else
 
             <section class="hp-token-setting" aria-labelledby="token-expiry">
                 <MudText Typo="Typo.h6" HtmlTag="h2" id="token-expiry">Expiry</MudText>
+                @if (token.Expires is null)
+                {
+                    <MudText>Never expires. It works from its allowed networks until someone revokes it.</MudText>
+                }
                 <MudText Class="mud-text-secondary">The same token keeps working, so nothing that uses it needs a new one.</MudText>
                 @if (_owns)
                 {
@@ -164,13 +174,27 @@ else
                         <MudAlert Severity="Severity.Warning" Dense="true">admin:high makes High-risk changes without asking you, for another 24 hours.</MudAlert>
                         <StepUpField @key="@($"extend-{_attempt}")" @bind-Code="_extendCode" @bind-Ready="_extendReady" ConfirmLabel="Yes, extend it" Class="hp-token-code" />
                     }
-                    <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="@(_busy || (high && !_extendReady))">Extend</MudButton></div>
+                    <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="@(_busy || (high && !_extendReady))">@(token.Expires is null ? "Set end date" : "Extend")</MudButton></div>
+                    @if (token.Expires is not null && token.Kind == ApiToken.KindService)
+                    {
+                        <MudText Typo="Typo.subtitle1" HtmlTag="h3">Never expire</MudText>
+                        @if (ApiTokensAdmin.NeverExpiresRefusal(token.Kind, token.Scopes, token.AllowedNetworks, token.TrustedSince is not null) is { } refusal)
+                        {
+                            <MudText Class="mud-text-secondary">@refusal</MudText>
+                        }
+                        else
+                        {
+                            <MudText Class="mud-text-secondary">It then works from its allowed networks until someone revokes it, and can't have Apply without approval. This raises a security alert.</MudText>
+                            <StepUpField @key="@($"never-{_attempt}")" @bind-Code="_neverCode" @bind-Ready="_neverReady" ConfirmLabel="Yes, let it never expire" Class="hp-token-code" />
+                            <div><MudButton Variant="Variant.Outlined" Color="Color.Warning" OnClick="NeverExpireAsync" Disabled="@(_busy || !_neverReady)">Never expire</MudButton></div>
+                        }
+                    }
                 }
             </section>
 
             <section class="hp-token-setting hp-token-danger" aria-labelledby="token-revoke">
                 <MudText Typo="Typo.h6" HtmlTag="h2" id="token-revoke">Revoke</MudText>
-                <MudText Class="mud-text-secondary">It stops working at once. Scripts using it get no access until you give them a new token.</MudText>
+                <MudText Class="mud-text-secondary">It stops working at once. Scripts using it get no access until you give them a new token.@(token.Expires is null ? " The button doesn't ask again." : null)</MudText>
                 <div><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" OnClick="RevokeAsync" Disabled="_busy">Revoke token</MudButton></div>
             </section>
         }
@@ -197,11 +221,13 @@ else
     private bool _trustReady;
     private bool _updateReady;
     private bool _extendReady;
+    private bool _neverReady;
     private HashSet<string> _scopes = [];
     private string? _networks;
     private string? _trustCode;
     private string? _updateCode;
     private string? _extendCode;
+    private string? _neverCode;
     private int _days;
     private DateTime _now;
 
@@ -214,7 +240,7 @@ else
         {
             _token = null;
             _loading = true;
-            (_trustCode, _updateCode, _extendCode) = (null, null, null);
+            (_trustCode, _updateCode, _extendCode, _neverCode) = (null, null, null, null);
             NewAttempt();
         }
         var now = Time.GetUtcNow().UtcDateTime;
@@ -275,7 +301,7 @@ else
     private string ExtendHint(ApiTokensAdmin.TokenView token, bool high) =>
         high ? "admin:high tokens end after 24 hours."
         : _days >= 1 && _days <= ApiTokensAdmin.MaxDaysFor(token.Kind)
-            ? $"Then ends {_now.AddDays(_days):d MMM yyyy}; now {token.Expires:d MMM yyyy}."
+            ? $"Then ends {_now.AddDays(_days):d MMM yyyy}; now {(token.Expires is { } ends ? ends.ToString("d MMM yyyy", System.Globalization.CultureInfo.CurrentCulture) : "never")}."
             : $"Between 1 and {ApiTokensAdmin.MaxDaysFor(token.Kind)} days.";
 
     private async Task SaveAsync()
@@ -316,18 +342,32 @@ else
         finally { _busy = false; NewAttempt(); }
     }
 
+    private async Task NeverExpireAsync()
+    {
+        if (_token is not { } token || !_owns) { return; }
+        var code = _neverCode;
+        _neverCode = null;
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.SetNeverExpiresAsync(AdminCall.ForPage(services, caller), token.Id, code, CancellationToken.None), "Token never expires now");
+        }
+        finally { _busy = false; NewAttempt(); }
+    }
+
     // Fresh confirmation fields: a code and a tick each work once.
     private void NewAttempt()
     {
         _attempt++;
-        (_trustReady, _updateReady, _extendReady) = (false, false, false);
+        (_trustReady, _updateReady, _extendReady, _neverReady) = (false, false, false, false);
     }
 
     private async Task RevokeAsync()
     {
         if (_token is not { } token) { return; }
         var which = token.Prefix is { } shown ? $"{token.Name} ({shown})" : token.Name;
-        if (!await ConfirmAsync("Revoke token", $"{which} stops working at once. Scripts using it get no access until you give them a new token.", "Revoke")) { return; }
+        // One that never expires goes in one click: nothing else would ever end it.
+        if (token.Expires is not null && !await ConfirmAsync("Revoke token", $"{which} stops working at once. Scripts using it get no access until you give them a new token.", "Revoke")) { return; }
         _busy = true;
         try
         {

@@ -16,6 +16,8 @@ namespace HomePort.Web.ApiTokens;
 /// <item>a token never makes a token (there is no API route for it, and this refuses any call that came with one);</item>
 /// <item>a token only revokes itself;</item>
 /// <item><see cref="AgentScopes.AdminHigh"/> only from an Admin's own page, confirmed (<see cref="FreshCode"/>), for at most 24 hours;</item>
+/// <item>a token that never expires is a service token limited to networks, without "apply without approval"
+/// (<see cref="NeverExpiresRefusal"/>), and choosing it on the page is confirmed;</item>
 /// <item>the token itself is returned once and never stored, logged or audited.</item>
 /// </list>
 /// </summary>
@@ -30,6 +32,12 @@ internal static class ApiTokensAdmin
     public const int NetworkLimit = 10;
     public const string UpdateAction = "apitoken.update";
     public const string WidenedAction = "apitoken.widened";
+
+    /// <summary>Recorded next to a token's own entry when it's made, or changed, to never expire; raises a security alert.</summary>
+    public const string NeverExpiresAction = "apitoken.never-expires";
+
+    /// <summary>The widest network that still counts as a limit for a token that never expires (10.0.0.0/8, fd00::/8).</summary>
+    private const int NeverExpiresWidestPrefix = 8;
 
     /// <summary>What to make.</summary>
     /// <param name="Name">A script token's name; ignored for an agent token, whose name is "&lt;agent&gt; for &lt;admin&gt;".</param>
@@ -50,17 +58,20 @@ internal static class ApiTokensAdmin
         /// <summary>Space- or comma-separated networks (CIDR) it may be used from; empty for anywhere.</summary>
         public string? AllowedNetworks { get; init; }
 
-        /// <summary>The Admin's current two-factor code, for <see cref="AgentScopes.AdminHigh"/> when one is needed.</summary>
+        /// <summary>It has no end date (<see cref="TokenRequest.Days"/> is ignored); see <see cref="NeverExpiresRefusal"/>.</summary>
+        public bool NeverExpires { get; init; }
+
+        /// <summary>The Admin's current two-factor code, for <see cref="AgentScopes.AdminHigh"/> or <see cref="NeverExpires"/> when one is needed.</summary>
         public string? TwoFactorCode { get; init; }
 
         /// <summary>The <c>admin</c> command's <c>--for</c>: the Admin the token acts for. Others make tokens for themselves.</summary>
         public string? ForUser { get; init; }
     }
 
-    /// <summary>A token as the API lists it: never the token or its hash, only its first characters.</summary>
+    /// <summary>A token as the API lists it: never the token or its hash, only its first characters. <c>Expires</c> is null when it never does.</summary>
     internal sealed record TokenView(
         int Id, string Name, string Kind, string? AgentName, string? OwnerScope, string? Prefix, IReadOnlyList<string> Scopes, string Owner,
-        DateTime Created, DateTime Expires, DateTime? LastUsed, string? LastUsedFrom, DateTime? Revoked, string? AllowedNetworks, string Status)
+        DateTime Created, DateTime? Expires, DateTime? LastUsed, string? LastUsedFrom, DateTime? Revoked, string? AllowedNetworks, string Status)
     {
         /// <summary>Since when it applies its own changes without approval (<see cref="ApiTokenTrust"/>); null when it doesn't.</summary>
         public DateTime? TrustedSince { get; init; }
@@ -72,7 +83,7 @@ internal static class ApiTokensAdmin
     /// </summary>
     internal sealed record TokenResource(
         int Id, string Name, string Kind, string? AgentName, string? OwnerScope, string? Prefix, IReadOnlyList<string> Scopes, string Owner,
-        DateTime Created, DateTime Expires, DateTime? Revoked, string? AllowedNetworks, DateTime? TrustedSince);
+        DateTime Created, DateTime? Expires, DateTime? Revoked, string? AllowedNetworks, DateTime? TrustedSince);
 
     /// <summary>When and from where a token was last used, and whether it still works (<c>GET /tokens/{id}/use</c>, no ETag).</summary>
     internal sealed record TokenUse(DateTime? LastUsed, string? LastUsedFrom, string Status);
@@ -126,33 +137,115 @@ internal static class ApiTokensAdmin
             return (null, refused);
         }
 
+        // The command line has no one to ask: whoever runs it has the server. It's still audited and alerted.
+        if (request.NeverExpires && call.Via.Kind != AdminVia.Cli && await CheckNeverExpiresCodeAsync(call, owner, request.TwoFactorCode, cancellationToken) is { } unconfirmed)
+        {
+            return (null, unconfirmed);
+        }
+
         return (await WriteAsync(call, owner, row!, cancellationToken), null);
     }
 
     /// <summary>
+    /// Why a token like this can't be one that never expires, or null when it can. A stolen one would work for good, so it
+    /// has to be of use only from a few networks and unable to change anything big without a person. Checked wherever any
+    /// of these change, and again each time the token is used.
+    /// </summary>
+    public static string? NeverExpiresRefusal(string kind, IReadOnlyCollection<string> scopes, string? networks, bool trusted)
+    {
+        if (kind != ApiToken.KindService || scopes.Contains(AgentScopes.AdminHigh))
+        {
+            return "Only a service token can never expire.";
+        }
+
+        // The Logbook contract ends a sender's token within a year (docs/logbook-events.md).
+        if (scopes.Contains(AgentScopes.LogbookWrite))
+        {
+            return "A token that sends Logbook events always has an end date.";
+        }
+
+        if (!LimitsNetworks(networks))
+        {
+            return "A token that never expires must be limited to the networks it's used from (like 192.168.1.10/32), none wider than /8.";
+        }
+
+        return trusted ? "A token that applies without approval always has an end date. Turn that off first." : null;
+    }
+
+    /// <summary>Whether the networks are a real limit: some are listed, and none is so wide that it lets most addresses in.</summary>
+    private static bool LimitsNetworks(string? networks)
+    {
+        var listed = (NormalizeNetworks(networks) ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Network).ToList();
+        return listed.Count > 0 && listed.All(network => network.BaseAddress.IsIPv4MappedToIPv6
+            ? network.PrefixLength >= 96 + NeverExpiresWidestPrefix
+            : network.PrefixLength >= NeverExpiresWidestPrefix && !network.Contains(IPAddress.Any.MapToIPv6()));
+    }
+
+    /// <summary>
+    /// Takes away a token's end date, once its owner confirmed it's them on the API tokens page.
+    /// <see cref="ExtendAsync"/> gives it one again.
+    /// </summary>
+    public static async Task<AdminError?> SetNeverExpiresAsync(AdminCall call, int id, string? twoFactorCode, CancellationToken cancellationToken)
+    {
+        var (row, error) = await FindToExtendAsync(call, id, cancellationToken);
+        if (row is null)
+        {
+            return error;
+        }
+
+        if (row.NeverExpires)
+        {
+            return null;
+        }
+
+        if (NeverExpiresRefusal(row.Kind, ApiTokenScopes.Parse(row.Scopes), row.AllowedNetworks, row.TrustedSince is not null) is { } refusal)
+        {
+            return NeverExpiresInvalid(refusal);
+        }
+
+        if (await CheckNeverExpiresCodeAsync(call, row.User!, twoFactorCode, cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
+        row.Expires = ApiToken.Never;
+        AdminAudit.Add(call, "apitoken.extend", AdminAudit.Describe("API token", row.Id, row.Name) + "; now never expires");
+        AddNeverExpiresAudit(call, row.Id);
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    private static AdminError NeverExpiresInvalid(string message) =>
+        new(StatusCodes.Status422UnprocessableEntity, message, Code: "token.never-expires");
+
+    // An action of its own, so the alert needs nothing from the token's own (chosen) name.
+    private static void AddNeverExpiresAudit(AdminCall call, int id) =>
+        AdminAudit.Add(call, NeverExpiresAction, string.Create(CultureInfo.InvariantCulture, $"API token {id}"));
+
+    private static async Task<AdminError?> CheckNeverExpiresCodeAsync(AdminCall call, User owner, string? code, CancellationToken cancellationToken) =>
+        await FreshCode.CheckAsync(call, owner, code, "token-never-expires-code", cancellationToken) switch
+        {
+            FreshCodeResult.Ok => null,
+            FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.never-expires-code-limit"),
+            FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.never-expires-code"),
+            _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.never-expires-needs-2fa"),
+        };
+
+    /// <summary>
     /// Pushes a token's end date out to <paramref name="days"/> from now, up to its kind's maximum, so whatever uses it
     /// keeps working without a new token. Only its owner, on the API tokens page; an <c>admin:high</c> one again for 24
-    /// hours once they confirm it's them. An ended or revoked token stays ended.
+    /// hours once they confirm it's them. One that never expires gets an end date again, any within the maximum. An ended
+    /// or revoked token stays ended.
     /// </summary>
     public static async Task<AdminError?> ExtendAsync(AdminCall call, int id, int days, string? twoFactorCode, CancellationToken cancellationToken)
     {
-        if (call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { Id: { } callerId, GroupId: GroupLevels.Admin, IsScopedToken: false })
+        var (row, error) = await FindToExtendAsync(call, id, cancellationToken);
+        if (row is null)
         {
-            return new AdminError(StatusCodes.Status403Forbidden, "Only an Admin extends a token, on the API tokens page.", Code: "token.extend-forbidden");
+            return error;
         }
 
-        var row = await call.Db.ApiTokens.Include(t => t.User).FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         var now = call.Now;
-        if (row is null || row.Revoked is not null || row.Expires <= now)
-        {
-            return new AdminError(StatusCodes.Status409Conflict, "That token has ended. Make a new one.", Code: "token.ended");
-        }
-
-        if (row.UserId != callerId)
-        {
-            return new AdminError(StatusCodes.Status403Forbidden, $"Only {row.User!.Username}, who it acts for, can extend it.", Code: "token.extend-owner");
-        }
-
         var high = ApiTokenScopes.Parse(row.Scopes).Contains(AgentScopes.AdminHigh);
         var maxDays = high ? 1 : MaxDaysFor(row.Kind);
         if (days < 1 || days > maxDays)
@@ -161,7 +254,7 @@ internal static class ApiTokensAdmin
         }
 
         var expires = high ? now + AgentScopes.HighMaxLifetime : now.AddDays(days);
-        if (expires <= row.Expires)
+        if (!row.NeverExpires && expires <= row.Expires)
         {
             return Invalid("days", "It already ends later than that.");
         }
@@ -176,6 +269,24 @@ internal static class ApiTokensAdmin
         AdminAudit.Add(call, high ? HighExtendAction : "apitoken.extend", high ? "HIGH RISK, admin:high for 24 more hours: " + detail : detail);
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;
+    }
+
+    /// <summary>The active token whose end date its own Admin is changing on the API tokens page, or why they can't.</summary>
+    private static async Task<(ApiToken? Row, AdminError? Error)> FindToExtendAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    {
+        if (call.IsToken || call.Via.Kind != AdminVia.Ui || call.Caller is not { Id: { } callerId, GroupId: GroupLevels.Admin, IsScopedToken: false })
+        {
+            return (null, new AdminError(StatusCodes.Status403Forbidden, "Only an Admin extends a token, on the API tokens page.", Code: "token.extend-forbidden"));
+        }
+
+        var row = await call.Db.ApiTokens.Include(t => t.User).FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (row is null || row.Revoked is not null || row.Expires <= call.Now)
+        {
+            return (null, new AdminError(StatusCodes.Status409Conflict, "That token has ended. Make a new one.", Code: "token.ended"));
+        }
+
+        return row.UserId == callerId ? (row, null)
+            : (null, new AdminError(StatusCodes.Status403Forbidden, $"Only {row.User!.Username}, who it acts for, can extend it.", Code: "token.extend-owner"));
     }
 
     /// <summary>Edits an active token on its own Admin's page. Adding any permission or network access needs a fresh code.</summary>
@@ -210,6 +321,7 @@ internal static class ApiTokensAdmin
         var (_, error) = Check(row.User!, new TokenRequest(row.Name, 1, scopes)
         {
             Kind = row.Kind, AgentName = row.AgentName, OwnerScope = row.OwnerScope, AllowedNetworks = allowedNetworks,
+            NeverExpires = row.NeverExpires,
         }, call.Now);
         if (error is not null)
         {
@@ -363,7 +475,7 @@ internal static class ApiTokensAdmin
         }
 
         var maxDays = MaxDaysFor(request.Kind);
-        if (request.Days < 1 || request.Days > maxDays)
+        if (!request.NeverExpires && (request.Days < 1 || request.Days > maxDays))
         {
             return (null, Invalid("days", $"A{(service ? " service" : agent ? "n agent" : string.Empty)} token must end within 1 to {maxDays} days."));
         }
@@ -406,6 +518,11 @@ internal static class ApiTokensAdmin
             return (null, Invalid("allowedNetworks", $"List at most {NetworkLimit} networks like 192.168.1.0/24 or 10.0.0.5/32."));
         }
 
+        if (request.NeverExpires && NeverExpiresRefusal(request.Kind, scopes, networks, trusted: false) is { } refusal)
+        {
+            return (null, NeverExpiresInvalid(refusal));
+        }
+
         return (new ApiToken
         {
             Name = name,
@@ -417,7 +534,7 @@ internal static class ApiTokensAdmin
             AllowedNetworks = networks.Length == 0 ? null : networks,
             UserId = owner.Id,
             Created = now,
-            Expires = high ? now + AgentScopes.HighMaxLifetime : now.AddDays(request.Days),
+            Expires = request.NeverExpires ? ApiToken.Never : high ? now + AgentScopes.HighMaxLifetime : now.AddDays(request.Days),
         }, null);
     }
 
@@ -431,7 +548,8 @@ internal static class ApiTokensAdmin
         var high = ApiTokenScopes.Parse(row.Scopes).Contains(AgentScopes.AdminHigh);
 
         var detail = string.Create(CultureInfo.InvariantCulture,
-            $"{AdminAudit.Describe("API token", row.Id, row.Name)}; {row.Kind} for {owner.Username}; scopes {row.Scopes}; expires {row.Expires:yyyy-MM-dd HH:mm} UTC");
+            $"{AdminAudit.Describe("API token", row.Id, row.Name)}; {row.Kind} for {owner.Username}; scopes {row.Scopes}; ") +
+            (row.NeverExpires ? "never expires" : string.Create(CultureInfo.InvariantCulture, $"expires {row.Expires:yyyy-MM-dd HH:mm} UTC"));
         if (row.AllowedNetworks is not null)
         {
             detail += "; only from " + row.AllowedNetworks;
@@ -444,6 +562,11 @@ internal static class ApiTokensAdmin
 
         // admin:high gets an action of its own, so the audit page and the security alerts make it stand out.
         AdminAudit.Add(call, high ? HighAction : "apitoken.create", high ? "HIGH RISK, admin:high for 24 hours: " + detail : detail);
+        if (row.NeverExpires)
+        {
+            AddNeverExpiresAudit(call, row.Id);
+        }
+
         await call.Db.SaveChangesAsync(cancellationToken);
         return new ApiTokenRules.NewApiToken(row.Id, row.Name, token, row.Expires);
     }
@@ -502,7 +625,7 @@ internal static class ApiTokensAdmin
 
     private static TokenView View(ApiToken t, string owner, DateTime now) => new(
         t.Id, t.Name, t.Kind, t.AgentName, t.OwnerScope, t.Prefix is null ? null : t.Prefix + "…", ApiTokenScopes.Parse(t.Scopes), owner,
-        t.Created, t.Expires, t.LastUsed, t.LastUsedFrom, t.Revoked, t.AllowedNetworks,
+        t.Created, t.NeverExpires ? null : t.Expires, t.LastUsed, t.LastUsedFrom, t.Revoked, t.AllowedNetworks,
         t.Revoked is not null ? "revoked" : t.Expires <= now ? "expired" : "active")
     {
         TrustedSince = t.TrustedSince,

@@ -76,6 +76,12 @@ internal static class ApiTokenTrust
                     "Only Rigging's service token with config:plan or config:apply can apply without approval.", Code: "token.trust-ineligible");
             }
 
+            if (row.NeverExpires)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                    "A token that never expires can't apply without approval. Give it an end date first.", Code: "token.trust-never-expires");
+            }
+
             if (row.UserId != callerId)
             {
                 return new AdminError(StatusCodes.Status403Forbidden, $"Only {row.User!.Username}, who it acts for, can turn this on.", Code: "token.trust-owner");

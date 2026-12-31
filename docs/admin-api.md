@@ -126,7 +126,7 @@ Every endpoint names the scope it needs (OpenAPI: `x-homeport-scope`) and its ri
 
 One-click wiring for Rigging: an Admin can turn on **Apply without approval** for Rigging's service token (kind
 service, owner `rigging`, with `config:plan` or `config:apply`) on its *Admin > API tokens* page,
-[confirming it's them](sso.md#confirming-sensitive-actions). Never through the API, `admin` or the setup call. Only the Admin the token acts for turns it on; any Admin turns it
+[confirming it's them](sso.md#confirming-sensitive-actions). Not for a token that never expires. Never through the API, `admin` or the setup call. Only the Admin the token acts for turns it on; any Admin turns it
 off. The token's resource shows `trustedSince` (`GET /tokens/{id}`).
 
 While it's on, these work for the token on **its own** items, High-risk changes included:
@@ -358,7 +358,7 @@ With a shell on the server, an agent token can be made without the API:
 The subshell makes the file readable by you alone (`umask 077`) and refuses to overwrite one already there
 (`noclobber`). Standard output gets only the token (the description and any refusal go to standard error), or `--out <file>` writes it to a file
 only its owner can read (mode 600). `--name <name>` makes a script token instead; `--from 192.168.1.0/24` limits where
-it may be used. `admin:high` is refused. Audited as `apitoken.create` through `cli`. See [admin-cli.md](admin-cli.md).
+it may be used. `--never-expires` makes a `--service` token limited with `--from` that has no end date. `admin:high` is refused. Audited as `apitoken.create` through `cli`. See [admin-cli.md](admin-cli.md).
 
 ## Portal mode
 
@@ -378,7 +378,8 @@ it may be used. `admin:high` is refused. Audited as `apitoken.create` through `c
 | `DELETE /tokens/{id}` | any token, for itself | Revoke. A token may revoke itself; revoking another needs an Admin's session. Takes `If-Match`. |
 | `DELETE /tokens?ended=true` | Admin session | Delete every revoked or expired token. |
 
-There is no `POST /tokens`: tokens are made by a person.
+There is no `POST /tokens`: tokens are made by a person. `expires` is `null` for a service token that
+[never expires](api-tokens.md#tokens-that-never-expire).
 
 A token as listed:
 

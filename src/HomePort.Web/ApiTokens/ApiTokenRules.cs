@@ -41,6 +41,8 @@ internal static class ApiTokenRules
         /// <summary>Since when it applies its own changes without approval; null when it doesn't.</summary>
         public DateTime? TrustedSince { get; init; }
 
+        public bool NeverExpires => Expires == ApiToken.Never;
+
         public bool IsActive(DateTime now) => Revoked is null && Expires > now;
 
         /// <summary><c>hp_WfR…</c>, or null for a token made before the prefix was kept.</summary>

@@ -62,6 +62,21 @@ public sealed class RestoreDatabaseChecksTests
     }
 
     [Fact]
+    public void Tokens_that_never_expire_get_an_end_date_after_a_restore()
+    {
+        using var temp = new TempDirectory();
+        var path = Database(temp, """
+            CREATE TABLE ApiTokens (Id INTEGER, Scopes TEXT, Expires TEXT);
+            INSERT INTO ApiTokens VALUES (1, 'read', '9999-12-31 00:00:00'), (2, 'read', '2027-06-01 00:00:00');
+            """);
+
+        PendingRestore.ClearSignIns(path);
+
+        Assert.Equal(1L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens WHERE Id = 1 AND Expires > datetime('now', '+89 days') AND Expires < datetime('now', '+91 days')"));
+        Assert.Equal(1L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens WHERE Id = 2 AND Expires = '2027-06-01 00:00:00'"));
+    }
+
+    [Fact]
     public void Two_factor_recovery_codes_are_cleared_and_counted()
     {
         using var temp = new TempDirectory();

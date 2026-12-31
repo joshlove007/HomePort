@@ -64,6 +64,7 @@ internal static partial class ActivityText
         ["signin.selfservice.update"] = "changed Recovery & sign-up",
         ["apitoken.create"] = "made an API token",
         ["apitoken.extend"] = "extended an API token",
+        ["apitoken.never-expires"] = "let an API token never expire",
         ["apitoken.revoke"] = "revoked an API token",
         ["logbook.source.register"] = "registered a Logbook source",
         ["logbook.source.approve"] = "approved a Logbook source",

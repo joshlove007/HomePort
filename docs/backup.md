@@ -114,7 +114,7 @@ At the next start, before anything opens the database:
   removed, so everyone signs in again and nothing revoked since the export comes back. Its config plans and the
   admin API's stored idempotent answers go too: an old plan could otherwise be approved or applied again against a
   setup it wasn't made for. So do its `admin:high` API tokens, and "apply without approval" is turned off on every
-  token. Other API tokens come back as they were at the export:
+  token. One that never expires ends 90 days after the restore, so it can't come back for good. Other API tokens come back as they were at the export:
   one revoked since then works again until it ends, so revoke it again on the API tokens page after a restore. HomePort's schema has no
   triggers and no views, so any trigger in the archive's database is dropped first (one could quietly skip those
   deletes) and any view refuses the archive (a `Sessions` view would be read in place of the table). Table names are
