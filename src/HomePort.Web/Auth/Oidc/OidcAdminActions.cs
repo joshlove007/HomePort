@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Settings;
@@ -20,6 +21,18 @@ internal static class OidcAdminActions
 
     /// <summary>Audit action: a provider was allowed to link admin accounts by itself (it raises a security alert).</summary>
     public const string LinkAdminsAction = "oidc.link-admins";
+
+    /// <summary>Audit action: a provider's settings or client secret changed (it raises a security alert).</summary>
+    public const string ProviderAction = "oidc.provider";
+
+    /// <summary>Audit action: who may sign in with single sign-on, or which group they get, changed.</summary>
+    public const string GlobalAction = "oidc.global";
+
+    /// <summary>Audit action: single sign-on may now make people Admins or Co-Admins in a new way (it raises a security alert).</summary>
+    public const string AdminGroupsAction = "oidc.admin-groups";
+
+    /// <summary>The wrong-code limit for confirming these changes.</summary>
+    public const string ConfirmPurpose = "sso-settings-code";
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
     public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
@@ -42,9 +55,11 @@ internal static class OidcAdminActions
 
     /// <summary>
     /// Saves the global settings, or returns why not. Co-Admins may only change the auto-redirect choice, which is copied
-    /// onto the settings as stored right now; the caller check, that read and the save are one write transaction.
+    /// onto the settings as stored right now; the caller check, that read and the save are one write transaction. An
+    /// Admin changing who may sign in or which group they get confirms it's them (<paramref name="confirmation"/>).
     /// </summary>
-    public static Task<string?> SaveGlobalAsync(IServiceScopeFactory scopes, CurrentUser caller, OidcSettings submitted, CancellationToken cancellationToken) =>
+    public static Task<string?> SaveGlobalAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, OidcSettings submitted, Confirmation confirmation, CancellationToken cancellationToken) =>
         InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
         {
             var group = await CurrentGroupAsync(db, caller, Now(services), cancellationToken);
@@ -54,13 +69,31 @@ internal static class OidcAdminActions
             }
 
             var store = services.GetRequiredService<SettingsStore>();
+            var stored = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
             if (current == GroupLevels.Admin)
             {
+                var privileged = PrivilegeChanged(stored, submitted);
+                if (privileged && await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
+                {
+                    return refused.Message;
+                }
+
                 await store.SaveAsync(OidcSettings.Section, submitted, cancellationToken);
+                if (privileged)
+                {
+                    var time = services.GetRequiredService<TimeProvider>();
+                    AdminAudit.Add(db, caller, time, GlobalAction, DescribeGlobal(submitted));
+                    if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
+                    {
+                        AdminAudit.Add(db, caller, time, AdminGroupsAction, "Single sign-on may make people Admins or Co-Admins");
+                    }
+
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
                 return null;
             }
 
-            var stored = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
             if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
             {
                 return AdminGroupsAdminOnly;
@@ -79,10 +112,13 @@ internal static class OidcAdminActions
 
     /// <summary>
     /// Saves a provider's settings and client secret (as <see cref="SecretStore.ApplyAsync"/> takes it), Admins only. Both
-    /// in one transaction, so the client id and its secret never get out of step.
+    /// in one transaction, so the client id and its secret never get out of step. Whoever controls a provider can sign in
+    /// as anyone linked to it, and its second step can stand in for a HomePort code, so any change is confirmed
+    /// (<paramref name="confirmation"/>), recorded and raises a security alert.
     /// </summary>
     public static Task<string?> SaveProviderAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, CancellationToken cancellationToken) =>
+        IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
+        CancellationToken cancellationToken) =>
         InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
         {
             if (!await IsAdminAsync(db, caller, Now(services), cancellationToken))
@@ -132,14 +168,28 @@ internal static class OidcAdminActions
 
             // The attribute mapping has its own page (User attributes); keep what that saved.
             submitted.Attributes = stored.Attributes;
-            await store.SaveAsync(section, submitted, cancellationToken);
-            await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
-            if (submitted.LinkAdmins && !stored.LinkAdmins)
+            var secretChanged = !SecretStore.IsMasked(secret) &&
+                ((secret ?? string.Empty).Length > 0 || await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken));
+            if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
             {
-                AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), LinkAdminsAction, $"{providerId} may link admin accounts automatically");
-                await db.SaveChangesAsync(cancellationToken);
+                return null;
             }
 
+            if (await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
+            {
+                return refused.Message;
+            }
+
+            await store.SaveAsync(section, submitted, cancellationToken);
+            await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+            var time = services.GetRequiredService<TimeProvider>();
+            AdminAudit.Add(db, caller, time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty));
+            if (submitted.LinkAdmins && !stored.LinkAdmins)
+            {
+                AdminAudit.Add(db, caller, time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken));
 
@@ -194,6 +244,11 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
+            if (link.UserId == caller.Id && GroupLevels.Allows(group, GroupLevels.CoAdmin) && await LastWayToConfirmAsync(services, caller, link.Provider, cancellationToken) is { } name)
+            {
+                return $"This is your last way to confirm sensitive actions. Sign out and back in with {name} first, then remove it.";
+            }
+
             if (link.UserId == caller.Id &&
                 !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], files, cancellationToken))
             {
@@ -208,6 +263,18 @@ internal static class OidcAdminActions
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken));
+    }
+
+    /// <summary>
+    /// The provider's name when removing the caller's link to it would leave them nothing to confirm sensitive actions
+    /// with (<see cref="Confirmation"/> then stops asking) and its sign-in doesn't count for this session right now.
+    /// </summary>
+    private static async Task<string?> LastWayToConfirmAsync(IServiceProvider services, CurrentUser caller, string providerId, CancellationToken cancellationToken)
+    {
+        var status = await StepUp.StatusAsync(services, caller, cancellationToken);
+        return status.Required && !status.HasCode && status.Counting is null && status.CanConfirm.Count > 0 && status.CanConfirm.All(p => p.Id == providerId)
+            ? status.CanConfirm[0].Name
+            : null;
     }
 
     private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
@@ -241,6 +308,12 @@ internal static class OidcAdminActions
     private static bool KnownClientAuth(string providerId, string? clientAuth) =>
         clientAuth is OidcProviderSettings.AuthNotChosen or OidcProviderSettings.AuthSecret or OidcProviderSettings.AuthNone ||
         (clientAuth == OidcProviderSettings.AuthCertificate && OidcPresets.Find(providerId)?.IsEntra == true);
+    private static string DescribeGlobal(OidcSettings settings) =>
+        $"Single sign-on: {OnOff(settings.Enabled)}; new accounts: {OnOff(settings.AutoCreateUsers)}; " +
+        $"link existing accounts: {OnOff(settings.LinkExistingUsers)}; group mappings: {(settings.GroupMappings ?? []).Count}";
+
+    private static string OnOff(bool on) => on ? "on" : "off";
+
     private static bool GrantsAdminGroups(OidcSettings settings) =>
         (settings.DefaultGroupId is { } group && GroupLevels.Allows(group, GroupLevels.CoAdmin)) ||
         (settings.GroupMappings ?? []).Values.Any(id => GroupLevels.Allows(id, GroupLevels.CoAdmin));

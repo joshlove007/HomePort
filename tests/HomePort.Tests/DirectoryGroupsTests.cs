@@ -311,7 +311,10 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         var session = await OpenSessionAsync(abe);
         using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("api-promoting-admin", null, GroupLevels.Admin));
 
-        (await PutAsync(admin, $"/api/v2/users/{abe.Id}", new { group_id = GroupLevels.Admin })).AssertSuccess("User info updated");
+        // A session promotes through the API only while sensitive actions don't ask for a second factor (issue #257).
+        (await PutAsync(admin, $"/api/v2/users/{abe.Id}", new { group_id = GroupLevels.Admin })).AssertError(HttpStatusCode.Forbidden, HomePort.Web.Users.UserFormSave.PromoteOnUsersPage);
+        await WithoutSecondFactorAsync(async () =>
+            (await PutAsync(admin, $"/api/v2/users/{abe.Id}", new { group_id = GroupLevels.Admin })).AssertSuccess("User info updated"));
 
         var promoted = await UserAsync("abe");
         Assert.Equal(GroupLevels.Admin, promoted.GroupId);
@@ -364,11 +367,14 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         var uma = await UserAsync(name);
         using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync(name + "-promoting-admin", null, GroupLevels.Admin));
 
-        (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin })).AssertError(HttpStatusCode.Conflict,
-            $"{name}'s saved password is a copy of their directory password. Set a new password for them first, or Link to directory.");
+        await WithoutSecondFactorAsync(async () =>
+        {
+            (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin })).AssertError(HttpStatusCode.Conflict,
+                $"{name}'s saved password is a copy of their directory password. Set a new password for them first, or Link to directory.");
 
-        (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { password = "Chosen-pass-9" })).AssertSuccess("User info updated");
-        (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin })).AssertSuccess("User info updated");
+            (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { password = "Chosen-pass-9" })).AssertSuccess("User info updated");
+            (await PutAsync(admin, $"/api/v2/users/{uma.Id}", new { group_id = GroupLevels.CoAdmin })).AssertSuccess("User info updated");
+        });
         var promoted = await UserAsync(name);
         Assert.Equal(GroupLevels.CoAdmin, promoted.GroupId);
         Assert.NotNull(promoted.PasswordHash);
@@ -538,9 +544,10 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
         var submitted = Mapping(new() { ["HP Power"] = GroupLevels.PowerUser, ["HP Admins"] = GroupLevels.Admin });
 
         Task<HomePort.Web.Admin.AdminError?> SaveAsync(bool confirmed) => fixture.WithScopeAsync(s =>
-            DirectoryGroupsAdmin.SaveAsync(s, caller, TimeProvider.System, submitted, confirmed, Cancel));
+            DirectoryGroupsAdmin.SaveAsync(s, caller, TimeProvider.System, submitted, confirmed, null, Cancel));
 
         Assert.Same(DirectoryGroupsAdmin.ConfirmAdmin, await SaveAsync(confirmed: false));
+        // The Admin also confirms it's them (issue #257); this one has nothing to confirm with yet, so it goes through.
         Assert.Null(await SaveAsync(confirmed: true));
         // Saving it again unchanged asks nothing new.
         Assert.Null(await SaveAsync(confirmed: false));
@@ -549,8 +556,29 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
 
         var coAdmin = new CurrentUser(admin.Id, admin.Username, GroupLevels.CoAdmin, null);
         Assert.Same(DirectoryGroupsAdmin.OnlyAdmins, await fixture.WithScopeAsync(s =>
-            DirectoryGroupsAdmin.SaveAsync(s, coAdmin, TimeProvider.System, submitted, true, Cancel)));
+            DirectoryGroupsAdmin.SaveAsync(s, coAdmin, TimeProvider.System, submitted, true, null, Cancel)));
     }
+
+    // Sensitive actions don't ask for a second factor while work runs: these tests are about the directory
+    // (StepUpGapsTests covers the asking). The fixture is shared, so it asks again afterwards.
+    private async Task WithoutSecondFactorAsync(Func<Task> work)
+    {
+        await SaveStepUpAsync(new StepUpSettings { Required = false });
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            await SaveStepUpAsync(new StepUpSettings());
+        }
+    }
+
+    private Task<bool> SaveStepUpAsync(StepUpSettings settings) => fixture.WithScopeAsync(async s =>
+    {
+        await s.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, settings, Cancel);
+        return true;
+    });
 
     [Fact]
     public void Any_change_to_who_becomes_an_Admin_or_Co_Admin_needs_a_confirmation()

@@ -1,5 +1,6 @@
 @page "/admin/oidc/ship/setup"
 @rendermode InteractiveServer
+@using Microsoft.AspNetCore.WebUtilities
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @inject IServiceScopeFactory Scopes
 @inject OidcHttp Oidc
@@ -95,7 +96,8 @@ else
             }
         </MudCardContent>
         <MudCardActions>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Turn on SHIP sign-in</MudButton>
+            <StepUpField AllowWithoutFactor="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" Class="mr-4" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy || !_confirmReady">Turn on SHIP sign-in</MudButton>
         </MudCardActions>
     </MudCard>
 }
@@ -117,6 +119,9 @@ else
     private string _address = string.Empty;
     private string _clientId = string.Empty;
     private string? _secret;
+    private string? _code;
+    private bool _confirmReady;
+    private int _attempt;
     private bool _groupsScope;
     private bool _linkByUsername;
     private bool _adminsSecondStep;
@@ -135,9 +140,16 @@ else
         @if (!_linked)
         {
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mb-4"
-                       OnClick="@(() => Navigation.NavigateTo($"/oidc/{providerId}/link?rd={Uri.EscapeDataString("/admin/oidc")}", forceLoad: true))">Link my account to SHIP</MudButton>
+                       OnClick="@(() => LinkAsync(providerId))">Link my account to SHIP</MudButton>
         }
     };
+
+    // Straight there when nothing more is needed; otherwise the single sign-on page asks to confirm first.
+    private async Task LinkAsync(string providerId)
+    {
+        var (url, _) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, null, "/admin/oidc", CancellationToken.None);
+        Navigation.NavigateTo(url ?? QueryHelpers.AddQueryString("/admin/oidc", "link", providerId), forceLoad: url is not null);
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -212,7 +224,9 @@ else
         _busy = true;
         try
         {
-            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep);
+            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, _code);
+            _code = null;
+            _attempt++;
             if (await ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);

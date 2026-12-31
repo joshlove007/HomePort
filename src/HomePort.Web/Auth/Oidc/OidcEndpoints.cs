@@ -1,6 +1,7 @@
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Compat;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace HomePort.Web.Auth.Oidc;
 
@@ -22,7 +23,7 @@ internal static partial class OidcEndpoints
             .RequireGroup(GroupLevels.CoAdmin);
 
         // A signed-in user links an identity to their account; the only way admins get SSO (spec §9 item 7).
-        app.MapGet("/oidc/{provider}/link", async (HttpContext http, string provider, string? rd) =>
+        app.MapGet("/oidc/{provider}/link", async (HttpContext http, string provider, string? rd, string? ticket) =>
         {
             provider = provider.ToLowerInvariant();
             var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
@@ -31,9 +32,17 @@ internal static partial class OidcEndpoints
                 return Results.NotFound();
             }
 
+            // An Admin's link was confirmed on the page that sent them here (OidcLinkTickets).
+            var caller = CurrentUser.From(http);
+            if (await OidcLinkTickets.NeededAsync(http.RequestServices, caller, http.RequestAborted) &&
+                !OidcLinkTickets.Take(http.RequestServices.GetRequiredService<IMemoryCache>(), ticket, caller.SessionId, provider))
+            {
+                return OidcErrors.Page(http, "Linking a sign-in to an admin account needs a confirmation. Go back to Admin > Single sign-on and use Link my account there.");
+            }
+
             try
             {
-                return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", CurrentUser.From(http).Id));
+                return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", caller.Id));
             }
             catch (Exception exception) when (IsProviderFailure(exception))
             {

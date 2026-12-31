@@ -50,6 +50,13 @@ internal sealed class OidcTestApp : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Enables OIDC with <paramref name="providerId"/> pointing at the fake provider, its client secret stored.</summary>
+    /// <summary>Sensitive actions stop asking for a second factor, for tests about something else (docs/sso.md).</summary>
+    public async Task NoSecondFactorAsync()
+    {
+        await using var scope = App.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false }, Ct);
+    }
+
     public async Task ConfigureAsync(string providerId = "keycloak", Action<OidcSettings>? global = null, Action<OidcProviderSettings>? provider = null)
     {
         var settings = new OidcSettings { Enabled = true };

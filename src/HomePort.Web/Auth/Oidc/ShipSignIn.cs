@@ -8,7 +8,7 @@ using HomePort.Web.SelfService;
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>What the SHIP setup page sends. An empty or masked <see cref="Secret"/> keeps the stored one.</summary>
-internal sealed record ShipSetupRequest(string Address, string ClientId, string? Secret, bool Groups, bool LinkByUsername, bool AdminsNeedSecondStep)
+internal sealed record ShipSetupRequest(string Address, string ClientId, string? Secret, bool Groups, bool LinkByUsername, bool AdminsNeedSecondStep, string? Code = null)
 {
     // The generated ToString would print the secret.
     public override string ToString() => $"ShipSetupRequest {{ Address = {Address}, ClientId = {ClientId} }}";
@@ -198,8 +198,9 @@ internal static class ShipSignIn
             provider.ClientSecretFile = string.Empty;
         }
 
+        var confirmation = new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
-                scopes, caller, OidcPresets.Ship, provider, typed.Length > 0 ? typed : SecretStore.Masked, cancellationToken) is { } refused)
+                scopes, caller, OidcPresets.Ship, provider, typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -210,6 +211,6 @@ internal static class ShipSignIn
         }
 
         config.Global.Enabled = true;
-        return await OidcAdminActions.SaveGlobalAsync(scopes, caller, config.Global, cancellationToken);
+        return await OidcAdminActions.SaveGlobalAsync(scopes, caller, config.Global, confirmation, cancellationToken);
     }
 }

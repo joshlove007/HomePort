@@ -238,7 +238,7 @@ public sealed class GroupMappingEditorTests
         Assert.Null(HomePort.Web.Components.Admin.Oidc.OidcAdmin.PrepareSave(form, rows, isAdmin: false));
         (form.AutoRedirect, form.AutoRedirectProvider) = (true, "keycloak");
 
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, form, Ct));
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, form, new Confirmation(null), Ct));
         Assert.True((await GlobalAsync(test)).AutoRedirect);
         Assert.Equal(before, await StoredMappingsAsync(test));
     }
@@ -255,7 +255,7 @@ public sealed class GroupMappingEditorTests
         Assert.Null(HomePort.Web.Components.Admin.Oidc.OidcAdmin.PrepareSave(form, GroupMappingRows.From(form.GroupMappings), isAdmin: true));
         form.UpdateGroupsOnLogin = true;
 
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, form, Ct));
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, form, new Confirmation(null), Ct));
         Assert.True((await GlobalAsync(test)).UpdateGroupsOnLogin);
         Assert.Equal(before, await StoredMappingsAsync(test));
     }
@@ -272,7 +272,7 @@ public sealed class GroupMappingEditorTests
 
         var global = await GlobalAsync(test);
         global.GroupMappings = mappings;
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, global, Ct));
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, global, new Confirmation(null), Ct));
 
         using var client = await test.SignedInClientAsync(admin);
         Assert.Equal("""{"Family":4,"HomePort Admins":0}""", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString());
@@ -307,8 +307,10 @@ public sealed class GroupMappingEditorTests
         Assert.DoesNotContain("\"Family\": 7", html, StringComparison.Ordinal);
     }
 
+    // These tests are about the settings, not confirming them.
     private static async Task<CurrentUser> CallerAsync(OidcTestApp test, User user)
     {
+        await test.NoSecondFactorAsync();
         var sessionId = Guid.NewGuid().ToString("N");
         await test.WithDbAsync(async db =>
         {

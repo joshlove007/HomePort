@@ -71,6 +71,14 @@ internal static partial class AuditAlerts
             case "user.2fa.reset":
                 await TwoFactorOffAsync(scan, entry, ResetUserId(entry.Detail), cancellationToken);
                 break;
+            case "user.2fa.on" when IsPrivileged(scan, UserIdIn(entry.Detail) ?? entry.UserId):
+                // A new code can confirm sensitive actions, so whoever holds an admin's session could set one up.
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in set up for admin {Name(DescribedAccount(entry.Detail)?.Name ?? entry.Username ?? "someone")}",
+                    $"{By(entry)} set up a HomePort two-factor code. It can now confirm sensitive actions. If that wasn't them, " +
+                    "reset their two-factor sign-in on Admin > Users and end their sessions.",
+                    entry.Time, "protection-off:2fa-on:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
 
             case "user.create" or "user.update" or "invite.redeem" or "user.delete":
                 AdminChange(scan, entry, notify: true);
@@ -135,6 +143,27 @@ internal static partial class AuditAlerts
                     $"{By(entry)} let a single sign-on provider link admin accounts by itself ({entry.Detail}). Whoever controls a matching account " +
                     "there can now sign in as that admin. Turn it off on the provider's page if this wasn't planned.",
                     entry.Time, "protection-off:link-admins:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Auth.Oidc.OidcAdminActions.ProviderAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A sign-in provider was changed",
+                    $"{By(entry)} changed a single sign-on provider ({entry.Detail}). Whoever controls a provider can sign in as the " +
+                    "people linked to it. Check it on Admin > Single sign-on if this wasn't planned.",
+                    entry.Time, "protection-off:oidc-provider:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Auth.Oidc.OidcLinkTickets.AuditAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A sign-in is being linked to an admin",
+                    $"{By(entry)} started linking a single sign-on account ({entry.Detail}) to their admin account. It can then confirm " +
+                    "sensitive actions. Remove it on Admin > Single sign-on if this wasn't them.",
+                    entry.Time, "protection-off:oidc-link:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Auth.Oidc.OidcAdminActions.AdminGroupsAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Single sign-on may make Admins",
+                    $"{By(entry)} changed single sign-on so that it makes people Admins or Co-Admins in a new way. " +
+                    "Check the group mappings on Admin > Single sign-on if this wasn't planned.",
+                    entry.Time, "protection-off:oidc-admin-groups:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
             case "config.update" when ConfigKeys(entry.Detail).Contains(ConfigUpdate.ApiKeyKey, StringComparer.OrdinalIgnoreCase):

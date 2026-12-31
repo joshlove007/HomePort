@@ -167,6 +167,11 @@ internal static class UsersApiEndpoints
                 form.GroupId = await DefaultGroupAsync(call.Db, cancellationToken);
             }
 
+            if (await SessionPromotionAsync(call, int.MaxValue, form.GroupId, cancellationToken) is { } promotion)
+            {
+                return promotion;
+            }
+
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
             if (await UserFormSave.CreateAsync(call.Db, call.Caller, form, call.Time, Components.Admin.PasswordDialog.MinimumLength, cancellationToken) is { } refused)
             {
@@ -224,6 +229,11 @@ internal static class UsersApiEndpoints
             if (HighRiskChange(call, user, form) is { } high)
             {
                 return high;
+            }
+
+            if (await SessionPromotionAsync(call, user.GroupId, form.GroupId, cancellationToken) is { } promotion)
+            {
+                return promotion;
             }
 
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
@@ -313,6 +323,12 @@ internal static class UsersApiEndpoints
             StampedAsync(call, () => UserSignIns.ResetTwoFactorAsync(call.Services, call.Caller, id, cancellationToken), cancellationToken), cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
+
+    /// <summary>A person making someone an Admin or Co-Admin through the API: they confirm on the Users page instead.</summary>
+    private static async Task<AdminError?> SessionPromotionAsync(AdminCall call, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
+        !call.IsToken && call.Via.Kind == AdminVia.Api && await UserFormSave.PromotionNeedsPageAsync(call.Services, fromGroupId, groupId, cancellationToken)
+            ? new AdminError(StatusCodes.Status403Forbidden, UserFormSave.PromoteOnUsersPage, Code: "auth.confirm-on-page")
+            : null;
 
     /// <summary>
     /// High-risk parts of a change to <paramref name="user"/> that <paramref name="form"/> makes, for a token: anything about an

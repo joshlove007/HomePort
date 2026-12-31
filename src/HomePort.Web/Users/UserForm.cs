@@ -3,6 +3,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Mail;
 using HomePort.Web.Users.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users;
 
@@ -26,6 +27,9 @@ public sealed class UserForm
     public string Password { get; set; } = string.Empty;
 
     public int GroupId { get; set; }
+
+    /// <summary>The Users page's confirmation for making someone an Admin or Co-Admin; never saved.</summary>
+    public string? ConfirmCode { get; set; }
 
     public bool Locked { get; set; }
 
@@ -55,6 +59,42 @@ public sealed class UserForm
 /// </summary>
 internal static class UserFormSave
 {
+    public const string PromoteOnUsersPage = "Make someone an Admin or Co-Admin on the Users page, where you confirm it's you.";
+
+    /// <summary>
+    /// Making someone an Admin or Co-Admin (adding them as one, or moving them up to one) on the Users page: the person
+    /// confirms it's them (<see cref="FreshCode"/>, with <see cref="UserForm.ConfirmCode"/>). A new admin could confirm
+    /// sensitive actions with a code of their own, so whoever holds a session could otherwise get past that check.
+    /// </summary>
+    /// <param name="userId">The account being edited; null when adding.</param>
+    public static async Task<AdminError?> ConfirmPromotionAsync(IServiceProvider services, CurrentUser caller, int? userId, UserForm form, CancellationToken cancellationToken)
+    {
+        if (form.GroupId > GroupLevels.CoAdmin)
+        {
+            return null;
+        }
+
+        var call = AdminCall.ForPage(services, caller);
+        if (userId is { } id)
+        {
+            // Not a move up (or no such account, which the save itself reports).
+            var current = await call.Db.Users.Where(u => u.Id == id).Select(u => (int?)u.GroupId).FirstOrDefaultAsync(cancellationToken);
+            if (current is null || form.GroupId >= current)
+            {
+                return null;
+            }
+        }
+
+        return await new Confirmation(form.ConfirmCode).RequireAsync(call, "promote-code", cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether a person (not a token, which <see cref="AdminCall.HighRisk"/> covers) moving someone up to
+    /// <paramref name="groupId"/> outside the Users page is refused: that has nowhere to confirm it's them.
+    /// </summary>
+    public static async Task<bool> PromotionNeedsPageAsync(IServiceProvider services, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
+        groupId <= GroupLevels.CoAdmin && groupId < fromGroupId && (await StepUp.SettingsAsync(services, cancellationToken)).Required;
+
     public static async Task<AdminError?> CreateAsync(HomePortDb db, CurrentUser caller, UserForm form, TimeProvider time, int minimumPasswordLength, CancellationToken cancellationToken)
     {
         if (form.Password.Length > 0 && form.Password.Length < minimumPasswordLength)

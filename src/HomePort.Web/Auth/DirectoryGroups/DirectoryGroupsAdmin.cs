@@ -20,10 +20,12 @@ internal static class DirectoryGroupsAdmin
     /// <summary>
     /// Saves <paramref name="submitted"/> as the <c>groups</c> of the <c>ldap</c> section for an Admin. A save that changes
     /// who the mapping makes Admins or Co-Admins (<see cref="NeedsConfirmation"/>) is refused unless
-    /// <paramref name="adminConfirmed"/>, which the page sets after asking.
+    /// <paramref name="adminConfirmed"/>, which the page sets after asking, and the Admin confirms it's them
+    /// (<see cref="FreshCode"/>, with <paramref name="code"/>).
     /// </summary>
     public static async Task<AdminError?> SaveAsync(
-        IServiceProvider services, CurrentUser caller, TimeProvider time, DirectoryGroupSettings submitted, bool adminConfirmed, CancellationToken cancellationToken)
+        IServiceProvider services, CurrentUser caller, TimeProvider time, DirectoryGroupSettings submitted, bool adminConfirmed, string? code,
+        CancellationToken cancellationToken)
     {
         if (caller.GroupId != GroupLevels.Admin || caller.IsScopedToken)
         {
@@ -39,9 +41,17 @@ internal static class DirectoryGroupsAdmin
         var store = services.GetRequiredService<SettingsStore>();
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var before = ldap.Groups;
-        if (!adminConfirmed && NeedsConfirmation(before, submitted))
+        if (NeedsConfirmation(before, submitted))
         {
-            return ConfirmAdmin;
+            if (!adminConfirmed)
+            {
+                return ConfirmAdmin;
+            }
+
+            if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), "directory-groups-code", cancellationToken) is { } refused)
+            {
+                return refused;
+            }
         }
 
         ldap.Groups = new DirectoryGroupSettings
