@@ -22,14 +22,9 @@ internal static class HostingSetup
             // Behind a TLS-terminating reverse proxy the app has to trust X-Forwarded-Proto so redirects and cookies
             // use https, but only from the proxy's network. Not X-Forwarded-Host: proxies often pass on whatever the
             // client sent there, so Request.Host stays the Host header the proxy routed by. Forward auth reads the
-            // header itself (TrustedProxy.ForwardedHost), only for the protected app's sign-in link.
+            // header itself (TrustedProxy.ForwardedHost), only for the protected app's sign-in link. The networks come
+            // from TrustedProxy.UseTrustedProxies, since they can change while HomePort runs.
             forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            forwarded.KnownIPNetworks.Clear();
-            forwarded.KnownProxies.Clear();
-            foreach (var network in options.GetTrustedProxyNetworks())
-            {
-                forwarded.KnownIPNetworks.Add(network);
-            }
         });
 
         builder.Services.AddDataProtection()
@@ -55,9 +50,9 @@ internal static class HostingSetup
     /// <summary>The first middleware: forwarded headers, error pages and security headers.</summary>
     public static void UseHomePortHosting(this WebApplication app, HomePortOptions options)
     {
-        app.UseUntrustedProxyWarning(options.GetTrustedProxyNetworks());
-        app.UseTrustedProxyMarker(options.GetTrustedProxyNetworks());
-        app.UseForwardedHeaders();
+        app.UseTrustedProxyMarker(options);
+        app.UseUntrustedProxyWarning(options);
+        app.UseTrustedProxies();
         if (!app.Environment.IsDevelopment())
         {
             app.UseExceptionHandler("/Error", createScopeForErrors: true);

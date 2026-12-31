@@ -1,0 +1,91 @@
+namespace HomePort.Web.Auth.ShipDirectory;
+
+/// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: who its sign-in links at SHIP's address of today are for.</summary>
+internal sealed record ShipPlanAccount(
+    int Id, string Username, string? PrincipalName, string? Email, int GroupId, bool Disabled, bool NameTrusted, bool HasOwnPassword, IReadOnlyList<Guid> ShipIds,
+    IReadOnlyList<string> Tokens)
+{
+    /// <summary>
+    /// The objectGUID a directory (LDAP) sign-in or an import stored. It counts when SHIP lists that person. Otherwise
+    /// that directory may not be the one SHIP reads, and it only keeps the account from being matched by name.
+    /// </summary>
+    public Guid? DirectoryId { get; init; }
+
+    /// <summary>
+    /// People it was tied to at another address of SHIP. The objectGUID stays the same when only the address changes, so
+    /// one that's in the feed counts. One that isn't still means the account belongs to somebody: its name matches nobody.
+    /// </summary>
+    public IReadOnlyList<Guid> OldShipIds { get; init; } = [];
+}
+
+internal enum ShipOutcome
+{
+    /// <summary>HomePort can't tell who this is. Nothing happens until an Admin sorts it out.</summary>
+    Conflict,
+
+    /// <summary>A group is missing from SHIP's answer, so what they'd lose may be a mistake. They keep it.</summary>
+    CantTell,
+    LosesAccess,
+    NotInLinkedGroup,
+    LevelChange,
+    NewAccount,
+
+    /// <summary>An Admin disabled the account in HomePort before; SHIP doesn't turn it back on.</summary>
+    StaysDisabled,
+    NoChange,
+}
+
+/// <summary>What would happen to one person or account. Levels are HomePort group ids, null for no access.</summary>
+internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? AccountId, Guid? ShipId, int? Before, int? After)
+{
+    /// <summary>Matched by the user name only, not by an earlier SHIP sign-in or the directory's id.</summary>
+    public bool ByName { get; init; }
+
+    /// <summary>An Admin or Co-Admin matched by name only: somebody has to look at it and tick it before the mode starts.</summary>
+    public bool NeedsTick => ByName && Before <= HomePort.Data.GroupLevels.CoAdmin && Outcome != ShipOutcome.Conflict;
+
+    /// <summary>They keep the old user name, because somebody else has the new one. It never decides their level.</summary>
+    public bool NameTaken { get; init; }
+
+    /// <summary>Tied by id to more than one person or account, so nobody can say who it is. It never keeps access that none of them would have.</summary>
+    public bool Ambiguous { get; init; }
+
+    /// <summary>Whether an Admin has something to sort out before following could start.</summary>
+    public bool NeedsSorting => Outcome == ShipOutcome.Conflict || ((NameTaken || Ambiguous) && After is not null);
+
+    public string? Detail { get; init; }
+
+    /// <summary>The name SHIP shows for them.</summary>
+    public string? DisplayName { get; init; }
+
+    /// <summary>Their user name in SHIP, which isn't always <see cref="Name"/>.</summary>
+    public string? ShipName { get; init; }
+
+    /// <summary>No email address, as with most service accounts and the built-in ones. Only a person can tell for sure.</summary>
+    public bool MaybeNotAPerson { get; init; }
+}
+
+/// <summary>A linked level whose group, or a group inside it, isn't what HomePort expects. Nobody loses that level for it.</summary>
+internal sealed record ShipLevelState(int GroupId, Guid ShipGroupId, string? Name, bool GroupMissing, IReadOnlyList<ShipNestedGroup> MissingInside, int People, IReadOnlyList<ShipNestedGroup> Nested)
+{
+    /// <summary>Whether people could seem to lose this level only because SHIP didn't list a group.</summary>
+    public bool Frozen => GroupMissing || MissingInside.Count > 0;
+
+    /// <summary>How many active people SHIP lists in all.</summary>
+    public int Everyone { get; init; }
+
+    /// <summary>
+    /// Whether the group holds everybody, or at least nine in ten: a primary group such as Domain Users does. Fine for
+    /// Users, seldom meant for Admins. With one or two people it says nothing.
+    /// </summary>
+    public bool CoversEveryone => Everyone > 2 && People * 10 >= Everyone * 9;
+}
+
+/// <summary>The whole preview. Working it out reads nothing and changes nothing.</summary>
+internal sealed record ShipPlan(IReadOnlyList<ShipPlanRow> Rows, IReadOnlyList<ShipLevelState> Levels, IReadOnlyList<(string Token, string Owner)> StoppedTokens, IReadOnlyList<string> PasswordUsers, bool HasAdmin)
+{
+    /// <summary>How many accounts know a SHIP id when none of those ids is in the answer: SHIP then reads another directory. Otherwise 0.</summary>
+    public int UnknownIds { get; init; }
+
+    public IEnumerable<ShipPlanRow> Of(ShipOutcome outcome) => Rows.Where(r => r.Outcome == outcome);
+}

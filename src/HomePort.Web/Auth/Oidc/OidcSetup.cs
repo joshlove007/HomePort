@@ -17,12 +17,13 @@ internal static class OidcSetup
         builder.Services.AddSingleton<OidcRecentLogouts>(services => new OidcRecentLogouts(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<OidcLogoutLimiter>(services => new OidcLogoutLimiter(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddOidcHttp();
+        ShipDirectory.ShipFeed.Add(builder.Services);
 
         var hooks = builder.SignInHooks();
         hooks.AddButtons(ButtonsAsync);
         hooks.OnSigningOut((http, _, _) =>
         {
-            http.Response.Cookies.Append(NoRedirectCookie, "1", new CookieOptions { Path = "/", HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
+            FlowCookies.Append(http, NoRedirectCookie, "1", new CookieOptions { Path = "/", HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
             return Task.CompletedTask;
         });
     }
@@ -77,7 +78,7 @@ internal static class OidcSetup
         }
 
         var global = config.Global;
-        var redirect = global.AutoRedirect && config.IsUsable(global.AutoRedirectProvider) && !http.Request.Cookies.ContainsKey(NoRedirectCookie)
+        var redirect = global.AutoRedirect && config.IsUsable(global.AutoRedirectProvider) && FlowCookies.Read(http, NoRedirectCookie) is null
             ? OidcFlow.AuthorizePath(global.AutoRedirectProvider.ToLowerInvariant())
             : null;
         return ((await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken)).Layout, redirect);

@@ -279,7 +279,7 @@
                     HomePort's own sign-in cookie always stays on this host. Shared cookie domain for the Organizr and single sign-on cookies: <code>@(string.IsNullOrWhiteSpace(Options.CookieDomain) ? "none (this host only)" : Options.CookieDomain)</code>.
                     @if (string.IsNullOrWhiteSpace(Options.CookieDomain) && _suggestedCookieDomain is not null)
                     {
-                        <span>To share sign-in with apps and the nginx gate on sibling subdomains, set <code>HomePort__CookieDomain=@_suggestedCookieDomain</code> and restart. Every app under that domain then receives the Organizr cookie and the single sign-on cookies.</span>
+                        <span>To share sign-in with apps and the nginx gate on sibling subdomains, set the cookie domain to <code>@_suggestedCookieDomain</code> on <MudLink Href="/admin/address">Address and network</MudLink>. Every app under that domain then receives the Organizr cookie and the single sign-on cookies.</span>
                     }
                 </MudText>
                 @if (_isAdmin)

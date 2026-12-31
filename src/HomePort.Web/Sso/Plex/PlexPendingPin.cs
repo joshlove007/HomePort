@@ -25,12 +25,12 @@ internal sealed record PlexPendingPin(int UserId, string SessionId, long PinId, 
     public override string ToString() => $"PlexPendingPin {{ UserId = {UserId}, PinId = {PinId} }}";
 
     public void Write(HttpContext http) =>
-        http.Response.Cookies.Append(CookieName, Protector(http).Protect(JsonSerializer.Serialize(this), Lifetime), Options(http, Lifetime));
+        FlowCookies.Append(http, CookieName, Protector(http).Protect(JsonSerializer.Serialize(this), Lifetime), Options(http, Lifetime));
 
     /// <summary>The caller's pending PIN, or null when there's none, it expired, or another person or session started it.</summary>
     public static PlexPendingPin? Read(HttpContext http, CurrentUser caller)
     {
-        if (!http.Request.Cookies.TryGetValue(CookieName, out var value) || string.IsNullOrEmpty(value) || value.Length > 4096)
+        if (FlowCookies.Read(http, CookieName) is not { Length: > 0 and <= 4096 } value)
         {
             return null;
         }
@@ -46,7 +46,7 @@ internal sealed record PlexPendingPin(int UserId, string SessionId, long PinId, 
         }
     }
 
-    public static void Clear(HttpContext http) => http.Response.Cookies.Append(CookieName, string.Empty, Options(http, TimeSpan.Zero));
+    public static void Clear(HttpContext http) => FlowCookies.Delete(http, CookieName, Options(http, TimeSpan.Zero));
 
     private static ITimeLimitedDataProtector Protector(HttpContext http) =>
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Purpose).ToTimeLimitedDataProtector();

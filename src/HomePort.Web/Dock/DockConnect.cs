@@ -511,7 +511,7 @@ internal static class DockConnect
         var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken);
         if (!request.Gated && cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
-            return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow HomePort__CookieDomain.");
+            return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow the cookie domain on Admin > Address and network.");
         }
 
         var check = await FramingAsync(services, admin, host, manifest, cancellationToken, quota: gate.Gated);

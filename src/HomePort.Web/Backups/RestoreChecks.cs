@@ -123,6 +123,12 @@ internal static class RestoreChecks
                 {
                     notes.Add(PendingRestore.RecoveryCodesCleared(codesCleared));
                 }
+
+                var live = Path.Combine(dataPath, DatabaseSetup.DatabaseFileName);
+                if (PendingRestore.KeepAddress(path, File.Exists(live) ? live : null) is { } addressNote)
+                {
+                    notes.Add(addressNote);
+                }
             }
             catch (Exception exception) when (exception is InvalidDataException or SqliteException)
             {

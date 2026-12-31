@@ -26,6 +26,13 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
             return session;
         }
 
+        // An address on trial has its own sign-in: the old address's cookie may have been read on the network.
+        var address = Context.RequestServices.GetRequiredService<Hosting.HomePortOptions>().Address;
+        if (address.IsOnTrial(Context) && Address.AddressSnapshot.IsHttps(address.PublicUrl))
+        {
+            return AuthenticateResult.NoResult();
+        }
+
         if (await CompatSession.FindCookieAsync(Context, Context.RequestAborted) is not { } cookie ||
             await CompatSession.OnlyForForwardAuthAsync(Context, Context.RequestAborted))
         {
