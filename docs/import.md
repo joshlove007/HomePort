@@ -115,7 +115,7 @@ The report flags what would surprise an admin moving from Organizr:
 | Organizr | HomePort | Notes |
 | --- | --- | --- |
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
-| `users` | `Users` | `id` kept, unless a HomePort account already has it: then the user gets a new one. `AuthSource` = `import`, unless Organizr signed people in through the directory only (`external`), when imported users become directory accounts. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). Accounts the import didn't make are never touched, see [HomePort's own accounts](#homeports-own-accounts). Whether a row is "the same person" depends only on that provenance record: re-importing the same person keeps their sessions, links, disabled and locked flags, whatever they or an admin edited meanwhile. Organizr's `users.locked` is its idle lock screen, not a block, so it's never copied: new accounts start unlocked (HomePort's `Locked` is an admin's block), and the report counts how many users had the lock screen on. It doesn't affect the admin check either. Usernames and emails of accounts the import creates count as trusted for single sign-on linking (`IdentifiersTrusted`, auth-and-sso.md §9 item 7); re-importing the same person keeps the account's current trust, so an SSO link someone removed isn't made again automatically. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones. Which imported users become directory accounts: see [Directory accounts](#directory-accounts). |
+| `users` | `Users` | `id` kept, unless HomePort has already used it: then the user gets a new one. `AuthSource` = `import`, unless Organizr signed people in through the directory only (`external`), when imported users become directory accounts. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). Accounts the import didn't make are never touched, see [HomePort's own accounts](#homeports-own-accounts). Whether a row is "the same person" depends only on that provenance record: re-importing the same person keeps their sessions, links, disabled and locked flags, whatever they or an admin edited meanwhile. Organizr's `users.locked` is its idle lock screen, not a block, so it's never copied: new accounts start unlocked (HomePort's `Locked` is an admin's block), and the report counts how many users had the lock screen on. It doesn't affect the admin check either. Usernames and emails of accounts the import creates count as trusted for single sign-on linking (`IdentifiersTrusted`, auth-and-sso.md §9 item 7); re-importing the same person keeps the account's current trust, so an SSO link someone removed isn't made again automatically. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones. Which imported users become directory accounts: see [Directory accounts](#directory-accounts). |
 | `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. New tabs get the Recommended iframe security ([development.md](development.md#iframe-security)); a re-import keeps a tab's current choice. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
@@ -136,16 +136,40 @@ imported from another install count too. Where one of them is in an Organizr use
 - **Same id** (usually 1, the first admin on both sides): the Organizr user gets a new id, higher than any in use on
   either side, and the report says which. The provenance record keeps the Organizr id, so importing again finds them.
   Their Organizr sessions aren't carried over even with the opt-in, because those tokens name the old id.
+- **An id a deleted HomePort account may have had** (any up to the highest HomePort has used): a new id too. HomePort never uses
+  an id twice, so nothing that still names the old account (an app's *Also allow these users*, the audit log) can come to mean someone else.
 - **Same user name**, or a user name the HomePort account signs in with (its email or principal name): the Organizr
   user is skipped. Rename one and import again to get both.
 - **Same email:** the Organizr user is imported without one, since an address two accounts share signs in neither.
 
 The account that runs the wizard also stays as it is when an earlier import made it. Other imported people are
-updated from Organizr as usual, password and two-factor sign-in included.
+updated from Organizr as usual, password and two-factor sign-in included, except Admins and Co-Admins: they keep the
+password and two-factor sign-in they have in HomePort if those may have changed since. A password still stored as
+Organizr's hash hasn't, so it follows Organizr. Any other one, and any two-factor sign-in that differs from Organizr's,
+stays, and the report names the account. (HomePort can't tell a changed password from one that was only used, because the
+first sign-in replaces the hash too.)
 
 If Organizr's settings switch sign-in to the directory only, HomePort's own Admins with a HomePort password become
-local accounts (like *Make local* on the Users page), so that password keeps working. An import after which the Admin
-running it couldn't sign in some other way is refused, and the dry run says so.
+local accounts (like *Make local* on the Users page), so that password keeps working. The report names the other
+accounts whose HomePort password stops working (the first 10).
+
+**Ways to sign in that are in use stay on.** Settings are otherwise replaced, but these sections and their credentials
+stay as set up in HomePort, and the report says so:
+
+- `oidc.entra` and `oidc.synology`, when the provider is on in HomePort and Organizr has it off, or has another address,
+  tenant or client for it;
+- `oidc`, when a provider is on in HomePort and Organizr has single sign-on off;
+- `ldap`, when HomePort signs people in through a directory and Organizr didn't.
+
+To use Organizr's instead, turn it off in HomePort and import again.
+
+An import is refused, before anything is written, when no Admin could sign in afterwards or when the Admin running it
+couldn't, and the dry run says so. A single sign-on link only counts while its provider is on after the import, HomePort
+has what it needs to use it (a client id, and a secret unless it needs none), and it's still the provider the link was
+made with.
+
+A **group** that comes in at the level of a deleted one doesn't get into the apps that still allow the deleted group; the
+report says which.
 
 ### Passwords
 

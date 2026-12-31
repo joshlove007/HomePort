@@ -119,6 +119,9 @@ public sealed class GatedApp
     /// <summary>Users allowed even when their group is above <see cref="MinGroupId"/>.</summary>
     public List<int> AllowedUserIds { get; set; } = [];
 
+    /// <summary>The settings section whose change tells a running HomePort to read its apps again.</summary>
+    public const string ReloadSection = "gate.reload";
+
     /// <summary>Groups allowed even when they are above <see cref="MinGroupId"/>.</summary>
     public List<int> AllowedGroupIds { get; set; } = [];
 

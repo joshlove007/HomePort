@@ -96,6 +96,7 @@ public sealed partial class OrganizrImport
             run.Report.Warn(rtorrentNote);
         }
         await MapMailAsync(run, sections, cancellationToken);
+        await KeepSignInMethodsAsync(run, sections, cancellationToken);
         WarnAboutWeakSettings(run, sections);
         ReportIgnoredSettings(run);
 
@@ -176,13 +177,12 @@ public sealed partial class OrganizrImport
             run.Report.Warn($"signin: {signin["maxLoginAttempts"]} failed sign-ins are allowed before a lockout; HomePort suggests 5.");
         }
 
-        if (sections["oidc"]["linkExistingUsers"]!.GetValue<bool>())
+        if (sections.TryGetValue("oidc", out var oidc) && oidc["linkExistingUsers"]!.GetValue<bool>())
         {
             run.Report.Info("oidc: HomePort links an SSO sign-in to an existing account by email only the first time, and never automatically for admins.");
         }
 
-        var entra = sections["oidc.entra"];
-        if (entra["enabled"]!.GetValue<bool>() &&
+        if (sections.TryGetValue("oidc.entra", out var entra) && entra["enabled"]!.GetValue<bool>() &&
             DateTime.TryParse(entra["clientSecretExpires"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var expires) &&
             expires < run.Now.AddDays(30))
         {
