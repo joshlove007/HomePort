@@ -295,7 +295,21 @@
   list-style: none;
 }
 
+.hp-checklist li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* Under its step's words, so the arrows stay in line. */
+.hp-checklist .hp-checklist-hide {
+  margin-inline-start: 32px;
+  color: var(--mud-palette-text-secondary);
+}
+
 .hp-checklist a {
+  flex: 1 1 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -407,7 +421,7 @@
 }
 
 /* Health: label on the left, value (and a detail line) on the right. */
-.hp-health {
+.hp-health-list {
   margin: 0;
 }
 
@@ -424,12 +438,12 @@
   padding-top: 0;
 }
 
-.hp-health dt {
+.hp-health-list dt {
   color: var(--mud-palette-text-secondary);
   font-size: .875rem;
 }
 
-.hp-health dd {
+.hp-health-list dd {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
