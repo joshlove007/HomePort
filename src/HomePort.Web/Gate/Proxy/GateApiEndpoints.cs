@@ -471,6 +471,7 @@ internal static class GateApiEndpoints
             return AdminProblem.Result(StatusCodes.Status413PayloadTooLarge, "request.too-large", "The body is larger than 64,000 characters.");
         }
 
+        (text, var code, var password) = TakeProof(call, text);
         SettingsBody? body;
         try
         {
@@ -491,6 +492,7 @@ internal static class GateApiEndpoints
             return Invalid("lanNetworks takes one network per entry.");
         }
 
+        call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "adding a LAN network");
         var options = call.Services.GetRequiredService<HomePortOptions>();
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
@@ -501,7 +503,7 @@ internal static class GateApiEndpoints
 
             var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
             return await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, call.Time, options, body.ProxyEnabled ?? gate.ProxyEnabled,
-                string.Join(", ", body.LanNetworks ?? gate.LanNetworks), call);
+                string.Join(", ", body.LanNetworks ?? gate.LanNetworks), call.ConfirmAsync, call);
         }, cancellationToken);
         if (error is not null)
         {

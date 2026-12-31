@@ -223,6 +223,24 @@ internal static class EdgeRequests
     /// <summary>Whether whoever sent this says it's passing on someone else's request.</summary>
     private static bool SaysItForwards(IHeaderDictionary headers) => headers.Keys.Any(name => IsForwarding(name) || name.Equals("Via", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Whether a request on the http port, which HomePort takes to be from <paramref name="client"/>, says it's passed on for
+    /// someone else after all: by a proxy HomePort doesn't trust, or by another one in front of the trusted one.
+    /// </summary>
+    public static bool PassesOnSomeoneElse(HttpContext http, IPAddress client)
+    {
+        var headers = http.Request.Headers;
+        if (!TrustedProxy.IsDirectPeer(http))
+        {
+            return SaysItForwards(headers);
+        }
+
+        // UseForwardedHeaders took the trusted proxy's own entry out: what's left came from whoever is in front of it.
+        return headers.ContainsKey("X-Forwarded-For") || headers.Any(header => ForwardingNames.Contains(header.Key.Replace('_', '-')) &&
+            !header.Key.Equals("Forwarded", StringComparison.OrdinalIgnoreCase) &&
+            !(IPAddress.TryParse(header.Value.ToString().Trim(), out var named) && HostNetworks.Plain(named).Equals(HostNetworks.Plain(client))));
+    }
+
     internal static void StripForwarded(IHeaderDictionary headers)
     {
         foreach (var name in headers.Keys.Where(IsForwarding).ToList())

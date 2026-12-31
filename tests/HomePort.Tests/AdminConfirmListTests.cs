@@ -29,7 +29,7 @@ public sealed partial class AdminConfirmListTests
         // Where what people type and send goes.
         "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PAGE /admin/forward-auth",
         "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
-        "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PAGE /admin/tabs", "PAGE /admin/portal",
+        "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PUT /api/admin/v1/gate/settings", "PAGE /admin/tabs", "PAGE /admin/portal",
         "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates", "PAGE /admin/homepage", "POST /api/v2/certificate/custom",
         // Everything at once, or what's written down about it.
         "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts",
@@ -52,8 +52,6 @@ public sealed partial class AdminConfirmListTests
         // Only takes something away.
         "PAGE /admin/users/{UserId:int}/sessions", "DELETE /api/admin/v1/users/{id:int}/sessions", "DELETE /api/admin/v1/users/{id:int}", "DELETE /api/v2/users/{id:int}",
         "DELETE /api/admin/v1/tokens", "DELETE /api/admin/v1/tokens/{id:int}", "DELETE /api/admin/v1/gate/apps/{id:int}", "DELETE /api/v2/backup/{filename}", "DELETE /api/v2/log/{number?}",
-        // Whether the gate runs and which networks are at home, never where an app leads.
-        "PUT /api/admin/v1/gate/settings",
         // Looks, order, words and ordinary groups. A stored secret stays masked and with its address.
         "PAGE /admin/announcements", "POST /api/admin/v1/announcements", "PATCH /api/admin/v1/announcements/{id:int}", "DELETE /api/admin/v1/announcements/{id:int}",
         "PAGE /admin/categories", "POST /api/admin/v1/categories", "PATCH /api/admin/v1/categories/{id:int}", "DELETE /api/admin/v1/categories/{id:int}", "PUT /api/admin/v1/categories/order",

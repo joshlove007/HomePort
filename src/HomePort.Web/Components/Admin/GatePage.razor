@@ -9,6 +9,8 @@
 @using Microsoft.EntityFrameworkCore
 @inject HomePort.Web.Hosting.HomePortOptions Options
 @inject GateConfig Config
+@inject IHttpContextAccessor Http
+@inject NavigationManager Navigation
 @inject GateHealth Health
 @inject GateDenials Denials
 @inject GateSignInLoops Loops
@@ -50,6 +52,29 @@
                         <MudSwitch T="bool" @bind-Value="_settings.ProxyEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Proxy the hosts below" />
                         <MudTextField T="string" Immediate="true" Label="LAN networks" @bind-Value="_settings.Lan" Lines="2" Disabled="!_isAdmin"
                         HelperText="CIDRs that LAN and LAN-only apps and paths let in without signing in, for example 192.168.0.0/24. An app can list its own instead." />
+                        @if (_isAdmin)
+                        {
+                            <div class="d-flex flex-wrap align-center gap-3 mt-2" id="hp-my-network" role="status">
+                                @if (MyNetwork is not { } mine)
+                                {
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="() => Navigation.Refresh(forceReload: true)">Find my current network</MudButton>
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">Loads this page again to see which network you're on.</MudText>
+                                }
+                                else if (mine.Network is null)
+                                {
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@mine.Text</MudText>
+                                }
+                                else if (mine.IsOn(_settings.Lan))
+                                {
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@mine.Text It's on the list.</MudText>
+                                }
+                                else
+                                {
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="() => _settings.Lan = mine.AddTo(_settings.Lan)">Add my current network (@mine.Network)</MudButton>
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@mine.Text Everyone on it gets into LAN apps without signing in.</MudText>
+                                }
+                            </div>
+                        }
                         @if (GateAdmin.LanWarning("The gate's", _gate?.LanNetworks ?? []) is { } lanWarning)
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@lanWarning</MudAlert>
@@ -202,6 +227,20 @@
 
     // Set while the settings themselves are saved or discarded: then the reload replaces what was typed.
     private bool _replaceSettings;
+
+    /// <summary>The network the request for this page came from; its live connection doesn't have one.</summary>
+    [PersistentState]
+    public HomeNetwork? MyNetwork { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Http.HttpContext is { WebSockets.IsWebSocketRequest: false } http && !RendererInfo.IsInteractive)
+        {
+            MyNetwork = HomeNetwork.For(http);
+        }
+
+        await base.OnInitializedAsync();
+    }
 
     private async Task DiscardAsync()
     {
@@ -448,12 +487,11 @@
         _replaceSettings = true;
         try
         {
-            await RunAsync(() => ChangeInScopeAsync(async (services, caller) =>
+            await RunAsync(() => ChangeConfirmedAsync("Everyone on a LAN network gets into LAN apps without signing in.", async call =>
             {
-                var db = services.GetRequiredService<HomePortDb>();
-                var error = await GateAdmin.SaveSettingsAsync(db, caller, Time, Options, _settings.ProxyEnabled, _settings.Lan);
+                var error = await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, _settings.ProxyEnabled, _settings.Lan, call.ConfirmAsync);
                 // The app addresses are written (and audited) only when they changed.
-                return error ?? (_settings.AddressesDirty ? await GateAdmin.SaveAppAddressSettingsAsync(db, caller, Time, _settings.AppDomain, _settings.BarStyle) : null);
+                return error ?? (_settings.AddressesDirty ? await GateAdmin.SaveAppAddressSettingsAsync(call.Db, call.Caller, Time, _settings.AppDomain, _settings.BarStyle) : null);
             }, "Saved"));
         }
         finally
@@ -469,8 +507,8 @@
     private Task TurnOnAsync()
     {
         var lan = _settings.SavedLan;
-        return RunAsync(() => ChangeInScopeAsync((services, caller) =>
-            GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, true, lan), "The gate is on"));
+        return RunAsync(() => ChangeConfirmedAsync("Everyone on a LAN network gets into LAN apps without signing in.", call =>
+            GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, true, lan, call.ConfirmAsync), "The gate is on"));
     }
 
     private const string ConfirmWords = "People open the app at this address, and what they type and send there goes to its server.";
