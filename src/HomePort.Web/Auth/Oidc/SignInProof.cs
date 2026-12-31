@@ -3,6 +3,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.SelfService;
+using HomePort.Web.Hosting;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -244,7 +245,9 @@ internal static class SignInProof
 
     /// <summary>For the next change, within <see cref="JustNow"/>.</summary>
     internal static void Keep(IServiceProvider services, string sessionId, FreshSignIn fresh) =>
-        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), fresh, JustNow);
+        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), fresh with { At = Now(services) }, JustNow);
+
+    private static DateTime Now(IServiceProvider services) => services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
 
     // From when it was given: nothing done later moves it.
     internal static async Task RecordAsync(IServiceProvider services, string sessionId, User user, string how, DateTime? at, CancellationToken cancellationToken)
@@ -283,7 +286,7 @@ internal static class SignInProof
         var session = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId && s.UserId == user.Id && !s.Revoked && !s.ScreenLocked && s.Expires > now)
             .Select(s => new { s.ConfirmedProvider, s.ConfirmedAt }).FirstOrDefaultAsync(cancellationToken);
-        return session is { ConfirmedProvider: { } value, ConfirmedAt: { } at } && now - at < settings.Window() &&
+        return session is { ConfirmedProvider: { } value, ConfirmedAt: { } at } && !ClockAhead.HasPassed(settings.Window(), at, now) &&
                value.Split('#')[0] is var how && value == Stamped(how, user) && await CountsAsync(services, sessionId, user, how, settings, need, cancellationToken);
     }
 
@@ -629,6 +632,7 @@ internal static class SignInProof
     {
         var db = services.GetRequiredService<HomePortDb>();
         return services.GetRequiredService<IMemoryCache>().TryGetValue(Key(sessionId), out FreshSignIn? fresh) && fresh!.Stamp == user.SecurityStamp &&
+            !ClockAhead.HasPassed(JustNow, fresh.At, Now(services)) &&
             (fresh.How is ByCode or ByRecoveryCode || !await ShipMode.FollowsAsync(db, user, cancellationToken) ||
              (fresh.How.Split(':') is [_, var provider] && await ShipMode.IsShipAsync(db, provider, fresh.Issuer, cancellationToken))) ? fresh : null;
     }
@@ -681,10 +685,11 @@ internal static class SignInProof
     private static async Task<bool> SignedInJustNowAsync(IServiceProvider services, string sessionId, bool following, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
-        var since = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime - JustNow;
+        var now = Now(services);
+        var (since, upTo) = (now - JustNow, now + ClockAhead.Slack);
         // Following SHIP, a password or another provider from just before doesn't count.
         var methods = following ? (await ShipMode.ProviderIdsAsync(db, cancellationToken)).Select(OidcSessionInfo.MethodFor).ToList() : null;
-        return await db.Sessions.AnyAsync(s => s.Id == sessionId && !s.Revoked && s.Created > since && (methods == null || methods.Contains(s.Method!)), cancellationToken);
+        return await db.Sessions.AnyAsync(s => s.Id == sessionId && !s.Revoked && s.Created > since && s.Created <= upTo && (methods == null || methods.Contains(s.Method!)), cancellationToken);
     }
 
     private static async Task<User?> FindUserAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
@@ -696,6 +701,9 @@ internal static class SignInProof
     internal sealed record FreshSignIn(string Stamp, string How, string Issuer, bool ForOwn = false)
     {
         private int _used;
+
+        /// <summary>When it was given, set by <see cref="Keep"/>.</summary>
+        public DateTime At { get; init; }
 
         public bool Use() => Interlocked.Exchange(ref _used, 1) == 0;
     }

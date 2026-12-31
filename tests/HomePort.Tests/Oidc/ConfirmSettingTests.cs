@@ -168,6 +168,48 @@ public sealed partial class ConfirmSettingTests : IDisposable
         Assert.Equal("stepup.needs-2fa", (await call.ConfirmAsync(ConfirmGroup.SignIn, Ct))?.Code);
     }
 
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(60, false)]
+    public async Task A_confirmation_noted_ahead_does_not_count(int minutesAhead, bool counts)
+    {
+        var (_, caller, client) = await SignedInAsync();
+        using var _1 = client;
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Expires, DateTime.UtcNow.AddDays(9)), Ct));
+        var settings = new StepUpSettings { Required = false };
+        settings.Choose(ConfirmGroup.People, ConfirmChoice.EveryTime);
+        await StoreAsync(settings);
+        _test.Time.Offset = TimeSpan.FromMinutes(minutesAhead);
+        await AnswerAsync(client, new { password = Password });
+        Assert.True(await PassesAsync(caller, ConfirmGroup.Apps));
+        await AnswerAsync(client, new { password = Password });
+
+        // The clock is put right. For the next change first, then the hours.
+        _test.Time.Offset = TimeSpan.Zero;
+        Assert.Equal(counts, await PassesAsync(caller, ConfirmGroup.People));
+        Assert.Equal(counts, await PassesAsync(caller, ConfirmGroup.Apps));
+
+        await AnswerAsync(client, new { password = Password });
+        Assert.True(await PassesAsync(caller, ConfirmGroup.People));
+        Assert.True(await PassesAsync(caller, ConfirmGroup.Apps));
+    }
+
+    [Fact]
+    public async Task A_sign_in_noted_ahead_is_not_one_just_now()
+    {
+        await StoreAsync(new StepUpSettings { Required = false });
+        var dana = await _test.AddUserAsync("dana", GroupLevels.Admin);
+        _test.Time.Offset = TimeSpan.FromHours(1);
+        using var client = await _test.SignedInClientAsync(dana);
+        var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == dana.Id).Select(s => s.Id).SingleAsync(Ct));
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(dana.Id, dana.Username, GroupLevels.Admin, session));
+        Assert.Null(await call.ConfirmAsync(ConfirmGroup.SignIn, Ct));
+
+        _test.Time.Offset = TimeSpan.Zero;
+        Assert.Equal("stepup.needs-2fa", (await call.ConfirmAsync(ConfirmGroup.SignIn, Ct))?.Code);
+    }
+
     [Fact]
     public async Task Another_session_and_an_api_token_never_get_the_hours()
     {
