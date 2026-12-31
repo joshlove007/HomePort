@@ -115,8 +115,15 @@ internal sealed partial class EdgeListeners(
             : networks.Facts?.CardOf(bound).Contains(here) == true;
     }
 
-    /// <summary>Whoever confirms a change has to come in anew: a connection from before it would work either way.</summary>
-    public string? Problem(HttpContext http) => connections.IsNew(http) ? null : AddressEndpoints.OldConnection;
+    /// <summary>
+    /// Whoever confirms a change has to come in anew: a connection from before it would work either way. With https on, that's
+    /// over https with a certificate that works. When it's no longer on, it's any other way: https as the way in shows nothing then.
+    /// </summary>
+    public string? Problem(HttpContext http, string? before) =>
+        !connections.IsNew(http) ? AddressEndpoints.OldConnection
+        : _settings.State == HttpsState.On ? (!EdgeRequests.Is(http) ? "not-own-https" : EdgeRequests.HasCertificate(http) ? null : "certificate")
+        : HttpsSettings.Parse(before)?.State == HttpsState.On && EdgeRequests.Is(http) ? "own-https"
+        : null;
 
     /// <summary>The ports HomePort listens on besides these, which they can't use.</summary>
     public IReadOnlySet<int> OtherPorts { get; private set; } = new HashSet<int>();

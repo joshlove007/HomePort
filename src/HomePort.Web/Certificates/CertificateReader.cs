@@ -844,6 +844,26 @@ internal static class CertificateReader
     private static bool IsSelfIssued(X509Certificate2 certificate) =>
         certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
 
+    /// <summary>
+    /// Whether a stored chain would still be taken today: nothing in it has expired, and one that led to an authority HomePort
+    /// trusts still does.
+    /// </summary>
+    /// <param name="trust">As judged when it was added (<see cref="CertificateVersion.Trust"/>).</param>
+    /// <param name="roots">Only these authorities; null for this system's own list.</param>
+    public static bool StillPasses(IReadOnlyList<byte[]> stored, string trust, X509Certificate2Collection? roots, DateTime now)
+    {
+        var chain = stored.Select(one => X509CertificateLoader.LoadCertificate(one)).ToList();
+        try
+        {
+            return chain.Count > 0 && chain.TrueForAll(one => one.NotBefore.ToUniversalTime() <= now && now < one.NotAfter.ToUniversalTime()) &&
+                   (trust != CertificateTrust.Public || TrustOf(chain[0], chain.Skip(1), roots) == CertificateTrust.Public);
+        }
+        finally
+        {
+            chain.ForEach(one => one.Dispose());
+        }
+    }
+
     // Against this system's own list of authorities, without fetching anything. A missing intermediate counts as not trusted,
     // which is how a browser may see it too, also when this system happens to know the missing one.
     private static string TrustOf(X509Certificate2 leaf, IEnumerable<X509Certificate2> intermediates, X509Certificate2Collection? roots = null)

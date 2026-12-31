@@ -47,7 +47,24 @@ public sealed class HttpsWayInTests
         Assert.Contains(words, way.Words, StringComparison.Ordinal);
     }
 
-    private static HttpsWayIn? After(string page, string? door, string state, int port, string? address, string? publicUrl) => HttpsWayIn.After(
-        new HttpsSettings { State = HttpsState.Testing }, new HttpsSettings { State = Enum.Parse<HttpsState>(state, ignoreCase: true), Port = port, Address = address },
+    [Theory]
+    // It's confirmed through the proxy, also when this page goes on working.
+    [InlineData(Public, "https", "testing", Public, "let it lead to the proxy again first", false)]
+    [InlineData(Public, "https", "off", Public, "let it lead to the proxy again first", true)]
+    [InlineData("https://192.168.1.10:8443", "https", "testing", Public, "through your reverse proxy.", false)]
+    [InlineData(Public, "http", "testing", null, null, false)]
+    [InlineData(Public, "https", "on", null, null, false)]
+    public void Going_back_from_on_is_confirmed_through_the_proxy(string page, string door, string state, string? url, string? words, bool closes)
+    {
+        var way = After(page, door, state, 8443, null, Public, HttpsState.On);
+        Assert.Equal((url, closes), (way?.Url, way?.Closes ?? false));
+        Assert.Contains(words ?? string.Empty, way?.Words ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Turning_it_on_is_confirmed_on_the_page_itself() => Assert.Null(After(Public, "https", "on", 8443, null, Public));
+
+    private static HttpsWayIn? After(string page, string? door, string state, int port, string? address, string? publicUrl, HttpsState before = HttpsState.Testing) => HttpsWayIn.After(
+        new HttpsSettings { State = before }, new HttpsSettings { State = Enum.Parse<HttpsState>(state, ignoreCase: true), Port = port, Address = address },
         new Uri(page + "/"), door is null ? null : Enum.Parse<VisitorDoor>(door, ignoreCase: true), publicUrl, publicUrl is null ? null : new Uri(publicUrl).IdnHost, [8080]);
 }
