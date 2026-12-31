@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Dock;
 using HomePort.Web.Gate;
@@ -271,6 +272,96 @@ public sealed class DockGateTests
         Assert.False(recheck.Succeeded);
         Assert.True((await DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), saved.TabId.Value, Ct))!.GatedChanged);
     }
+
+    [Fact]
+    public async Task Fix_it_says_every_setting_in_the_way_and_changes_just_those_once_confirmed()
+    {
+        await using var app = new FakeDockApp();
+        await using var factory = GatedFactory(app);
+        await ConfigureGateAsync(factory);
+        app.Manifest = GateAllowed(app.Manifest);
+        var admin = await factory.AddUserAsync("fix-admin", GroupLevels.Admin);
+        var helper = await factory.AddUserAsync("fix-helper", GroupLevels.CoAdmin);
+        using var client = await factory.SignedInClientAsync(admin);
+        await factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            await store.SaveAsync(SigninSettings.Section, new SigninSettings { MaxLoginAttempts = 7 }, Ct);
+            var entry = db.GatedApps.Single();
+            (entry.PreserveHost, entry.InjectBar, entry.Framing, entry.FixHttpRedirects, entry.PassPortalCookies, entry.HostOnlyCookie) =
+                (false, true, GateFraming.AllowHomePort, true, true, false);
+            (entry.MinGroupId, entry.AllowLocalBackend) = (GroupLevels.PowerUser, true);
+            await db.SaveChangesAsync(Ct);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, db.Sessions.Single().Id);
+
+        var found = await DockConnect.FindAsync(services, caller, App.ToString(), Host, Ct);
+        Assert.Null(found.Value);
+        Assert.True(found.GateProblem);
+        Assert.Equal(Enum.GetValues<DockGateSetting>(), found.GateFixes!.Changes.Select(fix => fix.Setting));
+        Assert.All(found.GateFixes.Changes, fix => Assert.StartsWith("Admin > ", fix.Change, StringComparison.Ordinal));
+        DockGateSetting[] shown = [.. found.GateFixes.Changes.Select(fix => fix.Setting)];
+
+        var asked = await DockGate.FixAsync(AdminCall.ForPage(services, caller), App, Host, shown, Ct);
+        Assert.True(HomePort.Web.Auth.Oidc.SignInProof.Asks(asked!));
+        var unseen = await DockGate.FixAsync(AdminCall.ForPage(services, caller) with { Confirmation = Confirmed.Passed }, App, Host, shown[1..], Ct);
+        Assert.Equal(StatusCodes.Status409Conflict, unseen?.Status);
+        var refused = await DockGate.FixAsync(Confirmed.Page(services, helper) with { Confirmation = Confirmed.Passed }, App, Host, shown, Ct);
+        Assert.Equal(StatusCodes.Status403Forbidden, refused?.Status);
+        Assert.False((await services.GetRequiredService<SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, Ct)).RetireLegacySessionCookie);
+        Assert.True((await db.GatedApps.AsNoTracking().SingleAsync(Ct)).InjectBar);
+
+        Assert.Null(await DockGate.FixAsync(AdminCall.ForPage(services, caller) with { Confirmation = Confirmed.Passed }, App, Host, shown, Ct));
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+
+        var signin = await services.GetRequiredService<SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, Ct);
+        Assert.True(signin is { RetireLegacySessionCookie: true, OrganizrCookieForwardAuthOnly: true, MaxLoginAttempts: 7 });
+        var saved = await db.GatedApps.AsNoTracking().SingleAsync(Ct);
+        Assert.True(saved is { PreserveHost: true, InjectBar: false, Framing: GateFraming.AppDecides, FixHttpRedirects: false, PassPortalCookies: false, HostOnlyCookie: true });
+        Assert.True(saved is { MinGroupId: GroupLevels.PowerUser, AllowLocalBackend: true, BackendUrl: "http://127.0.0.1:8181/", Enabled: true });
+        var audit = await db.AuditLog.AsNoTracking().Select(entry => entry.Action).ToListAsync(Ct);
+        Assert.Contains("signin.settings", audit);
+        Assert.Contains("gate.app.update", audit);
+        Assert.NotNull((await DockConnect.FindAsync(services, caller, App.ToString(), Host, Ct)).Value);
+        // Pressed twice, or fixed elsewhere: nothing left to do.
+        Assert.Null(await DockGate.FixAsync(AdminCall.ForPage(services, caller), App, Host, shown, Ct));
+    }
+
+    [Fact]
+    public async Task Nobody_is_asked_to_change_settings_for_an_app_that_cannot_dock_anyway()
+    {
+        await using var app = new FakeDockApp();
+        await using var factory = GatedFactory(app);
+        await ConfigureGateAsync(factory);
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(SigninSettings.Section, new SigninSettings(), Ct));
+        var admin = await factory.AddUserAsync("no-fix-admin", GroupLevels.Admin);
+        using var client = await factory.SignedInClientAsync(admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, services.GetRequiredService<HomePortDb>().Sessions.Single().Id);
+
+        // It has a manifest, but doesn't allow HomePort's gate: that's the reason shown, whatever the settings are.
+        var notAllowed = await DockConnect.FindAsync(services, caller, App.ToString(), Host, Ct);
+        var info = await DockGate.ReadAsync(services, App, Host, Ct);
+        app.ManifestContentType = "text/html";
+        var noDock = await DockConnect.FindAsync(services, caller, App.ToString(), Host, Ct);
+
+        Assert.NotNull(info.Problem);
+        Assert.Contains("doesn't allow gated docking", DockGate.Refusal(info, notAllowed.Value!, true), StringComparison.Ordinal);
+        Assert.True(noDock is { Value: null, GateProblem: false, GateFixes: null });
+    }
+
+    private static string GateAllowed(string manifest) => manifest.Replace("\"url\": \"/\"", "\"url\": \"/\", \"hostGate\": \"allowed\"", StringComparison.Ordinal);
+
+    private static HomePortFactory GatedFactory(FakeDockApp app) => new()
+    {
+        Settings = [("HomePort:PublicUrl", Host.ToString())],
+        TestServices = services => services.AddSingleton(new DockFetchSettings(Patient, (_, _) => new KeptHandler(app.Handler)) { BackendHandler = _ => new KeptHandler(app.Handler) }),
+    };
 
     private static async Task ConfigureGateAsync(HomePortFactory factory)
     {

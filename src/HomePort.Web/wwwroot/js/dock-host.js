@@ -48,6 +48,19 @@
     return text && [...text].length <= limit ? text : null;
   };
 
+  // Apps end their titles with their own name ("Overview \u00b7 Rigging"), and HomePort writes it next to the title already: the
+  // title without it, or null when that's all there was. names: what HomePort calls the app, and what it calls itself.
+  const withoutAppName = (title, names) => {
+    const fold = text => text.toLocaleLowerCase();
+    const own = names.filter(Boolean).map(fold);
+    if (!title || own.includes(fold(title))) {
+      return null;
+    }
+    const end = /^(.*\S)\s+[\u00b7|\u2022\u2013\u2014-]\s+(\S.*)$/u;
+    const parts = end.exec(title);
+    return parts && own.includes(fold(parts[2])) ? withoutAppName(parts[1], names) : title;
+  };
+
   // A path on the app's own origin: the resolved path and query, without the fragment, or null.
   const cleanPath = (path, origin) => {
     if (typeof path !== 'string' || path.length < 1 || path.length > 2048 || path[0] !== '/' || path[1] === '/' || path[1] === '\\') {
@@ -129,6 +142,8 @@
         // The last sections and badge, for scripts that start after the app sent them (dock-ui.js).
         sections: null,
         badge: null,
+        // What the app calls itself (its hello).
+        name: null,
         search: null,
         noHello: 0,
       };
@@ -205,6 +220,7 @@
       return;
     }
     s.version = Math.max(...common);
+    s.name = cleanText(app.name, 120);
     s.granted = s.allowed.filter(token => offered.includes(token));
     // Every hello may be a new document (it can come before or after its own load), so the tab forgets the last one's
     // page, sections and badge; the app sends them again after each welcome (§7.4, §7.7).
@@ -280,7 +296,7 @@
       if (path === null || !take(s.locationRate)) {
         return;
       }
-      s.location = { path, title: cleanText(data.title, 120) };
+      s.location = { path, title: withoutAppName(cleanText(data.title, 120), [cleanText(pane.dataset.tab, 120), s.name]) };
       emit(pane, 'location', { ...s.location });
     },
     'dock:sections': (pane, data, s) => {

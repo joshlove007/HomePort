@@ -672,8 +672,8 @@ own. HomePort sets that up for you.
 
 Everything about an app is set up where its tab is: **Admin > Tabs**, open the tab (or **Add tab**). The editor asks one
 question first, **How should people open it?**, with an answer per card: **Inside HomePort**, **Full page with the
-HomePort bar**, **In a new window** (and, quietly, a HomePort page). For the two that open the app in a window of its
-own, the **Address and HomePort bar** section has the rest:
+HomePort bar**, **In a new window** (and, quietly, a HomePort page, picked from
+a list: homepage, bookmarks, speed test or Admin). For the two that open the app in a window of its own, the **Address and HomePort bar** section has the rest:
 
 - **Full page with the HomePort bar** always gives the app an address of its own.
 - **In a new window** offers it: **Give it its own address: [jellyfin].example.com**. The app then opens in a new
