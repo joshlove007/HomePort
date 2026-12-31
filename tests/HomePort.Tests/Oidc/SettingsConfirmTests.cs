@@ -95,8 +95,8 @@ public sealed class SettingsConfirmTests : IDisposable
         string[] ordinary = ["portal", "bookmarks", "avatars", "speedtest", "chat", "healthchecks", "shuckstop"];
         string[] pageText =
         [
-            "signin.layout", "signin.resetUrl", "signin.resetText", "signin.forgotUsernameUrl", "signin.forgotUsernameText",
-            "signin.registerUrl", "signin.registerText", "signin.newTab", "oidc.autoRedirect", "oidc.autoRedirectProvider",
+            "signin.layout", "signin.resetText", "signin.forgotUsernameText", "signin.registerText", "signin.newTab",
+            "oidc.autoRedirect", "oidc.autoRedirectProvider",
         ];
         Assert.All(SettingsMap.Settings, rule => Assert.Equal(
             !(rule.Section.StartsWith("homepage.", StringComparison.Ordinal) || ordinary.Contains(rule.Section) || pageText.Contains($"{rule.Section}.{rule.Property}")),
@@ -113,12 +113,15 @@ public sealed class SettingsConfirmTests : IDisposable
         using var client = await _test.SignedInClientAsync(admin);
         var caller = await CallerAsync(admin);
 
-        Assert.Null(await SavePageAsync(caller, (signin, _) => (signin.Title, signin.ResetUrl) = ("Hello", "https://help.example.test")));
+        Assert.Null(await SavePageAsync(caller, (signin, _) => (signin.Title, signin.ResetText) = ("Hello", "Lost it?")));
         Assert.Equal("Hello", (await SettingsAsync<SigninSettings>(SigninSettings.Section)).Title);
 
         Action<SigninSettings, LdapSettings>[] changes =
         [
             (signin, _) => signin.MaxLoginAttempts = 99,
+            (signin, _) => signin.ResetUrl = "https://help.example.test",
+            (signin, _) => signin.ForgotUsernameUrl = "https://help.example.test",
+            (signin, _) => signin.RegisterUrl = "https://help.example.test",
             (signin, _) => signin.ReturnHosts = ["*.example.test"],
             (_, ldap) => ldap.Mode = LdapSettings.Both,
             (_, ldap) => ldap.Hosts = ["ldaps://dc.example.test"],
