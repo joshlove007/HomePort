@@ -1,10 +1,12 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Bookmarks;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.HtmlRendering.Infrastructure;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
@@ -37,10 +39,11 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task A_change_refused_after_signing_out_reads_the_page_again_and_offers_to_sign_in()
+    public async Task A_change_refused_after_signing_out_reads_nothing_new_and_offers_to_sign_in()
     {
         await using var open = await OpenAsync("refresh-refused");
         await _factory.UpdateAsync(db => UserRules.RevokeSessionsAsync(db, open.User.Id, DateTime.UtcNow, Ct));
+        await AddCategoryAsync("Added after signing out");
 
         var error = await open.RunAsync(page => page.AddAsync("Never saved"));
 
@@ -49,9 +52,62 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain("Never saved", html, StringComparison.Ordinal);
         // The count is the key of the controls that save at once, so they're made again with what is saved.
         Assert.Contains("refusals: 1", html, StringComparison.Ordinal);
-        Assert.Contains("loads: 2", html, StringComparison.Ordinal);
+        // The page goes back to what it had; a caller who may no longer administer isn't shown anything newer.
+        Assert.Contains("loads: 1 last reads: 1", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Added after signing out", html, StringComparison.Ordinal);
         var toast = Assert.Single(open.Snackbar.ShownSnackbars);
         Assert.Equal(AdminPage.SignedOutMessage, toast.Message);
+
+        // A page's own words for "not allowed" get the same way back.
+        open.Snackbar.Clear();
+        await open.RunAsync(page => page.ShowAsync(new AdminError(403, "Only Admins can do this.")));
+        Assert.Equal(AdminPage.SignedOutMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
+    }
+
+    [Fact]
+    public async Task A_change_refused_after_a_demotion_reads_nothing_new()
+    {
+        await using var open = await OpenAsync("refresh-demoted");
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == open.User.Id, Ct)).GroupId = GroupLevels.User;
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Equal(AdminError.NotAuthorized, await open.RunAsync(page => page.AddAsync("Never saved")));
+
+        Assert.Contains("refusals: 1 loads: 1 last reads: 1", await open.HtmlAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Bookmarks_shows_what_is_saved_after_a_database_error()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.BookmarkCategories.Add(new BookmarkCategory { Name = "Links", CategoryId = 1, IsDefault = true });
+            db.Bookmarks.Add(new Bookmark { Name = "Router", Url = "https://router.example.test", CategoryId = 1, Enabled = true, GroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Ct);
+        });
+        await using var open = await OpenAsync<BookmarksPage>("refresh-bookmarks");
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Bookmarks.Add(new Bookmark { Name = "Added elsewhere", Url = "https://other.example.test", CategoryId = 1, Enabled = true, GroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Ct);
+            await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER refuse_bookmarks BEFORE UPDATE ON Bookmarks BEGIN SELECT RAISE(ABORT, 'disk trouble'); END", Ct);
+        });
+
+        await open.RunAsync(async page =>
+        {
+            await page.SwitchOffAsync(await _factory.QueryAsync(db => db.Bookmarks.AsNoTracking().SingleAsync(b => b.Name == "Router", Ct)));
+            return null;
+        });
+
+        Assert.Equal("That didn't work. Reload the page and try again.", Assert.Single(open.Snackbar.ShownSnackbars).Message);
+        // The count above the list: without a browser the drop zones themselves don't draw a second time.
+        Assert.Contains("2 bookmark(s)", await open.HtmlAsync(), StringComparison.Ordinal);
+        // The switch is made again, so it doesn't stay where it was put.
+        Assert.Equal(1, open.Page.RefusalCount);
+        Assert.True(await _factory.QueryAsync(db => db.Bookmarks.Where(b => b.Name == "Router").Select(b => b.Enabled).SingleAsync(Ct)));
     }
 
     [Fact]
@@ -64,6 +120,7 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
         // Still signed in as a co-admin, so signing in again wouldn't help.
         Assert.Equal(["name is invalid", AdminError.NotAuthorized.Message], open.Snackbar.ShownSnackbars.Select(s => s.Message));
+        Assert.Contains("refusals: 2 loads: 3 last reads: 0", await open.HtmlAsync(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -72,12 +129,21 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
     public void Signing_in_again_comes_back_to_the_same_page(string page, string expected) =>
         Assert.Equal(expected, AuthSetup.SignInUrl(new TestNavigation(page)));
 
-    private async Task<OpenPage> OpenAsync(string username)
+    private Task AddCategoryAsync(string name) => _factory.UpdateAsync(async db =>
+    {
+        db.Categories.Add(new Category { Name = name, CategoryId = 901 });
+        await db.SaveChangesAsync(Ct);
+    });
+
+    private Task<OpenPage<ListPage>> OpenAsync(string username) => OpenAsync<ListPage>(username);
+
+    private async Task<OpenPage<T>> OpenAsync<T>(string username)
+        where T : AdminPage
     {
         var user = await _factory.AddUserAsync(username, GroupLevels.CoAdmin);
         using var client = await _factory.SignedInClientAsync(user);
         var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == user.Id, Ct));
-        return await OpenPage.RenderAsync(_factory.Services, user, session.Id);
+        return await OpenPage<T>.RenderAsync(_factory.Services, user, session.Id);
     }
 
     /// <summary>A list page as the admin ones are: it shows what its last load read.</summary>
@@ -85,6 +151,7 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
     {
         private List<string> _names = [];
         private int _loads;
+        private int _lastReads;
 
         private protected override bool ReloadsWhenRefused => true;
 
@@ -93,6 +160,8 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             _names = await ReadAsync(db => db.Categories.OrderBy(c => c.Id).Select(c => c.Name).ToListAsync(Ct));
             _loads++;
         }
+
+        private protected override void ShowLastRead() => _lastReads++;
 
         public Task<AdminError?> AddAsync(string name) => ChangeAsync(async (db, _) =>
         {
@@ -103,16 +172,38 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
         public Task<AdminError?> RefuseAsync(AdminError error) => ChangeAsync((_, _) => Task.FromResult<AdminError?>(error), "Never");
 
+        public async Task<AdminError?> ShowAsync(AdminError error)
+        {
+            await ShowRefusalAsync(error);
+            return error;
+        }
+
         protected override void BuildRenderTree(RenderTreeBuilder builder) =>
-            builder.AddContent(0, $"{string.Concat(_names.Select(name => $"[{name}]"))} refusals: {Refusals} loads: {_loads}");
+            builder.AddContent(0, $"{string.Concat(_names.Select(name => $"[{name}]"))} refusals: {Refusals} loads: {_loads} last reads: {_lastReads}");
     }
 
-    private sealed class OpenPage : IAsyncDisposable
+    private sealed class BookmarksPage : BookmarksAdminPage
+    {
+        public int RefusalCount => Refusals;
+
+        public Task SwitchOffAsync(Bookmark bookmark) => SetEnabledAsync(bookmark, enabled: false);
+    }
+
+#pragma warning disable BL0006 // Renderer is meant for frameworks; these tests only draw a page with it.
+    /// <summary>Draws interactive pages in place, which <see cref="HtmlRenderer"/> refuses to do.</summary>
+    private sealed class PageRenderer(IServiceProvider services) : StaticHtmlRenderer(services, NullLoggerFactory.Instance)
+    {
+        protected override IComponent ResolveComponentForRenderMode(
+            Type componentType, int? parentComponentId, IComponentActivator componentActivator, IComponentRenderMode renderMode) =>
+            componentActivator.CreateInstance(componentType);
+    }
+
+    private sealed class OpenPage<T> : IAsyncDisposable
+        where T : AdminPage
     {
         private readonly AsyncServiceScope _scope;
-        private readonly HtmlRenderer _renderer;
+        private readonly PageRenderer _renderer;
         private Microsoft.AspNetCore.Components.Web.HtmlRendering.HtmlRootComponent _root;
-        private ListPage _page = default!;
 
         private OpenPage(IServiceProvider services, User user)
         {
@@ -120,33 +211,39 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             User = user;
             ((IHostEnvironmentNavigationManager)_scope.ServiceProvider.GetRequiredService<NavigationManager>()).Initialize("http://localhost/", "http://localhost/admin/tabs");
             Snackbar = _scope.ServiceProvider.GetRequiredService<ISnackbar>();
-            _renderer = new HtmlRenderer(_scope.ServiceProvider, NullLoggerFactory.Instance);
+            _renderer = new PageRenderer(_scope.ServiceProvider);
         }
+
+        public T Page { get; private set; } = default!;
 
         public User User { get; }
 
         public ISnackbar Snackbar { get; }
 
-        public static async Task<OpenPage> RenderAsync(IServiceProvider services, User user, string sessionId)
+        public static async Task<OpenPage<T>> RenderAsync(IServiceProvider services, User user, string sessionId)
         {
-            var open = new OpenPage(services, user);
+            var open = new OpenPage<T>(services, user);
             var caller = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, sessionId);
             RenderFragment page = builder =>
             {
-                builder.OpenComponent<ListPage>(0);
-                builder.AddComponentReferenceCapture(1, instance => open._page = (ListPage)instance);
+                builder.OpenComponent<T>(0);
+                builder.AddComponentReferenceCapture(1, instance => open.Page = (T)instance);
                 builder.CloseComponent();
             };
-            open._root = await open._renderer.Dispatcher.InvokeAsync(() => open._renderer.RenderComponentAsync<CascadingValue<Task<AuthenticationState>>>(
-                ParameterView.FromDictionary(new Dictionary<string, object?>
+            open._root = await open._renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var root = open._renderer.BeginRenderingComponent(typeof(CascadingValue<Task<AuthenticationState>>), ParameterView.FromDictionary(new Dictionary<string, object?>
                 {
                     ["Value"] = Task.FromResult(new AuthenticationState(caller)),
                     ["ChildContent"] = page,
-                })));
+                }));
+                await root.QuiescenceTask;
+                return root;
+            });
             return open;
         }
 
-        public Task<AdminError?> RunAsync(Func<ListPage, Task<AdminError?>> action) => _renderer.Dispatcher.InvokeAsync(() => action(_page));
+        public Task<AdminError?> RunAsync(Func<T, Task<AdminError?>> action) => _renderer.Dispatcher.InvokeAsync(() => action(Page));
 
         public Task<string> HtmlAsync() => _renderer.Dispatcher.InvokeAsync(_root.ToHtmlString);
 
@@ -156,6 +253,7 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             await _scope.DisposeAsync();
         }
     }
+#pragma warning restore BL0006
 
     private sealed class TestNavigation : NavigationManager
     {

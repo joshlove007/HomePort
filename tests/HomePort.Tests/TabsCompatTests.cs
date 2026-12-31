@@ -169,6 +169,20 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_homeport_page_needs_a_web_address_to_become_an_app_tab()
+    {
+        using var client = await CoAdminAsync();
+        var page = await AddTabAsync(t => (t.Type, t.Url) = (TabType.Internal, "api/v2/page/homepage"));
+        var old = await AddTabAsync(t => t.Url = "plex local");
+
+        (await PutAsync(client, $"/api/v2/tabs/{page.Id}", new { type = "1" })).AssertError(HttpStatusCode.UnprocessableEntity, TabRules.AddressMessage);
+        Assert.Equal(TabType.Internal, await _factory.QueryAsync(db => db.Tabs.Where(t => t.Id == page.Id).Select(t => t.Type).SingleAsync()));
+        (await PutAsync(client, $"/api/v2/tabs/{page.Id}", new { type = "1", url = "https://x.test" })).AssertSuccess("Tab info updated");
+        // Sending the type a tab already has changes nothing, so an older tab's address isn't held against it.
+        (await PutAsync(client, $"/api/v2/tabs/{old.Id}", new { type = "1", enabled = false })).AssertSuccess("Tab info updated");
+    }
+
+    [Fact]
     public async Task Only_a_tab_shown_in_the_portal_can_be_the_default()
     {
         // A database of its own: which tab the portal opens first depends on every tab there is.

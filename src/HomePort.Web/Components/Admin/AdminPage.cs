@@ -66,9 +66,23 @@ public abstract class AdminPage : ComponentBase
 
     /// <summary>
     /// For pages whose lists save as soon as a switch is flipped or a row dropped: a refused change reads the page again,
-    /// so it shows what is saved. Not for forms, which would lose what was typed.
+    /// so it shows what is saved. Not for forms, which would lose what was typed. A caller who may no longer administer
+    /// gets nothing new: the page goes back to what it last read (<see cref="ShowLastRead"/>).
     /// </summary>
     private protected virtual bool ReloadsWhenRefused => false;
+
+    /// <summary>The reload after a refused change, for pages that have something typed to keep.</summary>
+    private protected virtual Task ReloadRefusedAsync() => LoadAsync();
+
+    /// <summary>
+    /// Puts rows moved on screen, but not saved, back where the last read had them, without reading anything. Lists are
+    /// refilled, not replaced: a drop container's Refresh sorts the list it was last given. A row that can move between
+    /// zones comes back as a copy: when the drop ends, after this, the container forgets where the dropped one belongs in
+    /// the zone it came from and puts it last.
+    /// </summary>
+    private protected virtual void ShowLastRead()
+    {
+    }
 
     /// <summary>
     /// How many changes were refused. As the <c>@key</c> of a control that saves at once, it makes a new control after a
@@ -106,22 +120,40 @@ public abstract class AdminPage : ComponentBase
         else
         {
             await ShowRefusalAsync(error);
-            Refusals++;
-            if (ReloadsWhenRefused)
-            {
-                await LoadAsync();
-            }
+            await ShowSavedAsync();
         }
 
         await InvokeAsync(StateHasChanged);
         return error;
     }
 
+    /// <summary>After a change that wasn't saved: makes the controls that save at once again, showing what is saved.</summary>
+    private protected async Task ShowSavedAsync()
+    {
+        Refusals++;
+        if (ReloadsWhenRefused)
+        {
+            if (await IsStillAdminAsync())
+            {
+                await ReloadRefusedAsync();
+            }
+            else
+            {
+                ShowLastRead();
+            }
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task<bool> IsStillAdminAsync() =>
+        await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null;
+
     /// <summary>Shows why a change was refused; when that's because the caller is signed out, with the way to sign in again.</summary>
     private protected async Task ShowRefusalAsync(AdminError error)
     {
-        if (error != AdminError.NotAuthorized ||
-            await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null)
+        // Any "not allowed": some pages (backups) have their own wording for it.
+        if (error.Status is not (StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden) || await IsStillAdminAsync())
         {
             Snackbar.Add(error.Message, Severity.Error);
             return;
