@@ -12,6 +12,7 @@ Settings: **Admin > Access > Gate > HTTPS**. Only an Admin can change them, afte
 - [The ports](#the-ports)
 - [The address HomePort sees](#the-address-homeport-sees)
 - [An address of its own](#an-address-of-its-own)
+- [What HomePort connects to](#what-homeport-connects-to)
 - [Host networking](#host-networking)
 - [Signing in when the name doesn't work](#signing-in-when-the-name-doesnt-work)
 - [What it answers](#what-it-answers)
@@ -124,7 +125,7 @@ network. Then, on the HTTPS page, set the ports to **443** and **80** and choose
   proxy stays the same. **Without that, there is no way back over the old proxy**, so do and try this first.
 - **The server and the container can't reach each other on the LAN address** when both use the same network interface. That's
   how macvlan and ipvlan work. Everything HomePort opens at the server's own LAN address then stops: apps, sign-in, widgets,
-  mail. Three ways out:
+  mail. **What HomePort connects to** on the HTTPS page [lists what that is](#what-homeport-connects-to). Three ways out:
   - Put the LAN network on **another interface** than the one with the server's usual address, if it has two. The traffic then
     goes over the switch and nothing has to change. Both cables have to be in the same network.
   - Use the Docker network's gateway instead of the server's address, here `10.250.80.1`.
@@ -138,6 +139,22 @@ network. Then, on the HTTPS page, set the ports to **443** and **80** and choose
 
 Choosing or changing the address undoes itself after two minutes unless you confirm that HomePort still works, like a change
 on Admin > Address and network.
+
+## What HomePort connects to
+
+Try this on the HTTPS page before the container gets an address of its own, and again after. Fill in the server's own addresses,
+all of them if it has more than one network interface, and choose **Check now**. HomePort opens a connection to the enabled
+apps of the gate, the homepage's widgets and calendar feeds, the directory, single sign-on, mail, the plugins and the security alerts,
+and closes it again. It shows:
+
+- what can't be reached now, and why;
+- what is **on this server**, by address or by a name that leads there. That's what stops when both share a network
+  interface;
+- whether each of those also answers at Docker's gateway, and the `extra_hosts` lines for the names.
+
+An app that answers here can still refuse HomePort for another reason, such as its certificate: the check only connects.
+It doesn't look at apps that people's browsers open directly, such as tabs that aren't in the gate, or at sites on the internet
+that HomePort knows by itself, such as Plex and Trakt.
 
 ## Host networking
 
@@ -178,6 +195,6 @@ HomePort can't try these from inside. Do them while it's being tested:
    without a warning, stop: your router hides visitors in a way HomePort can't see. Don't use LAN rules then.
 4. **At home you are:** it shows your own device's address and "at home".
 5. **The http port is closed on the LAN address:** `curl http://192.168.1.250:8080/healthz` from another device fails.
-6. **The apps still open**, and so do the directory, single sign-on, the widgets and mail.
+6. **What HomePort connects to** on the HTTPS page finds nothing that can't be reached. **The apps still open**, and so do the directory, single sign-on, the widgets and mail.
 7. **The address for emergencies works:** `https://` with the address, from a device at home.
 8. **After a restart of the container and of the server**, all of this again. The default route above all.

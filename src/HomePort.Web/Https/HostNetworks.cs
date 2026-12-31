@@ -119,7 +119,7 @@ internal sealed class HostNetworks(TimeProvider time)
     /// A network's first address, where Docker puts a bridge's gateway and most homes have the router. The route table only has
     /// the gateway of one of a container's networks.
     /// </summary>
-    private static IPAddress? First(IPNetwork network)
+    internal static IPAddress? First(IPNetwork network)
     {
         if (network.BaseAddress.AddressFamily != AddressFamily.InterNetwork || network.PrefixLength > 30)
         {
