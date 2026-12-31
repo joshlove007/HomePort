@@ -243,10 +243,10 @@ public sealed class GateSummaryTests(GateSummaryFixture fixture) : IClassFixture
     }
 
     [Theory]
-    [InlineData(GateMode.Gate, "Sign-in everywhere")]
-    [InlineData(GateMode.Lan, "LAN skips sign-in · 2 path rules")]
-    [InlineData(GateMode.LanOnly, "LAN only (no sign-in, refuse others) · 2 path rules")]
-    [InlineData(GateMode.Paths, "Sign-in on some paths · 2 path rules")]
+    [InlineData(GateMode.Gate, "Everyone signs in")]
+    [InlineData(GateMode.Lan, "No sign-in at home, sign-in from outside · 2 path rules")]
+    [InlineData(GateMode.LanOnly, "Only from home, no sign-in · 2 path rules")]
+    [InlineData(GateMode.Paths, "Sign-in only on some paths · 2 path rules")]
     public void The_table_names_modes_in_words(GateMode mode, string text)
     {
         List<GatePathRule> rules = mode == GateMode.Gate ? [] : [new() { Prefix = "/a" }, new() { Prefix = "/b" }];

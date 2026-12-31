@@ -61,7 +61,7 @@ internal static class PlanSnapshots
 
     private static readonly Dictionary<string, string> GateLabels = new(StringComparer.Ordinal)
     {
-        ["whoGetsIn"] = "Who gets in", ["host"] = "Host", ["upstream"] = "Backend URL", ["mode"] = "Mode", ["group"] = "Who may open it",
+        ["whoGetsIn"] = "Who gets in", ["host"] = "Web address", ["upstream"] = "Where the app listens", ["mode"] = "Sign-in", ["group"] = "Group that gets in",
         ["allowUsers"] = "Also allow these users", ["allowGroups"] = "Also allow these groups", ["lanNetworks"] = "LAN networks for this app",
         ["signInPaths"] = "Paths that need sign-in", ["paths"] = "Path rules", ["headerRules"] = "Header rules", ["acceptAnyCertificate"] = "Accept any certificate from an https backend",
         ["allowLocalBackend"] = "Allow a local backend (loopback or link-local)", ["preserveHost"] = "Send the public host name to the app",

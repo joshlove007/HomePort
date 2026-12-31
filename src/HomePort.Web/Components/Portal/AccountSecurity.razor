@@ -176,7 +176,7 @@
             <p>You're asked for a code from your authenticator app after your password.</p>
             <form method="post" @formname="totp-disable" @onsubmit="DisableAsync" class="hp-account-form">
                 <AntiforgeryToken />
-                <label for="totp-disable-code">To turn it off, enter a current code or a recovery code</label>
+                <label for="totp-disable-code">To turn it off, enter a two-factor code or a recovery code</label>
                 <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required @attributes="@FormError.Attributes(_error, "totp-disable-code")" />
                 <div class="hp-account-actions">
                     <button type="submit" class="hp-account-button">Turn off two-factor sign-in</button>
@@ -191,7 +191,7 @@
             <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" class="hp-account-form">
                 <AntiforgeryToken />
                 <input type="hidden" name="EnrollToken" value="@_enrollToken" />
-                <label for="totp-confirm-code">Code from the app</label>
+                <label for="totp-confirm-code">Two-factor code</label>
                 <input id="totp-confirm-code" name="ConfirmCode" inputmode="numeric" autocomplete="one-time-code" required @attributes="@FormError.Attributes(_error, "totp-confirm-code", first: true)" />
                 <div class="hp-account-actions">
                     <button type="submit" class="hp-account-button hp-account-primary">Turn on two-factor sign-in</button>

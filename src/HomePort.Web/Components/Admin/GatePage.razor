@@ -100,10 +100,10 @@
                     }
                     <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true">
                         <HeaderContent>
-                            <MudTh>Host</MudTh>
-                            <MudTh>Backend</MudTh>
-                            <MudTh>Mode</MudTh>
-                            <MudTh>Group</MudTh>
+                            <MudTh>Web address</MudTh>
+                            <MudTh>Where the app listens</MudTh>
+                            <MudTh>Sign-in</MudTh>
+                            <MudTh>Who gets in</MudTh>
                             <MudTh>Status</MudTh>
                             <MudTh>Denied this hour</MudTh>
                             @if (ShowIssues)
@@ -113,7 +113,7 @@
                             <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
                         </HeaderContent>
                         <RowTemplate>
-                            <MudTd DataLabel="Host">
+                            <MudTd DataLabel="Web address">
                                 @(context.Host + context.PathPrefix)
                                 @if (context.TabId is not null)
                                 {
@@ -122,8 +122,8 @@
                                     </MudTooltip>
                                 }
                             </MudTd>
-                            <MudTd DataLabel="Backend"><code>@context.BackendUrl</code></MudTd>
-                            <MudTd DataLabel="Mode">
+                            <MudTd DataLabel="Where the app listens"><code>@context.BackendUrl</code></MudTd>
+                            <MudTd DataLabel="Sign-in">
                                 <MudTooltip Inline="true">
                                     <ChildContent>@GateSummary.ModeText(context)</ChildContent>
                                     <TooltipContent>
@@ -140,7 +140,7 @@
                                     <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">no sign-in</MudChip>
                                 }
                             </MudTd>
-                            <MudTd DataLabel="Group" Class="hp-gate-nowrap">
+                            <MudTd DataLabel="Who gets in" Class="hp-gate-nowrap">
                                 <MudTooltip Inline="true" Text="@GroupTip(context.MinGroupId)">@GateSummary.GroupLabel(context.MinGroupId, Names)</MudTooltip>
                             </MudTd>
                             <MudTd DataLabel="Status">

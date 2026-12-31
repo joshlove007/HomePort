@@ -31,15 +31,15 @@
                         }
                         @if (Form.PathPrefix is { } prefix)
                         {
-                            <MudTextField T="string" Value="@($"{Form.Host}{prefix}/")" Immediate="true" Label="Address" ReadOnly="true"
+                            <MudTextField T="string" Value="@($"{Form.Host}{prefix}/")" Immediate="true" Label="Web address" ReadOnly="true"
                                           HelperText="On HomePort's own host, under this path (path mode). It shares HomePort's origin; see docs/gate.md." />
                             <ProxyOnlyHint />
                         }
                         else
                         {
-                            <MudTextField T="string" Immediate="true" Label="Host" @bind-Value="Form.Host" ReadOnly="@(Form.TabId is not null)" HelperText="The public name people open, for example sonarr.example.com." />
+                            <MudTextField T="string" Immediate="true" Label="Web address" @bind-Value="Form.Host" ReadOnly="@(Form.TabId is not null)" HelperText="The name people open, without https://. For example sonarr.example.com." />
                         }
-                        <MudTextField T="string" Immediate="true" Label="Backend URL" @bind-Value="Form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
+                        <MudTextField T="string" Immediate="true" Label="Where the app listens" @bind-Value="Form.BackendUrl" HelperText="The app's own address on your network. For example http://192.168.1.10:8989." />
                         <MudSwitch T="bool" @bind-Value="Form.AcceptAnyCertificate" Label="Accept any certificate from an https backend" />
                         <MudSwitch T="bool" @bind-Value="Form.AllowLocalBackend" Label="Allow a local backend (loopback or link-local)" />
                         <ProxyOnlyHint />
@@ -58,7 +58,7 @@
                                 }
                             </ul>
                         </div>
-                        <MudSelect T="GateMode" Label="Mode" @bind-Value="Form.Mode">
+                        <MudSelect T="GateMode" Label="Sign-in" @bind-Value="Form.Mode">
                             @foreach (var mode in Modes)
                             {
                                 <MudSelectItem Value="mode">@GateSummary.ModeLabel(mode)</MudSelectItem>
@@ -91,7 +91,7 @@
                                 up from the tab, in Admin > Tabs.
                             </MudAlert>
                         }
-                        <MudSelect T="int" Label="Who can open it" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
+                        <MudSelect T="int" Label="Who gets in" @bind-Value="Form.MinGroupId" Disabled="@(Form.TabId is not null)"
                                    HelperText="@(Form.TabId is null ? "Signed in, in this group or a more trusted one." : "The tab's group: change who sees the tab in the tab editor.")">
                             @foreach (var (id, _) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                             {
@@ -408,7 +408,7 @@
     }
 
     private string WhereHint =>
-        string.IsNullOrWhiteSpace(Form.Host) ? "Host and backend"
+        string.IsNullOrWhiteSpace(Form.Host) ? "Web address and where it listens"
         : Uri.TryCreate(Form.BackendUrl?.Trim(), UriKind.Absolute, out var backend) ? $"{Form.Host.Trim()} → {backend.Authority}"
         : Form.Host.Trim();
 

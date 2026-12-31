@@ -42,7 +42,7 @@
                     }
                     @if (DownloaderAdmin.Username(_form) is not null)
                     {
-                        <MudTextField T="string" Immediate="true" @bind-Value="_username" Label="Username" Class="mt-4" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_username" Label="User name" Class="mt-4" Disabled="!_isAdmin"
                                       MaxLength="DownloaderAdmin.MaxUsernameLength" autocomplete="off" />
                     }
                     <MudTextField T="string" Immediate="true" @bind-Value="_secret" Label="@App.SecretLabel" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"

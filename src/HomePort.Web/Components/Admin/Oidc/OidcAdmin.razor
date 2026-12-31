@@ -222,19 +222,18 @@ else
     }
 
     /// <summary>
-    /// Not set up (off, and missing what sign-in needs), Off (switched off, or every provider paused), Needs a client ID
-    /// (or whatever else it lacks: on, but sign-in can't start), Error (its client secret or certificate has expired, so
-    /// sign-in fails) or Ready (on the sign-in page).
+    /// Off (switched off, or every provider paused), Needs setup (on, but sign-in can't start without what it lacks),
+    /// Problem (its client secret or certificate has expired, so sign-in fails) or OK (on the sign-in page).
     /// </summary>
     internal static ProviderState StateOf(OidcPreset preset, OidcProviderSettings provider, bool ssoEnabled, bool credentialExpired)
     {
         var missing = Missing(preset, provider);
         return !provider.Enabled
-            ? missing.Count > 0 ? new(AdminStatus.Off, "Not set up") { Needs = $"Needs {Sentence(missing)}." } : new(AdminStatus.Off, "Off", "set up, turned off")
-            : missing.Count > 0 ? new(AdminStatus.NeedsSetup, "Needs " + Sentence(missing))
+            ? missing.Count > 0 ? new(AdminStatus.Off, "Off") { Needs = $"Needs {Sentence(missing)}." } : new(AdminStatus.Off, "Off", "set up, turned off")
+            : missing.Count > 0 ? new(AdminStatus.NeedsSetup, "Needs setup") { Needs = $"Needs {Sentence(missing)}." }
             : !ssoEnabled ? new(AdminStatus.Off, "Off", "single sign-on is paused")
-            : credentialExpired ? new(AdminStatus.Problem, "Error")
-            : new(AdminStatus.Ok, "Ready");
+            : credentialExpired ? new(AdminStatus.Problem, "Problem", "its secret or certificate has expired")
+            : new(AdminStatus.Ok, "OK");
     }
 
     /// <summary>What sign-in with the provider still needs from its page: where the provider is, and HomePort's client ID there.</summary>
@@ -318,7 +317,7 @@ else
     private RenderFragment ShipCard() => __builder =>
     {
         var provider = _ship is null ? null : _config!.GetProvider(_ship.Id);
-        var state = _ship is null ? new ProviderState(AdminStatus.Off, "Not set up") : State(_ship, provider!);
+        var state = _ship is null ? new ProviderState(AdminStatus.Off, "Off") : State(_ship, provider!);
         var canLink = _ship is not null && state.Status == AdminStatus.Ok && !_myLinks.Any(l => l.Provider == _ship.Id);
         <ShipSignOnCard ProviderId="@_ship?.Id" Status="state.Status" Word="@state.Word" Needs="@state.Needs" Layout="@_layout" IsAdmin="_isAdmin"
                         Detail="@(_ship is null || _ship.Id == OidcPresets.Ship ? state.Detail : $"through {AdminName(_ship, provider!)}")"

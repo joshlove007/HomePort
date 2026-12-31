@@ -93,7 +93,7 @@ internal static class TraktAdmin
         var saved = await TraktFeed.ReadSavedAsync(services, cancellationToken);
         if (TraktFeed.MissingSetting(saved) is { } missing)
         {
-            return (false, missing == "traktClientId" ? "Enter the Trakt app's client id and secret first." : "Connect a Trakt account first.");
+            return (false, missing == "traktClientId" ? "Enter the Trakt app's client id and secret first." : "Link a Trakt account first.");
         }
 
         try

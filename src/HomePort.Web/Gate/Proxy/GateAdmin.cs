@@ -413,7 +413,7 @@ internal static class GateAdmin
 
         if (!Enum.IsDefined(form.Mode))
         {
-            return Fail("Pick a mode.");
+            return Fail("Choose how people sign in.");
         }
 
         if (form.MinGroupId is < GroupLevels.Admin or > GroupLevels.AnySignedIn)
@@ -451,7 +451,7 @@ internal static class GateAdmin
 
         if (form.Mode == GateMode.Paths && prefixes.Count == 0)
         {
-            return Fail("Paths mode needs at least one path prefix, such as /admin.");
+            return Fail("\"Sign-in only on some paths\" needs at least one path, such as /admin.");
         }
 
         var (rules, badRule) = GatePathRules.Parse(form.PathRules);

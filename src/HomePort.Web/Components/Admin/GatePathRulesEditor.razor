@@ -15,12 +15,12 @@
     <li><strong>Sign-in, even on the LAN</strong>: someone signed in and allowed. A group picked here replaces the app's groups and allow lists.</li>
     <li><strong>Public, no sign-in</strong>: anyone.</li>
     <li><strong>LAN only</strong>: LAN clients without signing in; everyone else gets "Only on the local network".</li>
-    <li><strong>Same as the app</strong>: the mode decides again, to carve a longer path out of a shorter rule.</li>
+    <li><strong>Same as the app</strong>: the app's sign-in setting decides again, to carve a longer path out of a shorter rule.</li>
 </ul>
 
 @if (Rules.Count == 0)
 {
-    <MudText Typo="Typo.body2" Class="mb-2">No path rules: the mode decides for every path.</MudText>
+    <MudText Typo="Typo.body2" Class="mb-2">No path rules: the app's sign-in setting decides for every path.</MudText>
 }
 
 <div role="list" aria-label="Path rules">
@@ -30,7 +30,7 @@
             <div class="hp-gate-rule-path"><MudTextField T="string" Immediate="true" Label="Path" Value="rule.Prefix" ValueChanged="prefix => SetPrefixAsync(rule, prefix)" Placeholder="/admin"
                           Error="@(GatePathRules.PrefixError(rule.Prefix) is not null && rule.Prefix.Length > 0)"
                           ErrorText="@(GatePathRules.PrefixError(rule.Prefix) ?? string.Empty)" /></div>
-            <div class="hp-gate-rule-access"><MudSelect T="GatePathAccess" Label="Who may open it" Value="rule.Access" ValueChanged="access => SetAccessAsync(rule, access)">
+            <div class="hp-gate-rule-access"><MudSelect T="GatePathAccess" Label="Who gets in" Value="rule.Access" ValueChanged="access => SetAccessAsync(rule, access)">
                 <MudSelectItem Value="GatePathAccess.SignIn">Sign-in, even on the LAN</MudSelectItem>
                 <MudSelectItem Value="GatePathAccess.Public">Public, no sign-in</MudSelectItem>
                 <MudSelectItem Value="GatePathAccess.LanOnly">LAN only</MudSelectItem>

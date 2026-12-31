@@ -13,12 +13,12 @@ internal static partial class AuditGateFields
 {
     private static readonly Dictionary<string, string> Labels = new(StringComparer.Ordinal)
     {
-        [nameof(GatedApp.Host)] = "Host",
-        [nameof(GatedApp.BackendUrl)] = "Backend URL",
+        [nameof(GatedApp.Host)] = "Web address",
+        [nameof(GatedApp.BackendUrl)] = "Where the app listens",
         [nameof(GatedApp.AllowLocalBackend)] = "Allow a local backend",
         [nameof(GatedApp.AcceptAnyCertificate)] = "Accept any certificate",
-        [nameof(GatedApp.Mode)] = "Mode",
-        [nameof(GatedApp.MinGroupId)] = "Who can open it",
+        [nameof(GatedApp.Mode)] = "Sign-in",
+        [nameof(GatedApp.MinGroupId)] = "Who gets in",
         [nameof(GatedApp.AllowedUserIds)] = "Also allow these users",
         [nameof(GatedApp.AllowedGroupIds)] = "Also allow these groups",
         [nameof(GatedApp.LanCidrs)] = "LAN networks for this app",

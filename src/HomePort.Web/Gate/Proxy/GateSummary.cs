@@ -200,17 +200,17 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         return For(app, globalLan, names, form.PathRules.Count - rules.Count);
     }
 
-    /// <summary>The words for a mode, as the admin page shows it (the import file's own words are in <see cref="GateImport.ModeName"/>).</summary>
+    /// <summary>The words for a mode, the same in every OwnWaters app (docs/glossary.md there), as the admin page shows it (the import file's own words are in <see cref="GateImport.ModeName"/>).</summary>
     public static string ModeLabel(GateMode mode) => mode switch
     {
-        GateMode.Lan => "LAN skips sign-in",
-        GateMode.LanOnly => "LAN only (no sign-in, refuse others)",
-        GateMode.Paths => "Sign-in on some paths",
-        GateMode.Open => "No sign-in, HomePort only routes",
-        _ => "Sign-in everywhere",
+        GateMode.Lan => "No sign-in at home, sign-in from outside",
+        GateMode.LanOnly => "Only from home, no sign-in",
+        GateMode.Paths => "Sign-in only on some paths",
+        GateMode.Open => "Anyone on the internet, no sign-in",
+        _ => "Everyone signs in",
     };
 
-    /// <summary>The table's Mode: "LAN skips sign-in · 2 path rules".</summary>
+    /// <summary>The table's Sign-in: "Everyone signs in · 2 path rules".</summary>
     public static string ModeText(GatedApp app) =>
         ModeLabel(app.Mode) + (app.PathRules.Count > 0 ? " · " + HumanText.Count(app.PathRules.Count, "path rule") : string.Empty);
 

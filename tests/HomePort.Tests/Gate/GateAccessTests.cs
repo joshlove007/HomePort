@@ -584,16 +584,16 @@ public sealed class GateImportTests
         Assert.Empty(preview.Errors);
         Assert.Equal(["Update", "Add", "Add"], preview.Changes.Select(c => c.Action));
         Assert.Contains("upstream: http://192.168.0.20:8989/", preview.Changes[0].Details, StringComparison.Ordinal);
-        Assert.Contains("mode: LAN skips sign-in", preview.Changes[0].Details, StringComparison.Ordinal);
+        Assert.Contains("mode: No sign-in at home, sign-in from outside", preview.Changes[0].Details, StringComparison.Ordinal);
         Assert.DoesNotContain("BackendUrl", preview.Changes[0].Details, StringComparison.Ordinal);
         Assert.EndsWith("who gets in now: On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, signed in", preview.Changes[0].Details, StringComparison.Ordinal);
         // Said as the gate decides it, with the file's LAN networks: any LAN client gets in without signing in, so no group.
         Assert.Equal(
-            "LAN only (no sign-in, refuse others) · http://192.168.0.20:8191/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: refused, even signed in",
+            "Only from home, no sign-in · http://192.168.0.20:8191/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: refused, even signed in",
             preview.Changes[1].Details);
         // The allow lists are named; Power User needs no mention, since User and every lower number get in anyway.
         Assert.Equal(
-            "LAN skips sign-in · http://192.168.0.21/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus import-friend, signed in · " +
+            "No sign-in at home, sign-in from outside · http://192.168.0.21/ · On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere: Admin → User, plus import-friend, signed in · " +
             "/admin: Admins only, signed in, even on your LAN · /api: anyone, no sign-in · " +
             "/api in another letter case (/API): on your LAN anyone, no sign-in; elsewhere Admin → User, plus import-friend, signed in · " +
             "Paths with %-escapes, \\, ;, // or a part ending in a dot: Admins only, signed in, even on your LAN",

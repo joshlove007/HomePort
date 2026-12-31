@@ -106,15 +106,15 @@
 
                 @if (_wire is { } wire)
                 {
-                    <section aria-label="@($"Wire it with {wire.TabName}")">
+                    <section aria-label="@($"Rig it with {wire.TabName}")">
                         @if (_wiring)
                         {
-                            <h3 class="hp-dialog-section-title">Wire it with @wire.TabName</h3>
-                            <HomePort.Web.Components.Portal.DockSurfaceFrame View="wire" Title="@($"{wire.TabName}: wire an app")" Subject="@_wireHost" SubjectKind="hostname" />
+                            <h3 class="hp-dialog-section-title">Rig it with @wire.TabName</h3>
+                            <HomePort.Web.Components.Portal.DockSurfaceFrame View="wire" Title="@($"{wire.TabName}: rig an app")" Subject="@_wireHost" SubjectKind="hostname" />
                         }
                         else
                         {
-                            <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Cable" OnClick="StartWiring">Wire it with @wire.TabName</MudButton>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Cable" OnClick="StartWiring">Rig it with @wire.TabName</MudButton>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">Not reachable at its own address yet? @wire.TabName can set that up here.</MudText>
                         }
                     </section>
