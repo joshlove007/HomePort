@@ -66,7 +66,7 @@ internal static class ShipPlanner
 
         int? Target(ShipPerson person) => person.Enabled && levelOf.TryGetValue(person.Id, out var level) ? level : null;
 
-        foreach (var account in accounts.Where(a => !a.Disabled && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
+        foreach (var account in accounts.Where(a => !a.Disabled && !a.IsLocal && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
             var row = new ShipPlanRow(ShipOutcome.LosesAccess, account.Username, account.Id, null, account.GroupId, null) { Detail = "No one in SHIP matches this account. It would be disabled, not deleted." };
             rows.Add(Keep(row, frozen));
@@ -229,7 +229,7 @@ internal static class ShipPlanner
         var after = rows.Where(r => r.AccountId is not null).GroupBy(r => r.AccountId!.Value).ToDictionary(g => g.Key, g => g.First());
         var stopped = new List<(string, string)>();
         var passwords = new List<string>();
-        foreach (var account in accounts.Where(a => !a.Disabled).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
+        foreach (var account in accounts.Where(a => !a.Disabled && !a.IsLocal).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
             var row = after.GetValueOrDefault(account.Id);
             // A token works only while its owner is an active Admin.
@@ -248,6 +248,8 @@ internal static class ShipPlanner
             r is { ShipId: not null, After: GroupLevels.Admin } && (r.Outcome is not (ShipOutcome.Conflict or ShipOutcome.CantTell) || r is { Outcome: ShipOutcome.Conflict, NameTaken: true })));
     }
 
+    private static readonly string TooLong = $"The user name is longer than the {IdentityValues.UsernameLimit} characters HomePort allows. Shorten it in SHIP.";
+
     private const string LockedNote = "Locked in SHIP: they can't sign in until that ends.";
 
     private static int? Level(ShipPlanAccount? account) => account is null or { Disabled: true } ? null : account.GroupId;
@@ -255,7 +257,7 @@ internal static class ShipPlanner
     private static string? Join(string? first, string? second) =>
         first is null ? second : second is null ? first : $"{first} {second}";
 
-    /// <summary>Who a SHIP person is. <paramref name="Problem"/>: why HomePort can't say. <paramref name="NameTaken"/>: it can, but their new user name isn't free.</summary>
+    /// <summary>Who a SHIP person is. <paramref name="Problem"/>: why HomePort can't say. <paramref name="NameTaken"/>: it can, but they can't have their new user name.</summary>
     private sealed record ShipMatch(IReadOnlyList<ShipPlanAccount> Accounts, bool ById, string? Problem = null, string? NameTaken = null);
 
     /// <summary>Finds the account a SHIP person is, or why HomePort can't say.</summary>
@@ -270,7 +272,7 @@ internal static class ShipPlanner
         public Accounts(IReadOnlyList<ShipPlanAccount> accounts, ShipSnapshot snapshot)
         {
             _snapshot = snapshot;
-            _byShipId = accounts.SelectMany(a => AllIds(a).Select(id => (id, a))).ToLookup(x => x.id, x => x.a);
+            _byShipId = accounts.Where(a => !a.IsLocal).SelectMany(a => AllIds(a).Select(id => (id, a))).ToLookup(x => x.id, x => x.a);
             UnknownIds = _byShipId.Any(known => snapshot.People.ContainsKey(known.Key)) ? 0 : accounts.Count(a => !a.Disabled && AllIds(a).Any());
             _byAnyName = accounts
                 .SelectMany(a => new[] { a.Username, a.PrincipalName, a.Email }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => UserIdentity.Key(n!)).Distinct().Select(key => (key, a)))
@@ -312,9 +314,16 @@ internal static class ShipPlanner
                     ? new(known, true, $"\"{account.Username}\" is tied to different people in SHIP: {string.Join(", ", people.Select(p => $"\"{p.Username}\""))}. Unlink SHIP from it and let them sign in again.")
                     : HasUnlistedLink(account)
                     ? new(known, true, $"\"{account.Username}\" is \"{person.Username}\" by one id, but it also signs in as somebody SHIP doesn't list. Unlink SHIP from it and let them sign in again.")
+                    : person.Username.Length > IdentityValues.UsernameLimit ? new(known, true, NameTaken: $"{TooLong} They keep the old one until then.")
                     : UserIdentity.Key(account.Username) != key && (nameUsedTwice || _byAnyName[key].Any(a => a.Id != account.Id))
                         ? new(known, true, NameTaken: $"Their new user name \"{person.Username}\" already belongs to somebody else in HomePort, so they keep the old one. Change one of the two.")
                         : new(known, true);
+            }
+
+            // Never shortened: two long names could end up the same.
+            if (person.Username.Length > IdentityValues.UsernameLimit)
+            {
+                return new([], false, TooLong);
             }
 
             // From here only the user name could tie them to an account.
@@ -327,13 +336,14 @@ internal static class ShipPlanner
             var same = named.FirstOrDefault(a => UserIdentity.Key(a.Username) == key);
             var problem =
                 nameUsedTwice ? "Two people in SHIP have this user name."
+                : named.Any(a => a.IsLocal) ? "This is the name of HomePort's Local account, which nobody in SHIP may take. Rename one of the two."
                 : same is null ? $"The user name is already the email or sign-in name of \"{named[0].Username}\"."
                 : named.Count > 1 ? "More than one HomePort account uses this name."
                 : AllIds(same).Any() ? "The account with this user name is tied to a different person's SHIP id. SHIP may have given the name to somebody new, who must not get the old account."
                 : !same.NameTrusted ? "HomePort can't be sure this account is theirs, because nobody vouched for its user name. Check who it is, then link it to SHIP."
                 : null;
             // An account that already belongs to another person isn't this one's to report on.
-            return new(same is null || AllIds(same).Any() ? [] : [same], false, problem);
+            return new(same is null || same.IsLocal || AllIds(same).Any() ? [] : [same], false, problem);
         }
     }
 }

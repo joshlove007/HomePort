@@ -75,6 +75,7 @@ internal static class ShipDirectoryAdmin
                 u.Disabled,
                 u.IdentifiersTrusted,
                 u.DirectoryObjectId,
+                u.IsLocalAccount,
                 OwnPassword = u.PasswordHash != null && u.PasswordFromDirectory != true,
             })
             .ToListAsync(cancellationToken);
@@ -84,7 +85,7 @@ internal static class ShipDirectoryAdmin
         return new ShipLocalState(
             [
                 .. users.Select(u => new ShipPlanAccount(u.Id, u.Username, u.PrincipalName, u.Email, u.GroupId, u.Disabled, u.IdentifiersTrusted, u.OwnPassword,
-                    ShipIds(links[(u.Id, true)]), [.. tokens[u.Id]])
+                    ShipIds(links[(u.Id, true)]), [.. tokens[u.Id]], u.IsLocalAccount)
                 {
                     DirectoryId = u.DirectoryObjectId,
                     OldShipIds = ShipIds(links[(u.Id, false)]),

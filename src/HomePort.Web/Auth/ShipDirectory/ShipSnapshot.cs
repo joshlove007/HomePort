@@ -29,7 +29,7 @@ internal sealed class ShipSnapshotBuilder
 
     // The longest page token, cursor and name HomePort takes.
     private const int MaxToken = 200;
-    private const int MaxText = 320;
+    private const int MaxText = HomePort.Data.ShipPersonRow.TextLimit;
 
     private readonly Dictionary<Guid, ShipPerson> _people = [];
     private readonly Dictionary<Guid, ShipGroup> _groups = [];
