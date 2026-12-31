@@ -16,7 +16,7 @@
     @if (string.IsNullOrWhiteSpace(Options.CookieDomain))
     {
         <MudAlert Severity="Severity.Warning" Class="mb-4">
-            <code>HomePort__CookieDomain</code> isn't set, so HomePort can't share a cookie with Jellyfin's subdomain and
+            The <MudLink Href="/admin/address">cookie domain</MudLink> isn't set, so HomePort can't share a cookie with Jellyfin's subdomain and
             does nothing at sign-in. Set it (for example <code>.example.com</code>) and restart HomePort.
         </MudAlert>
     }

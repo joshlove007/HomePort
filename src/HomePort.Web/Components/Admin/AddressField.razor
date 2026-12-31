@@ -1,0 +1,88 @@
+@using HomePort.Web.Admin.Overview
+
+@* One setting on Admin > Address and network: where its value comes from, the value, and the way back to Compose. *@
+<MudPaper Outlined="true" Class="pa-4 hp-settings-card">
+    <div class="hp-settings-card-head">
+        <MudText Typo="Typo.h6" HtmlTag="h2">@Label</MudText>
+        <StatusBadge Status="@(Form.Dirty ? AdminStatus.NeedsSetup : Form.UseCompose ? AdminStatus.Off : AdminStatus.Ok)"
+                     Label="@(Form.Dirty ? "Changed, not in use yet" : Form.UseCompose ? "From Compose" : "Set here")" />
+    </div>
+    <MudText Class="hp-settings-card-help">@Help</MudText>
+    <MudTextField T="string" Value="Form.Text" ValueChanged="TypedAsync" Immediate="true" Disabled="Disabled" Label="@FieldLabel" Placeholder="@Placeholder"
+                  Lines="@(Many ? 3 : 1)" Error="Error is not null" ErrorText="@Error" HelperText="@(Many ? "One per line." : null)" />
+    @ChildContent
+    @if (!Form.UseCompose)
+    {
+        <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-2" Disabled="Disabled" OnClick="UseComposeAsync"
+                   aria-label="@($"{Label}: use the Compose value")">Use the Compose value (@(Form.Compose.Length == 0 ? "none" : Form.Compose.Replace("\n", ", ", StringComparison.Ordinal)))</MudButton>
+    }
+</MudPaper>
+
+@code {
+    /// <summary>What the page holds for one setting.</summary>
+    internal sealed class State(string text, string compose, bool useCompose)
+    {
+        private readonly string _savedText = text;
+        private readonly bool _savedUseCompose = useCompose;
+
+        public string Text { get; set; } = text;
+
+        public string Compose { get; } = compose;
+
+        public bool UseCompose { get; set; } = useCompose;
+
+        public bool Dirty => UseCompose != _savedUseCompose || Text != _savedText;
+
+        /// <summary>Typed: no longer the Compose value, unless it's back to what was there.</summary>
+        public void Type(string text)
+        {
+            Text = text;
+            UseCompose = _savedUseCompose && text == _savedText;
+        }
+    }
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public string FieldLabel { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public string Help { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? Placeholder { get; set; }
+
+    [Parameter]
+    public bool Many { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter, EditorRequired]
+    public object Value { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback Edited { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private State Form => (State)Value;
+
+    private Task TypedAsync(string? text)
+    {
+        Form.Type(text ?? string.Empty);
+        return Edited.InvokeAsync();
+    }
+
+    private Task UseComposeAsync()
+    {
+        Form.Text = Form.Compose;
+        Form.UseCompose = true;
+        return Edited.InvokeAsync();
+    }
+}

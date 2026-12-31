@@ -36,11 +36,24 @@ internal static class CompatSession
     }
 
     /// <summary>Signed-in hook: issues the compat cookie for the session <see cref="Sessions.StartAsync"/> just started.</summary>
-    public static async Task IssueAsync(SignInEvent signIn, CancellationToken cancellationToken)
+    public static Task IssueAsync(SignInEvent signIn, CancellationToken cancellationToken) =>
+        IssueAsync(signIn.Http, signIn.User, CurrentUser.From(signIn.Http).SessionId, cancellationToken);
+
+    /// <summary>The compat cookie for a session that goes without one that counts, since the public address moved.</summary>
+    internal static async Task IssueOwedAsync(HttpContext http, System.Security.Claims.ClaimsPrincipal principal, CancellationToken cancellationToken)
     {
-        var http = signIn.Http;
+        var sessionId = principal.FindFirst(HomePortClaims.SessionId)?.Value;
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        if (await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.User).FirstOrDefaultAsync(cancellationToken) is { } user)
+        {
+            await IssueAsync(http, user, sessionId, cancellationToken);
+        }
+    }
+
+    private static async Task IssueAsync(HttpContext http, User user, string? sessionId, CancellationToken cancellationToken)
+    {
         // An imported Organizr session keeps its own token: a token HomePort issued naming it would be refused.
-        if (CurrentUser.From(http).SessionId is not { } sessionId || sessionId.StartsWith(OrganizrImport.ImportedSessionPrefix, StringComparison.Ordinal))
+        if (sessionId is null || sessionId.StartsWith(OrganizrImport.ImportedSessionPrefix, StringComparison.Ordinal))
         {
             return;
         }
@@ -53,14 +66,22 @@ internal static class CompatSession
         }
 
         var keys = http.RequestServices.GetRequiredService<CompatKeys>();
-        var token = await CreateTokenAsync(http, signIn.User, session, cancellationToken);
+        var token = await CreateTokenAsync(http, user, session, cancellationToken);
         var settings = await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         CompatCookies.Append(http, await keys.GetCookieNameAsync(cancellationToken), token, session.Expires, hostOnly: settings.OrganizrCookieHostOnly);
     }
 
-    /// <summary>Deletes the compat cookie wherever it may be: the shared domain, the host, and host-only.</summary>
-    public static async Task ClearAsync(HttpContext http, User? user, CancellationToken cancellationToken) =>
-        CompatCookies.Delete(http, await http.RequestServices.GetRequiredService<CompatKeys>().GetCookieNameAsync(cancellationToken), alsoHostOnly: true);
+    /// <summary>
+    /// Deletes the compat cookie wherever it may be: the shared domain, the host, and host-only. Not at an address on trial:
+    /// it's the old address's there (and useless anyway once its session is over).
+    /// </summary>
+    public static async Task ClearAsync(HttpContext http, User? user, CancellationToken cancellationToken)
+    {
+        if (!http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().Address.IsOnTrial(http))
+        {
+            CompatCookies.Delete(http, await http.RequestServices.GetRequiredService<CompatKeys>().GetCookieNameAsync(cancellationToken), alsoHostOnly: true);
+        }
+    }
 
     /// <summary>Whether the compat cookie only counts for forward auth here (<see cref="SigninSettings.OrganizrCookieForwardAuthOnly"/>).</summary>
     public static async Task<bool> OnlyForForwardAuthAsync(HttpContext http, CancellationToken cancellationToken)
@@ -98,13 +119,15 @@ internal static class CompatSession
             user.GroupId,
             session.Id,
             now,
-            expires - now > MaxLifetime ? now + MaxLifetime : expires);
+            expires - now > MaxLifetime ? now + MaxLifetime : expires,
+            SessionCookie.PlainHost(http));
         return CompatToken.Create(claims, await http.RequestServices.GetRequiredService<CompatKeys>().GetSigningKeyAsync(cancellationToken));
     }
 
     /// <summary>
     /// Checks a compat token: <see cref="TokenState.Invalid"/> when it doesn't parse, has a bad signature or has expired,
-    /// <see cref="TokenState.NotApproved"/> when its session is gone (revoked, expired, user locked or disabled),
+    /// <see cref="TokenState.NotApproved"/> when its session is gone (revoked, expired, user locked or disabled) or it was
+    /// issued over plain http and HomePort moved to https (<see cref="SessionCookie.PlainCounts"/>),
     /// <see cref="TokenState.WrongBrowser"/> when <c>matchUserAgent</c>/<c>matchUserIp</c> say it was issued elsewhere,
     /// <see cref="TokenState.Locked"/> when its session is behind the lock screen (from elsewhere: not approved).
     /// Tokens HomePort issued name their session in <c>sid</c>. A token without one is an Organizr token whose session the
@@ -119,6 +142,11 @@ internal static class CompatSession
         if (CompatToken.Read(token, key, now) is not { } claims)
         {
             return new TokenCheck(TokenState.Invalid, null, null, null);
+        }
+
+        if (claims.PlainHost is { } plainHost && !SessionCookie.PlainCounts(http, plainHost, claims.IssuedAt))
+        {
+            return new TokenCheck(TokenState.NotApproved, claims, null, null);
         }
 
         var db = services.GetRequiredService<HomePortDb>();
