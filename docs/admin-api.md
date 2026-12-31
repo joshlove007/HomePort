@@ -879,7 +879,9 @@ one. It revokes an unused new one after a `409`, `422` or `503`. If the `PUT` go
 
 **After a `412`,** `GET` again:
 
-- `none` with `"removedByAdmin": true`: stop, and don't send it again;
+- `none` with `"removedByAdmin": true`: stop, and don't send it again, unless an Admin connected the two again since,
+  in HomePort (`connectedAt` is later than `removedAt`) or with **Reconnect** in Rigging. After a **Reconnect**, keep
+  trying while `removedAt` is the one that Admin chose to override, and stop when it's newer;
 - `tokenId` already names the new token: the lost answer was a `200`, so it's done;
 - anything else: try once more with the fresh `ETag`. If that fails too, revoke the new token.
 
@@ -907,16 +909,22 @@ unpaired by Rigging. Storing a token sets `removedByAdmin` back to false.
 - A `GET` whose `connectedAt` is later than the recorded `removedAt` clears it: an Admin connected the two again in
   HomePort.
 - An Admin's **Reconnect** in Rigging clears it too, and allows one handover although HomePort still says
-  `"removedByAdmin": true`. Rigging keeps trying until HomePort has stored a token, unless `removedAt` changes: then an
-  Admin removed it again.
+  `"removedByAdmin": true`. Rigging keeps trying until HomePort has stored a token, unless `removedAt` is newer than the one
+  that Admin chose to override: then an Admin removed it again.
 - Saving a new HomePort token in Rigging counts as **Reconnect** there.
 - A `GET` with `none` and no `removedByAdmin` never clears it, because a restore looks exactly like that.
 
 **Being refused can count as a removal too.** Once an Admin has revoked Rigging's service token or taken its scope away,
-Rigging can't read `removedByAdmin` any more. It goes by the problem's `code`, never by the status alone, since a proxy in
-between can answer `401` or `403` as well:
+Rigging can't read `removedByAdmin` any more, so the refusal tells it.
 
-| Answer | On | What Rigging does |
+**Only the connection's own service token counts:** the one with `integrations:credential` that Rigging makes the
+credential calls with now. Refusals of any other token never record a removal: its Logbook token, a separate read token,
+or a service token it has already replaced.
+
+Rigging goes by the problem's `code`, never by the status alone, since a proxy in between can answer `401` or `403` as
+well:
+
+| Answer | On calls with that token | What Rigging does |
 | --- | --- | --- |
 | `401` `auth.token-revoked` | any HomePort call | Records a removal, unless Rigging revoked the token itself when unpairing. |
 | `403` `auth.scope` | the three credential calls only | Records a removal. |
@@ -931,17 +939,23 @@ Such a record has no `removedAt`, so it holds the last `connectedAt` Rigging saw
 needs an older `connectedAt` to come back with an older backup. If Rigging has no record of a removal, it may hand over a
 new token by itself. The restore page says so.
 
-**One window stays open.** Restoring a backup brings back API tokens as they were in it, so one that was revoked since
-[works again](backup.md#restore). If Rigging's service token is revoked while Rigging is down, and HomePort is restored
-before Rigging calls again, Rigging never sees the refusal and may hand over a token without an Admin. The same goes for
-a token whose row was deleted before Rigging called (see `auth.token-refused` below). Revoke the token again after such a
-restore.
+**What a restore does to API tokens** ([backup.md](backup.md#restore)). They come back as they were in the backup, so
+one that was revoked since works again, and one that lost a scope since has it again. Three things don't come back: a
+restore turns [Apply without approval](#apply-without-approval) off on every token, deletes tokens with `admin:high`, and
+gives a token that never expires an end, 90 days after the restore. Rigging's High-risk changes are then refused until an
+Admin turns **Apply without approval** on again. That isn't a removal.
+
+**So one window stays open.** If an Admin revokes Rigging's service token, or takes `integrations:credential` away from it,
+while Rigging is down, and HomePort is restored before Rigging calls again, Rigging never sees the refusal and may hand
+over a token without an Admin. The same goes for a token whose row was deleted before Rigging called (see
+`auth.token-refused` below). After such a restore, revoke the token or take the scope away again.
 
 **In HomePort** the token is stored encrypted, left out of exports, and never shown, logged or audited.
 
 ### What changes for today's calls
 
-- **Two new codes for a refused token,** on every call of this API. Today each of these is `401` `auth.token-refused`.
+- **Two new codes for a refused token,** on every call of this API except the [Logbook routes](logbook-events.md), which
+  keep answering `auth.token-refused` for all of these, as they do now. Today every call does.
   When several reasons apply, the first in this order wins:
   1. `401` `auth.token-revoked`: a genuine token that was revoked, also when it has expired since. Disconnecting Rigging
      revokes its tokens, so that counts.
