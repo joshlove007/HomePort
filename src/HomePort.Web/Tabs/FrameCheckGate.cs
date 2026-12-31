@@ -44,7 +44,7 @@ internal sealed class FrameCheckGate(TimeProvider time)
 
         var result = await services.GetRequiredService<FrameCheck>().CheckAsync(url, portal, cancellationToken);
         var target = FrameCheck.IsCheckableUrl(url, out var uri)
-            ? $"{uri.IdnHost}:{uri.Port.ToString(CultureInfo.InvariantCulture)}"
+            ? $"{uri.HostName()}:{uri.Port.ToString(CultureInfo.InvariantCulture)}"
             : "an address that isn't http(s)";
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "tab.framecheck",
             $"Frame check of {target}: {result.Verdict.ToString().ToLowerInvariant()}", via);

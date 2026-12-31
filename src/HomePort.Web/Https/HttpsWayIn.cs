@@ -38,7 +38,7 @@ internal sealed record HttpsWayIn(string? Url, string Words)
         }
 
         var note = chosen is not null && next.Address != before.Address ? $" That name has to lead to {chosen}." : string.Empty;
-        var name = portalHost ?? page.IdnHost;
+        var name = portalHost ?? page.HostName();
         if (next.Port != before.Port && page.Port != before.Port)
         {
             // Docker or a router gives the port another number outside, and only they know the new one.

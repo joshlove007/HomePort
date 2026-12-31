@@ -46,7 +46,7 @@ internal static class ReturnUrls
 
         if (!Uri.TryCreate(returnUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
-            !string.IsNullOrEmpty(uri.UserInfo) || returnUrl.Any(char.IsControl))
+            !string.IsNullOrEmpty(uri.UserInfo) || returnUrl.Any(char.IsControl) || !uri.HasValidHost())
         {
             return "/";
         }
@@ -59,7 +59,7 @@ internal static class ReturnUrls
         }
 
         allowed.AddRange(await http.RequestServices.GetRequiredService<SignInReturnHosts>().GetAsync(http, cancellationToken));
-        if (!allowed.Any(pattern => HostMatches(uri.IdnHost, pattern)))
+        if (!allowed.Any(pattern => HostMatches(uri.HostName(), pattern)))
         {
             return "/";
         }
@@ -194,7 +194,7 @@ internal static class ReturnUrls
         }
 
         // An address whose host can't be told could be anywhere.
-        return !Uri.TryCreate((scheme == 5 ? "http://" : "https://") + (slash < 0 ? rest : rest[..slash]), UriKind.Absolute, out var opened) ||
+        return !Uri.TryCreate((scheme == 5 ? "http://" : "https://") + (slash < 0 ? rest : rest[..slash]), UriKind.Absolute, out var opened) || !opened.HasValidHost() ||
                (IsHost(opened, request.Host.Host) && (request.Host.Port is { } port ? opened.Port == port : opened.IsDefaultPort)) ||
                (Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) && IsHost(opened, portal.Host) && (opened.Port == portal.Port || (portal.IsDefaultPort && opened.IsDefaultPort)));
     }
@@ -239,7 +239,7 @@ internal static class ReturnUrls
 
     private static bool IsHost(Uri uri, string? host) =>
         host is { Length: > 0 } &&
-        (string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase) || string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase));
+        (string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase) || string.Equals(uri.HostName(), host, StringComparison.OrdinalIgnoreCase));
 
     private static string PathOf(string localPath)
     {

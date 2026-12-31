@@ -64,19 +64,19 @@ internal static class SignInLinks
         if (candidate.Length > 4000 || candidate.Any(char.IsControl) ||
             !Uri.TryCreate(candidate, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
-            !string.IsNullOrEmpty(uri.UserInfo))
+            !string.IsNullOrEmpty(uri.UserInfo) || !uri.HasValidHost())
         {
             return null;
         }
 
-        return await IsProtectedAsync(http, uri.IdnHost, cancellationToken) ? candidate : null;
+        return await IsProtectedAsync(http, uri.HostName(), cancellationToken) ? candidate : null;
     }
 
     private static async Task<bool> IsProtectedAsync(HttpContext http, string host, CancellationToken cancellationToken)
     {
         if (http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl &&
             Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) &&
-            string.Equals(portal.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+            string.Equals(portal.HostName(), host, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

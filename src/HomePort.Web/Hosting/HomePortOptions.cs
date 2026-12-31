@@ -115,7 +115,7 @@ internal sealed class HomePortOptions
         options.ResolvedDataPath = Path.GetFullPath(string.IsNullOrWhiteSpace(options.DataPath) ? Path.Combine(contentRoot, "App_Data") : options.DataPath);
 
         if (!string.IsNullOrWhiteSpace(options.PublicUrl) &&
-            (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) || (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp)))
+            (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) || (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp) || !url.HasValidHost()))
         {
             throw new InvalidOperationException($"{SectionName}:PublicUrl must be an absolute http(s) URL like https://homepage.example.com");
         }

@@ -239,7 +239,7 @@ internal sealed partial class AddressChanges(
     {
         if (AddressSnapshot.IsHttps(after) && Uri.TryCreate(before, UriKind.Absolute, out var old) && old.Scheme == Uri.UriSchemeHttp)
         {
-            settings.FormerHttp = [.. settings.FormerHttp.Prepend(new FormerHttpHost(GateSettings.NormalizeHostName(old.IdnHost), now))
+            settings.FormerHttp = [.. settings.FormerHttp.Prepend(new FormerHttpHost(GateSettings.NormalizeHostName(old.HostName()), now))
                 .DistinctBy(former => former.Host, StringComparer.Ordinal).Take(AddressSettings.MaxFormerCookieDomains)];
         }
     }

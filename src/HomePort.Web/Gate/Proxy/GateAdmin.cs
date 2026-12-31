@@ -396,7 +396,7 @@ internal static class GateAdmin
             return Fail("The host must be a host name like sonarr.example.com.");
         }
 
-        var portalHost = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.IdnHost) : null;
+        var portalHost = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.HostName()) : null;
         if (host == portalHost && pathApp is null)
         {
             return Fail("That is HomePort's own host; it can't be gated.");
@@ -408,7 +408,7 @@ internal static class GateAdmin
             return Fail(backendError!);
         }
 
-        var backendHost = GateSettings.NormalizeHostName(backend.IdnHost);
+        var backendHost = GateSettings.NormalizeHostName(backend.HostName());
         if (backendHost == host || backendHost == portalHost)
         {
             return Fail("The backend can't be the gated host or HomePort itself.");
@@ -736,7 +736,7 @@ internal static class GateAdmin
 
         var framed = tabs
             .Where(tab => tab.Type == TabType.Iframe && new[] { tab.Url, tab.LocalUrl }.Any(url =>
-                Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.IdnHost) == name))
+                Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.HostName()) == name))
             .Select(tab => tab.Name)
             .ToList();
         var warning = $"{name} is on a different site than HomePort ({portalHost}), so its host-only cookie sign-in only works when the app opens in its own window, not inside a HomePort tab.";

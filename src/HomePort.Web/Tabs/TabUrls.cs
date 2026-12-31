@@ -84,7 +84,8 @@ internal static partial class TabUrls
 
         if (!authority.Contains('{', StringComparison.Ordinal))
         {
-            return !Uri.TryCreate("http://" + authority, UriKind.Absolute, out var opened) || opened.IdnHost.TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase);
+            return !Uri.TryCreate("http://" + authority, UriKind.Absolute, out var opened) || !opened.HasValidHost() ||
+                   opened.HostName().TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase);
         }
 
         var pattern = "^" + string.Join(".*", Variable().Split(authority.TrimEnd('.')).Select(Regex.Escape)) + "$";
@@ -98,8 +99,8 @@ internal static partial class TabUrls
     private static partial Regex Variable();
 
     /// <summary>
-    /// Whether <paramref name="url"/> is an address to save on a tab: http(s) with a host, or a path on this site
-    /// (<c>/app</c>). Anything else a browser would look for under HomePort's own address, and show HomePort again.
+    /// Whether <paramref name="url"/> is an address to save on a tab: http(s) with a valid host name, or a path on this
+    /// site (<c>/app</c>). Anything else a browser would look for under HomePort's own address, and show HomePort again.
     /// Variables may stand for any part of it but the start.
     /// </summary>
     public static bool IsAddress(string url)
@@ -110,9 +111,10 @@ internal static partial class TabUrls
             return false;
         }
 
-        var absolute = url.StartsWith("//", StringComparison.Ordinal) ? "https:" + url : url;
+        // Browsers read /\ as // too.
+        var absolute = url.StartsWith("//", StringComparison.Ordinal) || url.StartsWith("/\\", StringComparison.Ordinal) ? "https://" + url[2..] : url;
         return absolute.StartsWith('/') ||
-               (SchemeAndHost().IsMatch(absolute) && Uri.TryCreate(absolute, UriKind.Absolute, out var parsed) && parsed.Host.Length > 0);
+               (SchemeAndHost().IsMatch(absolute) && Uri.TryCreate(absolute, UriKind.Absolute, out var parsed) && parsed.HasValidHost());
     }
 
     /// <summary>Whether <paramref name="url"/> is a path in HomePort's API. The portal checks full addresses, on the host it's opened on (<see cref="PortalMenu"/>).</summary>

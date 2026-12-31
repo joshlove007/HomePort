@@ -55,7 +55,7 @@ internal static class JellyfinHandoff
 
     internal static string? HostOf(string? browserUrl) =>
         Uri.TryCreate(browserUrl, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" && url.IsDefaultPort
-            ? GateSettings.NormalizeHostName(url.IdnHost)
+            ? GateSettings.NormalizeHostName(url.HostName())
             : null;
 
     /// <summary>

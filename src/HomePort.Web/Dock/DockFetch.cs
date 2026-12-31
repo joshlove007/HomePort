@@ -225,7 +225,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
                 }
 
                 return Task.FromResult(route is not null && (int)response.StatusCode is 502 or 503 or 504
-                    ? new DockFetchResult<DockFraming>(null, $"HomePort couldn't reach {url.IdnHost} through its gate.")
+                    ? new DockFetchResult<DockFraming>(null, $"HomePort couldn't reach {url.HostName()} through its gate.")
                     : Judge(response, url, host));
             }, budget, cancellationToken);
             if (next is null)
@@ -294,7 +294,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var name = GateSettings.NormalizeHostName(url.IdnHost);
+        var name = GateSettings.NormalizeHostName(url.HostName());
         var config = services.GetRequiredService<GateConfig>();
         if (config.Routes.FirstOrDefault(route => route.PathPrefix is null && route.Host == name) is not { } route)
         {
@@ -375,23 +375,23 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         }
         catch (Exception exception) when (FrameCheck.IsBlockedAddress(exception))
         {
-            return new(default, route is not null ? $"HomePort couldn't reach {url.IdnHost} through its gate."
+            return new(default, route is not null ? $"HomePort couldn't reach {url.HostName()} through its gate."
                 : url.Scheme == Uri.UriSchemeHttp
                 ? "HomePort only docks an http:// app on a private network address, and never one on this computer."
                 : "HomePort doesn't contact that address (this computer, link-local or cloud metadata addresses).");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new(default, route is null ? "The app didn't answer in time." : $"HomePort couldn't reach {url.IdnHost} through its gate in time.");
+            return new(default, route is null ? "The app didn't answer in time." : $"HomePort couldn't reach {url.HostName()} through its gate in time.");
         }
         catch (HttpRequestException) when (certificateRefused)
         {
-            return new(default, route is null ? "HomePort doesn't trust the app's https certificate." : $"HomePort couldn't reach {url.IdnHost} through its gate: it doesn't trust the backend certificate.");
+            return new(default, route is null ? "HomePort doesn't trust the app's https certificate." : $"HomePort couldn't reach {url.HostName()} through its gate: it doesn't trust the backend certificate.");
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
-            LogUnreachable(logger, url.IdnHost, exception.GetType().Name);
-            return new(default, route is null ? "HomePort couldn't reach the app. Check the address." : $"HomePort couldn't reach {url.IdnHost} through its gate. Check the backend address.");
+            LogUnreachable(logger, url.HostName(), exception.GetType().Name);
+            return new(default, route is null ? "HomePort couldn't reach the app. Check the address." : $"HomePort couldn't reach {url.HostName()} through its gate. Check the backend address.");
         }
     }
 

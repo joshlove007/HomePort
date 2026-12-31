@@ -23,7 +23,7 @@ internal sealed class DockGateProof(TimeProvider time)
         }
 
         var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-        var host = GateSettings.NormalizeHostName(app.IdnHost);
+        var host = GateSettings.NormalizeHostName(app.HostName());
         _pending[nonce] = (host, _time.GetUtcNow().Add(settings.Timeout));
         try
         {

@@ -296,7 +296,7 @@ internal static class BarInjection
         var colon = authority.LastIndexOf(':');
         var host = (colon < 0 ? authority : authority[..colon]).ToLowerInvariant();
         var port = colon < 0 ? null : authority[(colon + 1)..];
-        var target = url.IdnHost.ToLowerInvariant();
+        var target = url.HostName().ToLowerInvariant();
 
         // A bare "*" host only with a scheme ("https://*"), and then only that very scheme: never read more into it.
         var anyHost = host == "*";

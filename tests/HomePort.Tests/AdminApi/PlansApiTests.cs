@@ -51,6 +51,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         using var tooMany = await PostAsync(planner, JsonSerializer.Serialize(new { steps = Enumerable.Repeat(new { op = "tab.delete", id = tab }, 51) }));
         using var gate = await PostAsync(planner, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { enabled = false } }));
         using var noName = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }, new { op = "tab.create", body = new { url = "https://x.example.com/" } }));
+        using var badHost = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { url = "https://app-.bücher.example/" } }));
         using var staleRead = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, ifMatch = "\"old\"", body = new { ping = true } }));
         using var normal = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }));
         using var high = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { group = "Guest" } }));
@@ -64,6 +65,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         var missingName = await ProblemAsync(noName);
         Assert.Equal(2, missingName.GetProperty("step").GetInt32());
         Assert.Contains("Tab name", missingName.GetProperty("title").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, badHost.StatusCode);
         Assert.Equal(HttpStatusCode.PreconditionFailed, staleRead.StatusCode);
 
         Assert.Equal(HttpStatusCode.Created, normal.StatusCode);

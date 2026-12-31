@@ -269,7 +269,7 @@ internal sealed class OutgoingCheck(HostNetworks networks)
             text = text?.Trim() ?? string.Empty;
             if (Uri.TryCreate(text.Contains("://", StringComparison.Ordinal) ? text : "http://" + text, UriKind.Absolute, out var uri) && uri.Host.Length > 0 && uri.Port > 0)
             {
-                found.Add(new OutgoingAddress(uri.IdnHost, uri.Port, usedBy));
+                found.Add(new OutgoingAddress(uri.HostName(), uri.Port, usedBy));
             }
         }
     }

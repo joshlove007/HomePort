@@ -88,7 +88,7 @@ internal static class IcalAddress
         }
 
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            string.IsNullOrEmpty(uri.Host))
+            !uri.HasValidHost())
         {
             return false;
         }
@@ -105,11 +105,11 @@ internal static class IcalAddress
     }
 
     /// <summary>The part of an address that's safe to show: its host.</summary>
-    public static string? Host(string? text) => TryParse(text, out var address, out _) ? address.IdnHost : null;
+    public static string? Host(string? text) => TryParse(text, out var address, out _) ? address.HostName() : null;
 
     /// <summary>A redirect HomePort follows: same host, same scheme or http to https.</summary>
     public static bool MayFollow(Uri from, Uri to) =>
-        string.Equals(from.IdnHost, to.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(from.HostName(), to.HostName(), StringComparison.OrdinalIgnoreCase) &&
         (to.Scheme == from.Scheme || (from.Scheme == Uri.UriSchemeHttp && to.Scheme == Uri.UriSchemeHttps)) &&
         string.IsNullOrEmpty(to.UserInfo);
 }
