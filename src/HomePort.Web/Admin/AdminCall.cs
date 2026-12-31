@@ -176,14 +176,35 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
 
     /// <summary>
     /// As <see cref="ConfirmAsync(string?, CancellationToken)"/>, where a password alone doesn't do while sensitive actions are
-    /// confirmed: HomePort's address, its https and certificates.
+    /// confirmed: HomePort's address, its https and certificates. A code counts for the next saves too, as there.
     /// </summary>
-    public async Task<AdminError?> ConfirmSecondStepAsync(string? code, CancellationToken cancellationToken) =>
-        IsToken || Via.Kind is AdminVia.Cli or AdminVia.Setup || !(await StepUp.SettingsAsync(Services, cancellationToken)).Required
-            ? await ConfirmAsync(code, cancellationToken)
-            : Caller.Id is { } id && await Db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is { } user
-                ? FreshCode.Refusal(await FreshCode.CheckAsync(this, user, code, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken))
-                : new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
+    public async Task<AdminError?> ConfirmSecondStepAsync(string? code, CancellationToken cancellationToken)
+    {
+        if (IsToken || Via.Kind is AdminVia.Cli or AdminVia.Setup || !(await StepUp.SettingsAsync(Services, cancellationToken)).Required)
+        {
+            return await ConfirmAsync(code, cancellationToken);
+        }
+
+        if (Caller.Id is not { } id || await Db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
+        }
+
+        if (Via.Kind == AdminVia.Ui && Auth.Oidc.SignInProof.CodeCounts(Services, Caller, user.SecurityStamp))
+        {
+            return null;
+        }
+
+        var lastStep = user.TotpLastStep;
+        var result = await FreshCode.CheckAsync(this, user, code, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken);
+        // Only a code that was used: while single sign-on counts, nobody looks at what was typed.
+        if (result == FreshCodeResult.Ok && user.TotpLastStep != lastStep)
+        {
+            Auth.Oidc.SignInProof.RememberCode(this, user.SecurityStamp);
+        }
+
+        return FreshCode.Refusal(result);
+    }
 
     /// <summary>
     /// The one check for a High-risk part of a change (<paramref name="what"/>): noted while planning

@@ -18,6 +18,9 @@ internal enum FreshCodeResult
     NoTwoFactor,
 
     Wrong,
+
+    /// <summary>The right code, but it was used already. Not a guess, so it doesn't count towards the limit.</summary>
+    Used,
 }
 
 /// <summary>
@@ -33,6 +36,8 @@ internal static class FreshCode
 
     public const string NothingToConfirmWith =
         "Confirm it's you first: turn on two-factor sign-in (Account > Security) for a code, or confirm with your single sign-on.";
+
+    public const string UsedMessage = "That code was used already. Wait for the next one in your authenticator app.";
 
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
@@ -80,13 +85,23 @@ internal static class FreshCode
         }
 
         // Only a newer step than the last one used counts, and claiming it is one conditional update, so a code works once.
-        if (Totp.Match(secret!, code, call.Time.GetUtcNow(), user.TotpLastStep) is not { } step ||
-            await call.Db.Users
+        var now = call.Time.GetUtcNow();
+        if (Totp.Match(secret!, code, now, user.TotpLastStep) is not { } step)
+        {
+            if (user.TotpLastStep is { } last && Totp.Match(secret!, code, now, last - 1) == last)
+            {
+                return FreshCodeResult.Used;
+            }
+
+            limits.Hit(key);
+            return FreshCodeResult.Wrong;
+        }
+
+        if (await call.Db.Users
                 .Where(u => u.Id == user.Id && (u.TotpLastStep == null || u.TotpLastStep < step))
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpLastStep, step), cancellationToken) != 1)
         {
-            limits.Hit(key);
-            return FreshCodeResult.Wrong;
+            return FreshCodeResult.Used;
         }
 
         user.TotpLastStep = step;
@@ -100,6 +115,7 @@ internal static class FreshCode
             FreshCodeResult.Ok => null,
             FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "stepup.code-limit"),
             FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "stepup.code"),
+            FreshCodeResult.Used => new AdminError(StatusCodes.Status422UnprocessableEntity, UsedMessage, Code: "stepup.code"),
             _ => new AdminError(StatusCodes.Status409Conflict, NothingToConfirmWith, Code: "stepup.needs-2fa"),
         };
 }

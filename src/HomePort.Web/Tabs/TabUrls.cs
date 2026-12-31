@@ -58,14 +58,11 @@ internal static partial class TabUrls
             return true;
         }
 
-        // Browsers take https:\\host, https:/host and //host as naming the host.
-        var scheme = SchemeAndSlashes().Match(url);
-        if (!scheme.Success)
+        if (Authority(url) is not { } authority)
         {
             return false;
         }
 
-        var authority = url[scheme.Length..].Split('/', '?', '#')[0];
         // Around a user name or port, with an address as its value, or in an international name, a variable can put the
         // host anywhere.
         if (authority.Contains('{', StringComparison.Ordinal) &&
@@ -90,6 +87,53 @@ internal static partial class TabUrls
 
         var pattern = "^" + string.Join(".*", Variable().Split(authority.TrimEnd('.')).Select(Regex.Escape)) + "$";
         return Regex.IsMatch(host, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    /// <summary>What <see cref="SiteOf"/> says when the site depends on who opens the address, or can't be told.</summary>
+    public const string AnySite = "?";
+
+    /// <summary>
+    /// The site <paramref name="url"/> leads to as a browser reads it, such as <c>https://app.example.com</c> or
+    /// <c>http://192.168.1.5:8080</c>; null when it stays on HomePort's own address, <see cref="AnySite"/> when a variable is
+    /// in the host part, or it isn't a plain host.
+    /// </summary>
+    public static string? SiteOf(string? url)
+    {
+        url = url?.Trim().Replace('\\', '/') ?? string.Empty;
+        if (Authority(url) is not { } authority)
+        {
+            // "/{group}" becomes "//somewhere.example" for a group with that name.
+            return url.StartsWith('{') || url.StartsWith("/{", StringComparison.Ordinal) ? AnySite : null;
+        }
+
+        // Without a scheme it takes the one of the page it's on.
+        var scheme = url.StartsWith('/') ? null : url[..url.IndexOf(':', StringComparison.Ordinal)].ToLowerInvariant();
+        return scheme is null || authority.IndexOfAny(['{', '}', '%', '@']) >= 0 || TabSites.IsReadTwoWays(authority) ||
+               !Uri.TryCreate($"{scheme}://{authority}", UriKind.Absolute, out var site) || HostOf(site) is not { Length: > 0 } host
+            ? AnySite
+            : string.Create(CultureInfo.InvariantCulture, $"{scheme}://{(site.HostNameType == UriHostNameType.IPv6 ? $"[{host}]" : host.ToLowerInvariant())}{(site.IsDefaultPort ? "" : $":{site.Port}")}");
+    }
+
+    // Null for a name that can't be written in ASCII; .NET throws for some and gives others back as they are.
+    private static string? HostOf(Uri site)
+    {
+        try
+        {
+            return Ascii.IsValid(site.IdnHost) ? site.IdnHost.TrimEnd('.') : null;
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The part of <paramref name="url"/> that names the host, with a user name and port, or null when it names none.</summary>
+    public static string? Authority(string? url)
+    {
+        url = url?.Trim().Replace('\\', '/') ?? string.Empty;
+        // Browsers take https:\\host, https:/host and //host as naming the host.
+        var scheme = SchemeAndSlashes().Match(url);
+        return scheme.Success ? url[scheme.Length..].Split('/', '?', '#')[0] : null;
     }
 
     [GeneratedRegex(@"^(?:https?:/*|//+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

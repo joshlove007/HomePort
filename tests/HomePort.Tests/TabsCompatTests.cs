@@ -13,7 +13,7 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
 
     public TabsCompatTests(HomePortFactory factory) => _factory = factory;
 
-    private async Task<HttpClient> CoAdminAsync() => await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("co"), GroupLevels.CoAdmin));
+    private async Task<HttpClient> CoAdminAsync() => await Confirmed.ClientAsync(_factory, await _factory.AddUserAsync(Unique("co"), GroupLevels.CoAdmin));
 
     private async Task<Tab> AddTabAsync(Action<Tab>? change = null)
     {
@@ -200,7 +200,7 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
             db.Tabs.AddRange(window, home, next);
             await db.SaveChangesAsync();
         });
-        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("default-tabs", GroupLevels.CoAdmin));
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync("default-tabs", GroupLevels.CoAdmin));
 
         // A new-window tab asking to be the default keeps the real one.
         (await PostAsync(client, "/api/v2/tabs", new { name = "popup", url = "https://popup.example.test", image = "i", type = "2", @default = 1 })).AssertSuccess("Tab added");

@@ -1452,4 +1452,6 @@ Homarr 0.x config (JSON). Paste it or choose the file, then tick the links to ad
 new window, shown to the group you pick (Admins by default), in a category named after its group or section. Widgets,
 API keys and anything that isn't an `http` or `https` link are left out; links with variables (`{{...}}`) too. An icon
 that's a picture address is kept, an app logo name HomePort knows is used, and otherwise the logo with the app's name or
-a plain link icon. A link whose name a tab already has is skipped.
+a plain link icon. A link whose name a tab already has is skipped, and so is one with a user name in its address. When
+some lead to sites no tab or gated app has yet, HomePort lists them and asks you to
+[confirm it's you](sso.md#what-else-asks-for-it), once for all.
