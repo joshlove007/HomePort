@@ -176,7 +176,7 @@ internal static class ConfigUpdate
             }
 
             // The key and admin tokens have nobody to ask. What asks a person is theirs only as far as a config:write token
-            // goes; sent back unchanged, or masked, it's no change.
+            // goes; a setting sent back unchanged, or a secret masked, is no change.
             if (!person && !caller.IsScopedToken && plan.Changed.FirstOrDefault(key => NeedsProof(key) && !ScopedTokenMay(key)) is { } key)
             {
                 return new AdminError(StatusCodes.Status403Forbidden,

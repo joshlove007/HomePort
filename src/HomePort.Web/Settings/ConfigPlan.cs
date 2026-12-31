@@ -256,7 +256,7 @@ internal sealed class ConfigPlan
 
     /// <summary>
     /// Writes the planned changes that differ from what HomePort runs with now (inside the caller's transaction), so a
-    /// row or secret is only rewritten when its value really changes. Returns an error when the uuid was changed.
+    /// row is only rewritten when its value really changes. A secret that's sent, not masked, always is. Returns an error when the uuid was changed.
     /// </summary>
     public async Task<AdminError?> ApplyAsync(HomePortDb db, SecretStore secrets, DateTime now, CancellationToken cancellationToken)
     {
@@ -398,11 +398,9 @@ internal sealed class ConfigPlan
         await db.SaveChangesAsync(cancellationToken);
         foreach (var (key, name, value) in secretChanges)
         {
-            // Clearing a secret that isn't there, or sending the one stored, changes nothing (no re-encryption, no audit).
-            var unchanged = storedSecrets.Contains(name)
-                ? value.Length > 0 && await secrets.GetAsync(name, cancellationToken) == value
-                : value.Length == 0;
-            if (!unchanged)
+            // Clearing a secret that isn't there changes nothing, and neither does the mask. Any other value is a change,
+            // whatever is stored now.
+            if (value.Length > 0 || storedSecrets.Contains(name))
             {
                 await secrets.ApplyAsync(name, value, cancellationToken);
                 Changed.Add(key);

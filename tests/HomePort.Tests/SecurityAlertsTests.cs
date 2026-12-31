@@ -2690,7 +2690,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var settings = new SecurityAlertSettings();
         change(settings);
         return HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(Scopes, caller, _fixture.Clock,
-            (services, current) => SecurityAlertsAdmin.SaveAsync(services, current, settings, typed, Confirmed.Done));
+            (services, current) => SecurityAlertsAdmin.SaveAsync(Confirmed.Call(services, current), settings, typed));
     }
 
     // The webhook on, with its address and signing secret stored.

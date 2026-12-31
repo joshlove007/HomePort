@@ -1132,7 +1132,7 @@ open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHI
 button out.
 
 - Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
-  (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back.
+  (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back (`ShipCheck`: quiet, one round at a time).
 - Read SHIP because of something a person did only through `ShipRefresh.RequestAsync(person)`. It merges requests into at
   most one read every 2 seconds, and a request made during a read gets another read after it. While SHIP is failing, only
   `person: true` (somebody came back to the page) tries before the next read is due.
