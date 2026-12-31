@@ -239,7 +239,7 @@ else if (_provider is not null)
         <MudPaper Outlined="true" Class="pa-4 mt-4">
             <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Whoever controls a sign-in provider can sign in as the people linked to it, so changing one needs a second factor.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" />
+            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" OnEnter="SaveAsync" CanEnter="!_busy" />
         </MudPaper>
     }
     <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" CanSave="_confirmReady" OnSave="SaveAsync" OnDiscard="LoadAsync" />
@@ -296,7 +296,7 @@ else if (_provider is not null)
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
     // Subjects are only read for Admins, so they never reach a Co-Admin's browser.
-    private sealed record LinkRow(int Id, int UserId, string? Username, string? Subject, DateTime Linked);
+    private sealed record LinkRow(int Id, int UserId, string? Username, string? Subject, DateTime Linked, bool IsAdmin);
 
     private string BaseUrl => string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl;
 
@@ -360,7 +360,7 @@ else if (_provider is not null)
         _links = await scope.ServiceProvider.GetRequiredService<HomePortDb>().ExternalLogins.AsNoTracking()
             .Where(l => l.Provider == _preset!.Id)
             .OrderBy(l => l.User!.Username)
-            .Select(l => new LinkRow(l.Id, l.UserId, l.User!.Username, _isAdmin ? l.Subject : null, l.Linked))
+            .Select(l => new LinkRow(l.Id, l.UserId, l.User!.Username, _isAdmin ? l.Subject : null, l.Linked, l.User.GroupId <= GroupLevels.CoAdmin))
             .ToListAsync();
     }
 
@@ -392,6 +392,12 @@ else if (_provider is not null)
             _provider.ClientId = _provider.ClientId.Trim();
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
+
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, _provider), CancellationToken.None) is { } question &&
+                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            {
+                return;
+            }
 
             if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, new Confirmation(_field is null ? null : await _field.TakeCodeAsync()), CancellationToken.None) is { } refused)
             {
@@ -480,20 +486,33 @@ else if (_provider is not null)
             return;
         }
 
-        if (!await UserConfirmDialog.AskAsync(Dialogs, new("Remove linked account", $"Stop {link.Username ?? "this account"} signing in with {_preset!.NameFor(_provider!)}? Sessions they started with it end, and they aren't linked again automatically by name or email.", "Remove")))
+        const string Title = "Remove linked account";
+        var question = $"Stop {link.Username ?? "this account"} signing in with {_preset!.NameFor(_provider!)}? Sessions they started with it end, and they aren't linked again automatically by name or email.";
+        if (link.IsAdmin)
         {
-            return;
+            await ConfirmYouDialog.AskAsync(Dialogs, Title, question, "Remove", code => RemoveLinkAsync(link, code));
         }
+        else if (await UserConfirmDialog.AskAsync(Dialogs, new(Title, question, "Remove")))
+        {
+            await RemoveLinkAsync(link, null);
+        }
+    }
 
+    private async Task<bool> RemoveLinkAsync(LinkRow link, string? code)
+    {
         _busy = true;
         try
         {
-            if (await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None) is { } refused)
+            var refused = await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None, code: code);
+            if (refused is not null)
             {
                 Snackbar.Add(refused, Severity.Error);
             }
 
             await LoadLinksAsync();
+            // A dialog's button isn't one of the page's own events.
+            StateHasChanged();
+            return refused is null;
         }
         finally
         {

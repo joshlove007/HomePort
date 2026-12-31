@@ -136,11 +136,17 @@
   margin-top: 2px;
 }
 
+/* Three rows of choices, whatever was found. */
+.hp-icon-results {
+  height: 9.5rem;
+}
+
 .hp-icon-choices {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
   gap: 6px;
-  max-height: 11.5rem;
+  max-height: 100%;
+  box-sizing: border-box;
   overflow-y: auto;
   padding: 2px;
 }

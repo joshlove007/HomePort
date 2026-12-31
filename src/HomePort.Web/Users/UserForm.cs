@@ -91,7 +91,7 @@ internal static class UserFormSave
             : await save();
     }
 
-    /// <summary><see cref="GuardAsync"/> for setting a password or resetting two-factor sign-in of an Admin or Co-Admin.</summary>
+    /// <summary><see cref="GuardAsync"/> for what else changes how an Admin or Co-Admin signs in: a password, two-factor sign-in, links.</summary>
     public static async Task<AdminError?> GuardAdminAsync(
         IServiceProvider services, CurrentUser caller, int id, string? code, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
         await IsAdminAsync(services.GetRequiredService<HomePortDb>(), id, cancellationToken)

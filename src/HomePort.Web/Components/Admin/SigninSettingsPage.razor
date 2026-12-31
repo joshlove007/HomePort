@@ -170,7 +170,7 @@
                     }
                     @* The directory's fields only matter while it's on, so they fold away until then (what's saved stays saved). *@
                     <MudCollapse Expanded="_ldap.Enabled">
-                    @if (_savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
+                    @if (_hasDirectoryLinks && _savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
                     {
                         <MudAlert Severity="Severity.Warning" Class="my-3">
                             You changed the servers or base DN. When you save, every account linked to the directory (admins
@@ -186,10 +186,10 @@
                             <MudTextField T="string" Immediate="true" Label="Base DN" @bind-Value="_ldap.BaseDn" HelperText="DC=example,DC=com" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Immediate="true" Label="Bind prefix" @bind-Value="_ldap.UserPrefix" HelperText="EXAMPLE\ or uid=" />
+                            <MudTextField T="string" Immediate="true" Label="Bind prefix" @bind-Value="_ldap.UserPrefix" HelperText="Goes in front of the user name people type, for example EXAMPLE\ or uid=" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Immediate="true" Label="Bind suffix" @bind-Value="_ldap.UserSuffix" HelperText="@@example.com or ,ou=people,dc=example,dc=com" />
+                            <MudTextField T="string" Immediate="true" Label="Bind suffix" @bind-Value="_ldap.UserSuffix" HelperText="Goes after it, for example @@example.com (usual for Active Directory) or ,ou=people,dc=example,dc=com" />
                         </MudItem>
                         <MudItem xs="12" md="6">
                             <MudTextField T="string" Immediate="true" Label="Lookup account (optional)" @bind-Value="_ldap.BindUsername" HelperText="Only for reading photos and the connection test; sign-in binds as the person." />
@@ -319,10 +319,10 @@
         <MudPaper Outlined="true" Class="pa-4 mt-4" id="hp-signin-confirm">
             <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">How passwords are checked, the directory and how long sessions last decide who gets in, and the links on the page decide where people go.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" />
+            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" OnEnter="SaveAsync" CanEnter="!_busy" />
         </MudPaper>
     }
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" CanSave="@(!Asks || _confirmReady)" Waiting="Confirm it's you first" OnSave="SaveAsync" OnDiscard="Discard" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" CanSave="@(!Asks || _confirmReady)" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 
@@ -340,6 +340,8 @@
     private bool _hasLdapCa => _ldapCa.State != LdapTrustState.None;
     private bool _isAdmin;
     private string? _savedIssuer;
+    // Accounts a change of servers or base DN would move; none in a first setup.
+    private bool _hasDirectoryLinks;
     private CurrentUser _caller = CurrentUser.Guest;
     private string? _suggestedCookieDomain;
 
@@ -435,6 +437,7 @@
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
+        _hasDirectoryLinks = await Db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider);
         _storedLdap = FormSnapshot.Copy(_ldap);
         _storedSignin = FormSnapshot.Copy(_signin);
         _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
@@ -625,7 +628,7 @@
             _ldap!.Hosts = Split(_hosts);
             var result = await Directory.TestLoginAsync(FormSnapshot.Copy(_ldap), _testUser, _testPassword, CancellationToken.None);
             _testPassword = null;
-            Report(result, "The directory accepted that user name and password.");
+            Report(result, "The directory accepted that user name and password.", NameHint(_ldap, _testUser));
         }
         finally
         {
@@ -848,7 +851,13 @@
         : _hasLdapCa ? " Check that the uploaded CA issued the directory's certificate and that the server name above is one the certificate names."
         : " If the directory's certificate comes from your own CA, upload that CA certificate.";
 
-    private void Report(LdapBindResult result, string success)
+    /// <summary>What the directory was given for <paramref name="typed"/>: a right password with the wrong prefix or suffix is refused too.</summary>
+    internal static string NameHint(LdapSettings ldap, string typed) =>
+        ldap.UserPrefix.Length + ldap.UserSuffix.Length == 0
+            ? $" It was asked about \"{typed}\", just as typed. Most directories need more, such as {typed}@example.com: set that as the bind prefix or suffix."
+            : $" It was asked about \"{ldap.UserPrefix}{typed}{ldap.UserSuffix}\". If that isn't how it knows people, change the bind prefix or suffix.";
+
+    private void Report(LdapBindResult result, string success, string rejectedHint = "")
     {
         switch (result.Status)
         {
@@ -856,7 +865,7 @@
                 Snackbar.Add(success, Severity.Success);
                 break;
             case LdapBindStatus.InvalidCredentials:
-                Snackbar.Add("The directory rejected the user name or password.", Severity.Error);
+                Snackbar.Add($"The directory rejected the user name or password.{rejectedHint}", Severity.Error);
                 break;
             case LdapBindStatus.Unreachable:
                 Snackbar.Add($"Could not connect: {result.Error}{TlsHint()}", Severity.Error);

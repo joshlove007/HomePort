@@ -943,6 +943,33 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Contains("Wrong 2FA", await wrongCode.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, rightCode.StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, replayed.StatusCode);
+        Assert.Contains("used already", await replayed.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Null(SigninFixture.FindCookie(replayed, AuthSetup.CookieName));
+    }
+
+    [Fact]
+    public async Task A_code_used_already_is_called_that_and_doesnt_count_towards_the_lockout()
+    {
+        await UseSettingsAsync(s => s.MaxLoginAttempts = 2);
+        var secret = Totp.NewSecret();
+        await AddTwoFactorUserAsync("totp-again", secret);
+        var ip = SigninFixture.NewIp();
+        var code = Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow));
+
+        async Task<string> TryAsync(string typed)
+        {
+            using var client = _fixture.Factory.AnonymousClient();
+            using var step1 = await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "signin", ("Username", "totp-again"), ("Password", "Correct-horse-1"));
+            var html = await step1.Content.ReadAsStringAsync(Cancel);
+            using var step2 = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", typed));
+            return step2.StatusCode == HttpStatusCode.Redirect ? "in" : await step2.Content.ReadAsStringAsync(Cancel);
+        }
+
+        Assert.Equal("in", await TryAsync(code));
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Contains("That code was used already.", await TryAsync(code), StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -1008,7 +1035,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         var done = await confirmed.Content.ReadAsStringAsync(Cancel);
 
         Assert.Contains("data:image/png;base64,", enrollHtml, StringComparison.Ordinal);
-        Assert.Equal(10, RecoveryCode().Count(done));
+        Assert.Equal(10, RecoveryCode().Count(WebUtility.HtmlDecode(done)));
         var saved = await _fixture.ReloadAsync(user.Id);
         Assert.Equal(secret, await _fixture.WithScopeAsync(s => s.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), Cancel)));
         Assert.Equal(10, saved.TotpRecoveryCodes!.Split(' ').Length);
@@ -1697,6 +1724,6 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     [GeneratedRegex("name=\"EnrollToken\" value=\"([^\"]+)\"")]
     private static partial Regex EnrollToken();
 
-    [GeneratedRegex("<li>[a-z2-9]{5}-[a-z2-9]{5}</li>")]
+    [GeneratedRegex("(?<=[>\n])[a-z2-9]{5}-[a-z2-9]{5}(?=[<\n])")]
     private static partial Regex RecoveryCode();
 }

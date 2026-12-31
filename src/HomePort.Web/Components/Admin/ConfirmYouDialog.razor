@@ -6,7 +6,7 @@
         <MudStack Spacing="3">
             <MudText>@Message</MudText>
             @Details
-            <StepUpField SignIn="@(!ForSettings)" ForSettings="ForSettings" @ref="_field" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+            <StepUpField SignIn="@(!ForSettings)" ForSettings="ForSettings" @ref="_field" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" OnEnter="SaveAsync" CanEnter="!_saving" />
         </MudStack>
     </DialogContent>
     <DialogActions>

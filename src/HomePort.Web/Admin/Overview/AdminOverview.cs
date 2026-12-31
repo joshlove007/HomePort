@@ -4,6 +4,8 @@ using HomePort.Data;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Backups;
+using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
@@ -20,7 +22,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Admin.Overview;
 
 /// <summary>A step of the Overview's setup checklist. <paramref name="Optional"/> steps don't keep the checklist open.</summary>
-public sealed record SetupStep(string Title, string Hint, string Href, bool Done, bool Optional = false);
+/// <param name="Key">What an Admin hides it by (<see cref="SetupChoices"/>); null when it can't be hidden.</param>
+public sealed record SetupStep(string Title, string Hint, string Href, bool Done, bool Optional = false, string? Key = null);
 
 public enum HealthLevel
 {
@@ -54,8 +57,17 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     public const string ReleasesUrl = RepositoryUrl + "/releases";
     private const int DetailLength = 140;
 
+    /// <summary>Without automatic backups, how long the newest copy counts as a backup for the setup checklist.</summary>
+    internal static readonly TimeSpan RecentBackup = TimeSpan.FromDays(30);
+
+    /// <summary>How long after saving the backup settings the first automatic copy may take: a few of the scheduler's looks.</summary>
+    internal static readonly TimeSpan FirstBackup = 4 * BackupScheduler.Tick;
+
     /// <summary>Every required step is done, so the checklist can go.</summary>
     public bool SetupDone => Setup.All(step => step.Done || step.Optional);
+
+    /// <summary>How many optional steps an Admin hid and can show again.</summary>
+    public int HiddenSteps { get; init; }
 
     /// <param name="caller">As they are now (<c>AdminPage.ResolveCallerAsync</c>).</param>
     /// <param name="withActivity">Also read the activity list (the page shows it; the admin API doesn't).</param>
@@ -66,7 +78,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var isAdmin = caller.GroupId == GroupLevels.Admin;
         var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
-        var backup = isAdmin ? LatestBackup(Path.GetDirectoryName(Path.GetFullPath(databasePath))!) : null;
+        var backup = isAdmin
+            ? DatabaseBackups.List(db).Select(file => BackupCatalog.Stamp(file.Name) ?? file.Created).Where(made => !BackupCatalog.IsAhead(made, now)).Select(made => (DateTime?)made).FirstOrDefault()
+            : null;
 
         // Only enabled tabs are in the portal's menu (PortalMenu).
         var tabs = await db.Tabs.CountAsync(tab => tab.Enabled, cancellationToken);
@@ -80,20 +94,23 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         // Admins only, like the Security alerts page.
         var alerts = isAdmin ? await SecurityAlertStatus.LoadAsync(services, cancellationToken) : null;
 
-        // Front door only has no homepage, so its widgets are neither a step nor a health row.
+        // Without a homepage (Front door only, or an Admin said it isn't used) its widgets are neither a step nor a health row.
         var frontDoor = await PortalMode.IsFrontDoorAsync(settings, cancellationToken);
-        var homepageShown = (await HomepageTab.FindAsync(db, settings, cancellationToken)).Shown;
+        var homepage = await HomepageTab.FindAsync(db, settings, cancellationToken);
+        var homepageShown = homepage.Shown;
+        var usesHomepage = !frontDoor && !homepage.Off;
+        var choices = await SetupChoices.LoadAsync(settings, cancellationToken);
         var setup = new List<SetupStep>
         {
             new("Add your apps as tabs", tabs > 0 ? $"{HumanText.Count(tabs, "tab")} in the menu." : "Tabs are the apps in the portal's menu.", "/admin/tabs", tabs > 0),
         };
-        if (!frontDoor)
+        if (usesHomepage)
         {
             setup.Add(new("Turn on homepage widgets",
                 widgetTypes.Count == 0 ? "Live cards for media, downloads, calendars and more."
                     : homepageShown ? $"{HumanText.Count(widgetTypes.Count, "widget")} on."
                     : $"{HumanText.Count(widgetTypes.Count, "widget")} on, but no tab shows the homepage yet.",
-                "/admin/homepage", widgetTypes.Count > 0 && homepageShown));
+                "/admin/homepage", widgetTypes.Count > 0 && homepageShown, Key: SetupChoices.Homepage));
         }
 
         setup.Add(new("Choose how people sign in", SignInHint(sso, ldap), "/admin/signin", sso.Count > 0 || ldap.UsedForSignIn || signinSaved));
@@ -113,14 +130,20 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 "/admin/security-alerts", alerts.Delivering || alerts.EventsOn == 0));
 
             var imported = await db.AuditLog.AnyAsync(entry => entry.Action == "import.organizr", cancellationToken);
-            setup.Add(new("Bring in Organizr, or keep a backup",
-                imported ? "Imported from Organizr." : backup is not null ? $"A copy of the database was made {HumanText.Ago(backup.Value, now)}." : "Back up the data folder's database and keys/ together.",
-                "/admin/import", imported || backup is not null));
+            setup.Add(new("Bring in Organizr (optional)", imported ? "Imported from Organizr." : "Copies the tabs, users and settings of an Organizr install.",
+                "/admin/import", imported, Optional: true, Key: SetupChoices.Import));
+
+            // No key: hiding the import never hides this one.
+            var backups = await BackupSettings.ReadAsync(settings, cancellationToken);
+            var backupsSaved = await db.Settings.Where(section => section.Name == BackupSettings.Section).Select(section => (DateTime?)section.Updated).FirstOrDefaultAsync(cancellationToken);
+            var (backedUp, backupHint) = BackupState(backups, backupsSaved, backup, now);
+            setup.Add(new("Keep a backup", backupHint, "/admin/backups", backedUp));
         }
 
         setup.Add(new("Built-in gate (optional)",
             gate.ProxyEnabled ? $"On, for {HumanText.Count(gatedApps, "app")}." : "Puts HomePort's sign-in in front of other apps' hosts.",
-            "/admin/gate", gate.ProxyEnabled, Optional: true));
+            "/admin/gate", gate.ProxyEnabled, Optional: true, Key: SetupChoices.Gate));
+        setup.RemoveAll(step => step.Key is SetupChoices.Import or SetupChoices.Gate && choices.Hides(step.Key));
 
         var health = new List<HealthRow>
         {
@@ -141,7 +164,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             health.Add(CredentialsRow(await CredentialReminders.FindAsync(db, services.GetRequiredService<HomepageWidgets>(), now, cancellationToken)));
         }
 
-        if (!frontDoor)
+        if (usesHomepage)
         {
             var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, cancellationToken);
             health.Add(WidgetRow(widgetTypes, homepageShown, prints, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
@@ -162,7 +185,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         if (!withActivity)
         {
-            return new AdminOverview(isAdmin, setup, health, []);
+            return new AdminOverview(isAdmin, setup, health, []) { HiddenSteps = choices.HiddenOptional };
         }
 
         var entries = await db.AuditLog.AsNoTracking()
@@ -173,7 +196,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         var widgetTitles = services.GetRequiredService<HomepageWidgets>().All.ToDictionary(widget => widget.Type, widget => widget.Title, StringComparer.Ordinal);
 
-        return new AdminOverview(isAdmin, setup, health, ActivityLines(entries, groupNames, now, widgetTitles));
+        return new AdminOverview(isAdmin, setup, health, ActivityLines(entries, groupNames, now, widgetTitles)) { HiddenSteps = choices.HiddenOptional };
     }
 
     /// <summary>
@@ -437,7 +460,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     // With their numbers, to tell them apart.
     private static HealthRow AlikeRow(IReadOnlyList<IReadOnlyList<(int Id, string Username)>> alike) =>
         new("Account names", string.Join("; ", alike.Select(set => string.Join(", ", set.Select(user => $"{user.Username} (user {user.Id})")))), HealthLevel.Warn,
-            "The user name, principal name or email of these accounts only differs in how accents are written. They keep working as they are. Change all but one.", "/admin/users", "Users");
+            "The user name, long sign-in name or email of these accounts only differs in how accents are written. They keep working as they are. Change all but one.", "/admin/users", "Users");
 
     private static HealthRow CredentialsRow(IReadOnlyList<CredentialDue> due) => due.Count switch
     {
@@ -487,19 +510,21 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     internal static long DatabaseBytes(string path) =>
         new[] { path, path + "-wal" }.Where(File.Exists).Sum(file => new FileInfo(file).Length);
 
-    // DatabaseSetup names its copies homeport-<yyyyMMddHHmmss>.db (UTC); a copy keeps the original's write time.
-    private static DateTime? LatestBackup(string dataFolder)
+    // Automatic backups that are on but don't happen (a full disk, a folder that can't be written) leave the step open.
+    private static (bool Done, string Hint) BackupState(BackupSettings settings, DateTime? saved, DateTime? latest, DateTime now)
     {
-        var folder = Path.Combine(dataFolder, DatabaseSetup.BackupFolderName);
-        if (!Directory.Exists(folder))
+        var last = latest is { } made ? HumanText.Ago(made, now) : null;
+        if (settings.Interval is not { } interval)
         {
-            return null;
+            return last is null ? (false, "Turn on automatic backups, or make one now.")
+                : latest >= now - RecentBackup ? (true, $"The last copy was made {last}.")
+                : (false, $"The last copy was made {last}. Turn on automatic backups, or make a new one.");
         }
 
-        return Directory.EnumerateFiles(folder, "homeport-*.db")
-            .Select(file => DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file)["homeport-".Length..], "yyyyMMddHHmmss",
-                CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : (DateTime?)null)
-            .Max();
+        var schedule = settings.Schedule == BackupSettings.Daily ? "Automatic, every day." : "Automatic, every week.";
+        return latest >= now - (2 * interval) ? (true, $"{schedule} The last copy was made {last}.")
+            : saved > now - FirstBackup && !BackupCatalog.IsAhead(saved.Value, now) ? (true, $"{schedule} The {(last is null ? "first" : "next")} copy is on its way.")
+            : (false, $"Automatic backups are on, but {(last is null ? "there's no copy yet" : $"the last copy is from {last}")}. Check Backup & restore.");
     }
 
     private static string? Shorten(string text) =>

@@ -129,6 +129,19 @@ public sealed class ShipCheckTests : IDisposable
         Assert.Null(_check.Problem);
     }
 
+    [Fact]
+    public void A_read_that_worked_by_itself_takes_a_problem_away_once()
+    {
+        Assert.False(_check.Worked());
+        (_answer, _problem) = (() => Task.FromResult(false), "SHIP can't be reached.");
+        _ = _check.CameBackAsync();
+        _clock.Advance(60);
+
+        Assert.True(_check.Worked());
+        Assert.False(_check.Worked());
+        Assert.Equal([(0, false, "SHIP can't be reached."), (60, false, null)], _shown);
+    }
+
     [Theory]
     [InlineData(0.5)]
     [InlineData(5)]

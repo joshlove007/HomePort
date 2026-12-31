@@ -43,6 +43,7 @@ public static partial class DatabaseSetup
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseSetup));
         await MigrateAsync(db, time, logger, cancellationToken);
         await TabSandboxMigration.ApplyAsync(db, time, cancellationToken);
+        await NewInstallDefaults.ApplyAsync(db, time, cancellationToken);
         // Before anything looks for an account by name.
         try
         {

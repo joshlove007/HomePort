@@ -88,7 +88,7 @@
             <div class="hp-access-person" data-hp-ship-row="@context.Ship?.Id">
                 <MudAvatar Size="Size.Medium" Class="hp-access-avatar">
                     @* Synced, uploaded and imported pictures are stored as images/avatars/<file>: resolve them like the portal does. *@
-                    @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(context.User.Image) is { } image)
+                    @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(context.User.Image, _gravatar) is { } image)
                     {
                         <MudImage Src="@image" Alt="" />
                     }
@@ -291,6 +291,7 @@
 
     private List<UserRow> _rows = [];
     private List<Group> _groups = [];
+    private bool _gravatar;
     private string? _search;
     private int _groupFilter = AllGroups;
     private HashSet<int> _twoFactor = [];
@@ -326,7 +327,7 @@
         _rows.GroupBy(r => r.User.GroupId).OrderBy(g => g.Key).Select(g => (g.Key, GroupName(g.Key), g.Count()));
 
     private sealed record Loaded(List<User> Users, List<Group> Groups, Dictionary<int, DateTime> LastSeen, List<(int UserId, string Provider, string Issuer, string Subject)> Links,
-        Dictionary<string, string> ProviderNames, HashSet<int> TwoFactor, LdapSettings? Directory, bool DirectoryOnly);
+        Dictionary<string, string> ProviderNames, HashSet<int> TwoFactor, LdapSettings? Directory, bool DirectoryOnly, bool Gravatar);
 
     private protected override async Task LoadAsync()
     {
@@ -345,7 +346,8 @@
             var twoFactor = callerIsAdmin ? await UserSignIns.WithTwoFactorAsync(db, CancellationToken.None) : [];
             // Everyone sees whether passwords count; the rest of the directory settings only reach admins.
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
-            return new Loaded(users, groups, lastSeen, links, names, twoFactor, callerIsAdmin ? ldap : null, ldap.Mode == LdapSettings.External);
+            return new Loaded(users, groups, lastSeen, links, names, twoFactor, callerIsAdmin ? ldap : null, ldap.Mode == LdapSettings.External,
+                await HomePort.Web.Users.Avatars.Gravatar.IsOnAsync(store, CancellationToken.None));
         });
 
         await using var scope = Scopes.CreateAsyncScope();
@@ -367,6 +369,7 @@
             : [];
         var people = await LoadShipAsync(scope.ServiceProvider, loaded.Users);
         _groups = loaded.Groups;
+        _gravatar = loaded.Gravatar;
         _twoFactor = loaded.TwoFactor;
         _directoryReady = loaded.Directory?.UsedForSignIn == true;
         var issuer = loaded.Directory is { } ldap ? PasswordSignIn.DirectoryIssuer(ldap) : null;
@@ -579,6 +582,7 @@
         {
             { d => d.Form, form },
             { d => d.IsNew, user is null },
+            { d => d.Gravatar, _gravatar },
             { d => d.IsSelf, user is not null && user.Id == Caller.Id },
             { d => d.CallerIsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Groups, _groups },
@@ -671,19 +675,38 @@
             UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} now signs in through the directory");
 
-    private Task MakeLocalAsync(User user) =>
-        ChangeInScopeAsync((services, caller) => UserSignIns.MakeLocalAsync(services, caller, user.Id, CancellationToken.None),
+    private async Task MakeLocalAsync(User user)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
+        {
+            await MakeLocalAsync(user, null);
+            return;
+        }
+
+        await ConfirmYouDialog.AskAsync(Dialogs, "Make this account local", UserMenu.MakeLocalQuestion(user.Username), "Make local",
+            async code => await MakeLocalAsync(user, code) is null);
+    }
+
+    private Task<AdminError?> MakeLocalAsync(User user, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+            UserSignIns.MakeLocalAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} is local now; directory sign-in is off");
 
-    private async Task<bool> RemoveSsoLinksAsync(User user)
+    private Task<bool> RemoveSsoLinksAsync(User user) =>
+        user.GroupId > GroupLevels.CoAdmin
+            ? RemoveSsoLinksAsync(user, null)
+            : ConfirmYouDialog.AskAsync(Dialogs, "Remove single sign-on links", UserMenu.RemoveSsoLinksQuestion(user.Username, _following && !user.IsLocalAccount), "Remove",
+                code => RemoveSsoLinksAsync(user, code));
+
+    private async Task<bool> RemoveSsoLinksAsync(User user, string? code)
     {
         // No discovery or secret file read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
-        var error = await ChangeInScopeAsync(async (services, caller) =>
+        var error = await ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, async () =>
         {
             (removal, var refused) = await UserSignIns.RemoveLinksAsync(services, caller, user.Id, null, SecretFiles.None, CancellationToken.None);
             return refused;
-        }, $"Removed {user.Username}'s single sign-on links");
+        }, CancellationToken.None), $"Removed {user.Username}'s single sign-on links");
         if (error is null && removal is { CanStillSignIn: false })
         {
             Snackbar.Add($"{user.Username} has no other way to sign in now. Set a password{(_directoryReady ? " or link the directory" : string.Empty)} for them, reset their two-factor sign-in if they can't complete it any more, or check that their other sign-in method still works.", Severity.Warning);

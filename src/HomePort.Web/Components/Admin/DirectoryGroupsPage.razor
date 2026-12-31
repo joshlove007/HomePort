@@ -168,7 +168,7 @@
             {
                 <MudPaper Outlined="true" Class="pa-4 mt-4">
                     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">A mapping that makes people Admins or Co-Admins needs a second factor to save.</MudText>
-                    <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                    <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" OnEnter="SaveAsync" CanEnter="!_busy" />
                 </MudPaper>
             }
             <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(!NeedsConfirmation || _confirmReady)" OnSave="SaveAsync" OnDiscard="LoadAsync" />

@@ -109,7 +109,7 @@ internal static partial class AuditAlerts
                 break;
             case Auth.LocalAccount.WrongCodeAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.FailedSignIns, "Someone knows the Local account's password",
-                    $"The right password for {Name(entry.Username)} was entered from {AddressWords(IpOf(entry.Detail))}, but with a wrong code. If that wasn't you, set the " +
+                    $"The right password for {Name(entry.Username)} was entered from {AddressWords(IpOf(entry.Detail))}, but with a code that was wrong or used already. If that wasn't you, set the " +
                     "Local account up again with a new password.",
                     entry.Time, "local-account:code", entry.Username, IpOf(entry.Detail))
                 { Always = true, Privileged = true });
@@ -142,6 +142,13 @@ internal static partial class AuditAlerts
                     $"{By(entry)} set up a HomePort two-factor code. It can now confirm sensitive actions. If that wasn't them, " +
                     "reset their two-factor sign-in on Admin > Users and end their sessions.",
                     entry.Time, "protection-off:2fa-on:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Auth.RecoveryCodes.RenewedAction when IsPrivileged(scan, UserIdIn(entry.Detail)):
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"New recovery codes for admin {Name(DescribedAccount(entry.Detail)?.Name)}",
+                    $"{By(entry)} made new recovery codes. Each gets past two-factor sign-in once; the old ones stopped working. If that wasn't them, " +
+                    "end their sessions and reset their two-factor sign-in on Admin > Users, or set the Local account up again.",
+                    entry.Time, "protection-off:2fa-codes:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
 
