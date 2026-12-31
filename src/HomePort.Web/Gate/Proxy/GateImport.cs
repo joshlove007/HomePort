@@ -813,7 +813,7 @@ internal static class GateImport
     ];
 
     /// <summary>
-    /// What an update changes, in words with the new values: "upstream: http://…, mode: LAN skips sign-in, who gets in now:
+    /// What an update changes, in words with the new values: "upstream: http://…, mode: Everyone signs in, who gets in now:
     /// On your LAN (…): anyone, no sign-in · Elsewhere: Admin → User, signed in".
     /// </summary>
     internal static string Changes(List<string> changed, GatedApp app, GateNames names, IReadOnlyList<System.Net.IPNetwork> gateLan)

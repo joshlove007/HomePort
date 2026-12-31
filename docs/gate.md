@@ -48,7 +48,7 @@ the panel closes it, asking first if something changed; focus goes back to the b
 | Where the app listens | The app's own address on your network, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**, and so does a name that resolves to one: the gate, its health check and the address test won't connect to it without the tick. |
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
 | Sign-in | **Everyone signs in**, **No sign-in at home, sign-in from outside**, **Only from home, no sign-in**, **Sign-in only on some paths** or **Anyone on the internet, no sign-in** (`gate`, `lan`, `lan-only`, `paths` and `open` in an [import file](#importing-gate-rules)), below. |
-| Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in (every group but Guest, 999, which only gets in through the allow lists). The editor shows them by name ("Users and above", "Anyone signed in"), never by number. A new app starts at anyone signed in (the tab editor's apps follow their tab's group instead); the summary under **Who gets in** says who that lets in where (LAN clients the mode lets through, open or public paths and path rules with a group of their own don't use it), so pick the group the app is meant for. Imported apps take the group their file gives. |
+| Who gets in | The highest group allowed: 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in (every group but Guest, 999, which only gets in through the allow lists). The editor shows them by name ("Users and above", "Anyone signed in"), never by number. A new app starts at anyone signed in (the tab editor's apps follow their tab's group instead); the summary under **Who gets in** says who that lets in where (LAN clients the mode lets through, open or public paths and path rules with a group of their own don't use it), so pick the group the app is meant for. Imported apps take the group their file gives. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
 | LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). Only your own networks are accepted, see [LAN networks](#lan-networks). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
@@ -1156,7 +1156,7 @@ Instead you (or a script you trust) write the few facts the gate needs in this f
   "apps": [
     {
       "host": "vault.example.com",        // required: the public host name
-      "upstream": "http://192.168.0.21:80", // required for a new app: the backend URL
+      "upstream": "http://192.168.0.21:80", // required for a new app: where the app listens
       "mode": "lan",                      // gate | lan | lan-only | paths | open
       "group": "User",                    // a number (0-998), a group's name, or "anyone signed in"
       "allowUsers": ["alice"],            // user names let in above the group

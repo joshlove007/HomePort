@@ -14,6 +14,9 @@ internal enum Reachability
 
     /// <summary>In maintenance, so off on purpose: people get the gate's maintenance page whatever the app answers.</summary>
     Off,
+
+    /// <summary>Turned off on Admin &gt; Gate, so off on purpose too: the gate doesn't serve it.</summary>
+    Disabled,
 }
 
 /// <summary>
@@ -127,9 +130,9 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
         null => Reachability.Unknown,
     };
 
-    /// <summary>The state the menu shows for a gated app: off while it's in maintenance, else the gate's own check.</summary>
+    /// <summary>The state the menu shows for a gated app: off while it's turned off or in maintenance, else the gate's own check.</summary>
     public static Reachability ForMenu(GateRoute route, GateHealth health) =>
-        route.Maintenance ? Reachability.Off : FromGate(health.Status(route.Id));
+        route.Disabled ? Reachability.Disabled : route.Maintenance ? Reachability.Off : FromGate(health.Status(route.Id));
 
     private async Task<Reachability> ProbeAsync(Uri app)
     {

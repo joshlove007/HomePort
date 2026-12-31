@@ -57,6 +57,9 @@ internal sealed record GateRoute(
     /// <summary>Path mode: the app gets paths without <see cref="PathPrefix"/>.</summary>
     public bool StripPathPrefix { get; init; }
 
+    /// <summary>The app is turned off on Admin &gt; Gate; only ever true in <see cref="GateConfig.DisabledRoutes"/>.</summary>
+    public bool Disabled { get; init; }
+
     /// <summary>The tab HomePort made the app for, or null.</summary>
     public int? TabId { get; init; }
 
@@ -233,6 +236,12 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// </summary>
     public IReadOnlyList<GateRoute> HealthRoutes => [.. Routes.UnionBy(Volatile.Read(ref _current).ForwardAuthByHost.Values, route => route.Id)];
 
+    /// <summary>
+    /// The apps turned off on Admin &gt; Gate while the gate is on, only for the menu to say so (<see cref="Tabs.PortalMenu"/>):
+    /// nothing is served, checked or decided by them.
+    /// </summary>
+    public IReadOnlyList<GateRoute> DisabledRoutes => Volatile.Read(ref _current).Disabled;
+
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
     /// <summary>
@@ -290,7 +299,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var sharedCookieDomain = signin.OrganizrCookieHostOnly || string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain.Trim();
             Volatile.Write(ref _sharedCookieDomain, sharedCookieDomain);
             // Forward auth reads the apps' rules whether or not HomePort proxies them (docs/forward-auth.md "One app's rules").
-            var enabledApps = await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken);
+            var allApps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(cancellationToken);
+            var enabledApps = allApps.Where(a => a.Enabled).ToList();
             var apps = enabled ? enabledApps : [];
 
             var secrets = await GateHeaderRules.ReadSecretsAsync(scope.ServiceProvider.GetRequiredService<SecretStore>(), apps, cancellationToken);
@@ -342,6 +352,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 }
             }
 
+            List<GateRoute> disabled = !enabled ? [] : [.. allApps.Where(app => !app.Enabled)
+                .Select(app => (App: app, Route: ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision)))
+                .Where(app => app.Route is not null)
+                .Select(app => app.Route! with { Disabled = true, Host = app.App.PathPrefix is null ? app.Route!.Host : PortalHost! })];
+
             var routes = byHost.Values.Concat(byPrefix).OrderBy(route => route.Id).ToList();
             await Dock.DockGate.RecordRoutesAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(),
                 byHost.Keys, cancellationToken);
@@ -350,6 +365,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal), [.. byPrefix.OrderByDescending(route => route.PathPrefix!.Length)])
             {
                 ForwardAuthByHost = forwardAuth.ToFrozenDictionary(StringComparer.Ordinal),
+                Disabled = disabled,
             });
             _externalStamp = externalStamp;
             // Whatever changed (an app, the gate, where the shared cookie goes) may have fixed a loop: count afresh.
@@ -552,6 +568,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
 
         /// <summary>Every enabled app with a host of its own, gate on or off, for <see cref="MatchForwardAuth"/>.</summary>
         public FrozenDictionary<string, GateRoute> ForwardAuthByHost { get; init; } = FrozenDictionary<string, GateRoute>.Empty;
+
+        /// <summary>The apps that are turned off, for <see cref="DisabledRoutes"/>.</summary>
+        public IReadOnlyList<GateRoute> Disabled { get; init; } = [];
     }
 
     private sealed record EndpointIndex(IReadOnlyList<Endpoint> List, Dictionary<string, Endpoint> ByRoute);

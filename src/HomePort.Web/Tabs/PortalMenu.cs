@@ -233,14 +233,15 @@ internal sealed class PortalMenu
             http.RequestServices.GetService<Gate.Proxy.GateHealth>() is { } health && Uri.TryCreate(checks.PortalOrigin, UriKind.Absolute, out var portal))
         {
             // Routes first: HealthRoutes adds the forward-auth apps, but lists an app with a host and a path only by host.
-            List<Gate.Proxy.GateRoute> routes = [.. checks.Routes, .. checks.HealthRoutes];
+            // Apps that are turned off come last, so another app at the same address speaks for the tab.
+            List<Gate.Proxy.GateRoute> routes = [.. checks.Routes, .. checks.HealthRoutes, .. checks.DisabledRoutes];
             visible = [.. visible.Select(tab => tab with { Health = HealthOf(tab) })];
             startPageApps = () => StartPageApps.For(http, caller, visible, checks.HealthRoutes, health, portal);
 
             // Only for someone the gate would let in there: the tab's own group may be wider than the app's.
             Reachability? HealthOf(MenuTab tab) =>
                 tab.Url is not null && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal) is { } route &&
-                (tab.Tab.Ping || route.Maintenance) && Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
+                (tab.Tab.Ping || route.Maintenance || route.Disabled) && Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
                     ? TabReachability.ForMenu(route, health)
                     : null;
         }

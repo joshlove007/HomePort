@@ -381,7 +381,7 @@ For the built-in gate:
    | Public app with protected paths (`/admin`) | Mode `paths`, *Highest group allowed* = the old threshold. The listed paths need sign-in for everyone, home network included. |
    | Public app with its own sign-in and its own phone and TV apps (Jellyfin) | Mode `open`. For Jellyfin, single sign-on into the web page keeps working ([Jellyfin's hand-off](gate.md#jellyfins-hand-off)); check it signed in to HomePort, signed out, and from a phone or TV app. |
 
-   The backend URL must be reachable **from inside the HomePort container**: `127.0.0.1` is the container itself.
+   **Where the app listens** must be reachable **from inside the HomePort container**: `127.0.0.1` is the container itself.
    Use the host's LAN address, or the `homeport` network's gateway (`10.250.80.1` with the default subnet) for an app on
    host networking. An app published only on the host's `127.0.0.1` can't be reached from the container at all.
 3. Point that host's reverse proxy rule at `HTTP` / `localhost` / `8090` (with the WebSocket header if the app needs

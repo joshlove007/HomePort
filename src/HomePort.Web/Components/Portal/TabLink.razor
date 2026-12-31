@@ -68,8 +68,8 @@
         {
             <svg class="hp-health" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true" focusable="false">
                 <circle class="hp-health-up" cx="6" cy="6" r="4" />
-                <path class="hp-health-down" d="M3 3l6 6M9 3l-6 6" />
-                <circle class="hp-health-unknown" cx="6" cy="6" r="3" />
+                <circle class="hp-health-down" cx="6" cy="6" r="4" />
+                <path class="hp-health-unknown" d="M3 6h6" />
                 <path class="hp-health-off" d="M4 3v6M8 3v6" />
             </svg>
         }</span>;
@@ -77,14 +77,14 @@
     private RenderFragment HealthText => @<text>@if (Tab.Health is { } health)
         {
             <span class="hp-visually-hidden" lang="@Text.LanguageAttribute" data-hp-health-text data-up="@Text["AppUp"]" data-down="@Text["AppDown"]"
-                  data-unknown="@Text["AppUnknown"]" data-off="@Text["AppOff"]">@Text[health switch { Reachability.Up => "AppUp", Reachability.Down => "AppDown", Reachability.Off => "AppOff", _ => "AppUnknown" }]</span>
+                  data-unknown="@Text["AppUnknown"]" data-off="@Text["AppOff"]" data-disabled="@Text["AppDisabled"]">@Text[health switch { Reachability.Up => "AppUp", Reachability.Down => "AppDown", Reachability.Off => "AppOff", Reachability.Disabled => "AppDisabled", _ => "AppUnknown" }]</span>
             <span class="hp-off-note" lang="@Text.LanguageAttribute" aria-hidden="true">@Text["Off"]@if (Large)
                 {
-                    <text> · @Text["InMaintenance"]</text>
+                    <span class="hp-off-why"> · @Text["InMaintenance"]</span>
                 }</span>
         }</text>;
 
-    // A tab without the setting only has a state while its app is in maintenance: after that, portal.js drops it.
+    // A tab without the setting only has a state while its app is off on purpose: after that, portal.js drops it.
     private Dictionary<string, object>? HealthAttributes => Tab.Health is not { } health ? null
         : Tab.Tab.Ping ? new() { ["data-hp-health"] = Tab.Tab.Id, ["data-health"] = TabsEndpoints.StateName(health) }
         : new() { ["data-hp-health"] = Tab.Tab.Id, ["data-health"] = TabsEndpoints.StateName(health), ["data-hp-health-off-only"] = true };
