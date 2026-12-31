@@ -37,9 +37,14 @@ public sealed class ForwardAuthProxyTests
     [InlineData(ForwardAuthProxy.Traefik, true)]
     [InlineData(ForwardAuthProxy.Caddy, false)]
     [InlineData(ForwardAuthProxy.Caddy, true)]
-    public async Task A_real_proxy_takes_it_and_checks_with_HomePort(ForwardAuthProxy proxy, bool byRules)
+    [InlineData(ForwardAuthProxy.Nginx, true, "/books")]
+    [InlineData(ForwardAuthProxy.NginxProxyManager, true, "/books")]
+    [InlineData(ForwardAuthProxy.Traefik, true, "/books")]
+    [InlineData(ForwardAuthProxy.Caddy, true, "/books")]
+    public async Task A_real_proxy_takes_it_and_checks_with_HomePort(ForwardAuthProxy proxy, bool byRules, string basePath = "")
     {
         await using var backend = await GateBackend.StartAsync();
+        var backendUrl = backend.Url.TrimEnd('/') + basePath;
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com"), (SharedCookie.Setting, SharedCookie.Domain)] };
         factory.UseKestrel(0);
         factory.StartServer();
@@ -56,7 +61,7 @@ public sealed class ForwardAuthProxyTests
             await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { Hosts = [Host] }, Cancel);
             db.GatedApps.Add(new GatedApp
             {
-                Host = Host, BackendUrl = backend.Url, AllowLocalBackend = true, MinGroupId = GroupLevels.PowerUser,
+                Host = Host, BackendUrl = backendUrl, AllowLocalBackend = true, MinGroupId = GroupLevels.PowerUser,
                 PathRules = byRules ? [new() { Prefix = "/public", Access = GatePathAccess.Public }] : [],
             });
             await db.SaveChangesAsync(Cancel);
@@ -65,7 +70,7 @@ public sealed class ForwardAuthProxyTests
 
         var cookies = await CookiesAsync(homePort, user);
         var tooLowCookies = await CookiesAsync(homePort, tooLow);
-        var (text, problem) = ForwardAuthSnippet.Build(proxy, new ForwardAuthApp(Host, byRules ? null : GroupLevels.PowerUser, backend.Url), $"http://127.0.0.1:{homePort.Port}");
+        var (text, problem) = ForwardAuthSnippet.Build(proxy, new ForwardAuthApp(Host, byRules ? null : GroupLevels.PowerUser, backendUrl), $"http://127.0.0.1:{homePort.Port}");
         Assert.Null(problem);
         await using var running = await RunningProxy.StartAsync(proxy, text!, new Uri(backend.Url).Port);
 
@@ -73,6 +78,7 @@ public sealed class ForwardAuthProxyTests
         Assert.True(status == HttpStatusCode.OK, $"{status} {await running.LogsAsync()}");
         Assert.Equal(user.Username, seen["remote-user"]);
         Assert.Equal("Power User", seen["remote-groups"]);
+        Assert.Equal(basePath + "/calendar?week=2", running.Asked);
         Assert.False(Has(seen, "remote_user") || Has(seen, "remote.user"), "Another spelling came through.");
 
         (status, location, _) = await running.GetAsync("/calendar?week=2", null);
@@ -84,6 +90,13 @@ public sealed class ForwardAuthProxyTests
 
         if (byRules)
         {
+            if (proxy is ForwardAuthProxy.Nginx or ForwardAuthProxy.NginxProxyManager)
+            {
+                // The app gets the path HomePort checked, not nginx's reading of it.
+                await running.GetAsync("/calendar%2Fweek", cookies);
+                Assert.Equal(basePath + "/calendar%2Fweek", running.Asked);
+            }
+
             // Nobody is signed in here, so nothing HomePort says replaces the browser's own claims: they have to go.
             (status, _, seen) = await running.GetAsync("/public/page", null);
             Assert.Equal(HttpStatusCode.OK, status);
@@ -107,6 +120,9 @@ public sealed class ForwardAuthProxyTests
     /// <summary>One proxy container with the snippet in the smallest configuration around it.</summary>
     private sealed class RunningProxy(string name, string folder, int port, string certificate) : IAsyncDisposable
     {
+        /// <summary>The path and query the app last got.</summary>
+        public string? Asked { get; private set; }
+
         public static async Task<RunningProxy> StartAsync(ForwardAuthProxy proxy, string snippet, int backendPort)
         {
             var folder = Directory.CreateTempSubdirectory("homeport-proxy-").FullName;
@@ -183,6 +199,7 @@ public sealed class ForwardAuthProxyTests
 
             using var response = await client.SendAsync(request, Cancel);
             var body = await response.Content.ReadAsStringAsync(Cancel);
+            Asked = response.StatusCode == HttpStatusCode.OK && JsonElement.Parse(body) is var answer ? answer.GetProperty("path").GetString() + answer.GetProperty("query").GetString() : null;
             var seen = response.StatusCode == HttpStatusCode.OK
                 ? JsonElement.Parse(body).GetProperty("headers").EnumerateObject().ToDictionary(h => h.Name, h => h.Value.GetString() ?? string.Empty)
                 : [];

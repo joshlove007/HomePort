@@ -124,8 +124,53 @@ public sealed class ForwardAuthSnippetTests
     public void An_address_is_only_a_scheme_a_plain_host_and_a_port(string? typed, string? address)
     {
         Assert.Equal(address, ForwardAuthSnippet.Address(typed));
-        Assert.Equal(address is null, ForwardAuthSnippet.Build(ForwardAuthProxy.Nginx, ByGroup with { Backend = typed }, HomePort).Text is null);
+        if (typed != "http://sonarr:8989/base")
+        {
+            Assert.Equal(address is null, ForwardAuthSnippet.Build(ForwardAuthProxy.Nginx, ByGroup with { Backend = typed }, HomePort).Text is null);
+        }
+
         Assert.Equal(address is null, ForwardAuthSnippet.Build(ForwardAuthProxy.Nginx, ByGroup, typed).Text is null);
+    }
+
+    [Theory]
+    [InlineData(ForwardAuthProxy.Nginx, "upstream sonarr-example-com {\n    server 192.168.1.20:8080;\n}\n", "proxy_pass http://sonarr-example-com/books$request_uri;")]
+    [InlineData(ForwardAuthProxy.NginxProxyManager, "proxy_pass $forward_scheme://$server:$port/books$request_uri;", "location / {")]
+    [InlineData(ForwardAuthProxy.Traefik, "    sonarr-example-com-path:\n      addPrefix:\n        prefix: \"/books\"\n  routers:", "\"sonarr-example-com-check\", \"sonarr-example-com-path\"]")]
+    [InlineData(ForwardAuthProxy.Caddy, "        rewrite * /books{uri}\n        reverse_proxy 192.168.1.20:8080\n", "route {")]
+    public void An_app_under_a_path_gets_it_in_front_of_every_page(ForwardAuthProxy proxy, string first, string second)
+    {
+        var text = Text(proxy, ByGroup with { Group = null, Backend = "http://192.168.1.20:8080/books/" });
+        Assert.Contains(first, text, StringComparison.Ordinal);
+        Assert.Contains(second, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("8080/books", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://sonarr/books", "server sonarr:443;", "proxy_ssl_name sonarr;")]
+    [InlineData("https://[fd00:1::5]:8443/books", "server [fd00:1::5]:8443;", "proxy_ssl_name [fd00:1::5];")]
+    public void An_https_app_under_a_path_is_asked_for_by_its_own_name(string backend, string server, string name)
+    {
+        var text = Text(ForwardAuthProxy.Nginx, ByGroup with { Backend = backend });
+        Assert.Contains(server, text, StringComparison.Ordinal);
+        Assert.Contains(name, text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("http://sonarr:8989/a;b")]
+    [InlineData("http://sonarr:8989/{env.SECRET}")]
+    [InlineData("http://sonarr:8989/$host")]
+    [InlineData("http://sonarr:8989/a%20b")]
+    [InlineData("http://sonarr:8989/a\"b")]
+    [InlineData("http://sonarr:8989/a//b")]
+    [InlineData("http://sonarr:8989/a\nb")]
+    public void A_path_a_proxy_could_read_as_more_is_refused_with_a_way_out(string backend)
+    {
+        foreach (var proxy in Enum.GetValues<ForwardAuthProxy>())
+        {
+            var (text, problem) = ForwardAuthSnippet.Build(proxy, ByGroup with { Group = null, Backend = backend }, HomePort);
+            Assert.Null(text);
+            Assert.StartsWith("This app's local address on Admin > Gate", problem, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

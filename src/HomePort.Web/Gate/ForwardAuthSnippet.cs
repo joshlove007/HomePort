@@ -16,7 +16,7 @@ public enum ForwardAuthProxy
 
 /// <param name="Host">The app's host, such as <c>sonarr.example.com</c>.</param>
 /// <param name="Group">The highest group let in, or null to go by the app's own rules on Admin &gt; Gate.</param>
-/// <param name="Backend">Where the app listens. Nginx Proxy Manager doesn't need it: it's on the proxy host's Details tab.</param>
+/// <param name="Backend">Where the app listens, with the path every request's own path goes after, if any. Nginx Proxy Manager only needs that path: the rest is on the proxy host's Details tab.</param>
 /// <param name="AnyCertificate">Take whatever https certificate the app has (<see cref="GatedApp.AcceptAnyCertificate"/>).</param>
 public sealed record ForwardAuthApp(string? Host, int? Group, string? Backend, bool AnyCertificate = false);
 
@@ -47,51 +47,87 @@ public static partial class ForwardAuthSnippet
             return (null, "Enter HomePort's address as your proxy reaches it, like http://homeport:8080, without a path.");
         }
 
-        var backend = Address(app.Backend);
-        if (backend is null && proxy != ForwardAuthProxy.NginxProxyManager)
+        if (Parse(app.Backend) is not { } backend)
         {
-            return (null, "Enter the address where the app listens, like http://192.168.1.10:8989, without a path.");
+            if (proxy != ForwardAuthProxy.NginxProxyManager || !string.IsNullOrWhiteSpace(app.Backend))
+            {
+                return (null, app.Group is null
+                    ? "This app's local address on Admin > Gate has a character a proxy could misread, so there's no configuration for it. Use an address with only letters, digits, dots, dashes and underscores."
+                    : "Enter the address where the app listens, like http://192.168.1.10:8989.");
+            }
+
+            backend = (string.Empty, string.Empty);
         }
 
         var query = app.Group is { } group ? "group=" + group.ToString(CultureInfo.InvariantCulture) : "app=" + host;
         var text = proxy switch
         {
-            ForwardAuthProxy.Nginx => Nginx(host, check, query, backend!),
-            ForwardAuthProxy.NginxProxyManager => NginxLocations(check, query, "$forward_scheme://$server:$port", https: false),
-            ForwardAuthProxy.Traefik => Traefik(host, check, query, backend!, app.AnyCertificate),
-            _ => Caddy(host, check, query, backend!, app.AnyCertificate),
+            ForwardAuthProxy.Nginx => Nginx(host, check, query, backend),
+            ForwardAuthProxy.NginxProxyManager => NginxLocations(check, query, "$forward_scheme://$server:$port" + RawPath(backend.Path), certificateName: null),
+            ForwardAuthProxy.Traefik => Traefik(host, check, query, backend, app.AnyCertificate),
+            _ => Caddy(host, check, query, backend, app.AnyCertificate),
         };
         return (text.ReplaceLineEndings("\n").TrimEnd() + "\n", null);
     }
 
     /// <summary><c>http(s)://host[:port]</c> without anything a proxy could read as something else, or null.</summary>
-    internal static string? Address(string? text)
+    internal static string? Address(string? text) => Parse(text) is ({ } address, "") ? address : null;
+
+    /// <summary><see cref="Address"/>, and the plain path after it (<c>/books</c>, or nothing). Null when either could be read as something else.</summary>
+    internal static (string Address, string Path)? Parse(string? text)
     {
         if (!Uri.TryCreate(text?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || !url.HasValidHost() ||
-            url.UserInfo.Length > 0 || url.PathAndQuery != "/" || url.Fragment.Length > 0)
+            url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0)
         {
             return null;
         }
 
-        var host = url.HostNameType == UriHostNameType.IPv6 ? $"[{url.HostName().Trim('[', ']')}]" : url.HostName();
-        return PlainHost().IsMatch(host) ? $"{url.Scheme}://{host}{(url.IsDefaultPort ? string.Empty : ":" + url.Port.ToString(CultureInfo.InvariantCulture))}" : null;
+        var host = AuthorityHost(url);
+        var path = url.AbsolutePath.TrimEnd('/');
+        return PlainHost().IsMatch(host) && PlainPath().IsMatch(path) ? ($"{url.Scheme}://{host}{(url.IsDefaultPort ? string.Empty : ":" + url.Port.ToString(CultureInfo.InvariantCulture))}", path) : null;
     }
 
     // Container names may have an underscore.
     [GeneratedRegex(@"\A(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])\z")]
     private static partial Regex PlainHost();
 
-    private static string Nginx(string host, string check, string query, string backend) => $$"""
-        server {
-            listen 443 ssl;
-            server_name {{host}};
-            # Your ssl_certificate and ssl_certificate_key lines go here.
+    [GeneratedRegex(@"\A(?:/[A-Za-z0-9._~-]+)*\z")]
+    private static partial Regex PlainPath();
 
-        {{Indent(NginxLocations(check, query, backend, backend.StartsWith("https:", StringComparison.Ordinal)), 4)}}
+    private static string Nginx(string host, string check, string query, (string Address, string Path) backend)
+    {
+        var url = new Uri(backend.Address);
+        var https = url.Scheme == "https";
+        var (upstream, target) = (string.Empty, backend.Address);
+        if (backend.Path.Length > 0)
+        {
+            // RawPath makes nginx look the address up for each request, which a name only passes as an upstream.
+            var name = host.Replace('.', '-');
+            upstream = $"upstream {name} {{\n    server {Authority(url)};\n}}\n\n";
+            target = $"{url.Scheme}://{name}{RawPath(backend.Path)}";
         }
-        """;
 
-    private static string NginxLocations(string check, string query, string backend, bool https)
+        return upstream + $$"""
+            server {
+                listen 443 ssl;
+                server_name {{host}};
+                # Your ssl_certificate and ssl_certificate_key lines go here.
+
+            {{Indent(NginxLocations(check, query, target, !https ? null : backend.Path.Length > 0 ? AuthorityHost(url) : "$proxy_host"), 4)}}
+            }
+            """;
+    }
+
+    // The path as the browser sent it, which is also what HomePort checked. With a plain path after proxy_pass, nginx would send
+    // its own reading instead: /public/..%2Fadmin would be checked as a page under /public and arrive as /admin.
+    private static string RawPath(string path) => path.Length > 0 ? path + "$request_uri" : string.Empty;
+
+    private static string Authority(Uri url) => $"{AuthorityHost(url)}:{url.Port.ToString(CultureInfo.InvariantCulture)}";
+
+    private static string AuthorityHost(Uri url) => url.HostNameType == UriHostNameType.IPv6 ? $"[{url.HostName().Trim('[', ']')}]" : url.HostName();
+
+    /// <param name="certificateName">The name to ask an https app for, or null for http.</param>
+    private static string NginxLocations(string check, string query, string backend, string? certificateName)
     {
         var text = new StringBuilder("location / {\n    auth_request /homeport-auth;\n    auth_request_set $homeport_signin $upstream_http_x_homeport_signin;\n");
         foreach (var header in IdentityHeaders)
@@ -114,9 +150,13 @@ public static partial class ForwardAuthSnippet
         }
 
         text.Append("    proxy_http_version 1.1;\n    proxy_set_header Upgrade $http_upgrade;\n    proxy_set_header Connection $http_connection;\n");
-        if (https)
+        if (certificateName is not null)
         {
             text.Append("    proxy_ssl_server_name on;\n");
+            if (certificateName != "$proxy_host")
+            {
+                text.Append(CultureInfo.InvariantCulture, $"    proxy_ssl_name {certificateName};\n");
+            }
         }
 
         return text.Append($$"""
@@ -144,10 +184,11 @@ public static partial class ForwardAuthSnippet
         static string Variable(string header) => header.ToLowerInvariant().Replace("remote-", "homeport_", StringComparison.Ordinal);
     }
 
-    private static string Traefik(string host, string check, string query, string backend, bool anyCertificate)
+    private static string Traefik(string host, string check, string query, (string Address, string Path) backend, bool anyCertificate)
     {
         var name = host.Replace('.', '-');
-        var skip = anyCertificate && backend.StartsWith("https:", StringComparison.Ordinal);
+        var prefix = backend.Path.Length > 0;
+        var skip = anyCertificate && backend.Address.StartsWith("https:", StringComparison.Ordinal);
         return $$"""
             http:
               middlewares:
@@ -159,27 +200,32 @@ public static partial class ForwardAuthSnippet
                 {{name}}-clear:
                   headers:
                     customRequestHeaders:
-            {{Lines(Spellings.Select(header => $"          {header}: \"\""))}}
+            {{Lines(Spellings.Select(header => $"          {header}: \"\"").Concat(prefix ? [$"    {name}-path:", "      addPrefix:", $"        prefix: \"{backend.Path}\""] : []))}}
               routers:
                 {{name}}:
                   # Add entryPoints and tls as your other routers have them.
                   rule: "Host(`{{host}}`)"
-                  middlewares: ["{{name}}-clear", "{{name}}-check"]
+                  middlewares: ["{{name}}-clear", "{{name}}-check"{{(prefix ? $", \"{name}-path\"" : string.Empty)}}]
                   service: {{name}}
               services:
                 {{name}}:
                   loadBalancer:
                     servers:
-                      - url: "{{backend}}"
+                      - url: "{{backend.Address}}"
             {{(skip ? $"        serversTransport: {name}\n  serversTransports:\n    {name}:\n      insecureSkipVerify: true" : string.Empty)}}
             """;
     }
 
-    private static string Caddy(string host, string check, string query, string backend, bool anyCertificate)
+    private static string Caddy(string host, string check, string query, (string Address, string Path) backend, bool anyCertificate)
     {
-        var proxy = anyCertificate && backend.StartsWith("https:", StringComparison.Ordinal)
-            ? $"reverse_proxy {backend} {{\n            transport http {{\n                tls_insecure_skip_verify\n            }}\n        }}"
-            : $"reverse_proxy {Plain(backend)}";
+        var proxy = anyCertificate && backend.Address.StartsWith("https:", StringComparison.Ordinal)
+            ? $"reverse_proxy {backend.Address} {{\n            transport http {{\n                tls_insecure_skip_verify\n            }}\n        }}"
+            : $"reverse_proxy {Plain(backend.Address)}";
+        if (backend.Path.Length > 0)
+        {
+            proxy = $"rewrite * {backend.Path}{{uri}}\n        {proxy}";
+        }
+
         return $$"""
             {{host}} {
                 # `route` keeps this order (Caddy otherwise runs forward_auth before request_header):

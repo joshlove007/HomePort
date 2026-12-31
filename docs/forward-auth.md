@@ -89,6 +89,9 @@ Traefik or Caddy and an app, and copy the result. An app on Admin > Gate goes by
 (`app=` with its host), any other by the group you pick. It has no secrets in it, and the page says what's still missing
 for that app, such as the shared cookie or a protected host. The examples below explain each part.
 
+An app whose address has a path, such as `http://192.168.1.20:8080/books`, gets it in front of every page's own path, as the
+gate does it. HomePort checks the path the browser asked for, without `/books`.
+
 ### nginx
 
 nginx's `auth_request` treats a redirect from the check as an error, so HomePort answers `401` and nginx redirects with

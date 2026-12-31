@@ -103,7 +103,7 @@
     private GatedApp? App => _apps.Find(app => app.Id == _appId);
 
     private (string? Text, string? Problem) Snippet => ForwardAuthSnippet.Build(_proxy,
-        App is { } app ? new(app.Host, null, app.BackendUrl, app.AcceptAnyCertificate) : new(_host, _group, _backend), _homePort);
+        App is { } app ? new(app.Host, null, app.BackendUrl, app.AcceptAnyCertificate) : new(_host, _group, _proxy == ForwardAuthProxy.NginxProxyManager ? null : _backend), _homePort);
 
     private protected override async Task LoadAsync()
     {
