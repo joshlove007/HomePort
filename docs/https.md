@@ -184,7 +184,9 @@ and closes it again. It shows:
 **Docker's gateway** is the server, as seen from HomePort's Docker network. A container with an address of its own often has no
 route that names it, because its default route goes to your router. HomePort then assumes the first address of the Docker network, says so, and only
 suggests it when something of yours on the server really answers there. An answer at a port that routers use too, such as 443,
-doesn't count for that. If HomePort can't tell, look it up on the server:
+doesn't count for that. It suggests nothing when none of the server's addresses is in a network of the container, because it can't tell
+Docker's gateway from your router then. That's usual before the container has an address of its own. If HomePort can't tell, look
+it up on the server:
 
 ```bash
 docker network inspect homeport --format '{{(index .IPAM.Config 0).Gateway}}'

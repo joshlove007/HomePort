@@ -40,7 +40,8 @@ public sealed record OutgoingResult(
 /// </param>
 /// <param name="Assumed">No route names <paramref name="Gateway"/>: it's the network's first address, where Docker usually puts it.</param>
 /// <param name="Tried">What could have been Docker's gateway.</param>
-internal sealed record OutgoingReport(IReadOnlyList<OutgoingResult> Results, IPAddress? Gateway, bool Assumed, IReadOnlyList<IPAddress> Tried)
+/// <param name="Elsewhere">None of the container's networks has one of the server's addresses, so nothing was tried.</param>
+internal sealed record OutgoingReport(IReadOnlyList<OutgoingResult> Results, IPAddress? Gateway, bool Assumed, IReadOnlyList<IPAddress> Tried, bool Elsewhere = false)
 {
     public IReadOnlyList<OutgoingResult> OnServer => [.. Results.Where(result => result.OnServer)];
 
@@ -112,7 +113,8 @@ internal sealed class OutgoingCheck(HostNetworks networks)
             .GroupBy(address => (Host: address.Host.ToLowerInvariant(), address.Port))
             .Select(group => (group.Key.Host, group.Key.Port, UsedBy: group.Select(address => address.UsedBy).Distinct(StringComparer.Ordinal).ToList())).ToList();
         networks.Refresh();
-        var candidates = Candidates(networks.Facts, server, bound);
+        var facts = networks.Facts;
+        var candidates = Candidates(facts, server, bound);
         var results = new ConcurrentBag<OutgoingResult>();
         var answers = new ConcurrentBag<(IPAddress Gateway, int Port)>();
         var options = new ParallelOptions { MaxDegreeOfParallelism = AtOnce, CancellationToken = cancellationToken };
@@ -135,13 +137,14 @@ internal sealed class OutgoingCheck(HostNetworks networks)
         return new OutgoingReport(
             [.. results.Select(result => result.OnServer && gateway.Address is { } docker ? result with { ThroughDocker = answers.Contains((docker, result.Port)) } : result)
                 .OrderBy(result => result.UsedBy[0], StringComparer.CurrentCultureIgnoreCase).ThenBy(result => result.Host, StringComparer.Ordinal).ThenBy(result => result.Port)],
-            gateway.Address, gateway.Assumed, [.. candidates.Select(candidate => candidate.Address)]);
+            gateway.Address, gateway.Assumed, [.. candidates.Select(candidate => candidate.Address)],
+            Elsewhere: facts is { Container: true } && server.Count > 0 && Home(facts, server, bound).Count == 0);
     }
 
     /// <summary>
     /// What can be the gateway of the container's Docker network, which is the server. Never the gateway of the home network,
-    /// where the server or HomePort's own address is: that's the router. The routes can't tell a container that's on nothing
-    /// but the home network, or a server typed wrong, so these are only tried (<see cref="RunAsync"/>), not believed.
+    /// where the server or HomePort's own address is: that's the router. When none of the networks is known to be that one, any
+    /// gateway can be the router, so there are none. The others are only tried (<see cref="RunAsync"/>), not believed.
     /// IPv4 only, like Docker's own networks unless someone changed that; a router's IPv6 addresses would only confuse this.
     /// </summary>
     internal static IReadOnlyList<(IPAddress Address, bool Assumed)> Candidates(NetworkFacts? facts, IReadOnlyList<IPAddress> server, IPAddress? bound)
@@ -151,7 +154,7 @@ internal sealed class OutgoingCheck(HostNetworks networks)
             return [];
         }
 
-        var networks = facts.Own.Where(own => own.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(own.Address)).ToList();
+        var networks = Networks(facts);
         IPAddress? RouteOf(IPNetwork network) => facts.Gateways.FirstOrDefault(gateway => gateway.AddressFamily == AddressFamily.InterNetwork && network.Contains(gateway));
 
         // Docker's gateway typed as the server's address: which of the other networks is the home one can't be told then.
@@ -160,14 +163,20 @@ internal sealed class OutgoingCheck(HostNetworks networks)
             return [];
         }
 
-        // A card's other addresses are on the same network as the one that's known to be at home.
-        var home = networks.Where(own => server.Any(own.Network.Contains) || (bound is not null && own.Network.Contains(bound)))
-            .SelectMany(own => facts.CardOf(own.Address)).ToHashSet();
-        return [.. networks.Where(own => !home.Contains(own.Address))
+        var home = Home(facts, server, bound);
+        return home.Count == 0 ? [] : [.. networks.Where(own => !home.Contains(own.Address))
             .Select(own => (Route: RouteOf(own.Network), First: HostNetworks.First(own.Network)))
             .Where(one => (one.Route ?? one.First) is not null)
             .Select(one => (one.Route ?? one.First!, one.Route is null)).Distinct()];
     }
+
+    private static List<(IPAddress Address, IPNetwork Network)> Networks(NetworkFacts facts) =>
+        [.. facts.Own.Where(own => own.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(own.Address))];
+
+    // HomePort's addresses on the home network. A card's other addresses are on the same network as the one that's known to be there.
+    private static HashSet<IPAddress> Home(NetworkFacts facts, IReadOnlyList<IPAddress> server, IPAddress? bound) =>
+        [.. Networks(facts).Where(own => server.Any(own.Network.Contains) || (bound is not null && own.Network.Contains(bound)))
+            .SelectMany(own => facts.CardOf(own.Address))];
 
     /// <summary>What's saved and switched on. A section that can't be read is left out: its own page says so.</summary>
     internal static async Task<IReadOnlyList<OutgoingAddress>> ListAsync(IServiceProvider services, CancellationToken cancellationToken)

@@ -31,7 +31,7 @@ namespace HomePort.Tests.Https;
 /// HomePort's own https over real connections on 127.0.0.1, next to its http port on two addresses, as ASPNETCORE_URLS sets
 /// them for a container with an address of its own (docs/https.md).
 /// </summary>
-public sealed class EdgeTests : IAsyncDisposable
+public sealed class EdgeTests : IAsyncLifetime
 {
     private const string Portal = "portal.example.com";
     private const string App = "app.example.com";
@@ -70,6 +70,9 @@ public sealed class EdgeTests : IAsyncDisposable
 
     private List<Uri> HttpPorts => [.. _factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
         .Select(address => new Uri(address)).Where(address => address.Port != _https && address.Port != _redirect)];
+
+    /// <summary>The first look at the saved settings, which would otherwise undo what a test sets without saving it.</summary>
+    public async ValueTask InitializeAsync() => await _factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
 
     public async ValueTask DisposeAsync()
     {

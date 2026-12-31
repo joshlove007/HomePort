@@ -84,7 +84,7 @@ public sealed class OutgoingCheckTests
         // This machine stands for the server, at 127.0.0.1.
         var networks = new HostNetworks(TimeProvider.System)
         {
-            Read = () => new NetworkFacts([(IPAddress.Loopback, IPNetwork.Parse("127.0.0.0/8")), (IPAddress.Parse("10.250.80.10"), IPNetwork.Parse("10.250.80.0/24"))], [IPAddress.Parse("10.250.80.1")], Container: true),
+            Read = () => new NetworkFacts([(IPAddress.Loopback, IPNetwork.Parse("127.0.0.0/8")), Lan, Bridge], [IPAddress.Parse("10.250.80.1")], Container: true),
         };
         var never = new TaskCompletionSource<IPAddress[]>();
         var check = new OutgoingCheck(networks)
@@ -101,7 +101,7 @@ public sealed class OutgoingCheckTests
             [
                 new("nas.example.com", open, "One"), new("NAS.example.com", open, "Two"), new("127.0.0.1", closed, "Closed"),
                 new("gone.example.com", 443, "Gone"), new("slow.example.com", 443, "Slow"),
-            ], [IPAddress.Loopback], null, Ct);
+            ], [IPAddress.Loopback], Lan.Item1, Ct);
 
         Assert.Equal(["Closed", "Gone", "One+Two", "Slow"], report.Results.Select(result => string.Join('+', result.UsedBy)));
         Assert.Equal(["Closed", "Gone", "Slow"], report.Unreachable.Select(result => result.UsedBy[0]));
@@ -127,13 +127,16 @@ public sealed class OutgoingCheckTests
     [InlineData("lan ipv6 bridge", Router + " fe80::1", "192.168.1.10", null, Docker + " assumed")]
     [InlineData("lan ipv6 bridge", Router + " fe80::1", "192.168.1.10 fd12:3456::10", null, Docker + " assumed")]
     [InlineData("lan bridge", Router, "10.1.1.10", "192.168.1.250", Docker + " assumed")]
-    // Only the bridge, or the default route left with it: a route names it.
-    [InlineData("bridge", Docker, "192.168.1.10", null, Docker)]
+    // The default route left with the bridge: a route names it.
     [InlineData("lan bridge", Docker, "192.168.1.10", null, Docker)]
     // Only the home network, with IPv6 too.
     [InlineData("lan", Router, "192.168.1.10", null, "")]
     [InlineData("lan ipv6", Router + " fe80::1", "192.168.1.10", null, "")]
     [InlineData("lan", Router, "10.1.1.10", "192.168.1.250", "")]
+    // The server in none of the networks: which one is at home isn't known.
+    [InlineData("bridge", Docker, "192.168.1.10", null, "")]
+    [InlineData("lan bridge", Router, "192.168.2.10", null, "")]
+    [InlineData("lan", Router, "192.168.2.10", null, "")]
     // Docker's own gateway typed as the server's address.
     [InlineData("lan bridge", Router, Docker, null, "")]
     [InlineData("lan bridge", Router, "192.168.1.10 " + Docker, null, "")]
@@ -154,11 +157,13 @@ public sealed class OutgoingCheckTests
     // Something on the server answers there, so it's the server.
     [InlineData("lan bridge", Router, "192.168.1.10", Docker + ":7878", Docker, true)]
     [InlineData("lan ipv6 bridge", Router + " fe80::1", "192.168.1.10", Docker + ":7878 [fe80::1]:7878", Docker, true)]
-    [InlineData("bridge", Docker, "192.168.1.10", Docker + ":7878", Docker, false)]
+    [InlineData("lan bridge", Docker, "192.168.1.10", Docker + ":7878", Docker, false)]
     // Nothing does, for one because the bridge's gateway has another address than the first.
     [InlineData("lan bridge", Router, "192.168.1.10", "10.250.80.254:7878", null, false)]
-    // On the home network only, the server in another one: the router answers at 443 itself, which shows nothing.
-    [InlineData("lan", Router, "10.1.1.10", Router + ":443", null, false)]
+    // The server in none of the networks, and the router answers at the same port as an app.
+    [InlineData("lan bridge", Router, "192.168.2.10", Router + ":7878 " + Docker + ":7878", null, false)]
+    [InlineData("lan", Router, "192.168.2.10", Router + ":7878", null, false)]
+    [InlineData("bridge", Docker, "192.168.1.10", Docker + ":7878", null, false)]
     [InlineData("lan bridge", Router, "192.168.1.10", Docker + ":443", null, false)]
     [InlineData("lan bridge", Router, "192.168.1.10 " + Docker, Router + ":7878", null, false)]
     [InlineData("lan bridge", Router, "", Docker + ":7878", null, false)]
@@ -170,6 +175,7 @@ public sealed class OutgoingCheckTests
         var check = Check(Facts(cards, gateways), at, $"{answers} {at}:7878 {at}:443");
         var report = await check.RunAsync([new("films.example.com", 7878, "Films"), new("nas.example.com", 443, "Files")], typed, null, Ct);
         Assert.Equal((gateway, assumed), (report.Gateway?.ToString(), report.Assumed));
+        Assert.Equal(typed.Count > 0 && (cards == "bridge" || server == "192.168.2.10"), report.Elsewhere);
         Assert.Equal(gateway is null ? [] : [$"\"films.example.com:{gateway}\""], report.ExtraHosts);
         Assert.Equal(gateway is null, report.OnServer.All(result => result.ThroughDocker is null));
     }

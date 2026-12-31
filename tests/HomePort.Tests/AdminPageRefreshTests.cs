@@ -1,8 +1,11 @@
+using System.Net;
+using System.Net.Sockets;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Bookmarks;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Https;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -123,6 +126,54 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         Assert.Contains("refusals: 2 loads: 3 last reads: 0", await open.HtmlAsync(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task What_homeport_connects_to_names_dockers_gateway_in_the_list()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = "films.example.com", BackendUrl = "http://nas.example.com:7878", MinGroupId = GroupLevels.User, Enabled = true });
+            await db.SaveChangesAsync(Ct);
+        });
+        var (server, gateway) = (IPAddress.Parse("192.168.1.10"), IPAddress.Parse("10.250.80.1"));
+        var networks = _factory.Services.GetRequiredService<HostNetworks>();
+        networks.Read = () => new NetworkFacts(
+            [(IPAddress.Parse("192.168.1.250"), IPNetwork.Parse("192.168.1.0/24")), (IPAddress.Parse("10.250.80.10"), IPNetwork.Parse("10.250.80.0/24"))],
+            [IPAddress.Parse("192.168.1.1")], Container: true);
+        networks.Refresh();
+        var outgoing = _factory.Services.GetRequiredService<OutgoingCheck>();
+        outgoing.Resolve = (_, _) => Task.FromResult<IPAddress[]>([server]);
+        var answers = new[] { server, gateway };
+        outgoing.Connect = (addresses, _, _) => addresses.Any(answers.Contains) ? Task.CompletedTask : Task.FromException(new SocketException((int)SocketError.ConnectionRefused));
+
+        await using var open = await OpenAsync<HttpsPage>("refresh-https", GroupLevels.Admin);
+        async Task<string> CheckAsync(string typed)
+        {
+            await open.RunAsync(async page =>
+            {
+                await page.CheckAsync(typed);
+                return null;
+            });
+            var html = WebUtility.HtmlDecode(await open.HtmlAsync());
+            return html[html.IndexOf("hp-https-outgoing-result", StringComparison.Ordinal)..];
+        }
+
+        var found = await CheckAsync("192.168.1.10");
+        Assert.Contains("It also answers at 10.250.80.1.", found, StringComparison.Ordinal);
+        Assert.Contains("Docker's gateway: 10.250.80.1", found, StringComparison.Ordinal);
+        Assert.Contains("\"nas.example.com:10.250.80.1\"", found, StringComparison.Ordinal);
+        Assert.DoesNotContain("report.", found, StringComparison.Ordinal);
+
+        answers = [server];
+        var none = await CheckAsync("192.168.1.10");
+        Assert.Contains("can't tell which address is Docker's gateway", none, StringComparison.Ordinal);
+        Assert.Contains("It tried 10.250.80.1,", none, StringComparison.Ordinal);
+
+        (server, answers) = (IPAddress.Parse("192.168.2.10"), [IPAddress.Parse("192.168.2.10"), IPAddress.Parse("192.168.1.1")]);
+        var elsewhere = await CheckAsync("192.168.2.10");
+        Assert.Contains("None of the server's addresses you gave is in a network of this container", elsewhere, StringComparison.Ordinal);
+        Assert.DoesNotContain("extra_hosts", elsewhere, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("http://localhost/", "/signin")]
     [InlineData("http://localhost/admin/tabs?edit=3", "/signin?rd=%2Fadmin%2Ftabs%3Fedit%3D3")]
@@ -137,10 +188,10 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
     private Task<OpenPage<ListPage>> OpenAsync(string username) => OpenAsync<ListPage>(username);
 
-    private async Task<OpenPage<T>> OpenAsync<T>(string username)
+    private async Task<OpenPage<T>> OpenAsync<T>(string username, int group = GroupLevels.CoAdmin)
         where T : AdminPage
     {
-        var user = await _factory.AddUserAsync(username, GroupLevels.CoAdmin);
+        var user = await _factory.AddUserAsync(username, group);
         using var client = await _factory.SignedInClientAsync(user);
         var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == user.Id, Ct));
         return await OpenPage<T>.RenderAsync(_factory.Services, user, session.Id);
