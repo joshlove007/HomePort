@@ -67,7 +67,7 @@ internal sealed partial class UnknownHosts
     /// <summary>An additional host name in the form requests are compared in, or null when it isn't a name or address.</summary>
     internal static string? OwnName(string? entry)
     {
-        var host = GateSettings.NormalizeHostName(entry ?? string.Empty);
+        var host = GateSettings.NormalizeHostName(HostNames.Ascii(entry));
         return !IPAddress.TryParse(host.Trim('[', ']'), out _) && (host.StartsWith('*') || host.StartsWith('.') || !GateSettings.IsValid(host))
             ? null
             : host.Trim('[', ']');
@@ -82,7 +82,7 @@ internal sealed partial class UnknownHosts
             return true;
         }
 
-        var name = GateSettings.NormalizeHostName(host.Host ?? string.Empty).Trim('[', ']');
+        var name = GateSettings.NormalizeHostName(host.HostName()).Trim('[', ']');
         return name.Length > 0 && (name == portalHost || names.Additional.Contains(name) || IsLoopback(name));
     }
 
@@ -104,7 +104,7 @@ internal sealed partial class UnknownHosts
         // reading that header for its own pages. Say so once, since everything through that proxy now ends up here.
         if (TrustedProxy.ForwardedHost(http) is { } forwarded && Interlocked.Exchange(ref _warnedForwardedHost, 1) == 0)
         {
-            LogForwardedHostIgnored(_logger, http.Request.Host.Value ?? string.Empty, forwarded);
+            LogForwardedHostIgnored(_logger, http.Request.Authority() ?? string.Empty, forwarded);
         }
 
         if (http.Features.Get<IStatusCodePagesFeature>() is { } statusPages)

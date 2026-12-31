@@ -102,7 +102,7 @@ internal static partial class OidcErrors
             var button = linkHref is null ? string.Empty : $"<a class=\"hp-button hp-signin-continue\" href=\"{encoder.Encode(linkHref)}\">{encoder.Encode(linkText!)}</a>";
             var confirmed = ConfirmResult is null ? string.Empty
                 : $"\n<script src=\"{encoder.Encode(root + "/js/confirm-done.js")}\" data-result=\"{encoder.Encode(ConfirmResult)}\" data-page=\"{encoder.Encode(ConfirmPage ?? string.Empty)}\"></script>";
-            var refresh = refreshTo is null ? string.Empty : $"\n<meta http-equiv=\"refresh\" content=\"0;url={encoder.Encode(refreshTo)}\" />";
+            var refresh = refreshTo is null ? string.Empty : $"\n<meta http-equiv=\"refresh\" content=\"0;url={encoder.Encode(linkHref!)}\" />";
             var theme = themeChoice is null ? string.Empty : $" data-theme=\"{themeChoice}\"";
             var background = http.RequestServices.GetRequiredService<SigninBackground>();
             var settings = await background.GetSettingsAsync(http.RequestAborted);

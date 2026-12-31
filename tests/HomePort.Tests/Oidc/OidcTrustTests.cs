@@ -518,10 +518,12 @@ public sealed class OidcTrustTests : IDisposable
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 
+        using var daves = await _test.SignedInClientAsync(dave);
+        var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == dave.Id).Select(s => s.Id).SingleAsync(Ct));
         await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, dave.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
-                OidcAccounts.LinkToAsync(db, "keycloak", "Keycloak", identity with { Subject = "sub-dave" }, dave.Id, DateTime.UtcNow, Ct));
+                OidcAccounts.LinkToAsync(db, "keycloak", "Keycloak", identity with { Subject = "sub-dave" }, dave.Id, session, dave.SecurityStamp, DateTime.UtcNow, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 

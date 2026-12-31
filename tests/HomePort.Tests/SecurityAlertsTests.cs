@@ -277,6 +277,25 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_sign_in_linked_to_an_admin_alerts_and_to_someone_else_doesnt()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-link-admin", GroupLevels.CoAdmin);
+        var member = await Factory.AddUserAsync("alerts-link-user", GroupLevels.User);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        await AuditAsync(HomePort.Web.Auth.Oidc.OidcAccounts.LinkAction, "Linked keycloak", admin);
+        await AuditAsync(HomePort.Web.Auth.Oidc.OidcAccounts.LinkAction, "Linked keycloak", member);
+        // Everybody's first sign-in with SHIP makes one while HomePort follows it.
+        await AuditAsync(HomePort.Web.Auth.Oidc.OidcAccounts.LinkAction, "Linked ship " + HomePort.Web.Auth.ShipDirectory.ShipAccountSignIn.ByShipsId, admin);
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal("A sign-in was linked to an admin", alert.Title);
+        Assert.Contains("alerts-link-admin", alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_gate_switched_off_alerts_even_when_retention_removed_the_entry_that_turned_it_on()
     {
         await UseSettingsAsync();
