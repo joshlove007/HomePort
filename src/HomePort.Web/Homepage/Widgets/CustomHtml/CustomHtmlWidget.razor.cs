@@ -32,6 +32,8 @@ public abstract partial class CustomHtmlWidget
         };
     }
 
+    public override Task<bool> ReadsAppAsync(HomepageWidgetContext context) => Task.FromResult(false);
+
     /// <summary>Organizr's not_empty: a block without HTML isn't shown.</summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
         string.IsNullOrWhiteSpace((await ReadSavedAsync(context)).Html) ? CustomHtmlSettings.KeyFor(Block) : null;

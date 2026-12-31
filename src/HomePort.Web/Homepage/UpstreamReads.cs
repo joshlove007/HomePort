@@ -21,6 +21,19 @@ internal static class UpstreamReads
     }
 
     /// <summary>
+    /// The same for code without a request of its own, a settings page's Test connection: whatever the calling method asks
+    /// from here on sets the flag, until that method returns.
+    /// </summary>
+    public static UpstreamFlag WatchHere()
+    {
+        var flag = new UpstreamFlag();
+        Here.Value = flag;
+        return flag;
+    }
+
+    private static readonly AsyncLocal<UpstreamFlag?> Here = new();
+
+    /// <summary>
     /// Notes that the watched load failed although its route answers with a 4xx (the compat media routes say "API error"
     /// with 401 and "connection error" with 422, as Organizr does), so widget health counts it like a 5xx. Gate refusals
     /// with the same statuses never call it. Does nothing when the request isn't watched.
@@ -39,6 +52,12 @@ internal static class UpstreamReads
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            // Asked even when no answer comes: an app that can't be reached is a finding too.
+            if (Here.Value is { } here)
+            {
+                here.Asked = true;
+            }
+
             var response = await base.SendAsync(request, cancellationToken);
             // Only reads Items (set before the widget started), so parallel answers can't collide.
             if (accessor.HttpContext?.Items.TryGetValue(Key, out var value) == true && value is UpstreamFlag flag)
@@ -58,6 +77,9 @@ internal static class UpstreamReads
 internal sealed class UpstreamFlag
 {
     public volatile bool Seen;
+
+    /// <summary>Another app was asked something, whether or not it answered. Only for <see cref="UpstreamReads.WatchHere"/>.</summary>
+    public volatile bool Asked;
 
     public volatile bool Failed;
 }

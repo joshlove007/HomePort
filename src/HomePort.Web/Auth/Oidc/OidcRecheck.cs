@@ -217,7 +217,7 @@ internal static partial class OidcRecheck
         }
 
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, null,
-            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null);
+            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null, now);
         var logouts = services.GetRequiredService<OidcRecentLogouts>();
         int landedIn;
         try

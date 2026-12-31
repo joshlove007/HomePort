@@ -228,7 +228,7 @@ internal static class DownloaderAdmin
 
         if (connection && (Username(settings)?.Length ?? 0) > MaxUsernameLength)
         {
-            return AdminError.Invalid("Username");
+            return AdminError.Invalid("User name");
         }
 
         if (settings is RTorrentSettings rtorrent)

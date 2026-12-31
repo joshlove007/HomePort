@@ -7,6 +7,7 @@
 @using HomePort.Integrations
 @using HomePort.Integrations.UniFi
 @using HomePort.Web.Admin
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>UniFi · Admin · HomePort</PageTitle>
 
@@ -90,10 +91,7 @@
                 </MudCardActions>
             </MudCard>
 
-            @if (_result is not null)
-            {
-                <MudAlert Severity="_resultOk ? Severity.Success : Severity.Error" Class="mt-4" role="status">@_result</MudAlert>
-            }
+            <ConnectionResult Result="_result" Test="Connection" Class="mt-4" />
         }
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
@@ -119,8 +117,7 @@
     private bool _hasPassword;
     private bool _isAdmin;
     private IReadOnlyList<UnifiSite> _sites = [];
-    private string? _result;
-    private bool _resultOk;
+    private (bool Ok, string Message)? _result;
 
     private IntegrationServer? Server => IntegrationServer.Create(_url, _disableCertCheck, _useCustomCertificate);
 
@@ -135,6 +132,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var settings = await services.GetRequiredService<SettingsStore>().GetAsync<UnifiSettings>(UnifiSettings.Section);
@@ -219,6 +217,12 @@
     {
         _busy = true;
         _result = null;
+        // Finding sites isn't a test: a controller can answer it and still refuse the site that's saved.
+        if (!findSites)
+        {
+            Connection.Start(_saved.IsDirty(Snapshot));
+        }
+
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
@@ -242,5 +246,5 @@
         }
     }
 
-    private void Show(bool ok, string message) => (_resultOk, _result) = (ok, message);
+    private void Show(bool ok, string message) => _result = (ok, message);
 }

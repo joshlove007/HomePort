@@ -135,7 +135,7 @@ internal static class AdGuardAdmin
             // Basic authentication can't carry a colon in the user name.
             if ((settings.Username?.Length ?? 0) > MaxUsernameLength || (settings.Username?.Contains(':', StringComparison.Ordinal) ?? false))
             {
-                return AdminError.Invalid("Username");
+                return AdminError.Invalid("User name");
             }
 
             if ((form.Password?.Length ?? 0) > MaxPasswordLength)

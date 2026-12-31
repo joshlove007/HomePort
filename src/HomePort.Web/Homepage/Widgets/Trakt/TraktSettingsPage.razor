@@ -14,6 +14,7 @@
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
 @inject Microsoft.Extensions.Caching.Memory.IMemoryCache Cache
+@inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>Trakt · Homepage · Admin · HomePort</PageTitle>
 
@@ -57,19 +58,16 @@
                 <MudText Class="mt-1" role="status">@AccountText</MudText>
                 <div class="d-flex flex-wrap gap-2 mt-4">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Connect" Disabled="!CanConnect">
-                        @(_linked ? "Connect another account" : "Connect a Trakt account")
+                        @(_linked ? "Link another account" : "Link a Trakt account")
                     </MudButton>
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin || !_linked">Test connection</MudButton>
-                    <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="UnlinkAsync" Disabled="_busy || !_isAdmin || !_linked">Disconnect</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="UnlinkAsync" Disabled="_busy || !_isAdmin || !_linked">Unlink</MudButton>
                 </div>
                 @if (_isAdmin && !CanConnect)
                 {
                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save the client id and secret first.</MudText>
                 }
-                @if (_test is { } test)
-                {
-                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
-                }
+                <ConnectionResult Result="_test" Test="Connection" Class="mt-4" />
             </MudPaper>
 
             <MudPaper Outlined="true" Class="pa-4">
@@ -113,9 +111,9 @@
         }
     }
 
-    private string AccountText => !_linked ? "No Trakt account is connected yet."
-        : _expires is { } expires ? $"A Trakt account is connected. Its access token runs out on {expires} and is renewed a day before."
-        : "A Trakt account is connected.";
+    private string AccountText => !_linked ? "No Trakt account is linked yet."
+        : _expires is { } expires ? $"A Trakt account is linked. Its access token runs out on {expires} and is renewed a day before."
+        : "A Trakt account is linked.";
 
     protected override void OnInitialized()
     {
@@ -127,6 +125,7 @@
 
     private protected override async Task LoadAsync()
     {
+        await Connection.ReadingAsync();
         var (settings, hasSecret, hasToken) = await ReadAsync(async db =>
         {
             var secrets = new SecretStore(db, Protection, Time, SecretLog);
@@ -160,7 +159,7 @@
 
     private async Task UnlinkAsync()
     {
-        if (!await ConfirmAsync("Disconnect Trakt?", "The Trakt card and calendar stop showing this account until someone connects one again.", "Disconnect"))
+        if (!await ConfirmAsync("Unlink Trakt?", "The Trakt card and calendar stop showing this account until someone links one again.", "Unlink"))
         {
             return;
         }
@@ -170,7 +169,7 @@
         {
             _test = null;
             _outcome = null;
-            await ChangeInScopeAsync((services, caller) => TraktAdmin.UnlinkAsync(services, caller, CancellationToken.None), "Trakt account disconnected");
+            await ChangeInScopeAsync((services, caller) => TraktAdmin.UnlinkAsync(services, caller, CancellationToken.None), "Trakt account unlinked");
         }
         finally
         {
@@ -182,6 +181,7 @@
     {
         _busy = true;
         _test = null;
+        Connection.Start(_saved.IsDirty(_form));
         try
         {
             await using var scope = ScopeFactory.CreateAsyncScope();
@@ -200,10 +200,10 @@
     /// <summary>The word <c>/api/v2/oauth/trakt</c> came back with, in a sentence; anything else is ignored.</summary>
     private static (bool Ok, string Message)? Outcome(string word) => word switch
     {
-        "linked" => (true, "Trakt account connected."),
-        "denied" => (false, "Trakt wasn't given access. Connect again and choose Yes on Trakt's page."),
-        "expired" => (false, "That sign-in to Trakt took too long or was started elsewhere. Connect again."),
-        "refused" => (false, "Trakt refused the code. Check the client id, the client secret and the redirect URI, then connect again."),
+        "linked" => (true, "Trakt account linked."),
+        "denied" => (false, "Trakt wasn't given access. Link the account again and choose Yes on Trakt's page."),
+        "expired" => (false, "That sign-in to Trakt took too long or was started elsewhere. Link the account again."),
+        "refused" => (false, "Trakt refused the code. Check the client id, the client secret and the redirect URI, then link it again."),
         "setup" => (false, "Save the Trakt app's client id and secret first."),
         "unreachable" => (false, "Trakt couldn't be reached. Try again later."),
         _ => null,

@@ -40,13 +40,13 @@
       healthLinks.forEach(link => {
         const said = states?.[link.dataset.hpHealth];
         const text = link.querySelector('[data-hp-health-text]');
-        // A tab that doesn't ask for the dot only has one while its app is in maintenance, so no answer means none.
+        // A tab that doesn't ask for the dot only has one while its app is off on purpose, so no answer means none.
         if (!said && 'hpHealthOffOnly' in link.dataset) {
           delete link.dataset.health;
           text.textContent = '';
           return;
         }
-        const state = ['up', 'down', 'off'].includes(said) ? said : 'unknown';
+        const state = ['up', 'down', 'off', 'disabled'].includes(said) ? said : 'unknown';
         link.dataset.health = state;
         text.textContent = text.dataset[state];
       });

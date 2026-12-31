@@ -379,7 +379,8 @@ reads again, up to three times.
   signs nobody in, and neither does its second step count. Sessions from another provider end when it's turned on.
 - A second step done at SHIP is enough, so HomePort's own code isn't asked as well, whatever **Trust the provider's
   two-factor** says. When somebody needs one and SHIP didn't confirm it, whoever has a HomePort code is asked for that.
-  Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
+  Somebody who lost their authenticator app can choose **Use SHIP's second step instead** there: SHIP asks them to sign
+  in again with it, and only that same person with a second step gets in. Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
   Somebody who has no second step in SHIP either is told to set one up there.
 - A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
   names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.
@@ -544,10 +545,33 @@ Microsoft doesn't promise it for `max_age`). HomePort also asks for it in the `c
 discovery document says it reads that. Without it HomePort can't tell a new sign-in from one the provider still
 remembered, so someone at your unlocked browser could confirm without your password. The audit log then says the
 provider didn't say when they signed in. To close that gap, make the provider send `auth_time`.
+A time more than 60 seconds in the future counts as none, because then one of the two clocks is wrong.
+While HomePort follows SHIP it is required: SHIP always sends it, so an answer without it confirms nothing.
 
 Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,
 is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
 them. On the server, `admin approve-plan` can't use single sign-on: it takes a code unless asking is off.
+
+### When a provider doesn't say when people signed in
+
+Once a provider answered a confirmation without `auth_time`, its page under **Single sign-on** tells Admins so. The
+confirmation still counts (not while HomePort follows SHIP), but HomePort can't tell whether it's fresh. What to do:
+
+- **Microsoft Entra:** open HomePort's app registration, choose **Token configuration › Add optional claim › ID**, tick
+  `auth_time` and choose **Add**.
+- **Google:** HomePort can't get the time from Google, so a confirmation there may go through without a new password.
+  Confirming with a HomePort code is the surer way.
+- **Another provider:** if it can, have it put `auth_time` in its ID tokens. SHIP always does.
+
+When the time is there but more than 60 seconds ahead of HomePort's clock, the page says that instead, and so does the
+audit log. The same when a confirmation was refused because the provider's clock is more than 2 minutes behind (not for
+Entra, which can date its tokens five minutes back). Check the clock on both servers: HomePort can't know which one is
+wrong. A provider that's behind can't confirm anything until that's put right. While HomePort follows SHIP, that goes for
+a SHIP that's ahead too, and for its second step in place of a HomePort code.
+
+The note about a missing time goes away at the next sign-in or confirmation that has it, the one about the clocks only
+at the next confirmation that works. Both go when you set the provider up with another address or client id, and neither
+is shown while the provider is switched off.
 
 ### What else asks for it
 

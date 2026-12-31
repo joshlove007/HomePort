@@ -1,18 +1,26 @@
 @* The one status vocabulary of the admin pages (docs/development.md, "Admin page template"): Off, Needs setup, OK or
    Problem, each with its own colour from the shared status tokens and a dot, so it never depends on colour alone. An
-   optional detail follows in muted text ("OK · 200"). *@
-<span class="@($"hp-status hp-status-{Css}")" title="@Title">@Text@if (Detail is not null){<span class="hp-status-detail"> · @Detail</span>}</span>
+   optional detail follows in muted text ("OK · 200"). A state nobody knows yet is null and shows a dash, never a word. *@
+@if (Status is null)
+{
+    <span class="mud-text-secondary" title="@(Title ?? Unknown)"><span aria-hidden="true">—</span><span class="hp-visually-hidden">@Unknown</span></span>
+}
+else
+{
+    <span class="@($"hp-status hp-status-{Css}")" title="@Title">@Text@if (Detail is not null){<span class="hp-status-detail"> · @Detail</span>}</span>
+}
 
 @code {
+    /// <summary>Null while nobody knows yet: a dash.</summary>
     [Parameter, EditorRequired]
-    public AdminStatus Status { get; set; }
+    public AdminStatus? Status { get; set; }
 
     [Parameter]
     public string? Detail { get; set; }
 
     /// <summary>
-    /// A more exact word for the same state, where the page's subject has one ("Needs a client ID", "Ready"). The colour
-    /// and dot stay the status's own.
+    /// A more exact word for the same state, where the page's subject has one ("Reconnecting"). The colour and dot stay the
+    /// status's own.
     /// </summary>
     [Parameter]
     public string? Label { get; set; }
@@ -20,6 +28,10 @@
     /// <summary>A longer explanation on hover.</summary>
     [Parameter]
     public string? Title { get; set; }
+
+    /// <summary>What a screen reader hears for the dash, also shown on hover without a <see cref="Title"/>.</summary>
+    [Parameter]
+    public string Unknown { get; set; } = "Not checked yet";
 
     private string Css => Status switch
     {
@@ -37,5 +49,5 @@
         _ => "Off",
     };
 
-    private string Text => Label ?? Words(Status);
+    private string Text => Label ?? Words(Status ?? AdminStatus.Off);
 }

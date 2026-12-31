@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests;
 
@@ -482,6 +483,64 @@ public sealed class DatabaseTests
 
         static async Task<List<string>> KeysAsync(HomePortDb db, int userId) =>
             [.. (await db.UserIdentifiers.AsNoTracking().Where(row => row.UserId == userId).ToListAsync()).Select(row => $"{row.Kind}:{row.Key}").Order(StringComparer.Ordinal)];
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    // Without any keys a taken name would go unnoticed later.
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task HomePort_only_starts_with_account_identifiers_it_cant_update_when_it_has_some(bool readOnly, bool hasKeys)
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var file = Path.Combine(temp.Path, DatabaseSetup.DatabaseFileName);
+        await using (var db = Open())
+        {
+            await db.Database.MigrateAsync(cancel);
+            db.Users.Add(new User { Username = "Zo\u00eb", Email = "zoe@example.test" });
+            await db.SaveChangesAsync(cancel);
+            await TabSandboxMigration.ApplyAsync(db, TimeProvider.System, cancel);
+            await db.UserIdentifiers.Where(row => !hasKeys || row.Kind == UserIdentifier.EmailKind).ExecuteDeleteAsync(cancel);
+            if (!readOnly)
+            {
+                await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER no_keys BEFORE INSERT ON UserIdentifiers BEGIN SELECT RAISE(ABORT, 'full'); END", cancel);
+            }
+
+            await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode = DELETE", cancel);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var logs = new ListLoggerProvider();
+        try
+        {
+            File.SetAttributes(file, readOnly ? FileAttributes.ReadOnly : FileAttributes.Normal);
+            var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(null);
+            builder.Logging.AddProvider(logs);
+            builder.AddHomePortData(temp.Path);
+            using var app = builder.Build();
+            if (!hasKeys)
+            {
+                await Assert.ThrowsAsync<DbUpdateException>(() => app.MigrateHomePortDataAsync(cancel));
+                Assert.Contains(logs.Entries, entry => entry.Level == LogLevel.Critical && entry.Message.Contains("Check that the database file and the data folder can be written to", StringComparison.Ordinal));
+                return;
+            }
+
+            await app.MigrateHomePortDataAsync(cancel);
+            Assert.Contains(logs.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.StartsWith("Couldn't update the account identifiers", StringComparison.Ordinal));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
+
+        await using var after = Open();
+        Assert.Equal(1, await after.UserIdentifiers.CountAsync(cancel));
+        Assert.Equal("Zo\u00eb", (await HomePort.Web.Users.Identity.UserIdentity.FindForSignInAsync(after, "Zo\u00eb", cancel))?.Username);
+
+        HomePortDb Open() => new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={file};Pooling=False").Options);
     }
 
     private static async Task ExecuteAsync(System.Data.Common.DbConnection connection, string sql, CancellationToken cancel)

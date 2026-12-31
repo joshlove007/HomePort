@@ -120,7 +120,7 @@ public sealed class MoreDownloaderSettingsTests : IDisposable
 
     [Theory]
     [InlineData("/admin/homepage/rtorrent", "rTorrent", "XML-RPC address")]
-    [InlineData("/admin/homepage/utorrent", "uTorrent", "Username")]
+    [InlineData("/admin/homepage/utorrent", "uTorrent", "User name")]
     [InlineData("/admin/homepage/jdownloader", "JDownloader", "MyJD-API bridge")]
     public async Task The_settings_pages_are_for_co_admins_and_never_show_the_credential(string path, string title, string text)
     {
