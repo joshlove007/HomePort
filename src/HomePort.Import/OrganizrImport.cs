@@ -53,6 +53,7 @@ public sealed partial class OrganizrImport(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
+            var adminsBefore = await AdminsWhoCanSignInAsync(await ReadDirectoryAsync(cancellationToken), cancellationToken);
             await ImportGroupsAsync(run, cancellationToken);
             await ImportUsersAsync(run, cancellationToken);
             await ImportSessionsAsync(run, cancellationToken);
@@ -67,7 +68,7 @@ public sealed partial class OrganizrImport(
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
             images.ReportBundledImages();
-            await CheckAnAdminRemainsAsync(run, apply, cancellationToken);
+            await CheckAnAdminRemainsAsync(run, apply, adminsBefore, cancellationToken);
 
             if (apply)
             {
@@ -222,8 +223,14 @@ public sealed partial class OrganizrImport(
         /// <summary>The Organizr install's <c>uuid</c>: which installation the rows come from.</summary>
         public string SourceUuid => Loose.Text(Config.Values.GetValueOrDefault("uuid"))!;
 
-        /// <summary>Users written by this run. Only their sessions may be imported.</summary>
+        /// <summary>HomePort ids of the users written by this run.</summary>
         public HashSet<int> ImportedUserIds { get; } = [];
+
+        /// <summary>
+        /// Organizr user id to HomePort account id, for everyone this install's import has brought over: those written by
+        /// this run and the Admin running it, whose account isn't rewritten.
+        /// </summary>
+        public Dictionary<int, int> People { get; } = [];
 
         /// <summary>Secrets bound to an address the import kept (<see cref="KeptAddress"/>): neither replaced nor removed.</summary>
         public HashSet<string> HeldSecrets { get; } = new(StringComparer.Ordinal);

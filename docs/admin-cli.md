@@ -130,9 +130,10 @@ group mappings give, Admins included, so for a recovery account use one that kee
 make that identity an Admin. Quote a user name with spaces for the shell (`'Jane Doe'`); the commands HomePort prints
 are quoted already.
 
-**Moving from Organizr?** Don't create Admins first: the import keeps Organizr's user ids, so it replaces any HomePort
-account with the same id (its password, two-factor sign-in, sessions and links go). Import first and follow the
-[cutover steps](#cutover-signing-in-as-an-imported-admin) below and in [import.md](import.md).
+**Moving from Organizr?** The import leaves this account as it is
+([HomePort's own accounts](import.md#homeports-own-accounts)). An Organizr user with the same name is skipped, so pick
+another name for this one if you want both. For the imported Admins, follow the
+[cutover steps](#cutover-signing-in-as-an-imported-admin) below.
 
 **Locked out?** Run it again with another name when no Admin can sign in; the output names the Admins that already
 exist. Once you're back in, check that one of them can sign in, then sign in as that Admin and delete or disable the

@@ -21,7 +21,7 @@ public sealed class ImportOptions
     /// <summary>Image files handed over separately (the wizard's upload), matched to references by file name.</summary>
     public IReadOnlyList<string> ImageFiles { get; init; } = [];
 
-    /// <summary>Who runs the import, for the audit log.</summary>
+    /// <summary>Who runs the import, for the audit log. Their own account is never rewritten.</summary>
     public int? ActorUserId { get; init; }
 
     public string? ActorUsername { get; init; }
