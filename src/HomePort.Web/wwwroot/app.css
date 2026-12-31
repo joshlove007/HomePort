@@ -338,12 +338,42 @@ h1:focus {
   cursor: pointer;
 }
 
+/* The app's icon for a section: a picture beside the name, on the same optional tile as the app icons. */
+.hp-dock-section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+
+.hp-dock-section-icon img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+[data-icon-tiles="subtle"] .hp-dock-section-icon {
+  background: var(--hp-icon-tile);
+}
+
+/* In the menu, names line up even when only some sections have an icon. */
+.hp-dock-menu:has(.hp-dock-section-icon) .hp-dock-menu-link:not(:has(.hp-dock-section-icon))::before {
+  content: "";
+  display: inline-block;
+  width: 26px;
+}
+
 .hp-dock-link:hover,
 .hp-dock-summary:hover {
   background: var(--hp-hover);
 }
 
-.hp-dock-link[aria-current="page"] {
+.hp-dock-link[aria-current="page"],
+.hp-dock-summary[aria-current] {
   background: var(--hp-selected-bg);
   color: var(--hp-selected-text);
   font-weight: 600;
@@ -373,7 +403,8 @@ h1:focus {
 .hp-dock-summary-narrow,
 .hp-dock-more-narrow,
 .hp-dock-inline-too:not(.hp-dock-shown),
-.hp-dock-link.hp-dock-overflow {
+.hp-dock-link.hp-dock-overflow,
+.hp-dock-plain .hp-dock-section-icon {
   display: none;
 }
 
@@ -511,9 +542,33 @@ h1:focus {
 }
 
 @media (max-width: 700px) {
-  /* On a phone the name shrinks and ends in "…", so the Sections menu always fits. */
+  /* On a phone the app's name is the button for its sections: there's no room for both. A long name ends in "…". */
   .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
-    flex-shrink: 1;
+    display: none;
+  }
+
+  .hp-dock-nav {
+    margin-left: 4px;
+  }
+
+  .hp-dock-more {
+    min-width: 0;
+  }
+
+  .hp-dock-summary {
+    display: flex;
+    align-items: center;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .hp-dock-summary::after {
+    content: "";
+    flex-shrink: 0;
+    margin-left: 6px;
+    border: 5px solid transparent;
+    border-top-color: currentColor;
+    border-bottom: 0;
   }
 
   .hp-dock-link,
@@ -525,8 +580,14 @@ h1:focus {
     display: block;
   }
 
+  /* Positioned so its hidden " sections" is clipped with the name instead of widening the page. */
   .hp-dock-summary-narrow {
-    display: inline;
+    display: block;
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .hp-dock-inline-too:not(.hp-dock-shown) {
@@ -541,6 +602,13 @@ h1:focus {
   .hp-dock-menu {
     left: auto;
     right: 8px;
+  }
+}
+
+/* Still narrower: the admin gear makes room for the app's name. Admin is in the account menu too. */
+@media (max-width: 480px) {
+  .hp-header:has(.hp-dock-nav:not([hidden])) > a.hp-icon-button[href="/admin"] {
+    display: none;
   }
 }
 
