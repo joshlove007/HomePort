@@ -1,0 +1,8 @@
+<Project InitialTargets="CheckOwnWatersLibrary">
+  <!-- The shared library is a git submodule. A clone without it would fail at restore with NU1105 or a missing project,
+       which says nothing about the cure, so this runs first: before restore, build and test. -->
+  <Target Name="CheckOwnWatersLibrary">
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)external/OwnWaters/src')" Code="HOMEPORT001"
+           Text="The shared OwnWaters library is missing. Run this in the HomePort folder, then build again: git submodule update --init" />
+  </Target>
+</Project>

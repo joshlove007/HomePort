@@ -3,6 +3,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Plugins.Chat;
 using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
+using OwnWaters.UI.Theme;
 
 namespace HomePort.Web.Components.Layout;
 
@@ -73,7 +74,7 @@ public sealed record HeaderModel
     public bool ShowSignIn { get; init; }
 
     /// <summary><c>system</c>, <c>light</c> or <c>dark</c>: the <c>homeport_theme</c> cookie, absent meaning system.</summary>
-    public string Theme { get; init; } = HeaderTheme.System;
+    public string Theme { get; init; } = ThemeChoice.System;
 
     internal static async Task<HeaderModel> ForPortalAsync(HttpContext http, PortalMenu menu, bool failed)
     {
@@ -98,23 +99,8 @@ public sealed record HeaderModel
             ShowTabActions = onShell && menu.PortalTabs.Any(tab => tab.Kind == TabKind.Iframe),
             FrameUrl = current is not { Kind: TabKind.Iframe } ? null : menu.DockFor(current) is null ? current.Url : Dock.DockRules.Standalone(current.Url!),
             ShowSignIn = !path.Equals(AuthSetup.SignInPath, StringComparison.OrdinalIgnoreCase),
-            Theme = HeaderTheme.From(http),
+            Theme = ThemeCookie.From(http),
             UiLanguage = UiText.For(http.Request).Language,
         };
     }
-}
-
-/// <summary>The shared light/dark choice: the <c>homeport_theme</c> cookie, written by js/header.js.</summary>
-public static class HeaderTheme
-{
-    public const string Cookie = "homeport_theme";
-    public const string System = "system";
-    public const string Light = "light";
-    public const string Dark = "dark";
-
-    /// <summary>Browser chrome colours (<c>theme-color</c>): the header's background in each mode.</summary>
-    public const string LightColor = "#ffffff";
-    public const string DarkColor = "#0b1220";
-
-    public static string From(HttpContext http) => http.Request.Cookies[Cookie] is Light or Dark ? http.Request.Cookies[Cookie]! : System;
 }

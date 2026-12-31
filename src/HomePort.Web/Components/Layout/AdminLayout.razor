@@ -128,9 +128,9 @@
     // The header's own language; the menu and the pages under it are still English.
     private UiText Text => UiText.ForLanguage(Header?.UiLanguage);
 
-    private string Theme => Header?.Theme ?? HeaderTheme.System;
+    private string Theme => Header?.Theme ?? ThemeChoice.System;
 
-    private bool FollowsSystem => Theme is not (HeaderTheme.Light or HeaderTheme.Dark);
+    private bool FollowsSystem => Theme is not (ThemeChoice.Light or ThemeChoice.Dark);
 
     private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
 
@@ -162,7 +162,7 @@
 
         // Not prerendered: what the live connection knows; the launcher stays empty and header.js reports the theme.
         Header ??= new HeaderModel { SignedIn = user.IsSignedIn, DisplayName = user.Username ?? string.Empty, ShowAdmin = true, ShowAdminButton = false, Tag = "Admin" };
-        _isDarkMode = Theme == HeaderTheme.Dark;
+        _isDarkMode = Theme == ThemeChoice.Dark;
         await using (var scope = Scopes.CreateAsyncScope())
         {
             var frontDoor = await PortalMode.IsFrontDoorAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
@@ -227,7 +227,7 @@
             Header = Header! with { Theme = choice };
         }
 
-        _isDarkMode = FollowsSystem ? await _themeProvider.GetSystemDarkModeAsync() : Theme == HeaderTheme.Dark;
+        _isDarkMode = FollowsSystem ? await _themeProvider.GetSystemDarkModeAsync() : Theme == ThemeChoice.Dark;
         _systemKnown = true;
         StateHasChanged();
     }
@@ -236,7 +236,7 @@
     [JSInvokable]
     public Task OnThemeChange(string choice, bool dark) => InvokeAsync(() =>
     {
-        Header = Header! with { Theme = choice is HeaderTheme.Light or HeaderTheme.Dark ? choice : HeaderTheme.System };
+        Header = Header! with { Theme = choice is ThemeChoice.Light or ThemeChoice.Dark ? choice : ThemeChoice.System };
         _isDarkMode = dark;
         _systemKnown = true;
         StateHasChanged();
