@@ -138,12 +138,16 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
     public async Task The_check_and_the_simulator_refuse_what_the_gate_refuses()
     {
         var cookie = await SignInAsync();
-        async Task<HttpStatusCode> CheckAsync(string host, string page, string header = "X-Forwarded-Uri")
+        async Task<HttpStatusCode> CheckAsync(string host, string? page, string header = "X-Forwarded-Uri", string? query = null)
         {
             using var client = Client(http2: false);
-            using var request = Request("portal.example.com", $"/auth/check?app={host}", http2: false, cookie);
+            using var request = Request("portal.example.com", "/auth/check?" + (query ?? "app=" + host), http2: false, cookie);
             request.Headers.Add("X-Forwarded-For", "203.0.113.5");
-            request.Headers.Add(header, page);
+            if (page is not null)
+            {
+                request.Headers.Add(header, page);
+            }
+
             using var response = await client.SendAsync(request, Cancel);
             return response.StatusCode;
         }
@@ -152,6 +156,15 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("member.example.com", "/..%2Fadmin"));
         Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("member.example.com", "/../admin", "X-Original-URI"));
         Assert.Equal(HttpStatusCode.OK, await CheckAsync("root.example.com", "/..%2Fadmin"));
+        // A proxy that knows the app is a folder says so, also for an app HomePort only checks the group of.
+        foreach (var query in new[] { "app=root.example.com", "group=4" })
+        {
+            Assert.Equal(HttpStatusCode.OK, await CheckAsync("", "/..%2Fadmin", query: query));
+            Assert.Equal(HttpStatusCode.OK, await CheckAsync("", "/a..b", query: query + "&folder=1"));
+            Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("", "/..%2Fadmin", query: query + "&folder=1"));
+            Assert.Equal(HttpStatusCode.Forbidden, await CheckAsync("", null, query: query + "&folder=1"));
+        }
+
         Assert.Equal((HttpStatusCode.BadRequest, null), await SendAsync("member.example.com", "/..%2Fadmin", http2: false, cookie));
         Assert.Equal((HttpStatusCode.BadRequest, null), await SendAsync("member.example.com", "/..%2Fadmin", http2: false));
 

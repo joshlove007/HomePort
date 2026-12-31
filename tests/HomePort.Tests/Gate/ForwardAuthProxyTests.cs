@@ -41,6 +41,10 @@ public sealed class ForwardAuthProxyTests
     [InlineData(ForwardAuthProxy.NginxProxyManager, true, "/books")]
     [InlineData(ForwardAuthProxy.Traefik, true, "/books")]
     [InlineData(ForwardAuthProxy.Caddy, true, "/books")]
+    [InlineData(ForwardAuthProxy.Nginx, false, "/books")]
+    [InlineData(ForwardAuthProxy.NginxProxyManager, false, "/books")]
+    [InlineData(ForwardAuthProxy.Traefik, false, "/books")]
+    [InlineData(ForwardAuthProxy.Caddy, false, "/books")]
     public async Task A_real_proxy_takes_it_and_checks_with_HomePort(ForwardAuthProxy proxy, bool byRules, string basePath = "")
     {
         await using var backend = await GateBackend.StartAsync();
@@ -88,6 +92,25 @@ public sealed class ForwardAuthProxyTests
         (status, _, _) = await running.GetAsync("/", tooLowCookies);
         Assert.Equal(HttpStatusCode.Forbidden, status);
 
+        if (basePath.Length > 0)
+        {
+            // However it's written, the rest of the app's server stays out of reach. The app itself resolves what it gets.
+            foreach (var above in new[] { "/../admin", "/%2e%2e/admin", "/calendar/../../admin" })
+            {
+                (status, _, _) = await running.GetAsync(above, cookies);
+                Assert.True(running.Asked is null || running.Asked.StartsWith(basePath + "/", StringComparison.Ordinal), $"{above}: {status} {running.Asked}");
+            }
+
+            foreach (var above in new[] { "/..%2Fadmin", "/calendar%2f..%2f..%2fadmin", "/..%5Cadmin", "/..;/admin", "/%2e%2e;a=b/admin" })
+            {
+                (status, _, _) = await running.GetAsync(above, cookies);
+                Assert.True(status is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest, $"{above}: {status} {running.Asked}");
+            }
+
+            (status, _, _) = await running.GetAsync("/a..b;v=1/c", cookies);
+            Assert.Equal((HttpStatusCode.OK, basePath + "/a..b;v=1/c"), (status, running.Asked));
+        }
+
         if (byRules)
         {
             if (proxy is ForwardAuthProxy.Nginx or ForwardAuthProxy.NginxProxyManager)
@@ -95,16 +118,6 @@ public sealed class ForwardAuthProxyTests
                 // The app gets the path HomePort checked, not nginx's reading of it.
                 await running.GetAsync("/calendar%2Fweek", cookies);
                 Assert.Equal(basePath + "/calendar%2Fweek", running.Asked);
-            }
-
-            if (basePath.Length > 0)
-            {
-                // However it's written, the rest of the app's server stays out of reach. The app itself resolves what it gets.
-                foreach (var above in new[] { "/../admin", "/%2e%2e/admin", "/calendar/../../admin" })
-                {
-                    (status, _, _) = await running.GetAsync(above, cookies);
-                    Assert.True(running.Asked is null || running.Asked.StartsWith(basePath + "/", StringComparison.Ordinal), $"{above}: {status} {running.Asked}");
-                }
             }
 
             // Nobody is signed in here, so nothing HomePort says replaces the browser's own claims: they have to go.

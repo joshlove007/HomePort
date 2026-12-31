@@ -160,6 +160,11 @@ internal static class ForwardAuthEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        if (LeavesFolder(http, route: null))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
         var threshold = await ThresholdAsync(http, query["group"].FirstOrDefault(), GroupLevels.AnySignedIn, cancellationToken);
         // As with app=: the Organizr cookie doesn't count on another site's request. Without the app's name (no proxy said
         // it), the app is on the cookie's own domain or, when only HomePort's host has the cookie, there on another port.
@@ -222,8 +227,7 @@ internal static class ForwardAuthEndpoints
 
         var access = forwarded is { } path ? GatePathRules.Access(route, path) : GatePathRules.UnknownPathAccess(route);
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
-        // A path the gate would refuse is refused here too, in whichever header it came.
-        if (access.Refuses(lan) || http.Request.Headers["X-Forwarded-Uri"].Concat(http.Request.Headers["X-Original-URI"]).Any(uri => GatePaths.Refuses(route, uri?.Split('?')[0])))
+        if (access.Refuses(lan) || LeavesFolder(http, route))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -256,6 +260,18 @@ internal static class ForwardAuthEndpoints
         }
 
         return Results.StatusCode(StatusCodes.Status200OK);
+    }
+
+    /// <summary>
+    /// Whether the page, in whichever header it came, may climb out of the app's folder on its server
+    /// (<see cref="GatePaths"/>): the gate's rule for <paramref name="route"/>, or for any app whose proxy says
+    /// <c>folder=1</c>. Such a proxy always names the page, so without one the answer is yes.
+    /// </summary>
+    private static bool LeavesFolder(HttpContext http, GateRoute? route)
+    {
+        List<string?> pages = [.. http.Request.Headers["X-Forwarded-Uri"].Concat(http.Request.Headers["X-Original-URI"]).Select(uri => uri?.Split('?')[0])];
+        return http.Request.Query["folder"].ToString() == "1" ? pages.Count == 0 || pages.Any(GatePaths.MayClimb)
+            : route is not null && pages.Any(page => GatePaths.Refuses(route, page));
     }
 
     /// <summary>

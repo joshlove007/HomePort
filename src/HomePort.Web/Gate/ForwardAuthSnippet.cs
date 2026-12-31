@@ -60,6 +60,12 @@ public static partial class ForwardAuthSnippet
         }
 
         var query = app.Group is { } group ? "group=" + group.ToString(CultureInfo.InvariantCulture) : "app=" + host;
+        if (backend.Path.Length > 0)
+        {
+            // HomePort refuses what leads out of the app's folder, for every proxy alike (GatePaths).
+            query += "&folder=1";
+        }
+
         var text = proxy switch
         {
             ForwardAuthProxy.Nginx => Nginx(host, check, query, backend),
@@ -221,12 +227,9 @@ public static partial class ForwardAuthSnippet
         var proxy = anyCertificate && backend.Address.StartsWith("https:", StringComparison.Ordinal)
             ? $"reverse_proxy {backend.Address} {{\n            transport http {{\n                tls_insecure_skip_verify\n            }}\n        }}"
             : $"reverse_proxy {Plain(backend.Address)}";
-        var stay = string.Empty;
         if (backend.Path.Length > 0)
         {
             proxy = $"rewrite * {backend.Path}{{uri}}\n        {proxy}";
-            // Caddy's path matchers tidy the path up before they look, and rewrite doesn't: this one sees it as it's passed on.
-            stay = $"        # Nobody gets above {backend.Path} with .. in the address.\n        @above vars_regexp {{path}} `(^|[/\\\\])\\.\\.([/\\\\]|$)`\n        respond @above 400\n";
         }
 
         return $$"""
@@ -234,7 +237,7 @@ public static partial class ForwardAuthSnippet
                 # `route` keeps this order (Caddy otherwise runs forward_auth before request_header):
                 # drop whatever the browser sent, then forward_auth copies HomePort's values in.
                 route {
-            {{stay}}{{Lines(Spellings.Select(header => $"        request_header -{header}"))}}
+            {{Lines(Spellings.Select(header => $"        request_header -{header}"))}}
                     forward_auth {{Plain(check)}} {
                         uri /auth/check?{{query}}&redirect=1
                         # HomePort by its own name; the app's host goes along in X-Forwarded-Host.
