@@ -84,23 +84,24 @@ internal static class ShipDirectoryAdmin
         return new ShipLocalState(
             [
                 .. users.Select(u => new ShipPlanAccount(u.Id, u.Username, u.PrincipalName, u.Email, u.GroupId, u.Disabled, u.IdentifiersTrusted, u.OwnPassword,
-                    ShipIds(u.DirectoryObjectId, links[(u.Id, true)]), [.. tokens[u.Id]])
+                    ShipIds(links[(u.Id, true)]), [.. tokens[u.Id]])
                 {
-                    OldShipIds = ShipIds(null, links[(u.Id, false)]),
+                    DirectoryId = u.DirectoryObjectId,
+                    OldShipIds = ShipIds(links[(u.Id, false)]),
                 }),
             ],
             ldap.UsedForSignIn, jellyfin.Enabled, jellyfin.QuickConnectForOidc, seerr.Enabled);
     }
 
     /// <summary>
-    /// The links to plan with: what's chosen on the page, with the groups that were inside each when it was saved. A
-    /// link to another group starts afresh. Only the missing groups the Admin accepted are left out.
+    /// The links to plan with: what's chosen on the page, with the groups that were inside each when it was saved, also
+    /// when it was saved for another level. A link to another group starts afresh. Only the missing groups the Admin accepted are left out.
     /// </summary>
     public static List<ShipLevelLink> Draft(ShipDirectorySettings saved, IEnumerable<ShipLinkChoice> choices, ShipSnapshot snapshot) =>
         [
             .. choices.Select(choice =>
             {
-                var before = saved.Links.FirstOrDefault(l => l.GroupId == choice.GroupId && l.ShipGroupId == choice.ShipGroupId);
+                var before = Saved(saved, choice.ShipGroupId);
                 var known = before?.Nested ?? [];
                 return new ShipLevelLink
                 {
@@ -116,10 +117,13 @@ internal static class ShipDirectoryAdmin
     /// The groups saved inside a level's group that SHIP no longer mentions, which an Admin may accept as taken out on
     /// purpose. None while the level's own group is missing, and none that SHIP itself still says is inside a group.
     /// </summary>
-    public static List<ShipNestedGroup> CanAccept(ShipDirectorySettings saved, int groupId, Guid shipGroupId, ShipSnapshot snapshot) =>
-        saved.Links.FirstOrDefault(l => l.GroupId == groupId && l.ShipGroupId == shipGroupId) is { } link && snapshot.Groups.ContainsKey(shipGroupId)
+    public static List<ShipNestedGroup> CanAccept(ShipDirectorySettings saved, Guid shipGroupId, ShipSnapshot snapshot) =>
+        Saved(saved, shipGroupId) is { } link && snapshot.Groups.ContainsKey(shipGroupId)
             ? [.. link.Nested.Where(n => !snapshot.Groups.ContainsKey(n.Id) && !snapshot.Groups.Values.Any(g => g.MemberGroups.Contains(n.Id))).DistinctBy(n => n.Id)]
             : [];
+
+    // What was inside a group belongs to that group, whichever level it gave. A group is only ever linked to one level.
+    private static ShipLevelLink? Saved(ShipDirectorySettings saved, Guid shipGroupId) => saved.Links.FirstOrDefault(l => l.ShipGroupId == shipGroupId);
 
     /// <summary>Whether <paramref name="accepted"/> is nothing, or exactly the groups that can be accepted now.</summary>
     public static bool StillAccepted(IReadOnlyCollection<Guid> accepted, IEnumerable<ShipNestedGroup> missing) =>
@@ -159,7 +163,7 @@ internal static class ShipDirectoryAdmin
         }
 
         // The Admin's word covers the groups they were shown, not whatever is missing by now.
-        if (choices.Any(c => c.Accepted is { } accepted && !StillAccepted(accepted, CanAccept(saved, c.GroupId, c.ShipGroupId, snapshot))))
+        if (choices.Any(c => c.Accepted is { } accepted && !StillAccepted(accepted, CanAccept(saved, c.ShipGroupId, snapshot))))
         {
             return new(StatusCodes.Status409Conflict, "The missing groups aren't the ones you ticked any more. Read SHIP again and check which ones are missing.");
         }
@@ -197,8 +201,8 @@ internal static class ShipDirectoryAdmin
         foreach (var level in before.Links.Concat(after.Links).Select(l => l.GroupId).Distinct().Order())
         {
             var (old, now) = (before.Links.FirstOrDefault(l => l.GroupId == level), after.Links.FirstOrDefault(l => l.GroupId == level));
-            var accepted = old is null || old.ShipGroupId != now?.ShipGroupId ? []
-                : old.Nested.Where(n => choices.Any(c => c.GroupId == level && c.Accepted?.Contains(n.Id) == true)).Select(n => $"{Describe(n.Name, n.Id)} accepted as taken out").ToList();
+            var accepted = now is null || Saved(before, now.ShipGroupId) is not { } inside ? []
+                : inside.Nested.Where(n => choices.Any(c => c.GroupId == level && c.Accepted?.Contains(n.Id) == true)).Select(n => $"{Describe(n.Name, n.Id)} accepted as taken out").ToList();
             var same = old?.ShipGroupId == now?.ShipGroupId;
             var text = $"{Clip(GroupLabels.Name(level, groups))}: {(same ? $"still {Describe(now)}" : $"{Describe(old)} → {Describe(now)}")}";
             lines.Add((!same || accepted.Count > 0, text));
@@ -235,6 +239,6 @@ internal static class ShipDirectoryAdmin
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 
     // SHIP's subject is the directory's objectGUID, the same id a directory sign-in stores.
-    private static List<Guid> ShipIds(Guid? directoryId, IEnumerable<string> subjects) =>
-        [.. subjects.Select(s => Guid.TryParse(s, out var id) ? id : (Guid?)null).Append(directoryId).OfType<Guid>().Distinct()];
+    private static List<Guid> ShipIds(IEnumerable<string> subjects) =>
+        [.. subjects.Select(s => Guid.TryParse(s, out var id) ? id : (Guid?)null).OfType<Guid>().Distinct()];
 }

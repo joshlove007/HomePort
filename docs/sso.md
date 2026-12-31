@@ -237,10 +237,12 @@ to a different directory, and the page says so.
 Someone in none of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
 changes in HomePort too, so apps that know people by user name may see a new person. If somebody else in HomePort
 already has the new name, the old one stays and the preview shows it as something to sort out. That only stops the
-rename: someone who is disabled in SHIP or loses a level still does.
+rename: someone who is disabled in SHIP or loses a level still does. The same goes for an account that's tied to two
+people: it never keeps more than the better of the two would have.
 
 **The list** starts with what matters most: people who would lose access or get a lower level, then new Admins and
-Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search by name to find someone.
+Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search finds people by
+their name in HomePort and in SHIP.
 
 **When a group is missing.** If SHIP no longer lists a level's group, or a group that was inside it when you saved the
 levels, the page says so. People who could lose a level because of that are shown under **Can't tell yet** and keep
@@ -251,6 +253,9 @@ when you last saved.
 **Service accounts.** If SHIP lets everyone use HomePort, that includes service accounts (older SHIPs also send Windows'
 own Administrator and Guest). Anyone new without an email address is listed first and marked, so you can spot them. To
 keep them out, take them out of the linked groups in SHIP.
+
+**Older versions of SHIP** can leave people out without saying so, when a group in SHIP's settings for HomePort was
+renamed. The page says when SHIP needs an update for that.
 
 **When SHIP can't be read,** can't find one of the groups in its settings for HomePort, or its answer is incomplete,
 HomePort throws the whole answer away and says what to fix. If something changes while HomePort is reading, it reads

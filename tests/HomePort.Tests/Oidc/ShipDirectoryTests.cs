@@ -156,8 +156,11 @@ public sealed class ShipDirectoryTests : IDisposable
     public async Task An_older_ship_without_totals_is_fine_but_totals_that_never_match_are_not()
     {
         _test.Ship.Person("alex");
+        Assert.True((await ReadAsync()).HasTotals);
         _test.Ship.Totals = false;
-        Assert.Single((await ReadAsync()).People);
+        var older = await ReadAsync();
+        Assert.Single(older.People);
+        Assert.False(older.HasTotals);
 
         var reads = 0;
         _test.Ship.Instead = request =>
@@ -271,7 +274,7 @@ public sealed class ShipDirectoryTests : IDisposable
         var local = await LocalAsync(FakeIdp.Issuer);
 
         Assert.Equal([id], local.Accounts.Single(a => a.Username == "linked").ShipIds);
-        Assert.Equal([id], local.Accounts.Single(a => a.Username == "directory").ShipIds);
+        Assert.Equal(id, local.Accounts.Single(a => a.Username == "directory").DirectoryId);
         Assert.Empty(local.Accounts.Single(a => a.Username == "linked").OldShipIds);
 
         // The same link once SHIP has another address. Another provider's ids never count.
@@ -317,7 +320,7 @@ public sealed class ShipDirectoryTests : IDisposable
 
         // The preview still holds the level for the group nobody ticked, and saving is refused.
         Assert.Equal(second, Assert.Single(Assert.Single(ShipDirectoryAdmin.Draft(saved, [ticked], snapshot)).Nested).Id);
-        Assert.False(ShipDirectoryAdmin.StillAccepted([first], ShipDirectoryAdmin.CanAccept(saved, GroupLevels.Admin, admins, snapshot)));
+        Assert.False(ShipDirectoryAdmin.StillAccepted([first], ShipDirectoryAdmin.CanAccept(saved, admins, snapshot)));
         Assert.Equal(409, (await SaveAsync(caller, snapshot, ticked))!.Status);
         Assert.Equal(2, Assert.Single((await SavedAsync()).Links).Nested.Count);
 
@@ -325,6 +328,28 @@ public sealed class ShipDirectoryTests : IDisposable
         Assert.Empty(Assert.Single((await SavedAsync()).Links).Nested);
         // Once nothing is missing there's nothing to accept.
         Assert.Equal(409, (await SaveAsync(caller, snapshot, ticked))!.Status);
+    }
+
+    [Fact]
+    public async Task Moving_a_group_to_another_level_keeps_its_missing_groups_until_they_are_accepted()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        var caller = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var night = _test.Ship.Group("Night", [_test.Ship.Person("alex")]);
+        var staff = _test.Ship.Group("Staff", [_test.Ship.Person("root")], [night]);
+        Assert.Null(await SaveAsync(caller, _test.Ship.Snapshot(), new ShipLinkChoice(GroupLevels.CoAdmin, staff)));
+        _test.Ship.Drop(night);
+        var snapshot = _test.Ship.Snapshot();
+
+        Assert.Equal(night, Assert.Single(ShipDirectoryAdmin.CanAccept(await SavedAsync(), staff, snapshot)).Id);
+        Assert.Null(await SaveAsync(caller, snapshot, new ShipLinkChoice(GroupLevels.Admin, staff)));
+        Assert.Equal(night, Assert.Single(Assert.Single((await SavedAsync()).Links).Nested).Id);
+
+        // Moved again, and accepted this time: the log says so.
+        Assert.Null(await SaveAsync(caller, snapshot, new ShipLinkChoice(GroupLevels.CoAdmin, staff, [night])));
+        Assert.Empty(Assert.Single((await SavedAsync()).Links).Nested);
+        var last = await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == ShipDirectoryAdmin.LinksAction).OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Ct));
+        Assert.Contains($"\"Night\" ({night}) accepted as taken out", last, StringComparison.Ordinal);
     }
 
     [Fact]

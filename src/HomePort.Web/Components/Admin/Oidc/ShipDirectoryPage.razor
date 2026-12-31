@@ -45,6 +45,14 @@
                 <MudAlert Severity="Severity.Warning" Class="mb-4">@problem</MudAlert>
             }
 
+            @if (_snapshot is { HasTotals: false })
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-4">
+                    SHIP needs an update before HomePort can follow it. When a group in this version's settings for HomePort is renamed, its people disappear from the
+                    answer without a warning, and it would look as if they had left.
+                </MudAlert>
+            }
+
             @if (_snapshot is not null)
             {
                 <MudCard Outlined="true" Class="mb-4">
@@ -277,7 +285,7 @@
 
     private void FindMissing() =>
         _missing = _snapshot is not { } snapshot ? []
-            : _choices.Where(c => c.ShipGroupId is not null).ToDictionary(c => c.GroupId, c => ShipDirectoryAdmin.CanAccept(_stored, c.GroupId, c.ShipGroupId!.Value, snapshot));
+            : _choices.Where(c => c.ShipGroupId is not null).ToDictionary(c => c.GroupId, c => ShipDirectoryAdmin.CanAccept(_stored, c.ShipGroupId!.Value, snapshot));
 
     private List<ShipNestedGroup> Missing(Choice choice) => _missing.GetValueOrDefault(choice.GroupId) ?? [];
 

@@ -6,7 +6,8 @@ namespace HomePort.Web.Auth.ShipDirectory;
 /// <summary>
 /// Works out what following SHIP would do to HomePort's accounts, from a snapshot, the level links and the accounts as
 /// they are. The objectGUID always decides who somebody is, whatever SHIP's address; a user name only ever ties an
-/// account that has no SHIP id yet. Disabled in SHIP wins over any trouble with a name.
+/// account that has no SHIP id yet. Losing access or a level wins over any conflict, except when a doubtful user name is
+/// all that ties an account to a person: that never takes access from what may be somebody else's account.
 /// </summary>
 internal static class ShipPlanner
 {
@@ -32,39 +33,25 @@ internal static class ShipPlanner
 
         var rows = new List<ShipPlanRow>();
         var handled = new HashSet<int>();
-        var ended = new HashSet<int>();
         foreach (var person in snapshot.People.Values.OrderBy(p => p.Username, StringComparer.OrdinalIgnoreCase))
         {
-            int? target = person.Enabled && levelOf.TryGetValue(person.Id, out var level) ? level : null;
+            var target = Target(person);
             var nameUsedTwice = sameName.Contains(UserIdentity.Key(person.Username));
             var match = directory.Match(person, nameUsedTwice);
+            if (match is { ById: true, Problem: { } unclear })
+            {
+                rows.AddRange(match.Accounts.Where(a => handled.Add(a.Id)).Select(a => Unclear(person, a, directory, Target, unclear, frozen)));
+                continue;
+            }
+
             handled.UnionWith(match.Accounts.Select(a => a.Id));
             if (match.Problem is { } problem)
             {
-                // Whoever the account turns out to be, it ends: by id it's only tied to disabled people, and by name it's
-                // either this disabled person or nobody.
-                List<ShipPlanAccount> active = [.. match.Accounts.Where(a => !a.Disabled)];
-                List<ShipPlanAccount> ending = person.Enabled ? [] : [.. active.Where(a => match.ById ? directory.OnlyDisabledPeople(a) : !nameUsedTwice)];
-                foreach (var account in ending.Where(a => ended.Add(a.Id)))
-                {
-                    var row = new ShipPlanRow(ShipOutcome.LosesAccess, account.Username, account.Id, person.Id, account.GroupId, null)
-                    {
-                        ByName = !match.ById,
-                        Detail = $"Disabled in SHIP. {problem}",
-                    };
-                    rows.Add(match.ById ? row : Keep(row, frozen));
-                }
-
-                if (active.Count > 0 && ending.Count == active.Count)
-                {
-                    continue;
-                }
-
                 // Somebody without access whose name happens to be taken is nothing to sort out.
-                if (match.ById || target is not null || match.Accounts.Any(a => !a.Disabled))
+                if (target is not null || match.Accounts.Any(a => !a.Disabled))
                 {
                     var one = match.Accounts.Count == 1 ? match.Accounts[0] : null;
-                    rows.Add(new ShipPlanRow(ShipOutcome.Conflict, person.Username, one?.Id, person.Id, Level(one), Level(one)) { Detail = problem });
+                    rows.Add(new ShipPlanRow(ShipOutcome.Conflict, person.Username, one?.Id, person.Id, Level(one), Level(one)) { ByName = true, DisplayName = person.DisplayName, Detail = problem });
                 }
             }
             else if (match.Accounts.Count == 0)
@@ -76,6 +63,8 @@ internal static class ShipPlanner
                 rows.Add(Known(person, match, target, frozen));
             }
         }
+
+        int? Target(ShipPerson person) => person.Enabled && levelOf.TryGetValue(person.Id, out var level) ? level : null;
 
         foreach (var account in accounts.Where(a => !a.Disabled && !handled.Contains(a.Id)).OrderBy(a => a.Username, StringComparer.OrdinalIgnoreCase))
         {
@@ -163,13 +152,49 @@ internal static class ShipPlanner
             };
     }
 
+    /// <summary>
+    /// An account tied by id to more than one person, or one of several accounts tied to the same person. Whoever it is, it
+    /// can't have more than the best of the people it's tied to, so what all of them lose is lost. Otherwise it stays as it is.
+    /// </summary>
+    private static ShipPlanRow Unclear(ShipPerson person, ShipPlanAccount account, Accounts directory, Func<ShipPerson, int?> targetOf, string problem, int[] frozen)
+    {
+        var people = directory.People(account);
+        var row = new ShipPlanRow(ShipOutcome.Conflict, account.Username, account.Id, person.Id, account.GroupId, account.GroupId)
+        {
+            Ambiguous = true,
+            DisplayName = person.DisplayName,
+            ShipName = person.Username,
+            Detail = problem,
+        };
+        if (account.Disabled)
+        {
+            return row with { Outcome = ShipOutcome.StaysDisabled, Before = null, After = null };
+        }
+
+        if (people.All(p => !p.Enabled) && !directory.HasUnlistedLink(account))
+        {
+            return row with { Outcome = ShipOutcome.LosesAccess, After = null, Detail = $"Disabled in SHIP. {problem}" };
+        }
+
+        var best = people.Min(targetOf);
+        return best is null ? Keep(row with { Outcome = people.All(p => !p.Enabled) ? ShipOutcome.LosesAccess : ShipOutcome.NotInLinkedGroup, After = null }, frozen)
+            : best > account.GroupId ? Keep(row with { Outcome = ShipOutcome.LevelChange, After = best }, frozen)
+            : row;
+    }
+
     private static ShipPlanRow Known(ShipPerson person, ShipMatch match, int? target, int[] frozen)
     {
         var account = match.Accounts[0];
         // A taken name only stops the rename. Whether they have access, and which level, doesn't depend on it.
-        var row = new ShipPlanRow(ShipOutcome.NoChange, account.Username, account.Id, person.Id, account.GroupId, target) { ByName = !match.ById, NameTaken = match.NameTaken is not null };
+        var row = new ShipPlanRow(ShipOutcome.NoChange, account.Username, account.Id, person.Id, account.GroupId, target)
+        {
+            ByName = !match.ById,
+            NameTaken = match.NameTaken is not null,
+            DisplayName = person.DisplayName,
+            ShipName = person.Username,
+        };
         var rename = match.NameTaken ?? (account.Username == person.Username ? null : $"The user name becomes \"{person.Username}\". Apps that know people by user name may see a new person.");
-        var moved = match.ById && !account.ShipIds.Contains(person.Id) ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
+        var moved = match.ById && !account.ShipIds.Contains(person.Id) && account.DirectoryId != person.Id ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
         var note = Join(Join(rename, moved), person.Locked ? LockedNote : null);
         if (account.Disabled)
         {
@@ -196,7 +221,7 @@ internal static class ShipPlanner
         var better = frozen.Where(level => row.After is null || level < row.After).ToList();
         return better.Count == 0
             ? row
-            : row with { Outcome = ShipOutcome.CantTell, After = Math.Max(better.Min(), row.Before!.Value), Detail = Join("Can't tell while a group is missing from SHIP's answer. Fix that first.", row.NameTaken ? row.Detail : null) };
+            : row with { Outcome = ShipOutcome.CantTell, After = Math.Max(better.Min(), row.Before!.Value), Detail = Join("Can't tell while a group is missing from SHIP's answer. Fix that first.", row.NameTaken || row.Ambiguous ? row.Detail : null) };
     }
 
     private static ShipPlan Finish(List<ShipPlanRow> rows, List<ShipLevelState> levels, IReadOnlyList<ShipPlanAccount> accounts)
@@ -245,8 +270,8 @@ internal static class ShipPlanner
         public Accounts(IReadOnlyList<ShipPlanAccount> accounts, ShipSnapshot snapshot)
         {
             _snapshot = snapshot;
-            _byShipId = accounts.SelectMany(a => a.ShipIds.Union(a.OldShipIds).Select(id => (id, a))).ToLookup(x => x.id, x => x.a);
-            UnknownIds = _byShipId.Any(known => snapshot.People.ContainsKey(known.Key)) ? 0 : accounts.Count(a => !a.Disabled && HasShipId(a));
+            _byShipId = accounts.SelectMany(a => AllIds(a).Select(id => (id, a))).ToLookup(x => x.id, x => x.a);
+            UnknownIds = _byShipId.Any(known => snapshot.People.ContainsKey(known.Key)) ? 0 : accounts.Count(a => !a.Disabled && AllIds(a).Any());
             _byAnyName = accounts
                 .SelectMany(a => new[] { a.Username, a.PrincipalName, a.Email }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => UserIdentity.Key(n!)).Distinct().Select(key => (key, a)))
                 .ToLookup(x => x.key, x => x.a, StringComparer.Ordinal);
@@ -255,14 +280,18 @@ internal static class ShipPlanner
 
         public int UnknownIds { get; }
 
-        /// <summary>Whether everybody in SHIP this account is tied to is disabled there.</summary>
-        public bool OnlyDisabledPeople(ShipPlanAccount account) =>
-            Ids(account).All(id => _snapshot.People.TryGetValue(id, out var person) && !person.Enabled);
+        /// <summary>
+        /// Everybody in SHIP's answer this account is tied to by an id. An id nobody has there says nothing, once another
+        /// one is found: it's from an old address, or from a directory SHIP doesn't read.
+        /// </summary>
+        public IReadOnlyList<ShipPerson> People(ShipPlanAccount account) =>
+            [.. AllIds(account).Where(_snapshot.People.ContainsKey).Select(id => _snapshot.People[id]).OrderBy(p => p.Username, StringComparer.OrdinalIgnoreCase)];
 
-        private static bool HasShipId(ShipPlanAccount account) => account.ShipIds.Count > 0 || account.OldShipIds.Count > 0;
+        /// <summary>Whether it signs in at today's SHIP as somebody who isn't in the answer. Unlike the other ids, that one was SHIP's own.</summary>
+        public bool HasUnlistedLink(ShipPlanAccount account) => !account.ShipIds.All(_snapshot.People.ContainsKey);
 
-        // An id from an old address that isn't in the feed is from another directory and says nothing about today's.
-        private IEnumerable<Guid> Ids(ShipPlanAccount account) => account.ShipIds.Union(account.OldShipIds.Where(_snapshot.People.ContainsKey));
+        private static IEnumerable<Guid> AllIds(ShipPlanAccount account) =>
+            account.ShipIds.Concat(account.OldShipIds).Concat(account.DirectoryId is { } id ? [id] : []).Distinct();
 
         public IReadOnlyList<ShipPlanAccount> SameEmail(ShipPerson person) =>
             string.IsNullOrWhiteSpace(person.Email) ? [] : [.. _byEmail[UserIdentity.Key(person.Email)].Take(3)];
@@ -279,8 +308,10 @@ internal static class ShipPlanner
             if (known.Count == 1)
             {
                 var account = known[0];
-                return Ids(account).Count() > 1
-                    ? new(known, true, $"\"{account.Username}\" is tied to two different people in SHIP. Unlink SHIP from it and let them sign in again.")
+                return People(account) is { Count: > 1 } people
+                    ? new(known, true, $"\"{account.Username}\" is tied to different people in SHIP: {string.Join(", ", people.Select(p => $"\"{p.Username}\""))}. Unlink SHIP from it and let them sign in again.")
+                    : HasUnlistedLink(account)
+                    ? new(known, true, $"\"{account.Username}\" is \"{person.Username}\" by one id, but it also signs in as somebody SHIP doesn't list. Unlink SHIP from it and let them sign in again.")
                     : UserIdentity.Key(account.Username) != key && (nameUsedTwice || _byAnyName[key].Any(a => a.Id != account.Id))
                         ? new(known, true, NameTaken: $"Their new user name \"{person.Username}\" already belongs to somebody else in HomePort, so they keep the old one. Change one of the two.")
                         : new(known, true);
@@ -298,11 +329,11 @@ internal static class ShipPlanner
                 nameUsedTwice ? "Two people in SHIP have this user name."
                 : same is null ? $"The user name is already the email or sign-in name of \"{named[0].Username}\"."
                 : named.Count > 1 ? "More than one HomePort account uses this name."
-                : HasShipId(same) ? "The account with this user name is tied to a different person's SHIP id. SHIP may have given the name to somebody new, who must not get the old account."
+                : AllIds(same).Any() ? "The account with this user name is tied to a different person's SHIP id. SHIP may have given the name to somebody new, who must not get the old account."
                 : !same.NameTrusted ? "HomePort can't be sure this account is theirs, because nobody vouched for its user name. Check who it is, then link it to SHIP."
                 : null;
             // An account that already belongs to another person isn't this one's to report on.
-            return new(same is null || HasShipId(same) ? [] : [same], false, problem);
+            return new(same is null || AllIds(same).Any() ? [] : [same], false, problem);
         }
     }
 }

@@ -42,5 +42,6 @@ internal static class ShipPreview
     public static IReadOnlyList<ShipPlanRow> Search(IReadOnlyList<ShipPlanRow> rows, string? text) =>
         string.IsNullOrWhiteSpace(text)
             ? rows
-            : [.. rows.Where(r => r.Name.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase) || r.DisplayName?.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase) == true)];
+            : [.. rows.Where(r => r.Name.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase) || r.DisplayName?.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase) == true ||
+                r.ShipName?.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase) == true)];
 }

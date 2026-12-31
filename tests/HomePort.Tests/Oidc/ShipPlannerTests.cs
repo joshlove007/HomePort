@@ -101,7 +101,9 @@ public sealed class ShipPlannerTests : IDisposable
             Account(3, "a", GroupLevels.User, three), Account(4, "b", GroupLevels.User, three));
 
         Assert.All(plan.Rows.Where(r => r.ShipId is not null), row => Assert.Equal(ShipOutcome.Conflict, row.Outcome));
-        Assert.Equal(5, plan.Of(ShipOutcome.Conflict).Count());
+        // Both accounts of "three" are listed.
+        Assert.Equal(6, plan.Of(ShipOutcome.Conflict).Count());
+        Assert.All(plan.Rows.Where(r => r is { ShipId: not null, AccountId: not null }), row => Assert.Equal(row.ShipId != three, row.ByName));
         Assert.Equal("other", Assert.Single(plan.Of(ShipOutcome.LosesAccess)).Name);
     }
 
@@ -116,7 +118,7 @@ public sealed class ShipPlannerTests : IDisposable
         foreach (var (id, expected) in rule.Expected)
         {
             var row = Assert.Single(plan.Rows, r => r.AccountId == id);
-            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId));
+            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId, row.NeedsSorting));
             var account = rule.Accounts.Single(a => a.Id == id);
             Assert.Equal(account.GroupId == GroupLevels.Admin && expected.Level != GroupLevels.Admin, plan.StoppedTokens.Any(t => t.Owner == account.Username));
         }
@@ -170,6 +172,19 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal([1, 1, 1, 1, 300], sections.Select(s => s.Rows.Count));
         Assert.Equal(plan.Rows.Count, sections.Sum(s => s.Rows.Count));
         Assert.Equal("new299", Assert.Single(ShipPreview.Search(sections[^1].Rows, " NEW299 ")).Name);
+    }
+
+    [Fact]
+    public void Search_finds_an_account_by_its_names_in_ship_too()
+    {
+        var alex = _ship.Person("alexandra");
+        _ship.Items[^1]["displayName"] = "Alexandra Example";
+        var family = _ship.Group("Family", [alex]);
+
+        var plan = Plan([Link(GroupLevels.User, family)], Account(1, "alex", GroupLevels.User, alex));
+
+        Assert.All("alex,alexandra,a example".Split(','), text => Assert.Single(ShipPreview.Search(plan.Rows, text)));
+        Assert.Empty(ShipPreview.Search(plan.Rows, "robin"));
     }
 
     [Fact]
