@@ -831,10 +831,16 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `TabLink.razor`). It repeats what `GateHealth`'s last round saw (unknown before the first one, and after a timeout), so
   a tab the gate doesn't check has no dot and nothing is contacted for it. The tab's address must be the app's, with
   HomePort's own scheme and port (another port is another service, `PortalMenu.HealthRouteFor`), and the gate must let the
-  person in there (`GateRules.LetsIn`); `Tab.PingUrl` is only kept for the
+  person in there (`GateRules.LetsIn`). An app in maintenance is `off` for the people it would let in, on every tab, with
+  or without the setting: greyed and marked "Off", and without the setting `portal.js` takes that away once it's over
+  (`data-hp-health-off-only`). *Admin > Tabs* switches the dots of all the tabs the gate checks at once (`TabDots`, one
+  `tab.dots` audit entry). `Tab.PingUrl` is only kept for the
   Organizr-compatible routes and the API. Each state has its own shape, and its words follow the name for screen readers.
-  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"unknown"}`, the caller's own tabs only) once a
+  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"off"|"unknown"}`, the caller's own tabs only) once a
   minute while the page is visible; that request never renews the session cookie or counts as "Last active" (`SessionCookie.IsUnattended`). No answer turns the dots to unknown.
+- **Apps without a tab.** `StartPageApps` adds the gated apps with "Show on the start page" on (`GatedApp.ShowOnStartPage`)
+  to `PortalMenu` as new-window entries, after the front door's filter, so the start page, the menu, Ctrl K and the HomePort
+  bar all show them. Their `Tab` isn't in the database: its id is the app's, negative.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
   `portal.js` shows the failure panel straight away instead of loading the app ("<app> can't be shown inside

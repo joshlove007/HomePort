@@ -49,7 +49,7 @@ internal static class GateApiEndpoints
         IReadOnlyList<GatePathView> Paths, bool AcceptAnyCertificate, bool AllowLocalBackend, bool PreserveHost, bool PassPortalCookies,
         bool HostOnlyCookie, string Framing, IReadOnlyList<string> ExtraFrameAncestors, bool FixHttpRedirects, bool IdentityHeaders, bool InjectBar, string BarStyle,
         string ForwardCookies, IReadOnlyList<string> CookieAllowList, int ActivityTimeoutSeconds, int? ConnectTimeoutSeconds,
-        int? MaxRequestBodyMegabytes, bool SameOriginConfirmed, bool Enabled, bool Maintenance, string? MaintenanceMessage, IReadOnlyList<GateHeaderView> HeaderRules, string WhoGetsIn,
+        int? MaxRequestBodyMegabytes, bool SameOriginConfirmed, bool Enabled, bool Maintenance, string? MaintenanceMessage, IReadOnlyList<GateHeaderView> HeaderRules, bool ShowOnStartPage, string WhoGetsIn,
         GateHealthView? Health)
     {
         /// <summary>The secrets' keys, never shown: a new value gets a new key, so replacing a secret changes the ETag too.</summary>
@@ -558,6 +558,7 @@ internal static class GateApiEndpoints
         app.Maintenance,
         app.MaintenanceMessage,
         [.. GateHeaderRules.ForForm(app.HeaderRules).Select(rule => new GateHeaderView(GateHeaderRules.DirectionName(rule.Direction), GateHeaderRules.ActionName(rule.Action), rule.Name, rule.Value, rule.Secret))],
+        app.ShowOnStartPage,
         GateSummary.For(app, context.GateLan, context.Names).Text,
         HealthView(app.Id, context.Health, context.Config))
     {

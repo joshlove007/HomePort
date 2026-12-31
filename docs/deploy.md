@@ -350,7 +350,8 @@ or later under *How HomePort is used* on *Admin > Portal > Portal settings* (Adm
 
 - After signing in, people land on a page with their docked apps and the apps behind the gate as large tiles, plus
   their Account. Co-Admins and Admins also see the front door's status: how many apps are behind the gate, how people
-  sign in, and links to the gate and the docking page.
+  sign in, and links to the gate and the docking page. An app without a tab shows once **Show on the start page** is on
+  for it on *Admin > Gate* ([more](gate.md#on-the-start-page)).
 - The homepage, its widgets, announcements, categories and every other tab are hidden from the menu, Ctrl K search,
   the app launcher and the HomePort bar on gated apps. The launcher lists the docked apps and gated apps only.
 - The admin menu leaves out Homepage and Announcements (with the widget settings pages). They still open by address.

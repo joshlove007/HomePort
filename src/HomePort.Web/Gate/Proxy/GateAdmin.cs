@@ -65,6 +65,9 @@ public sealed class GateAppForm
 
     public bool FixHttpRedirects { get; set; }
 
+    /// <summary><see cref="GatedApp.ShowOnStartPage"/>; an app made for a tab already shows as that tab.</summary>
+    public bool ShowOnStartPage { get; set; }
+
     public bool SendIdentityHeaders { get; set; } = true;
 
     /// <summary>The HomePort bar is on; <see cref="BarStyle"/> says how it looks. <see cref="Bar"/> is both as one choice.</summary>
@@ -569,6 +572,7 @@ internal static class GateAdmin
         app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
         app.ExtraFrameAncestors = ancestors;
         app.FixHttpRedirects = form.FixHttpRedirects;
+        app.ShowOnStartPage = form.ShowOnStartPage && app.TabId is null;
         app.SendIdentityHeaders = form.SendIdentityHeaders;
         app.InjectBar = form.InjectBar;
         app.BarStyle = Enum.IsDefined(form.BarStyle) ? form.BarStyle : GateBarStyle.Pill;
@@ -659,6 +663,7 @@ internal static class GateAdmin
         Framing = app.Framing,
         ExtraFrameAncestors = string.Join(", ", app.ExtraFrameAncestors),
         FixHttpRedirects = app.FixHttpRedirects,
+        ShowOnStartPage = app.ShowOnStartPage,
         SendIdentityHeaders = app.SendIdentityHeaders,
         InjectBar = app.InjectBar,
         BarStyle = Enum.IsDefined(app.BarStyle) ? app.BarStyle : GateBarStyle.Pill,
