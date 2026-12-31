@@ -696,7 +696,7 @@ internal static class GateApiEndpoints
         var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
         var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
         var docked = (await Dock.DockApps.LoadAsync(store, cancellationToken)).Apps.Values
-            .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.IdnHost) : null)
+            .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.HostName()) : null)
             .ToHashSet();
         // A tab whose address has variables could send a viewer's values ({komga} is a session cookie) to this app.
         var templates = (await call.Db.Tabs.AsNoTracking().Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken))
@@ -717,7 +717,7 @@ internal static class GateApiEndpoints
     {
         var options = call.Services.GetRequiredService<HomePortOptions>();
         var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var portal = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns ? url.IdnHost : null;
+        var portal = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns ? url.HostName() : null;
         // Never PublicUrl's parent: under duckdns.org or synology.me that would be other people's names.
         var underOwnDomain = new[] { gate.AppDomain, options.CookieDomain, portal }
             .Select(domain => GateSettings.NormalizeHostName(domain ?? string.Empty).TrimStart('.'))

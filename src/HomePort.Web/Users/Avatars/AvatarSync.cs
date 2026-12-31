@@ -329,7 +329,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
         return OidcPresets.Find(providerId) is { } preset &&
                Uri.TryCreate(preset.DiscoveryUrlFor(config.GetProvider(preset.Id)), UriKind.Absolute, out var discovery)
-            ? discovery.IdnHost
+            ? discovery.HostName()
             : null;
     }
 

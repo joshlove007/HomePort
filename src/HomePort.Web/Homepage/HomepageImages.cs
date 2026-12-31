@@ -204,7 +204,7 @@ internal static partial class HomepageImages
 
     private static bool SameOrigin(Uri a, Uri b) =>
         string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.HostName(), b.HostName(), StringComparison.OrdinalIgnoreCase) &&
         a.Port == b.Port;
 
     internal static string CacheFolder(HomePortOptions options) => Path.Combine(options.ResolvedDataPath, "cache", "images");

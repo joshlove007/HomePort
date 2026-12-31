@@ -137,7 +137,7 @@ internal static class DockConnect
             return (null, conflict);
         }
 
-        if (!request.Gated && (await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
+        if (!request.Gated && (await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).HostName(), cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
             return (null, "Tick the box accepting that the app receives HomePort's sign-in first.");
         }
@@ -529,7 +529,7 @@ internal static class DockConnect
             }
             return DockOutcome.Failed(proof);
         }
-        var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken);
+        var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).HostName(), cancellationToken);
         if (!request.Gated && cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
             return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow the cookie domain on Admin > Address and network.");
@@ -739,7 +739,7 @@ internal static class DockConnect
         AdminAudit.Add(services.GetRequiredService<HomePortDb>(), admin, services.GetRequiredService<TimeProvider>(), action, detail);
 
     // Host and port only: a path or query can carry a token.
-    private static string Target(Uri url) => $"{url.IdnHost}:{url.Port.ToString(CultureInfo.InvariantCulture)}";
+    private static string Target(Uri url) => $"{url.HostName()}:{url.Port.ToString(CultureInfo.InvariantCulture)}";
 }
 
 /// <summary>How a pairing step ended: the tab it docked and a sentence, or what went wrong.</summary>

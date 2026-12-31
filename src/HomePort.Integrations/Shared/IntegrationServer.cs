@@ -51,12 +51,28 @@ public sealed record IntegrationServer
 
         if (!Uri.TryCreate(text + "/", UriKind.Absolute, out var parsed) ||
             (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps) ||
-            string.IsNullOrEmpty(parsed.Host) || !string.IsNullOrEmpty(parsed.Query) || !string.IsNullOrEmpty(parsed.Fragment))
+            !HasValidHost(parsed) || !string.IsNullOrEmpty(parsed.Query) || !string.IsNullOrEmpty(parsed.Fragment))
         {
             return false;
         }
 
         baseUri = parsed;
         return true;
+    }
+
+    /// <summary>
+    /// Whether the address names a host with an ASCII form: <see cref="Uri"/> accepts some that have none, and only throws
+    /// when a request needs it. (HomePort's own code has this as <c>HostNames</c>, which this project can't see.)
+    /// </summary>
+    internal static bool HasValidHost(Uri uri)
+    {
+        try
+        {
+            return uri.IdnHost is { Length: > 0 } host && host.All(char.IsAscii);
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
     }
 }

@@ -112,6 +112,7 @@ public sealed partial class JackettClient(HttpClient http)
         if (string.IsNullOrWhiteSpace(link) || link.Length > MaxLinkLength || link.Any(char.IsControl) || link.Contains('\\', StringComparison.Ordinal) ||
             !Uri.TryCreate(baseUri, link.Trim(), out var target) ||
             !string.Equals(target.Scheme, baseUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
+            !IntegrationServer.HasValidHost(target) ||
             !string.Equals(target.IdnHost, baseUri.IdnHost, StringComparison.OrdinalIgnoreCase) ||
             target.Port != baseUri.Port || target.UserInfo.Length > 0 ||
             !target.AbsolutePath.StartsWith(baseUri.AbsolutePath + "bh/", StringComparison.Ordinal))

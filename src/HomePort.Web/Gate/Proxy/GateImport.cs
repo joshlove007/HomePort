@@ -269,7 +269,7 @@ internal static class GateImport
             }
 
             // HomePort's own host is never an app of the file's (path-mode apps live there; the form refuses it).
-            if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) && host == GateSettings.NormalizeHostName(portal.IdnHost))
+            if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) && host == GateSettings.NormalizeHostName(portal.HostName()))
             {
                 errors.Add($"{host}: that is HomePort's own host; it can't be gated.");
                 continue;

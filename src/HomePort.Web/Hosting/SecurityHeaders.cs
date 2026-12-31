@@ -89,7 +89,7 @@ internal static class SecurityHeaders
     /// </summary>
     internal static string Origin(Uri uri)
     {
-        var host = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.IdnHost;
+        var host = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.HostName();
         return uri.IsDefaultPort
             ? $"{uri.Scheme}://{host}".ToLowerInvariant()
             : $"{uri.Scheme}://{host}:{uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}".ToLowerInvariant();

@@ -70,7 +70,7 @@ internal static class TabRules
         : tab.Type != TabType.Internal && (UrlProblem(tab.Url) ?? UrlProblem(tab.LocalUrl)) is { } problem ? new AdminError(StatusCodes.Status422UnprocessableEntity, problem)
         : null;
 
-    public const string AddressMessage = "Use a full web address, such as https://plex.example.com, or a path that starts with /";
+    public const string AddressMessage = "Use a full web address with a valid host name, such as https://plex.example.com, or a path that starts with /";
 
     public const string ApiMessage = "That address is part of HomePort's API, not a page. Use the address of a page or an app";
 

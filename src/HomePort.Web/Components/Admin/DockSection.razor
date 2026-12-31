@@ -315,9 +315,9 @@
 
     private string HostOrigin => DockRules.Origin(Host);
 
-    private string HostName => Host.IdnHost;
+    private string HostName => Host.HostName();
 
-    private string AppHost => _manifest is null ? string.Empty : new Uri(_manifest.Origin).IdnHost;
+    private string AppHost => _manifest is null ? string.Empty : new Uri(_manifest.Origin).HostName();
 
     private bool Dockable => Tab.Type == TabType.Iframe && DockableAddress;
 
@@ -426,7 +426,7 @@
         _dock = await DockApps.FindAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Tab.Id, CancellationToken.None) is { } found && DockApps.Applies(Tab, found) ? found : null;
         _snapshot = _dock is null ? null : DockManifest.FromSnapshot(_dock.Manifest, _dock.Origin);
         _gatePause = _dock is null ? null : await DockGate.CurrentAsync(scope.ServiceProvider, _dock, CancellationToken.None);
-        _weaker = _dock is not null && (await DockSites.ReachingCookiesAsync(scope.ServiceProvider, new Uri(_dock.Origin).IdnHost, CancellationToken.None)).Any(c => c.SignIn);
+        _weaker = _dock is not null && (await DockSites.ReachingCookiesAsync(scope.ServiceProvider, new Uri(_dock.Origin).HostName(), CancellationToken.None)).Any(c => c.SignIn);
         await DockedChanged.InvokeAsync(_dock is not null);
     }
 

@@ -135,7 +135,7 @@ internal static class BarApps
 
         response.Headers.AccessControlAllowOrigin = origin;
         response.Headers.AccessControlAllowCredentials = "true";
-        return new Asker(origin + "/", url => GateSettings.NormalizeHostName(url.IdnHost) == host, allowed.TabId);
+        return new Asker(origin + "/", url => GateSettings.NormalizeHostName(url.HostName()) == host, allowed.TabId);
     }
 
     /// <summary>
@@ -159,7 +159,7 @@ internal static class BarApps
             return null;
         }
 
-        var host = GateSettings.NormalizeHostName(uri.IdnHost);
+        var host = GateSettings.NormalizeHostName(uri.HostName());
         return gate.Routes.FirstOrDefault(route => route.InjectBar && route.PathPrefix is null && route.Host == host) is { } route &&
                string.Equals(origin, OriginFor(route.Host, portal), StringComparison.Ordinal)
             ? route

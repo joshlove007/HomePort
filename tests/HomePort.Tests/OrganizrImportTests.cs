@@ -2525,6 +2525,21 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task An_address_with_a_host_name_that_isnt_valid_is_left_out_or_imported_disabled()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("INSERT INTO tabs (id, \"order\", category_id, name, url, url_local, enabled, group_id, type) VALUES " +
+            "(60, 6, 0, 'Odd', 'https://app-.bücher.example/', '', 1, 4, 1), (61, 7, 0, 'Odd local', 'https://bücher.example/', 'https://app-.bücher.example/', 1, 4, 1)");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        var tabs = await factory.QueryAsync(db => db.Tabs.AsNoTracking().Where(t => t.Name.StartsWith("Odd")).OrderBy(t => t.Name).ToListAsync(Cancel));
+        Assert.Equal([("https://app-.bücher.example/", null, false), ("https://bücher.example/", (string?)null, true)], tabs.Select(t => (t.Url, t.LocalUrl, t.Enabled)));
+        Assert.Equal(2, report.Warnings.Count(w => w.Message.StartsWith("Tab 'Odd", StringComparison.Ordinal) && w.Message.Contains("isn't valid", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void An_image_swapped_for_a_link_after_mapping_isnt_copied()
     {
         using var organizr = new OrganizrFixture();
