@@ -11,10 +11,13 @@ namespace HomePort.Data;
 /// database in <c>&lt;data path&gt;/keys</c>. A copy of the database alone can't reveal them.
 /// Values are never logged and never returned by any API; only the code that uses a secret reads it.
 /// </summary>
-public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider protection, TimeProvider time, ILogger<SecretStore> logger)
+public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider protection, TimeProvider time, SecretFileRule files, ILogger<SecretStore> logger)
 {
     /// <summary>Prefix of a setting value that points at a file (for example a Docker secret) instead of a stored secret.</summary>
     public const string FileReferencePrefix = "file:";
+
+    /// <summary>Which files such a value may name.</summary>
+    public SecretFileRule Files { get; } = files;
 
     /// <summary>
     /// What the UI and API show instead of a stored secret. Sent back unchanged, it means "keep the stored value"
@@ -133,7 +136,7 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
 
     /// <summary>
     /// The value for a secret setting. If the setting holds a file reference such as <c>file:/run/secrets/plex_token</c>,
-    /// the file is read (trailing whitespace trimmed) and nothing is stored; otherwise the stored secret <paramref name="name"/> is used.
+    /// the file is read (trailing whitespace trimmed) and nothing is stored; otherwise the stored secret <paramref name="name"/> is used. A file <see cref="SecretFileRule"/> refuses counts as missing.
     /// </summary>
     public async Task<string?> ResolveAsync(string name, string? settingValue, CancellationToken cancellationToken = default)
     {
@@ -142,8 +145,15 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
             return await GetAsync(name, cancellationToken);
         }
 
+        var (file, problem) = Files.Find(settingValue);
+        if (problem is not null)
+        {
+            LogRefusedFile(logger, name, problem);
+            return null;
+        }
+
         var path = settingValue[FileReferencePrefix.Length..];
-        if (!Path.IsPathFullyQualified(path) || !File.Exists(path))
+        if (file is null)
         {
             LogMissingFile(logger, name, path);
             return null;
@@ -151,7 +161,13 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
 
         try
         {
-            return (await File.ReadAllTextAsync(path, cancellationToken)).TrimEnd();
+            if (await SecretFileRule.ReadAsync(file, cancellationToken) is { } text)
+            {
+                return text.TrimEnd();
+            }
+
+            LogUnusableFile(logger, name, path, SecretFileRule.MaxBytes / 1024);
+            return null;
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
         {
@@ -164,9 +180,15 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     [LoggerMessage(EventId = 110, Level = LogLevel.Warning, Message = "Secret {Name} can't be decrypted. Were the Data Protection keys replaced? Enter it again.")]
     private static partial void LogUndecryptable(ILogger logger, string name);
 
-    [LoggerMessage(EventId = 111, Level = LogLevel.Warning, Message = "Secret {Name} points at {Path}, which isn't an existing absolute file path")]
+    [LoggerMessage(EventId = 111, Level = LogLevel.Warning, Message = "Secret {Name} points at {Path}, where there's no file")]
     private static partial void LogMissingFile(ILogger logger, string name, string path);
 
     [LoggerMessage(EventId = 112, Level = LogLevel.Warning, Message = "Secret {Name} points at {Path}, which HomePort can't read ({Reason}). Check the file's owner and permissions.")]
     private static partial void LogUnreadableFile(ILogger logger, string name, string path, string reason);
+
+    [LoggerMessage(EventId = 113, Level = LogLevel.Warning, Message = "Secret {Name} isn't read from the file its setting names. {Problem}")]
+    private static partial void LogRefusedFile(ILogger logger, string name, string problem);
+
+    [LoggerMessage(EventId = 114, Level = LogLevel.Warning, Message = "Secret {Name} points at {Path}, which is empty, not a regular file or larger than {Kilobytes} KB")]
+    private static partial void LogUnusableFile(ILogger logger, string name, string path, int kilobytes);
 }

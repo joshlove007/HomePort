@@ -179,6 +179,12 @@ internal static class OidcAdminActions
             var secrets = services.GetRequiredService<SecretStore>();
             var section = OidcProviderSettings.SectionFor(providerId);
             var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
+            submitted.ClientSecretFile = submitted.ClientSecretFile.Trim();
+            if (secrets.Files.ProblemWithChange(stored.ClientSecretFile, submitted.ClientSecretFile) is { } fileProblem)
+            {
+                return fileProblem;
+            }
+
             var hadSecret = await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken);
             if (SecretStore.IsMasked(secret) && hadSecret && CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
             {

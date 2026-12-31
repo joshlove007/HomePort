@@ -10,6 +10,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLogger
+@inject SecretFileRule FileRule
 @inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>SHIP · Homepage · Admin · HomePort</PageTitle>
@@ -56,6 +57,7 @@
                     <MudTextField Immediate="true" @bind-Value="_form.TokenFile" Label="Or read the token from a file" Placeholder="file:/run/secrets/ship_metrics_token" Class="mt-4"
                                   Disabled="!_isAdmin" MaxLength="ShipAdmin.MaxTokenFileLength"
                                   HelperText="A Docker secret mounted into HomePort. When set, it's used instead of the token above." />
+                    <SecretFileNote Reference="@_form.TokenFile" />
                     @if (string.IsNullOrWhiteSpace(_token) && string.IsNullOrWhiteSpace(_form.TokenFile))
                     {
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">
@@ -143,7 +145,7 @@
         }
     }
 
-    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, FileRule, SecretLogger);
 
     private async Task SaveAsync()
     {

@@ -179,8 +179,8 @@ public sealed class StepUpGapsTests : IDisposable
     public async Task A_page_opened_earlier_that_changes_only_the_auto_redirect_leaves_access_as_saved_now()
     {
         await _test.ConfigureAsync();
-        var (admin, caller) = await AdminAsync();
-        GavePassword(admin, caller);
+        var (_, caller) = await AdminAsync();
+        await Confirmed.ForHoursAsync(_test.App.Services, caller, Ct);
         var loaded = await GlobalAsync();
         var form = await GlobalAsync();
 

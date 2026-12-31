@@ -54,7 +54,6 @@ internal static class SsoAdmin
         submitted.PluginRepository = string.IsNullOrWhiteSpace(submitted.PluginRepository) ? JellyfinSsoSettings.DefaultPluginRepository : submitted.PluginRepository.Trim();
         var problem = SsoUrls.Problem("The Jellyfin API URL", submitted.Url)
             ?? SsoUrls.Problem("The public Jellyfin URL", submitted.PublicUrl)
-            ?? FileProblem(submitted.ApiKeyFile)
             ?? (submitted.CookieMinutes is < 0 or > JellyfinSsoSettings.MaxCookieMinutes
                 ? $"The cookie lifetime must be 0 (as long as the HomePort session) to {JellyfinSsoSettings.MaxCookieMinutes} minutes."
                 : null)
@@ -63,7 +62,11 @@ internal static class SsoAdmin
                 : "The plugin repository must be an https:// address: Jellyfin installs code from it.");
         return problem is not null
             ? Task.FromResult<string?>(problem)
-            : SaveAndReloadGateAsync(scopes, caller, confirmation, "sso.jellyfin.update", async (services, current) =>
+            : SaveAndReloadGateAsync(scopes, caller, confirmation, "sso.jellyfin.update", async services =>
+            {
+                var saved = await services.GetRequiredService<SettingsStore>().GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
+                return services.GetRequiredService<SecretFileRule>().ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile);
+            }, async (services, current) =>
             {
                 var store = services.GetRequiredService<SettingsStore>();
                 // Weaker TLS is audited on its own (no values), for the security alerts.
@@ -76,9 +79,10 @@ internal static class SsoAdmin
 
     // The gate knows Jellyfin's host (it hands the session to it, JellyfinHandoff), so it reads the settings again.
     private static async Task<string?> SaveAndReloadGateAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, Confirmation confirmation, string action, Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
+        IServiceScopeFactory scopes, CurrentUser caller, Confirmation confirmation, string action, Func<IServiceProvider, Task<string?>> check,
+        Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
     {
-        if (await SaveAsync(scopes, caller, confirmation, action, save, cancellationToken) is { } refused)
+        if (await SaveAsync(scopes, caller, confirmation, action, check, save, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -98,14 +102,18 @@ internal static class SsoAdmin
         submitted.ApiKeyFile = submitted.ApiKeyFile.Trim();
         submitted.FallbackPasswordFile = submitted.FallbackPasswordFile.Trim();
         var problem = SsoUrls.Problem("The Seerr URL", submitted.Url)
-            ?? FileProblem(submitted.ApiKeyFile)
-            ?? FileProblem(submitted.FallbackPasswordFile)
             ?? (submitted.AuthType is SeerrSsoSettings.AuthAuto or SeerrSsoSettings.AuthLocal or SeerrSsoSettings.AuthJellyfin
                 ? null
                 : "Choose how HomePort signs people in to Seerr.");
         return problem is not null
             ? Task.FromResult<string?>(problem)
-            : SaveAsync(scopes, caller, confirmation, "sso.seerr.update", async (services, current) =>
+            : SaveAsync(scopes, caller, confirmation, "sso.seerr.update", async services =>
+            {
+                var saved = await services.GetRequiredService<SettingsStore>().GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken);
+                var files = services.GetRequiredService<SecretFileRule>();
+                return files.ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile)
+                    ?? files.ProblemWithChange(saved.FallbackPasswordFile, submitted.FallbackPasswordFile);
+            }, async (services, current) =>
             {
                 var store = services.GetRequiredService<SettingsStore>();
                 SecurityAlerts.TlsChanges.AuditIfWeakened(services.GetRequiredService<HomePortDb>(), current, services.GetRequiredService<TimeProvider>(),
@@ -128,15 +136,12 @@ internal static class SsoAdmin
     public static bool IsAppFailure(Exception exception, CancellationToken cancellationToken) =>
         exception is IntegrationException or HttpRequestException || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested);
 
-    private static string? FileProblem(string reference) =>
-        reference.Length == 0 || reference.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal)
-            ? null
-            : $"A secret file must look like {SecretStore.FileReferencePrefix}/run/secrets/name.";
-
     // BEGIN IMMEDIATE (Serializable on SQLite) before the caller is read, as in AdminWrite: the check, the settings and
-    // the secrets are written as one, against the caller as they are at that moment.
+    // the secrets are written as one, against the caller as they are at that moment. What check finds wrong with the
+    // settings is said before a confirmation code is used up.
     private static async Task<string?> SaveAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, Confirmation confirmation, string action, Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
+        IServiceScopeFactory scopes, CurrentUser caller, Confirmation confirmation, string action, Func<IServiceProvider, Task<string?>> check,
+        Func<IServiceProvider, CurrentUser, Task> save, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -151,6 +156,11 @@ internal static class SsoAdmin
         if (current.GroupId != GroupLevels.Admin)
         {
             return AdminOnly;
+        }
+
+        if (await check(services) is { } problem)
+        {
+            return problem;
         }
 
         if (await confirmation.RequireAsync(AdminCall.ForPage(services, current), ConfirmGroup.Apps, "app-signon-code", cancellationToken) is { } refused)

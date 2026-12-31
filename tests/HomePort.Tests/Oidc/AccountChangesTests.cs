@@ -253,11 +253,12 @@ public sealed partial class AccountChangesTests : IDisposable
         Assert.Equal((HttpStatusCode.Forbidden, SignInProof.NothingYet), (status, body.GetProperty("title").GetString()));
         Assert.Equal(SignInProof.NothingYet, await SaveProviderAsync(caller, "one"));
 
-        // A sign-in just now does, but never where a second step is needed.
+        // While no second step is asked for, a sign-in just now does for the settings, as for a code of their own. Nowhere else.
         await AgeAsync(1);
-        Assert.Null(await SaveProviderAsync(caller, "one"));
-        Assert.Null(await EditAsync(caller, kid.Id, f => f.GroupId = GroupLevels.Admin));
-        Assert.Equal(required ? "token.high-needs-2fa" : null, (await TokenAsync(caller, AgentScopes.AdminHigh)).Error?.Code);
+        Assert.Equal(required ? SignInProof.NothingYet : null, await SaveProviderAsync(caller, "one"));
+        Assert.Equal(Needed, (await EditAsync(caller, kid.Id, f => f.GroupId = GroupLevels.Admin))?.Code);
+        Assert.Equal(Needed, (await TokenAsync(caller, AgentScopes.Read)).Error?.Code);
+        Assert.Equal("token.high-needs-2fa", (await TokenAsync(caller, AgentScopes.AdminHigh)).Error?.Code);
 
         await using var scope = _test.App.Services.CreateAsyncScope();
         Assert.Null(await UserSignIns.ResetTwoFactorAsync(scope.ServiceProvider, AdminCommands.Caller, admin.Id, Ct));

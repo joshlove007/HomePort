@@ -148,6 +148,26 @@ public sealed partial class ConfirmSettingTests : IDisposable
         Assert.Equal(!ends, await PassesAsync(caller, ConfirmGroup.Apps));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_sign_in_just_now_only_does_for_the_settings_while_a_password_is_enough(bool required)
+    {
+        await StoreAsync(new StepUpSettings { Required = required });
+        // Nothing to confirm with: no password, no code, no provider.
+        var dana = await _test.AddUserAsync("dana", GroupLevels.Admin);
+        using var client = await _test.SignedInClientAsync(dana);
+        var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == dana.Id).Select(s => s.Id).SingleAsync(Ct));
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(dana.Id, dana.Username, GroupLevels.Admin, session));
+
+        Assert.Equal(required ? "stepup.needs-2fa" : null, (await call.ConfirmAsync(ConfirmGroup.SignIn, Ct))?.Code);
+        Assert.Equal("stepup.needs-2fa", (await SignInProof.RequireAsync(call, ConfirmGroup.Backups, null, "test-code", Ct))?.Code);
+        Assert.Equal("stepup.needs-2fa", (await StepUpAdmin.SaveAsync(call, new StepUpSettings { Required = required, Ask = false }, null, Ct))?.Code);
+        _test.Time.Offset = TimeSpan.FromMinutes(11);
+        Assert.Equal("stepup.needs-2fa", (await call.ConfirmAsync(ConfirmGroup.SignIn, Ct))?.Code);
+    }
+
     [Fact]
     public async Task Another_session_and_an_api_token_never_get_the_hours()
     {

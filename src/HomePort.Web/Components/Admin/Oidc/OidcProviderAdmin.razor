@@ -113,6 +113,7 @@ else if (_provider is not null)
                 @if (UsesSecret)
                 {
                     <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
+                    <SecretFileNote Reference="@_provider.ClientSecretFile" />
                     <MudDatePicker Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
                                    HelperText="Admins are warned 30 days before." />
                 }
@@ -365,18 +366,10 @@ else if (_provider is not null)
             return;
         }
 
-        var fileReference = _provider.ClientSecretFile.Trim();
-        if (fileReference.Length > 0 && !fileReference.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal))
-        {
-            Snackbar.Add($"A secret file must look like {SecretStore.FileReferencePrefix}/run/secrets/name.", Severity.Error);
-            return;
-        }
-
         _busy = true;
         (_brokenSave, _testResult) = (null, null);
         try
         {
-            _provider.ClientSecretFile = fileReference;
             _provider.GroupMappings = mappings;
             _provider.ClientSecretExpires = _secretExpires is { } date && !_provider.IsPublicClient ? DateOnly.FromDateTime(date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty;
             _provider.Scopes = [.. (_scopes ?? string.Empty).Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
