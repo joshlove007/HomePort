@@ -134,6 +134,7 @@
                 <MudExpansionPanel>
                     <TitleContent>@SectionTitle("Inside HomePort", InsideHint)</TitleContent>
                     <ChildContent>
+                        <GateStartPageOption Form="Form" Changed="StateHasChanged" />
                         <ProxyOnlyHint />
                         <MudText Typo="Typo.body2" Class="mb-1" id="gate-framing-label">Showing the app in a HomePort tab</MudText>
                         <MudRadioGroup T="GateFraming" Value="Form.Framing" ValueChanged="SetFraming" aria-labelledby="gate-framing-label">
@@ -423,7 +424,7 @@
             GateBarChoice.Pill => " · HomePort pill",
             GateBarChoice.TopBar => " · HomePort top bar",
             _ => string.Empty,
-        };
+        } + (Form.ShowOnStartPage && Form.TabId is null ? " · On the start page" : string.Empty);
 
     // No HomePort cookie reaches this host, so the handshake isn't a choice (GateConfig.UsesHandshake).
     private bool HandshakeRequired => GateConfig.UsesHandshake(Form.Host ?? string.Empty, Form.PathPrefix, hostOnlyCookie: false, Config.SharedCookieDomain);

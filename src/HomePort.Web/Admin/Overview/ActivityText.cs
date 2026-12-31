@@ -41,6 +41,15 @@ internal static partial class ActivityText
         ["address.confirm"] = "confirmed the new address and network settings",
         ["address.undo"] = "undid a change to the address and network settings",
         ["address.reset"] = "went back to the Compose address and network settings",
+        ["certificate.install"] = "added a certificate",
+        ["certificate.renew"] = "renewed a certificate",
+        ["certificate.chain"] = "changed a certificate's intermediates",
+        ["certificate.request"] = "made a certificate signing request",
+        ["certificate.request-cancel"] = "cancelled a certificate signing request",
+        ["certificate.request-expired"] = "deleted a signing request that ran out",
+        ["certificate.drop-previous"] = "deleted a previous certificate",
+        ["certificate.remove"] = "removed a certificate",
+        ["certificate.choices"] = "changed which certificate is used",
         ["config.update"] = "changed settings",
         ["config.apikey"] = "generated a new API key",
         ["config.tls-weakened"] = "saved weaker TLS settings",
@@ -91,6 +100,7 @@ internal static partial class ActivityText
         ["alerts.test"] = "sent a test security alert",
         ["mail.update"] = "changed the email settings",
         ["mail.test"] = "sent a test email",
+        ["tab.dots"] = "switched tabs' up/down dots",
         ["tab.framecheck"] = "checked whether a tab can be shown inside HomePort",
         ["credential.due"] = "found a credential due for renewal",
     };
@@ -190,7 +200,7 @@ internal static partial class ActivityText
     private static readonly HashSet<string> CreationActions = new(StringComparer.OrdinalIgnoreCase) { "user.create", "invite.redeem" };
 
     private static readonly string[] StandaloneAreas =
-        ["group.", "oidc.", "sso.", "gate.", "ldap.", "config.", "mail.", "audit.", "admin-cli.", "import.", "session.", "selfservice.", "database.export", "database.restore"];
+        ["group.", "oidc.", "sso.", "gate.", "ldap.", "certificate.", "config.", "mail.", "audit.", "admin-cli.", "import.", "session.", "selfservice.", "database.export", "database.restore"];
 
     // A secret's name as a word ("password", "API key", "KEY") or as part of a field name: camelCase ("apiKey",
     // "clientSecret", "bindPassword", "piholeToken") or snake_case ("api_key"). Not inside a word: "Keycloak", "monkey".
