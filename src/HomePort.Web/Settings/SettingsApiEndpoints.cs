@@ -361,15 +361,17 @@ internal static class SettingsApiEndpoints
         };
     }
 
-    private static Task<AdminError?> SavePicturesAsync(AdminCall call, ProfilePicturesArea before, ProfilePicturesArea next, CancellationToken cancellationToken) =>
-        AvatarAdmin.SaveAsync(call, new AvatarSettings
-        {
-            Sync = next.Sync,
-            Overwrite = next.Overwrite,
-            FromDirectory = next.FromDirectory,
-            CronEnabled = next.CronEnabled,
-            CronSchedule = next.CronSchedule ?? string.Empty,
-        }, cancellationToken);
+    private static async Task<AdminError?> SavePicturesAsync(AdminCall call, ProfilePicturesArea before, ProfilePicturesArea next, CancellationToken cancellationToken)
+    {
+        // Starts from what's saved: the Gravatar switch isn't in this area, and has to stay as it is.
+        var settings = await Store(call).GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
+        settings.Sync = next.Sync;
+        settings.Overwrite = next.Overwrite;
+        settings.FromDirectory = next.FromDirectory;
+        settings.CronEnabled = next.CronEnabled;
+        settings.CronSchedule = next.CronSchedule ?? string.Empty;
+        return await AvatarAdmin.SaveAsync(call, settings, cancellationToken);
+    }
 
     private static SettingsStore Store(AdminCall call) => call.Services.GetRequiredService<SettingsStore>();
 
