@@ -1,7 +1,6 @@
 @page "/account/picture"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @using HomePort.Web.Components.Layout
-@using DropZone = HomePort.Web.Components.Shared.DropZone
 @using HomePort.Web.Users.Avatars
 @using Microsoft.EntityFrameworkCore
 @inject HomePortDb Db
@@ -22,7 +21,7 @@
         <h2 id="picture-heading" class="hp-visually-hidden">Your picture</h2>
         <div class="hp-picture">
             <div class="hp-picture-preview">
-                @* js/dropzone.js shows a chosen picture here, cut to the circle it's shown in, before it's uploaded. *@
+                @* The drop zone's script shows a chosen picture here, cut to the circle it's shown in, before it's uploaded. *@
                 <img id="avatar-preview" src="@_picture" alt="Your profile picture" width="96" height="96" referrerpolicy="no-referrer" hidden="@(_picture is null)" />
                 @if (_picture is null)
                 {
@@ -31,7 +30,7 @@
             </div>
             <form method="post" action="@AvatarEndpoints.UploadPath" enctype="multipart/form-data" class="hp-account-form hp-picture-form" data-enhance="false">
                 <AntiforgeryToken />
-                <HomePort.Web.Components.Shared.DropZone Id="avatar-picture" Name="picture" What="a picture" Accept="image/jpeg,image/png,image/gif,image/webp"
+                <DropZone Id="avatar-picture" Name="picture" What="a picture" Accept="image/jpeg,image/png,image/gif,image/webp"
                           Hint="JPEG, PNG, GIF or WebP" MaxBytes="AvatarFiles.MaxBytes" Required="true" PreviewId="avatar-preview" />
                 <div class="hp-account-actions">
                     <button type="submit" class="hp-account-button hp-account-primary">Upload</button>
@@ -59,7 +58,7 @@
         }
     </section>
 </AccountShell>
-<script src="@Assets["js/dropzone.js"]"></script>
+<script src="@Assets["_content/OwnWaters.UI/ownwaters-dropzone.js"]"></script>
 
 @code {
     [CascadingParameter]

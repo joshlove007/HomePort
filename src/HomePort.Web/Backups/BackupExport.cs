@@ -1,6 +1,7 @@
 using System.Globalization;
 using HomePort.Web.Compat;
 using HomePort.Web.Settings;
+using OwnWaters.UI.Controls;
 
 namespace HomePort.Web.Backups;
 
@@ -71,7 +72,7 @@ internal static class BackupExport
             if (size > maxArchiveBytes)
             {
                 throw new BackupArchiveException(
-                    $"This export is {Components.Shared.DropZone.FormatSize(size)}, but a restore takes uploads of at most {Components.Shared.DropZone.FormatSize(maxArchiveBytes)}. Delete unused images, or old audit entries (shorter audit retention), and try again.");
+                    $"This export is {DropZone.FormatSize(size)}, but a restore takes uploads of at most {DropZone.FormatSize(maxArchiveBytes)}. Delete unused images, or old audit entries (shorter audit retention), and try again.");
             }
 
             return (archive, manifest);

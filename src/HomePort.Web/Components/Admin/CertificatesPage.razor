@@ -7,7 +7,6 @@
 @using System.Text
 @using HomePort.Web.Admin
 @using HomePort.Web.Certificates
-@using DropZone = HomePort.Web.Components.Shared.DropZone
 @inject HomePort.Web.Https.EdgeListeners Listeners
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
@@ -87,9 +86,9 @@
                     }
                     else if (_panel == Panel.Upload)
                     {
-                        <HomePort.Web.Components.Shared.DropZone Id="hp-certificate-file" What="the certificate" Accept=".pem,.crt,.cer,.pfx,.p12" Hint="PEM with its chain (often fullchain.pem), or a PFX"
+                        <DropZone Id="hp-certificate-file" What="the certificate" Accept=".pem,.crt,.cer,.pfx,.p12" Hint="PEM with its chain (often fullchain.pem), or a PFX"
                                   MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _certificateFile = e.File" OnRejected="_ => _certificateFile = null" />
-                        <HomePort.Web.Components.Shared.DropZone Id="hp-certificate-key" What="the private key" Accept=".key,.pem" Hint="Only if it's in a file of its own (often privkey.pem)"
+                        <DropZone Id="hp-certificate-key" What="the private key" Accept=".key,.pem" Hint="Only if it's in a file of its own (often privkey.pem)"
                                   MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _keyFile = e.File" OnRejected="_ => _keyFile = null" />
                         <MudTextField T="string" Immediate="true" @bind-Value="_passphrase" Label="Password (optional)" InputType="InputType.Password" autocomplete="off"
                                       HelperText="Only if the PFX or key has one. HomePort uses it once and doesn't keep it." />
@@ -119,7 +118,7 @@
                         </div>
                         <div>
                             <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-2">2. Put in the certificate they send back</MudText>
-                            <HomePort.Web.Components.Shared.DropZone Id="hp-certificate-answer" What="the certificate" Accept=".pem,.crt,.cer" Hint="With its intermediates, if they sent any"
+                            <DropZone Id="hp-certificate-answer" What="the certificate" Accept=".pem,.crt,.cer" Hint="With its intermediates, if they sent any"
                                       MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _certificateFile = e.File" OnRejected="_ => _certificateFile = null" />
                             <MudTextField T="string" Immediate="true" @bind-Value="_answer" Label="Or paste it" Lines="4" MaxLength="CertificateReader.MaxFileBytes" Class="mt-2"
                                           Placeholder="-----BEGIN CERTIFICATE-----" Disabled="@(_certificateFile is not null)" />
@@ -130,7 +129,7 @@
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">
                             Intermediates link a certificate to an authority that devices know. The certificate and its key stay as they are.
                         </MudText>
-                        <HomePort.Web.Components.Shared.DropZone Id="hp-certificate-chain" What="the intermediates" Accept=".pem,.crt,.cer" Hint="Often called chain.pem or fullchain.pem, without the private key"
+                        <DropZone Id="hp-certificate-chain" What="the intermediates" Accept=".pem,.crt,.cer" Hint="Often called chain.pem or fullchain.pem, without the private key"
                                   MaxBytes="CertificateReader.MaxFileBytes" Disabled="_busy" OnChange="e => _certificateFile = e.File" OnRejected="_ => _certificateFile = null" />
                         <MudTextField T="string" Immediate="true" @bind-Value="_answer" Label="Or paste them" Lines="4" MaxLength="CertificateReader.MaxFileBytes"
                                       Placeholder="-----BEGIN CERTIFICATE-----" Disabled="@(_certificateFile is not null)" />

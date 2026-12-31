@@ -412,6 +412,7 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
         using var asGuest = await guest.GetAsync(Path(SpeedtestPageRoute), Ct);
         using var asUser = await user.GetAsync(Path(SpeedtestPageRoute), Ct);
         var page = await power.GetStringAsync(Path(SpeedtestPageRoute), Ct);
+        Assert.Matches("<h1 id=\"[^\"]+\">Speed test</h1>", page);
 
         Assert.Equal(HttpStatusCode.Redirect, asGuest.StatusCode);
         Assert.Equal("/signin?rd=%2Fplugins%2Fspeedtest", asGuest.Headers.Location?.PathAndQuery);

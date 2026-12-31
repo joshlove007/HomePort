@@ -60,6 +60,9 @@ public sealed class AppAddressState
 {
     public AppAddressRequest Request { get; } = new();
 
+    /// <summary>The bar the editor starts a new address with, from the gate's settings; null until it did.</summary>
+    public GateBarChoice? DefaultBar { get; set; }
+
     public AppAddressOutcome? Outcome { get; set; }
 }
 

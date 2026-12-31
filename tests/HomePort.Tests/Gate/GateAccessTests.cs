@@ -748,7 +748,7 @@ public sealed class GateImportTests
         string? rejected = null;
         var receiver = new object();
 #pragma warning disable BL0005 // Set like the renderer would, to call the change handler directly.
-        var zone = new HomePort.Web.Components.Shared.DropZone
+        var zone = new OwnWaters.UI.Controls.DropZone
         {
             Id = "gate-import-file",
             What = "a gate rules file",
@@ -762,7 +762,7 @@ public sealed class GateImportTests
         };
 #pragma warning restore BL0005
 
-        await zone.ChangedAsync(new InputFileChangeEventArgs([new FakeFile("b.json", 11)]));
+        await ChooseAsync(zone, new FakeFile("b.json", 11));
 
         Assert.Empty(changed);
         Assert.StartsWith("b.json is 11 bytes", rejected, StringComparison.Ordinal);
@@ -773,13 +773,19 @@ public sealed class GateImportTests
         Assert.Null(draft.StartApply());
 
         // A file within the limit still goes to OnChange, and a page without OnRejected keeps working.
-        await zone.ChangedAsync(new InputFileChangeEventArgs([new FakeFile("c.json", 10)]));
+        await ChooseAsync(zone, new FakeFile("c.json", 10));
 #pragma warning disable BL0005
         zone.OnRejected = default;
 #pragma warning restore BL0005
-        await zone.ChangedAsync(new InputFileChangeEventArgs([new FakeFile("d.json", 99)]));
+        await ChooseAsync(zone, new FakeFile("d.json", 99));
         Assert.Equal(["c.json"], changed);
     }
+
+    /// <summary>What the drop zone's file input calls when somebody picks a file; the library doesn't make it public.</summary>
+    private static Task ChooseAsync(OwnWaters.UI.Controls.DropZone zone, IBrowserFile file) =>
+        (Task)typeof(OwnWaters.UI.Controls.DropZone)
+            .GetMethod("ChangedAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(zone, [new InputFileChangeEventArgs([file])])!;
 
     private sealed class FakeFile(string name, long size) : IBrowserFile
     {

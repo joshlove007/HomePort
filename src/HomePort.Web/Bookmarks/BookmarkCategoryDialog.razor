@@ -1,4 +1,5 @@
 @* Add or rename a bookmark category, and make it the default for new bookmarks. *@
+@implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
@@ -36,6 +37,8 @@
     private string _name = string.Empty;
     private bool _isDefault;
     private bool _saving;
+
+    public bool HasUnsavedEdits => (_name, _isDefault) != (Name, IsDefault);
 
     protected override void OnInitialized() => (_name, _isDefault) = (Name, IsDefault);
 

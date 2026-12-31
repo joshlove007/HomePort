@@ -278,7 +278,7 @@
 }
 
 /* The list of apps: the sentences about sign-in need room, and a long address can break. */
-@media (min-width: 600px) {
+@media (min-width: 960.02px) {
   .hp-gate-table .mud-table-root .mud-table-row .mud-table-cell {
     padding-inline: 8px;
   }
@@ -311,10 +311,40 @@
   }
 }
 
-/* On a phone the label stands beside its value and stays whole. */
-@media (max-width: 599.98px) {
+/* Next to the admin menu on a small laptop: everything still fits, so the status isn't under the buttons. */
+@media (min-width: 960.02px) and (max-width: 1279.98px) {
+  .hp-gate-table .mud-table-cell[data-label="Web address"] {
+    min-width: 8rem;
+    overflow-wrap: anywhere;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Where the app listens"],
+  .hp-gate-table .mud-table-cell[data-label="Sign-in"] {
+    min-width: 7rem;
+  }
+
+  .hp-gate-table .hp-access-actions .mud-icon-button {
+    padding: 6px;
+  }
+}
+
+/* In a card the label stands beside its value and stays whole. */
+@media (max-width: 960px) {
   .hp-gate-table .mud-table-cell[data-label="Sign-in"]::before,
   .hp-gate-table .mud-table-cell[data-label="Who gets in"]::before {
     flex-shrink: 0;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Who gets in"] {
+    justify-content: flex-end;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Who gets in"]::before {
+    margin-right: auto;
+  }
+
+  .hp-gate-table .hp-access-actions {
+    width: auto;
+    justify-content: flex-end;
   }
 }

@@ -549,7 +549,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
@@ -573,10 +573,10 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   loads `account.css` and `js/account.js` (local times in `<time data-hp-local>` tooltips; build them with
   `AccountTime.Element`). The user menu's "Account" entry opens Profile (`/account`); a page that belongs to a section
   without being one (`/account/picture`) passes that section's path.
-- **File fields use the shared drop zone** (`Components/Shared/DropZone.razor`), never a bare `<input type="file">`: a
+- **File fields use the shared drop zone** (the library's `DropZone`), never a bare `<input type="file">`: a
   dashed box ("Drop … here or browse") with the real input lying invisibly over it, so clicking, dropping and the
   keyboard all work without script. On a static page give it a `Name` inside a normal form and load
-  `js/dropzone.js` (chosen file chip, picture preview with `PreviewId`, and a hint for a file that's too big or of the
+  `_content/OwnWaters.UI/ownwaters-dropzone.js` (chosen file chip, picture preview with `PreviewId`, and a hint for a file that's too big or of the
   wrong type); on an interactive page give it `OnChange` (Blazor's `InputFile`; files over `MaxBytes` are stopped
   before upload). The server still checks every file.
 - Colors and fonts come from the [shared library](#shared-library): its `ownwaters.css` has them as `--ow-*` variables, and

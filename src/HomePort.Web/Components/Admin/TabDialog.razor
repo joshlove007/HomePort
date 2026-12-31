@@ -9,6 +9,7 @@
 
 @* Add or edit a tab: the basics first, then who sees it, and everything else under Advanced. Fields say what's missing
    only once they've been left or the form was sent, never as soon as the dialog opens. *@
+@implements IUnsavedEdits
 <MudDialog Class="hp-tab-dialog">
     <DialogContent>
         @if (_done)
@@ -476,6 +477,29 @@
     private FrameCheckResult? _frame;
     private string? _checkedUrl;
     private string? _savedUrl;
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
+
+    // Without what HomePort fills in by itself: the bar's default style, the host name a save looked up and what Custom
+    // security starts from, which only counts while it's chosen. There, no sandbox and an empty one are opposites.
+    private object Edits
+    {
+        get
+        {
+            var request = Address.Request.Copy();
+            request.CheckedHost = null;
+            request.Bar = request.Bar == Address.DefaultBar ? null : request.Bar;
+            var tab = FormSnapshot.Copy(Tab);
+            var custom = tab.IframeSecurity == IframeSecurity.Custom;
+            if (!custom)
+            {
+                (tab.IframeSandbox, tab.IframeAllow, tab.IframeReferrerPolicy) = (null, null, null);
+            }
+
+            return new { tab, sandboxed = custom && tab.IframeSandbox is not null, request };
+        }
+    }
+
+    public bool HasUnsavedEdits => !_done && _opened.IsDirty(Edits);
 
     private IReadOnlyList<(int Id, string Label)> Choices => GroupLabels.Choices(Groups);
 
@@ -562,6 +586,7 @@
         }
 
         _savedUrl = IsNew ? null : Tab.Url;
+        _opened.Take(Edits);
         // Open Advanced straight away when something in it is already set, so nothing is hidden by surprise.
         _advancedOpen = Tab.GroupIdMax != GroupLevels.Admin || Tab.AddToAdmin || !string.IsNullOrWhiteSpace(Tab.LocalUrl) ||
                         Tab.IsDefault || Tab.Preload || Tab.Timeout != TabTimeout.None || Tab.Ping || Tab.IframeSecurity != IframeSecurity.Recommended;
@@ -608,7 +633,13 @@
         Left(nameof(Tab.Name));
         if (string.IsNullOrWhiteSpace(Tab.Image) && DashboardIcons.Suggest(Tab.Name) is { } logo)
         {
+            var untouched = !HasUnsavedEdits;
             Tab.Image = IconFiles.DashboardIconsPrefix + logo;
+            // Filled in by HomePort, not by the person: closing doesn't ask about it.
+            if (untouched)
+            {
+                _opened.Take(Edits);
+            }
         }
     }
 

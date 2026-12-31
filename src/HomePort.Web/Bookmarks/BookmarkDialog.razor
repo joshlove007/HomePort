@@ -1,4 +1,5 @@
 @* Add or edit a bookmark. The colours are typed as #RRGGBB or picked; the preview uses the same gradient as the page. *@
+@implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
         <MudGrid Spacing="2">
@@ -82,7 +83,12 @@
     [Parameter, EditorRequired]
     public Func<Task<bool>> Save { get; set; } = default!;
 
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
     private bool _saving;
+
+    public bool HasUnsavedEdits => _opened.IsDirty(Bookmark);
+
+    protected override void OnInitialized() => _opened.Take(Bookmark);
 
     // The browser's picker only understands #rrggbb; Base is the colour itself in that form.
     private static string Picker(string? value, string fallback) =>

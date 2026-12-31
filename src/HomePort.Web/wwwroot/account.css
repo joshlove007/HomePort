@@ -226,7 +226,7 @@
   font-weight: 700;
 }
 
-/* Hidden until the image is replaced by a chosen picture (js/dropzone.js unhides it). */
+/* Hidden until the image is replaced by a chosen picture (the drop zone's script unhides it). */
 .hp-picture-preview img:not([hidden]) + .hp-profile-letter {
   display: none;
 }
