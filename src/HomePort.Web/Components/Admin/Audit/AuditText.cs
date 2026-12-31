@@ -92,6 +92,7 @@ internal static partial class AuditText
         ["oidc.link-admins"] = "Let single sign-on link admin accounts",
         ["oidc.provider"] = "Changed a single sign-on provider",
         ["oidc.global"] = "Changed who may sign in with single sign-on",
+        ["oidc.ship-levels"] = "Changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "Let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "Confirmed linking a single sign-on account to an admin",
         ["oidc.lastAdminKept"] = "Kept the last admin",

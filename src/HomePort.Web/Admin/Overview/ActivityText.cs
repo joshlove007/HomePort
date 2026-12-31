@@ -32,6 +32,7 @@ internal static partial class ActivityText
         ["oidc.link-admins"] = "let single sign-on link admin accounts",
         ["oidc.provider"] = "changed a single sign-on provider",
         ["oidc.global"] = "changed who may sign in with single sign-on",
+        ["oidc.ship-levels"] = "changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "confirmed linking a single sign-on account to an admin",
         ["stepup.update"] = "changed how sensitive actions are confirmed",
