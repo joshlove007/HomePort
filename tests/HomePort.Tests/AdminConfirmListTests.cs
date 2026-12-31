@@ -27,12 +27,12 @@ public sealed partial class AdminConfirmListTests
         "POST /api/admin/v1/users", "PATCH /api/admin/v1/users/{id:int}", "PUT /api/admin/v1/users/{id:int}/password", "POST /api/admin/v1/users/{id:int}/reset-2fa",
         "POST /api/v2/users", "PUT /api/v2/users/{id:int}", "PATCH /api/admin/v1/groups/{id:int}", "PUT /api/v2/groups/{id:int}", "PUT /api/v2/config",
         // Where what people type and send goes.
-        "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PAGE /admin/forward-auth",
+        "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PATCH /api/admin/v1/settings/mail", "PAGE /admin/forward-auth",
         "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
         "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PAGE /admin/tabs", "PAGE /admin/portal", "PATCH /api/admin/v1/settings/portal",
         "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates", "PAGE /admin/homepage", "POST /api/v2/certificate/custom",
         // Everything at once, or what's written down about it.
-        "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts",
+        "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts", "PATCH /api/admin/v1/settings/security-alerts",
         "PAGE /admin/logbook/sources",
     };
 
@@ -54,6 +54,8 @@ public sealed partial class AdminConfirmListTests
         "DELETE /api/admin/v1/tokens", "DELETE /api/admin/v1/tokens/{id:int}", "DELETE /api/admin/v1/gate/apps/{id:int}", "DELETE /api/v2/backup/{filename}", "DELETE /api/v2/log/{number?}",
         // Whether the gate runs and which networks are at home, never where an app leads.
         "PUT /api/admin/v1/gate/settings",
+        // How often backups are made and how many are kept. Only a token needs admin:high to have fewer.
+        "PATCH /api/admin/v1/settings/backups",
         // Looks, order, words and ordinary groups. A stored secret stays masked and with its address.
         "PAGE /admin/announcements", "POST /api/admin/v1/announcements", "PATCH /api/admin/v1/announcements/{id:int}", "DELETE /api/admin/v1/announcements/{id:int}",
         "PAGE /admin/categories", "POST /api/admin/v1/categories", "PATCH /api/admin/v1/categories/{id:int}", "DELETE /api/admin/v1/categories/{id:int}", "PUT /api/admin/v1/categories/order",
@@ -116,7 +118,7 @@ public sealed partial class AdminConfirmListTests
     private static readonly HashSet<string> HandsOut = new(StringComparer.Ordinal)
     {
         "GET /admin/audit/export", "GET /admin/oidc/entra/homeport-entra.cer", "GET /api/admin/v1/certificates", "GET /api/admin/v1/certificates/{id}",
-        "GET /api/admin/v1/diagnostics", "GET /api/admin/v1/logbook/sources/{installId}", "GET /api/admin/v1/tokens", "GET /api/admin/v1/tokens/{id:int}",
+        "GET /api/admin/v1/diagnostics", "GET /api/admin/v1/logbook/sources/{installId}", "GET /api/admin/v1/settings/backups", "GET /api/admin/v1/tokens", "GET /api/admin/v1/tokens/{id:int}",
         "GET /api/admin/v1/tokens/{id:int}/use", "GET /api/backups/exports/{ticket}", "GET /api/v2/backup", "GET /api/v2/backup/{filename}", "GET /api/v2/config",
         "GET /api/v2/config/search/{term}", "GET /api/v2/config/{item}", "GET /api/v2/database/journal", "GET /api/v2/log/{number?}/{trace_id?}",
         "GET /api/v2/update/download/{branch}",
