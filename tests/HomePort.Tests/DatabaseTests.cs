@@ -244,6 +244,42 @@ public sealed class DatabaseTests
     }
 
     [Fact]
+    public async Task Gated_apps_from_before_the_start_page_setting_stay_off_it()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-start-page-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using (var db = new HomePortDb(options))
+            {
+                var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+                var all = db.Database.GetMigrations().ToList();
+                var setting = all.FindIndex(m => m.EndsWith("_AddGatedAppShowOnStartPage", StringComparison.Ordinal));
+                Assert.True(setting > 0, "The start page migration is missing");
+                await migrator.MigrateAsync(all[setting - 1], cancel);
+
+                var connection = db.Database.GetDbConnection();
+                await connection.OpenAsync(cancel);
+                await InsertAsync(connection, "GatedApps", new() { ["Id"] = 1, ["Host"] = "wiki.example.com", ["BackendUrl"] = "http://192.168.0.24/", ["PathRules"] = "[]", ["HeaderRules"] = "[]",
+                    ["AllowedUserIds"] = "[]", ["AllowedGroupIds"] = "[]", ["LanCidrs"] = "[]", ["PathPrefixes"] = "[]", ["CookieAllowList"] = "[]", ["ExtraFrameAncestors"] = "[]" }, cancel);
+                await connection.CloseAsync();
+                await migrator.MigrateAsync(cancellationToken: cancel);
+            }
+
+            await using (var db = new HomePortDb(options))
+            {
+                var app = await db.GatedApps.SingleAsync(cancel);
+                Assert.Equal(("wiki.example.com", false), (app.Host, app.ShowOnStartPage));
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task Gated_apps_that_existed_before_header_rules_keep_working_with_none()
     {
         var cancel = TestContext.Current.CancellationToken;

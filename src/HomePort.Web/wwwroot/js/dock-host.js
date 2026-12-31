@@ -578,6 +578,16 @@
   // The box changed: a query still waiting its turn is no longer what the person wants.
   const dropQueued = () => panes().forEach(pane => queued.delete(pane));
 
+  // An app's address for opening outside its tab: with dock_standalone=1, so an app that sends direct visits back to its
+  // tab leaves this one alone (§9.1). DockRules.Standalone has the same.
+  const standalone = url => {
+    const [, address, query, fragment] = /^([^?#]*)(\?[^#]*)?(#[^]*)?$/.exec(url);
+    if (query?.slice(1).split('&').includes('dock_standalone=1')) {
+      return url;
+    }
+    return `${address}${query ? `${query}&` : '?'}dock_standalone=1${fragment ?? ''}`;
+  };
+
   window.HomePortDock = {
     docked: pane => Boolean(pane?.dataset.dockOrigin),
     state: pane => {
@@ -600,5 +610,6 @@
     dropQueued,
     cleanPath,
     cleanText,
+    standalone,
   };
 })();

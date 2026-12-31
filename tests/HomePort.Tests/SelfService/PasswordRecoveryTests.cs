@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Dock;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -485,6 +486,34 @@ public sealed partial class PasswordRecoveryTests : IClassFixture<SelfServiceFix
         Assert.Contains("You can reset it here: https://ship.example.test/forgot", (await _fixture.Smtp.WaitForAsync(m => m.To == "portal-dir@example.test")).Body, StringComparison.Ordinal);
         // Single sign-on passwords aren't the directory's: only an explicit link goes to them.
         Assert.DoesNotContain("ship.example.test", (await _fixture.Smtp.WaitForAsync(m => m.To == "portal-sso@example.test")).Body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "https://ship.example.test/forgot?dock_standalone=1")]
+    [InlineData(false, "https://ship.example.test/forgot")]
+    public async Task The_managed_elsewhere_mail_opens_a_docked_app_outside_its_tab(bool docked, string expected)
+    {
+        await UseDefaultsAsync(directory: true);
+        await _fixture.Signin.SaveAsync(SigninSettings.Section, new SigninSettings { ResetUrl = "https://ship.example.test/forgot" });
+        await _fixture.Signin.SaveAsync(DockApps.Section, docked ? new DockApps { Apps = { [1] = new() { Origin = "https://ship.example.test" } } } : new DockApps());
+        var name = docked ? "docked-mail" : "plain-mail";
+        await _fixture.AddUserAsync($"{name}-dir", Password, email: $"{name}-dir@example.test", change: u => u.AuthSource = DirectoryIdentity.Provider);
+        await _fixture.AddUserAsync($"{name}-sso", null, email: $"{name}-sso@example.test", change: u => u.AuthSource = "oidc");
+        try
+        {
+            await RequestAsync($"{name}-dir", SigninFixture.NewIp());
+            await RequestAsync($"{name}-sso", SigninFixture.NewIp());
+
+            foreach (var to in new[] { $"{name}-dir@example.test", $"{name}-sso@example.test" })
+            {
+                var lines = (await _fixture.Smtp.WaitForAsync(m => m.To == to)).Body.Split(['\r', '\n', ' ']);
+                Assert.Contains(expected, lines.Select(word => word.TrimEnd('.')));
+            }
+        }
+        finally
+        {
+            await _fixture.Signin.SaveAsync(DockApps.Section, new DockApps());
+        }
     }
 
     [Fact]

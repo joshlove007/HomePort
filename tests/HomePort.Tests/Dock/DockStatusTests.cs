@@ -89,7 +89,7 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
         Assert.Equal("connect-src 'self' https://ship.example.test", ConnectSrc(overview));
         Assert.Equal("connect-src 'self'", ConnectSrc(plans));
         Assert.Contains("data-url=\"https://ship.example.test/api/dock/v1/status\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-signin=\"https://ship.example.test/signin\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-signin=\"https://ship.example.test/signin?dock_standalone=1\"", html, StringComparison.Ordinal);
         Assert.Matches("data-hp-dock-status-id=\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\"", html);
     }
 

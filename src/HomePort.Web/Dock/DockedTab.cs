@@ -47,6 +47,21 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
     /// <summary>The sections shown before the app sends its live list: only those without <c>requires</c> (protocol §11.2).</summary>
     public string SectionsJson => JsonSerializer.Serialize(Manifest.Sections.Where(s => s.Requires is null).Select(s => new { id = s.Id, label = s.Label, path = s.Path }));
 
+    /// <summary>
+    /// HomePort's copies of the section icons by section id, or null when there are none. Every section's, since the live
+    /// list may show ones with <c>requires</c>; dock-ui.js never takes an icon from the app's messages (H19).
+    /// </summary>
+    public string? SectionIconsJson
+    {
+        get
+        {
+            var icons = Manifest.Sections.Where(s => s.Icon is not null).Select(s => s.Id).Distinct()
+                .Where(id => App.SectionIcons.TryGetValue(id, out var file) && TabIcons.IsUploadFileName(file))
+                .ToDictionary(id => id, id => TabIcons.UploadPath + App.SectionIcons[id]);
+            return icons.Count == 0 ? null : JsonSerializer.Serialize(icons);
+        }
+    }
+
     /// <summary>The same-site, https badge read, only for a pairing granted badge (protocol §8.5).</summary>
     public string? BadgesUrl(Uri host) =>
         Grants.Contains("badge") && Manifest.BadgesPath is { } path && host.Scheme == Uri.UriSchemeHttps &&

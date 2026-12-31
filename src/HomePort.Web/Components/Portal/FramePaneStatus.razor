@@ -63,7 +63,7 @@
     [Parameter, EditorRequired]
     public MenuTab Tab { get; set; } = default!;
 
-    /// <summary>The address the pane opens, when it isn't the tab's own (a docked app's page from <c>?at=</c>).</summary>
+    /// <summary>Where "Open in a new window" goes, when it isn't the tab's own address (a docked app's page, <see cref="Dock.DockRules.Standalone"/>).</summary>
     [Parameter]
     public string? Url { get; set; }
 

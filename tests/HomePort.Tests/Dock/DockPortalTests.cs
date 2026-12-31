@@ -95,6 +95,32 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
         Assert.Equal(string.Empty, Attribute(pane, "data-dock-grants"));
         Assert.Equal(string.Empty, Attribute(Frame(pane), "src"));
         Assert.Contains("Open in a new window", pane, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://ship.example.test/people?dock_standalone=1\"", pane, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Links_that_open_a_docked_app_outside_its_tab_say_so_and_other_tabs_links_dont()
+    {
+        var docked = await DockedTabAsync("https://ship.example.test/");
+        var ordinary = await DockedTabAsync("https://elsewhere.example.test/");
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-out-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
+
+        var dockedPane = await PaneAsync(docked, "?at=%2Fpeople%3Fq%3Dann");
+        var ordinaryPane = await PaneAsync(ordinary);
+        var page = await client.GetStringAsync(new Uri($"/tab/{Uri.EscapeDataString(docked)}", UriKind.Relative), Ct);
+
+        Assert.All(NewWindowLinks(dockedPane, "data-hp-pane-newwindow"), href => Assert.Equal("https://ship.example.test/people?q=ann&amp;dock_standalone=1", href));
+        Assert.All(NewWindowLinks(ordinaryPane, "data-hp-pane-newwindow"), href => Assert.Equal("https://elsewhere.example.test/", href));
+        Assert.Equal(["https://ship.example.test/?dock_standalone=1"], NewWindowLinks(page, "data-hp-tab-newwindow"));
+        // Never the frame itself: in its tab the app isn't standalone.
+        Assert.DoesNotContain("dock_standalone", Frame(dockedPane), StringComparison.Ordinal);
+    }
+
+    private static List<string> NewWindowLinks(string html, string marker)
+    {
+        var links = Regex.Matches(html, "<a [^>]*>").Select(m => m.Value).Where(a => a.Contains(marker, StringComparison.Ordinal)).Select(a => Attribute(a, "href")).ToList();
+        Assert.NotEmpty(links);
+        return links;
     }
 
     [Fact]
@@ -200,6 +226,37 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Other_links_to_a_docked_app_say_its_outside_the_tab_too()
+    {
+        await DockedTabAsync("https://ship.example.test/");
+        var second = "Second " + Guid.NewGuid().ToString("N")[..6];
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = second, Url = "https://ship.example.test/second", Enabled = true, GroupId = GroupLevels.User, Type = TabType.NewWindow });
+            db.BookmarkCategories.Add(new BookmarkCategory { Name = "Dock links", CategoryId = 77 });
+            db.Bookmarks.Add(new Bookmark { Name = "Bookmarked", Url = "https://ship.example.test/marked", CategoryId = 77, Enabled = true, GroupId = GroupLevels.User });
+            db.Bookmarks.Add(new Bookmark { Name = "Elsewhere", Url = "https://router.example.test/", CategoryId = 77, Enabled = true, GroupId = GroupLevels.User });
+            var store = new SettingsStore(db, TimeProvider.System);
+            var signin = await store.GetAsync<Web.Auth.SigninSettings>(Web.Auth.SigninSettings.Section, Ct);
+            (signin.ResetUrl, signin.RegisterUrl) = ("https://ship.example.test/forgot", "https://elsewhere.example.test/register");
+            await store.SaveAsync(Web.Auth.SigninSettings.Section, signin, Ct);
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("dock-links-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.User));
+        using var guest = _factory.CreateClient();
+
+        var portal = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+        var signIn = await guest.GetStringAsync(new Uri("/signin", UriKind.Relative), Ct);
+        var bookmarks = await _factory.QueryAsync(db => Web.Bookmarks.BookmarkPage.LoadAsync(db, GroupLevels.User, Ct));
+
+        Assert.Contains("href=\"https://ship.example.test/second?dock_standalone=1\"", portal, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://ship.example.test/forgot?dock_standalone=1\"", signIn, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://elsewhere.example.test/register\"", signIn, StringComparison.Ordinal);
+        Assert.Equal(["https://ship.example.test/marked?dock_standalone=1", "https://router.example.test/"],
+            bookmarks.Single(section => section.Name == "Dock links").Bookmarks.Select(bookmark => bookmark.Url));
+    }
+
+    [Fact]
     public async Task The_new_window_links_open_the_deep_linked_page()
     {
         var name = await DockedTabAsync("https://ship.example.test/");
@@ -207,7 +264,7 @@ public sealed partial class DockPortalTests : IClassFixture<HomePortFactory>
 
         var html = await client.GetStringAsync(new Uri($"/tab/{Uri.EscapeDataString(name)}?at=%2Fpeople", UriKind.Relative), Ct);
 
-        Assert.Contains("href=\"https://ship.example.test/people\" target=\"_blank\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://ship.example.test/people?dock_standalone=1\" target=\"_blank\"", html, StringComparison.Ordinal);
     }
 
     [GeneratedRegex("<section class=\"hp-pane\"[^>]*>[\\s\\S]*?<iframe[^>]*>[\\s\\S]*?</section>", RegexOptions.None)]

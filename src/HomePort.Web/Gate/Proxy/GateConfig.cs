@@ -60,6 +60,9 @@ internal sealed record GateRoute(
     /// <summary>The tab HomePort made the app for, or null.</summary>
     public int? TabId { get; init; }
 
+    /// <summary><see cref="GatedApp.ShowOnStartPage"/>, for an app without a tab of its own (<see cref="Tabs.StartPageApps"/>).</summary>
+    public bool ShowOnStartPage { get; init; }
+
     /// <summary>The app's own part of a request path: without <see cref="PathPrefix"/> in path mode (<c>/web/index.html</c>), else the path itself.</summary>
     public PathString AppPath(PathString path) =>
         PathPrefix is { } prefix && path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase, out var rest) ? rest : path;
@@ -468,6 +471,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             StripPathPrefix = app.PathPrefix is not null && app.StripPathPrefix,
             AllowLocalBackend = app.AllowLocalBackend,
             TabId = app.TabId,
+            ShowOnStartPage = app.ShowOnStartPage && app.TabId is null,
             ForwardCookies = Enum.IsDefined(app.ForwardCookies) ? app.ForwardCookies : GateCookieForwarding.OnlyNamed,
             CookieAllowList = [.. app.CookieAllowList],
             ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),

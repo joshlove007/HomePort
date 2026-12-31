@@ -11,7 +11,7 @@ public sealed partial class MonitorrWidget
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         var (settings, reading) = await MonitorrFeed.LoadSavedAsync(context);
-        return MonitorrCard.Build(reading, settings);
+        return MonitorrCard.Build(reading, settings, await Dock.DockApps.LoadAsync(context.Services.GetRequiredService<HomePort.Data.SettingsStore>(), context.Aborted));
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
