@@ -209,8 +209,7 @@ public sealed partial class OperationsTests(HomePortFactory factory) : IClassFix
     {
         var owner = await factory.AddUserAsync("ops-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
         await using var services = factory.Services.CreateAsyncScope();
-        var db = services.ServiceProvider.GetRequiredService<HomePortDb>();
-        var (created, error) = await ApiTokenRules.CreateAsync(db, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null), TimeProvider.System,
+        var (created, error) = await Confirmed.TokenAsync(services.ServiceProvider, owner,
             "metrics " + Guid.NewGuid().ToString("N")[..6], ApiTokenRules.DefaultDays, [scope], Ct);
         Assert.Null(error);
         return (owner, created!.Token);

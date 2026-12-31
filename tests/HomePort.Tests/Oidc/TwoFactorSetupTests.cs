@@ -199,6 +199,18 @@ public sealed partial class TwoFactorSetupTests : IDisposable
         Assert.False(await HasCodeAsync(admin));
     }
 
+    [Fact]
+    public async Task Tries_without_the_right_password_dont_use_up_the_set_ups()
+    {
+        using var client = await _test.SignedInClientAsync(await AddAsync(GroupLevels.User, Password));
+        for (var i = 0; i < TwoFactorCompatEndpoints.SetupsPerHour + 1; i++)
+        {
+            Assert.Contains("send your password", (await StartAsync(client, api: true)).Answer, StringComparison.Ordinal);
+        }
+
+        Assert.NotNull((await StartAsync(client, api: true, Password)).Key);
+    }
+
     private Task<User> AddAsync(int group, string? password = null) =>
         _test.AddUserAsync("alice", group, "alice@example.test", password is null ? null : u => u.PasswordHash = UserRules.HashPassword(u, password));
 

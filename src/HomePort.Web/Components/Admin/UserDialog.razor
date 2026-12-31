@@ -48,9 +48,9 @@
                     <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
                 }
             </MudSelect>
-            @if (Promoting)
+            @if (NeedsProof)
             {
-                <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, give them admin rights" />
+                <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="@(Promoting ? "Yes, give them admin rights" : "Yes, change how they sign in")" />
             }
             @if (!IsNew)
             {
@@ -70,7 +70,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_saving || (Promoting && !_confirmReady))" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_saving || (NeedsProof && !_confirmReady))" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -131,7 +131,12 @@
     private StepUpField? _field;
     private bool _confirmReady;
 
-    // Making someone an Admin or Co-Admin is confirmed (UserFormSave.ConfirmPromotionAsync).
+    // Making someone an Admin or Co-Admin, or changing how one signs in, is confirmed (UserFormSave.GuardAsync).
+    private bool NeedsProof => UserFormSave.NeedsProof(IsNew ? null : _before, _form);
+
+    // The account as it was opened, for NeedsProof.
+    private User _before = new() { Username = string.Empty };
+
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
 
@@ -148,6 +153,7 @@
             Locked = Form.Locked,
             Disabled = Form.Disabled,
         };
+        _before = new User { Username = Form.Username, Email = Form.Email, PrincipalName = Form.PrincipalName, OtherEmails = Form.OtherEmails, GroupId = Form.GroupId };
         _managedLabels = [.. Managed.Values.Distinct()];
     }
 
@@ -205,10 +211,14 @@
         _saving = true;
         try
         {
-            _form.ConfirmCode = Promoting && _field is not null ? await _field.TakeCodeAsync() : null;
+            _form.ConfirmCode = NeedsProof && _field is not null ? await _field.TakeCodeAsync() : null;
             if (await Save(_form))
             {
                 Dialog.Close(DialogResult.Ok(true));
+            }
+            else if (_field is not null)
+            {
+                await _field.RefreshAsync();
             }
         }
         finally

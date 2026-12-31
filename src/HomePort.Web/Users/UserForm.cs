@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Mail;
 using HomePort.Web.Users.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -28,7 +29,7 @@ public sealed class UserForm
 
     public int GroupId { get; set; }
 
-    /// <summary>The Users page's confirmation for making someone an Admin or Co-Admin; never saved.</summary>
+    /// <summary>The Users page's confirmation, where <see cref="UserFormSave.NeedsProof"/> asks for one; never saved.</summary>
     public string? ConfirmCode { get; set; }
 
     public bool Locked { get; set; }
@@ -62,31 +63,45 @@ internal static class UserFormSave
     public const string PromoteOnUsersPage = "Make someone an Admin or Co-Admin on the Users page, where you confirm it's you.";
 
     /// <summary>
-    /// Making someone an Admin or Co-Admin (adding them as one, or moving them up to one) on the Users page: the person
-    /// confirms it's them (<see cref="FreshCode"/>, with <see cref="UserForm.ConfirmCode"/>). A new admin could confirm
-    /// sensitive actions with a code of their own, so whoever holds a session could otherwise get past that check.
+    /// Whether saving <paramref name="form"/> (over <paramref name="user"/>; null when adding) changes who can act as an Admin
+    /// or Co-Admin: it makes one, or changes a name one signs in with or an address their password reset goes to. The person
+    /// then confirms it's them (<see cref="SignInProof"/>), since that lasts longer than the session it's done in.
+    /// </summary>
+    public static bool NeedsProof(User? user, UserForm form) =>
+        (form.GroupId <= GroupLevels.CoAdmin && (user is null || form.GroupId < user.GroupId)) ||
+        (user?.GroupId <= GroupLevels.CoAdmin &&
+            (!string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) || Differs(form.Email, user.Email) ||
+             Differs(form.PrincipalName, user.PrincipalName) || OtherEmailChanges.Differ(user, form.OtherEmailList())));
+
+    /// <summary>Whether setting this account's password or resetting its two-factor sign-in needs the person to confirm it's them.</summary>
+    public static async Task<bool> IsAdminAsync(HomePortDb db, int id, CancellationToken cancellationToken) =>
+        await db.Users.AnyAsync(u => u.Id == id && u.GroupId <= GroupLevels.CoAdmin, cancellationToken);
+
+    /// <summary>
+    /// A save on the Users page, with <see cref="UserForm.ConfirmCode"/> where <see cref="NeedsProof"/> says so.
     /// </summary>
     /// <param name="userId">The account being edited; null when adding.</param>
-    public static async Task<AdminError?> ConfirmPromotionAsync(IServiceProvider services, CurrentUser caller, int? userId, UserForm form, CancellationToken cancellationToken)
+    public static async Task<AdminError?> GuardAsync(
+        IServiceProvider services, CurrentUser caller, int? userId, UserForm form, Func<Task<AdminError?>> save, CancellationToken cancellationToken)
     {
-        if (form.GroupId > GroupLevels.CoAdmin)
-        {
-            return null;
-        }
-
-        var call = AdminCall.ForPage(services, caller);
-        if (userId is { } id)
-        {
-            // Not a move up (or no such account, which the save itself reports).
-            var current = await call.Db.Users.Where(u => u.Id == id).Select(u => (int?)u.GroupId).FirstOrDefaultAsync(cancellationToken);
-            if (current is null || form.GroupId >= current)
-            {
-                return null;
-            }
-        }
-
-        return await new Confirmation(form.ConfirmCode).RequireAsync(call, "promote-code", cancellationToken);
+        var user = userId is null ? null : await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        // No such account is for the save itself to report.
+        return (userId is null || user is not null) && NeedsProof(user, form)
+            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), form.ConfirmCode, ProofPurpose, save, cancellationToken)
+            : await save();
     }
+
+    /// <summary><see cref="GuardAsync"/> for setting a password or resetting two-factor sign-in of an Admin or Co-Admin.</summary>
+    public static async Task<AdminError?> GuardAdminAsync(
+        IServiceProvider services, CurrentUser caller, int id, string? code, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
+        await IsAdminAsync(services.GetRequiredService<HomePortDb>(), id, cancellationToken)
+            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), code, ProofPurpose, change, cancellationToken)
+            : await change();
+
+    private const string ProofPurpose = "promote-code";
+
+    private static bool Differs(string? typed, string? stored) =>
+        !string.Equals(string.IsNullOrWhiteSpace(typed) ? null : typed.Trim(), string.IsNullOrEmpty(stored) ? null : stored, StringComparison.Ordinal);
 
     /// <summary>
     /// Whether a person (not a token, which <see cref="AdminCall.HighRisk"/> covers) moving someone up to

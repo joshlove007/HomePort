@@ -35,33 +35,49 @@ internal enum SignInProofProblem
 }
 
 /// <summary>
-/// Confirming it's them before someone changes how their own account signs in: setting up two-factor sign-in. Whoever
-/// holds an open session mustn't get to change that. It asks everybody, whatever Admin &gt;
-/// Sign-in says about sensitive actions, for the strongest thing they have:
+/// Confirming it's them before someone changes who gets in: setting up their two-factor sign-in, an Admin's or Co-Admin's
+/// sign-in details, a new Admin, an API token, the sign-in settings. Whoever holds an open session mustn't get to do that. It asks everybody,
+/// whatever Admin &gt; Sign-in says about sensitive actions, for the strongest thing they have:
 /// <list type="bullet">
 /// <item>a HomePort code, or single sign-on with a second step where that stands in for one (<see cref="StepUp"/>);</item>
 /// <item>else their password, or a fresh sign-in at a provider that's already linked;</item>
 /// <item>else (Plex only, say) this session must have been signed in within <see cref="JustNow"/>, which anyone can do.</item>
 /// </list>
 /// While HomePort follows SHIP, the provider is that SHIP and nobody else, and there's no password. The Local account is as ever.
-/// A fresh sign-in at a provider is remembered here for one use, bound to the session and the account's security stamp.
+/// A fresh sign-in at a provider, or a password given at <see cref="PagePath"/>, is remembered here for <see cref="JustNow"/>,
+/// bound to the session and the account's security stamp. A change to an account or a token uses it up; the sign-in settings,
+/// a page with several saves, don't.
+/// <para>
+/// What Admins do on the admin pages and in the admin API leaves the last one out (<c>justNow: false</c>): they need something
+/// to confirm with. On the pages (<see cref="RequireAsync"/>) their second step counts as for any sensitive action
+/// (<see cref="FreshCode"/>), at most <see cref="JustNow"/> old.
+/// </para>
 /// </summary>
 internal static class SignInProof
 {
     public const string CodePurpose = "link-code";
 
+    /// <summary>Where a password is given in a tab of its own, for a form on an admin page (<c>StepUpField</c>).</summary>
+    public const string PagePath = "/account/confirm";
+
+    /// <summary>What to do with nothing to confirm with.</summary>
+    public const string NothingYet =
+        "There's nothing to confirm it's you with yet. Sign out and in again; if you use single sign-on, that can be enough. " +
+        "Otherwise set up two-factor sign-in under Account > Security within 10 minutes. The admin command on the server works too.";
+
+    // The provider a remembered password has.
+    private const string ByPassword = "password";
+
     public static readonly TimeSpan JustNow = TimeSpan.FromMinutes(10);
 
-    private static readonly TimeSpan Remembered = TimeSpan.FromMinutes(5);
-
-    public static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
-        await FindUserAsync(services, caller, cancellationToken) is { } user ? await OfferAsync(services, caller, user, cancellationToken) : SignInProofOffer.None;
+    public static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken, bool justNow = true) =>
+        await FindUserAsync(services, caller, cancellationToken) is { } user ? await OfferAsync(services, caller, user, justNow, cancellationToken) : SignInProofOffer.None;
 
     /// <summary>
     /// The security stamp the person was confirmed under, which must still hold when the change is saved, or what's missing.
     /// A code and a remembered sign-in are used up.
     /// </summary>
-    public static async Task<(string? Stamp, SignInProofProblem Problem)> CheckAsync(HttpContext http, CurrentUser caller, string? code, string? password)
+    public static async Task<(string? Stamp, SignInProofProblem Problem)> CheckAsync(HttpContext http, CurrentUser caller, string? code, string? password, bool justNow = true)
     {
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
@@ -70,7 +86,7 @@ internal static class SignInProof
             return (null, SignInProofProblem.Ask);
         }
 
-        var offer = await OfferAsync(services, caller, user, cancellationToken);
+        var offer = await OfferAsync(services, caller, user, justNow, cancellationToken);
         if (offer.Confirmed)
         {
             services.GetRequiredService<IMemoryCache>().Remove(Key(caller.SessionId!));
@@ -98,15 +114,166 @@ internal static class SignInProof
 
     /// <summary>The person just signed in again at a provider that was linked already (<see cref="OidcConfirm"/>).</summary>
     public static void Remember(IServiceProvider services, string sessionId, string stamp, string providerId, string issuer) =>
-        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), new FreshSignIn(stamp, providerId, issuer), Remembered);
+        services.GetRequiredService<IMemoryCache>().Set(Key(sessionId), new FreshSignIn(stamp, providerId, issuer), JustNow);
 
-    private static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, User user, CancellationToken cancellationToken)
+    /// <summary>The person just gave their password (<see cref="PagePath"/>).</summary>
+    public static void RememberPassword(IServiceProvider services, string sessionId, string stamp) => Remember(services, sessionId, stamp, ByPassword, string.Empty);
+
+    /// <summary>
+    /// For a change on an admin page: null when the person confirmed it's them, else the refusal to show. Checked inside the
+    /// change's write transaction. <paramref name="purpose"/> names the wrong-code limit.
+    /// </summary>
+    public static async Task<AdminError?> RequireAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken)
+    {
+        var error = await CheckOnPageAsync(call, code, purpose, cancellationToken);
+        if (error is null)
+        {
+            Forget(call);
+        }
+
+        return error;
+    }
+
+    /// <summary>
+    /// For the sign-in settings (<see cref="Confirmation"/>): as <see cref="RequireAsync"/>, but what's remembered counts for
+    /// the next save too, and single sign-on as long as an Admin set.
+    /// </summary>
+    public static Task<AdminError?> RequireForSettingsAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken) =>
+        CheckOnPageAsync(call, code, purpose, cancellationToken, forSettings: true);
+
+    /// <summary>
+    /// As <see cref="RequireAsync"/>, for what a password alone doesn't do while sensitive actions are confirmed: then it takes
+    /// a second step (<see cref="FreshCode"/>), at most <see cref="JustNow"/> old.
+    /// </summary>
+    public static async Task<AdminError?> RequireSecondStepAsync(AdminCall call, User owner, string? code, string purpose, CancellationToken cancellationToken) =>
+        (await StepUp.SettingsAsync(call.Services, cancellationToken)).Required
+            ? FreshCode.Refusal(await FreshCode.CheckAsync(call, owner, code, purpose, cancellationToken, JustNow))
+            : await RequireAsync(call, code, purpose, cancellationToken);
+
+    /// <summary>The refusal under the action's own codes: <c>stepup.code</c> as <c>token.high-code</c>, say.</summary>
+    public static AdminError? Named(this AdminError? refusal, string prefix) =>
+        refusal is null ? null : refusal with { Code = refusal.Code?.Replace("stepup.", prefix, StringComparison.Ordinal) };
+
+    /// <summary><see cref="RequireAsync"/>, then <paramref name="change"/>. A change that's refused leaves a remembered sign-in for the next try.</summary>
+    public static async Task<AdminError?> GuardAsync(AdminCall call, string? code, string purpose, Func<Task<AdminError?>> change, CancellationToken cancellationToken)
+    {
+        var error = await CheckOnPageAsync(call, code, purpose, cancellationToken) ?? await change();
+        if (error is null)
+        {
+            Forget(call);
+        }
+
+        return error;
+    }
+
+    /// <summary>
+    /// For an admin API call from a session: the stamp to pass to <see cref="StillAsync"/> in the write transaction, or why not.
+    /// The names are the body's fields.
+    /// </summary>
+    public static async Task<(string? Stamp, AdminError? Error)> ForApiAsync(
+        HttpContext http, CurrentUser caller, string? code, string? password, string what, string codeField = "code", string passwordField = "currentPassword")
+    {
+        var (stamp, problem) = await CheckAsync(http, caller, code, password, justNow: false);
+        return stamp is not null ? (stamp, null) : (null, await RefusalAsync(http, caller, problem, what, codeField, passwordField, justNow: false));
+    }
+
+    /// <summary>Whether the account is as it was when the person confirmed it's them.</summary>
+    public static async Task<AdminError?> StillAsync(HomePortDb db, CurrentUser caller, string? stamp, CancellationToken cancellationToken) =>
+        stamp is not null && await db.Users.AnyAsync(u => u.Id == caller.Id && u.SecurityStamp == stamp, cancellationToken)
+            ? null
+            : new AdminError(StatusCodes.Status409Conflict, "Your account changed meanwhile. Please try again.", Code: "stepup.changed");
+
+    /// <summary>What an API client has to send, or its person has to do, to confirm it's them.</summary>
+    public static async Task<AdminError> RefusalAsync(
+        HttpContext http, CurrentUser caller, SignInProofProblem problem, string what, string codeField, string passwordField, bool justNow)
+    {
+        switch (problem)
+        {
+            case SignInProofProblem.WrongPassword:
+                return new AdminError(StatusCodes.Status403Forbidden, $"{passwordField} isn't right. Nothing was changed.", Code: "stepup.password");
+            case SignInProofProblem.WrongCode:
+                return new AdminError(StatusCodes.Status403Forbidden, $"{codeField} isn't the current code from your authenticator app. Nothing was changed.", Code: "stepup.code");
+            case SignInProofProblem.Wait:
+                return new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong tries, or it couldn't be checked right now. Try again in a few minutes.", Code: "stepup.limit");
+        }
+
+        var offer = await OfferAsync(http.RequestServices, caller, http.RequestAborted, justNow);
+        var ways = offer.Providers
+            .Select(p => $"open {http.Request.PathBase}/oidc/{p.Id}/confirm?{OidcConfirm.SignInsParameter}=1 in this session to sign in with {p.Name} again, then send this again within {Minutes(JustNow)} minutes")
+            .ToList();
+        if (offer.Password)
+        {
+            ways.Insert(0, $"send your password as {passwordField}");
+        }
+
+        if (offer.Code)
+        {
+            ways.Insert(0, $"send the current code from your authenticator app as {codeField}");
+        }
+
+        return new AdminError(StatusCodes.Status403Forbidden,
+            ways.Count > 0 ? $"Confirm it's you before {what}: {string.Join(", or ", ways)}."
+            : justNow ? $"Confirm it's you before {what}: sign out and in again, then send this again within {Minutes(JustNow)} minutes."
+            : NothingYet,
+            Code: "stepup.confirm");
+    }
+
+    private static string Minutes(TimeSpan time) => time.TotalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    // For the sign-in settings, single sign-on counts as long as an Admin set, and while no second step is asked for, someone
+    // with nothing else needs only a sign-in just now, as for setting up their own code.
+    private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken, bool forSettings = false)
+    {
+        if (call.IsToken || await FindUserAsync(call.Services, call.Caller, cancellationToken) is not { } user)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
+        }
+
+        if (await RememberedAsync(call.Services, call.Caller.SessionId!, user, cancellationToken))
+        {
+            return null;
+        }
+
+        var (atMost, justNow) = Rule(await StepUp.SettingsAsync(call.Services, cancellationToken), forSettings);
+        var status = await StepUp.StatusAsync(call.Services, call.Caller, cancellationToken, atMost);
+        if (status.Counting is not null)
+        {
+            return null;
+        }
+
+        if (status.HasCode)
+        {
+            return FreshCode.Refusal(await FreshCode.CheckCodeAsync(call, user, code, purpose, cancellationToken));
+        }
+
+        var offer = await OfferAsync(call.Services, call.Caller, user, justNow, cancellationToken);
+        return offer.Confirmed ? null
+            : new AdminError(StatusCodes.Status409Conflict, offer.SignInAgain ? NothingYet : "Confirm it's you first.", Code: "stepup.needs-2fa");
+    }
+
+    /// <summary>
+    /// How old single sign-on may be at most besides the setting, and whether a sign-in just now does for someone with nothing
+    /// to confirm with. The same for the form that asks (<c>StepUpField</c>).
+    /// </summary>
+    public static (TimeSpan? AtMost, bool JustNow) Rule(StepUpSettings settings, bool forSettings) =>
+        (forSettings && settings.Required ? null : JustNow, forSettings && !settings.Required);
+
+    private static void Forget(AdminCall call) => call.Services.GetRequiredService<IMemoryCache>().Remove(Key(call.Caller.SessionId!));
+
+    // While following SHIP, only a sign-in there counts.
+    private static async Task<bool> RememberedAsync(IServiceProvider services, string sessionId, User user, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        return services.GetRequiredService<IMemoryCache>().TryGetValue(Key(sessionId), out FreshSignIn? fresh) && fresh!.Stamp == user.SecurityStamp &&
+            (!await ShipMode.FollowsAsync(db, user, cancellationToken) || await ShipMode.IsShipAsync(db, fresh.Provider, fresh.Issuer, cancellationToken));
+    }
+
+    private static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, User user, bool justNow, CancellationToken cancellationToken)
     {
         var sessionId = caller.SessionId!;
         var db = services.GetRequiredService<HomePortDb>();
         var following = await ShipMode.FollowsAsync(db, user, cancellationToken);
-        if (services.GetRequiredService<IMemoryCache>().TryGetValue(Key(sessionId), out FreshSignIn? fresh) && fresh!.Stamp == user.SecurityStamp &&
-            (!following || await ShipMode.IsShipAsync(db, fresh.Provider, fresh.Issuer, cancellationToken)))
+        if (await RememberedAsync(services, sessionId, user, cancellationToken))
         {
             return SignInProofOffer.None with { Confirmed = true };
         }
@@ -127,7 +294,7 @@ internal static class SignInProof
         var password = !following && await HasPasswordAsync(services, user, cancellationToken);
         var linked = await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken);
         return new(false, password, linked, false,
-            Confirmed: !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken));
+            Confirmed: justNow && !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken));
     }
 
     // Sign-in set to the directory only makes every account look like a directory one, also those that never used it.

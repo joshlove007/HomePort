@@ -72,6 +72,9 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
      HomePort SHOULD restrict `auth_service`/`plex_token` to self-service flows.
 * HomePort MUST ask for the caller's current password, sent as `current_password`, when they change their own
   `username`, `password` or `email`; missing or wrong -> **403**, nothing saved (deliberate divergence, security).
+* HomePort MUST ask a session to confirm it's them (`current_password` or `code`) when it changes another Admin's or
+  Co-Admin's `username`, `password` or `email`, or makes someone one; else **403**, nothing saved. A token or API key
+  can't set an Admin's or Co-Admin's `password` -> **403** (deliberate divergence, security).
 * **200** `"User info updated"`.
 
 ## DELETE /api/v2/users/{id}

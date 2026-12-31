@@ -186,7 +186,7 @@
             {
                 <MudPaper Outlined="true" Class="pa-4 mt-4">
                     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">These groups will decide who is an Admin, so saving needs a second factor.</MudText>
-                    <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
+                    <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />
                 </MudPaper>
             }
             <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(_confirmReady && _snapshot is not null)" OnSave="SaveAsync" OnDiscard="Discard" />

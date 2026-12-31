@@ -117,6 +117,17 @@ internal static class UsersCompatEndpoints
             db.ChangeTracker.Clear();
         }
 
+        // Another Admin's or Co-Admin's, and making someone one, takes the caller's own (SignInProof).
+        if (caller.SessionId is not null && NeedsProof(caller, target, body))
+        {
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), "changing who can act as an Admin or Co-Admin", passwordField: "current_password");
+            db.ChangeTracker.Clear();
+        }
+        else if (caller.SessionId is null && target.GroupId <= GroupLevels.CoAdmin && !string.IsNullOrEmpty(body.Text("password")))
+        {
+            return OrganizrResponse.Error("A token or API key can't set the password of an Admin or Co-Admin.", StatusCodes.Status403Forbidden);
+        }
+
         string? previousImage = null, newImage = null;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
@@ -129,10 +140,16 @@ internal static class UsersCompatEndpoints
 
             previousImage = user.Image;
             var changed = new List<string>();
+            var needsProof = caller.SessionId is not null && NeedsProof(caller, user, body);
             var unconfirmed = caller.Id == id && ChangesCredential(user, body) && user.SecurityStamp != confirmation.Stamp;
             if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(http.RequestServices, db, caller, body, user, changed, cancellationToken)) is { } invalid)
             {
                 return invalid;
+            }
+
+            if (needsProof && (confirmation.Error ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, confirmation.Stamp, cancellationToken)) is { } notConfirmed)
+            {
+                return notConfirmed;
             }
 
             // Only after the field rules, so a request that can't be saved anyway says why.
@@ -165,6 +182,11 @@ internal static class UsersCompatEndpoints
         !string.IsNullOrEmpty(body.Text("password")) ||
         (body.Text("username")?.Trim() is { Length: > 0 } username && !UserRules.SameIdentifier(username, user.Username)) ||
         (body.Text("email")?.Trim() is { Length: > 0 } email && !UserRules.SameIdentifier(email, user.Email));
+
+    private static bool NeedsProof(CurrentUser caller, User user, CompatBody body) =>
+        caller.Id != user.Id &&
+        ((user.GroupId <= GroupLevels.CoAdmin && ChangesCredential(user, body)) ||
+         (body.TryInt("group_id", out var groupId) && groupId <= GroupLevels.CoAdmin && groupId < user.GroupId));
 
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
     private static async Task<AdminError?> ApplyAsync(

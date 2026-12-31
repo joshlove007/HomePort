@@ -98,19 +98,11 @@ internal static class ApiTokenRules
     public static Task<(int Cleared, AdminError? Error)> ClearEndedAsync(HomePortDb db, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
         ApiTokensAdmin.ClearEndedAsync(PageCall(db, caller, time), cancellationToken);
 
-    /// <summary>
-    /// Makes a script token for <paramref name="caller"/>, who must be an Admin now (as re-read by the admin page). See
-    /// <see cref="ApiTokensAdmin.CreateAsync"/>, which also makes agent tokens and <c>admin:high</c> ones.
-    /// </summary>
-    public static Task<(NewApiToken? Created, AdminError? Error)> CreateAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, string? name, int days, IEnumerable<string> scopes, CancellationToken cancellationToken) =>
-        ApiTokensAdmin.CreateAsync(PageCall(db, caller, time), new ApiTokensAdmin.TokenRequest(name, days, [.. scopes]), cancellationToken);
-
     /// <summary>Revokes token <paramref name="id"/> at once. Revoking one that's revoked already changes nothing.</summary>
     public static Task<AdminError?> RevokeAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int id, CancellationToken cancellationToken) =>
         ApiTokensAdmin.RevokeAsync(PageCall(db, caller, time), id, null, cancellationToken);
 
-    /// <summary>An admin page's call for code that only holds a database (it can't make <c>admin:high</c> tokens, which need the scope's secrets).</summary>
+    /// <summary>An admin page's call for code that only holds a database (it can't make tokens, which need the scope's secrets to confirm it's them).</summary>
     private static AdminCall PageCall(HomePortDb db, CurrentUser caller, TimeProvider time) => AdminCall.ForPage(new DatabaseOnly(db, time), caller);
 
     private sealed class DatabaseOnly(HomePortDb db, TimeProvider time) : IServiceProvider
