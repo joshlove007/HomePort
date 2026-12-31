@@ -61,6 +61,48 @@ public sealed class RestoreDatabaseChecksTests
         Assert.Equal(2L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens WHERE TrustedSince IS NULL"));
     }
 
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("INSERT INTO Users VALUES (1, '2027-01-01 00:00:00');", 0)]
+    [InlineData("INSERT INTO Users VALUES (1, '2026-12-01 00:00:00');", 1)]
+    [InlineData("INSERT INTO AuditLog VALUES ('apitoken.clear');", 1)]
+    [InlineData("INSERT INTO ApiTokens VALUES (1, 'another', 'read', NULL, '2027-06-01 00:00:00', NULL);", 1)]
+    public void Only_a_new_server_takes_the_archives_tokens_as_they_were(string current, int revoked)
+    {
+        const string Schema = """
+            CREATE TABLE ApiTokens (Id INTEGER, TokenHash TEXT, Scopes TEXT, AllowedNetworks TEXT, Expires TEXT, Revoked TEXT);
+            CREATE TABLE Users (Id INTEGER, Created TEXT);
+            CREATE TABLE AuditLog (Action TEXT);
+            """;
+        using var archive = new TempDirectory();
+        using var server = new TempDirectory();
+        var restored = Database(archive, Schema + """
+            INSERT INTO Users VALUES (1, '2026-12-01 00:00:00');
+            INSERT INTO ApiTokens VALUES (1, 'hash', 'read', NULL, '2027-06-01 00:00:00', NULL);
+            """);
+
+        Assert.Equal(revoked, RestoredTokens.Reconcile(restored, Database(server, Schema + current), DateTime.UtcNow));
+        Assert.Equal((long)revoked, Scalar(restored, "SELECT COUNT(*) FROM ApiTokens WHERE Revoked IS NOT NULL"));
+    }
+
+    [Fact]
+    public void An_archive_from_before_tokens_had_networks_cant_lift_a_limit()
+    {
+        using var archive = new TempDirectory();
+        using var server = new TempDirectory();
+        var restored = Database(archive, """
+            CREATE TABLE apitokens (Id INTEGER, TokenHash TEXT, Scopes TEXT, Expires TEXT, Revoked TEXT);
+            INSERT INTO apitokens VALUES (1, 'limited', 'read', '2027-06-01 00:00:00', NULL), (2, 'free', 'read', '2027-06-01 00:00:00', NULL);
+            """);
+        var current = Database(server, """
+            CREATE TABLE ApiTokens (Id INTEGER, TokenHash TEXT, Scopes TEXT, AllowedNetworks TEXT, Expires TEXT, Revoked TEXT);
+            INSERT INTO ApiTokens VALUES (1, 'limited', 'read', '192.168.1.0/24', '2027-06-01 00:00:00', NULL), (2, 'free', 'read', NULL, '2027-06-01 00:00:00', NULL);
+            """);
+
+        Assert.Equal(1, RestoredTokens.Reconcile(restored, current, DateTime.UtcNow));
+        Assert.Equal(1L, Scalar(restored, "SELECT COUNT(*) FROM ApiTokens WHERE TokenHash = 'limited' AND Revoked IS NOT NULL"));
+    }
+
     [Fact]
     public void Tokens_that_never_expire_get_an_end_date_after_a_restore()
     {

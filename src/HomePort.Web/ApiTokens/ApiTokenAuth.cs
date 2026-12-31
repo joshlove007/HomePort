@@ -27,6 +27,18 @@ internal static partial class ApiTokenAuth
 
     private const string Item = "homeport:api-token";
 
+    private const string EndedItem = "homeport:api-token-ended";
+
+    /// <summary>How a genuine token this request presented ended (docs/admin-api.md "Errors").</summary>
+    internal enum Ended
+    {
+        Revoked,
+        Expired,
+    }
+
+    /// <summary>Why <see cref="CheckAsync"/> refused, when the token is genuine and was revoked or has expired; else null.</summary>
+    internal static Ended? EndedAs(HttpContext http) => http.Items.TryGetValue(EndedItem, out var value) ? value as Ended? : null;
+
     /// <summary>A valid token as the request presented it.</summary>
     internal sealed record Caller(int Id, string Name, IReadOnlyList<string> Scopes)
     {
@@ -136,6 +148,7 @@ internal static partial class ApiTokenAuth
 
         if (refusal is not null)
         {
+            http.Items[EndedItem] = row is null ? null : row.Revoked is not null ? Ended.Revoked : row.Expires <= now ? Ended.Expired : (Ended?)null;
             limits.Hit(key);
             LogRefused(logger, from, refusal);
             // A known token that stopped working: worth an admin's attention (a script to update, or a leak). Its owner

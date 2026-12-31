@@ -185,6 +185,74 @@ public sealed class RestoreApplyTests
     }
 
     [Fact]
+    public async Task Tokens_come_back_only_as_far_as_this_server_still_had_them()
+    {
+        using var data = new TempDirectory();
+        var soon = new DateTime(2027, 1, 20, 0, 0, 0, DateTimeKind.Utc);
+        var later = soon.AddDays(60);
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "tokens-admin");
+            var gone = await before.AddUserAsync("tokens-gone", GroupLevels.Admin);
+            ApiToken Token(string name, int userId, string scopes = "read config:plan", string? networks = null, DateTime? expires = null) => new()
+            {
+                Name = name, TokenHash = ApiToken.HashOf(name), UserId = userId, Scopes = scopes, AllowedNetworks = networks,
+                Created = DateTime.UtcNow, Expires = expires ?? later,
+            };
+            var owner = admin.Id!.Value;
+            await before.UpdateAsync(async db =>
+            {
+                db.ApiTokens.AddRange(Token("same", owner), Token("revoked", owner), Token("cleared", owner), Token("owner deleted", gone.Id),
+                    Token("lost a scope", owner), Token("got scopes", owner, "read"), Token("other scopes", owner, "read"),
+                    Token("narrowed", owner), Token("widened", owner, networks: "192.168.1.0/24"), Token("moved", owner, networks: "192.168.1.0/24"),
+                    Token("shortened", owner), Token("extended", owner, expires: soon), Token("endless", owner, expires: ApiToken.Never));
+                await db.SaveChangesAsync(Ct);
+            });
+            var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
+            await before.UpdateAsync(async db =>
+            {
+                Task Change(string name, Action<ApiToken> change) => db.ApiTokens.SingleAsync(t => t.Name == name, Ct).ContinueWith(t => change(t.Result), Ct, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+                await Change("revoked", t => t.Revoked = DateTime.UtcNow);
+                await Change("cleared", t => db.ApiTokens.Remove(t));
+                await Change("lost a scope", t => t.Scopes = "read");
+                await Change("got scopes", t => t.Scopes = "read config:plan");
+                await Change("other scopes", t => t.Scopes = "config:plan");
+                await Change("narrowed", t => t.AllowedNetworks = "192.168.1.0/24");
+                await Change("widened", t => t.AllowedNetworks = null);
+                await Change("moved", t => t.AllowedNetworks = "192.168.2.0/24");
+                await Change("shortened", t => t.Expires = soon);
+                await Change("extended", t => t.Expires = later);
+                await db.SaveChangesAsync(Ct);
+                await db.Users.Where(u => u.Id == gone.Id).ExecuteDeleteAsync(Ct);
+                // The cleared one's number is used again, by another token.
+                db.ApiTokens.Add(Token("made later", owner));
+                await db.SaveChangesAsync(Ct);
+            });
+            await StageAsync(before, admin, archive);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var tokens = (await after.QueryAsync(db => db.ApiTokens.AsNoTracking().ToListAsync(Ct))).ToDictionary(t => t.Name);
+        Assert.Equal(["cleared", "owner deleted", "revoked"], tokens.Values.Where(t => t.Revoked is not null).Select(t => t.Name).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("made later", tokens.Keys);
+        Assert.Equal(("read config:plan", null, later), (tokens["same"].Scopes, tokens["same"].AllowedNetworks, tokens["same"].Expires));
+        Assert.Equal("read", tokens["lost a scope"].Scopes);
+        Assert.Equal("read", tokens["got scopes"].Scopes);
+        Assert.Equal("config:plan", tokens["other scopes"].Scopes);
+        Assert.Equal("192.168.1.0/24", tokens["narrowed"].AllowedNetworks);
+        Assert.Equal("192.168.1.0/24", tokens["widened"].AllowedNetworks);
+        Assert.Equal("192.168.2.0/24", tokens["moved"].AllowedNetworks);
+        Assert.Equal(soon, tokens["shortened"].Expires);
+        Assert.Equal(soon, tokens["extended"].Expires);
+        Assert.InRange(tokens["endless"].Expires, DateTime.UtcNow.AddDays(89), DateTime.UtcNow.AddDays(91));
+        Assert.Contains(after.Services.GetRequiredService<RestoreOutcomes>().Last!.Warnings, warning => warning.StartsWith("3 API token(s)", StringComparison.Ordinal));
+        Assert.Contains("3 API token(s)", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_archive_missing_a_table_HomePort_reads_fails_the_rehearsal()
     {
         using var data = new TempDirectory();

@@ -200,15 +200,21 @@ internal static partial class PendingRestore
                         // Noted as the one to keep only once the swap is done: until then it's an ordinary backup, and it
                         // stays one if the restore isn't applied.
                         var codesCleared = ClearSignIns(staged);
-                        var safetyCopy = liveExisted && new FileInfo(live).Length > 0
+                        var replacesDatabase = liveExisted && new FileInfo(live).Length > 0;
+                        var safetyCopy = replacesDatabase
                             ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeFailedRestore, CancellationToken.None)).Name
                             : null;
+                        var tokensRevoked = replacesDatabase ? RestoredTokens.Reconcile(staged, live, time.GetUtcNow().UtcDateTime) : 0;
                         marker = marker with
                         {
                             Step = RestoreStep.Copied,
                             SafetyBackup = safetyCopy,
                             Previous = Path.GetFileName(previous),
-                            Warnings = codesCleared > 0 ? [RecoveryCodesCleared(codesCleared)] : marker.Warnings,
+                            Warnings =
+                            [
+                                .. codesCleared > 0 ? [RecoveryCodesCleared(codesCleared)] : marker.Warnings ?? [],
+                                .. tokensRevoked > 0 ? [RestoredTokens.Revoked(tokensRevoked)] : Array.Empty<string>(),
+                            ],
                         };
                         Write(folder, marker);
                     }
@@ -476,8 +482,8 @@ internal static partial class PendingRestore
     }
 
     /// <summary>
-    /// Gives the archive's API tokens that never expire an end date: one revoked after the export would otherwise work
-    /// again for good. What still uses one has as long as a new service token gets, with the usual reminder before.
+    /// Gives the archive's API tokens that never expire an end date: on a new server, which can't know what was revoked
+    /// after the export (<see cref="RestoredTokens"/>), one would otherwise work again for good. What still uses one has as long as a new service token gets, with the usual reminder before.
     /// </summary>
     private static void EndEndlessTokens(SqliteConnection connection, List<(string Type, string Name)> objects)
     {
