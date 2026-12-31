@@ -50,6 +50,7 @@
                     <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
                                   HelperText="Write-only. Needed for Quick Connect and the plugin install. Leave as is to keep the stored key, clear it to remove it." />
                     <MudTextField Immediate="true" @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/jellyfin_api_key" Class="mt-4" />
+                    <SecretFileNote Reference="@_settings.ApiKeyFile" />
                     <MudSwitch @bind-Value="_settings.QuickConnectForOidc" Color="Color.Primary" Class="mt-4"
                                Label="Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)" />
                     <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-2" Label="Accept any TLS certificate from the API URL" />

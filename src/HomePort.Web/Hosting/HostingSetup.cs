@@ -17,7 +17,7 @@ internal static class HostingSetup
         Directory.CreateDirectory(options.ResolvedDataPath);
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(HostCommands.Current);
-        HostNameLogs.Add(builder.Services);
+        builder.Services.AddSingleton<IHttpContextFactory, UnreadableHosts>();
 
         builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
         {

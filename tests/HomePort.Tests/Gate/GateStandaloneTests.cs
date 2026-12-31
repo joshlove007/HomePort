@@ -278,7 +278,7 @@ public sealed class GateStandaloneTests
         var form = new GateAppForm { Host = "new.example.com", BackendUrl = backend.Url, AllowLocalBackend = true };
 
         Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done)));
-        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null)));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null, Confirmed.Done)));
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
 
         // HomePort's session cookie stays on its own host, so the app's host signs people in with the handshake rather
@@ -325,9 +325,9 @@ public sealed class GateStandaloneTests
         Task<AdminError?> Save(CurrentUser who, GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, who, TimeProvider.System, options, form, Confirmed.Done));
 
         Assert.Equal(AdminError.NotAuthorized, await Save(coAdmin, Form()));
-        Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, coAdmin, TimeProvider.System, options, true, null)));
-        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, new HomePortOptions(), true, null)))?.Status);
-        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, "0.0.0.0/0")))?.Status);
+        Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, coAdmin, TimeProvider.System, options, true, null, Confirmed.Done)));
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, new HomePortOptions(), true, null, Confirmed.Done)))?.Status);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, "0.0.0.0/0", Confirmed.Done)))?.Status);
         foreach (var invalid in new Action<GateAppForm>[]
                  {
                      f => f.Host = "https://sonarr.example.com",
@@ -364,7 +364,7 @@ public sealed class GateStandaloneTests
         Assert.Equal("http://192.168.1.10:8989/", saved.BackendUrl);
 
         Assert.Null(await Save(caller, Form(f => (f.Id, f.Maintenance, f.Mode, f.PathPrefixes) = (saved.Id, true, GateMode.Paths, "/admin"))));
-        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, "192.168.0.0/24")));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, "192.168.0.0/24", Confirmed.Done)));
         Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, db => GateAdmin.DeleteAppAsync(db, coAdmin, TimeProvider.System, saved.Id)));
         Assert.Null(await RunAsync(factory, db => GateAdmin.DeleteAppAsync(db, caller, TimeProvider.System, saved.Id)));
 
@@ -384,7 +384,7 @@ public sealed class GateStandaloneTests
         var admin = await factory.AddUserAsync("lan-wide-admin", GroupLevels.Admin);
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
         var options = factory.Services.GetRequiredService<HomePortOptions>();
-        Task<AdminError?> SaveLan(bool on, string lan) => RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, on, lan));
+        Task<AdminError?> SaveLan(bool on, string lan) => RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, on, lan, Confirmed.Done));
         Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done));
 
         var refused = await SaveLan(true, "192.168.0.0/24, 0.0.0.0/1");

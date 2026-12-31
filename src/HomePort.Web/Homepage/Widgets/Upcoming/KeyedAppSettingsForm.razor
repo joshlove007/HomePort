@@ -6,6 +6,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLog
+@inject SecretFileRule FileRule
 @inject HomePort.Web.Homepage.ConnectionTest Connection
 
 @* The settings form of CouchPotato and SickRage: where HomePort reaches the app and its API key, admin-only like the
@@ -62,7 +63,7 @@
         var (settings, hasToken) = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
-            var secrets = new SecretStore(db, Protection, Time, SecretLog);
+            var secrets = new SecretStore(db, Protection, Time, FileRule, SecretLog);
             _keysVersion = await secrets.VersionAsync(App.TokenSecret);
             return (await store.GetAsync<ServerListSettings>(App.Section),
                 await secrets.ExistsAsync(App.TokenSecret));

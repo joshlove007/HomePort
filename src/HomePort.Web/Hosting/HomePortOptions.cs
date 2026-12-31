@@ -1,4 +1,5 @@
 using System.Net;
+using HomePort.Data;
 using HomePort.Web.Address;
 
 namespace HomePort.Web.Hosting;
@@ -26,6 +27,12 @@ internal sealed class HomePortOptions
     /// <c>App_Data</c> under the content root (handy in development). Resolved to a full path at startup.
     /// </summary>
     public string? DataPath { get; set; }
+
+    /// <summary>
+    /// The only folder a setting may read a secret from with <c>file:</c> (docs/deploy.md "Secrets"). Not in the UI on
+    /// purpose: it's for whoever runs the server to decide which files HomePort's settings can reach.
+    /// </summary>
+    public string SecretFileFolder { get; set; } = SecretFileRule.DefaultFolder;
 
     /// <summary>
     /// Networks whose X-Forwarded-For / -Proto / -Host headers are trusted (the reverse proxy). Defaults to loopback

@@ -168,11 +168,12 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
         Assert.Null(await SecretAsync());
 
         // A password read from a file is bound the same way: the reference has to be cleared and set again.
-        var withFile = Changed(s => s.PasswordFile = "file:/run/secrets/smtp_password");
+        var passwordFile = "file:" + Path.Combine(_fixture.Factory.SecretFilesPath, "smtp_password");
+        var withFile = Changed(s => s.PasswordFile = passwordFile);
         await SaveAsync(admin, withFile, string.Empty);
         var fileMoved = Changed(s =>
         {
-            s.PasswordFile = "file:/run/secrets/smtp_password";
+            s.PasswordFile = passwordFile;
             s.Host = "smtp.elsewhere.example.test";
         });
         Assert.Equal(MailAdmin.ReenterPasswordFile, (await TrySaveAsync(admin, fileMoved, string.Empty))!.Message);

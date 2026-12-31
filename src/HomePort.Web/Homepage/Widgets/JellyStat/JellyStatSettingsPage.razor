@@ -9,6 +9,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLog
+@inject SecretFileRule FileRule
 @inject HomePort.Web.Homepage.ConnectionTest Connection
 
 <PageTitle>JellyStat · Homepage · Admin · HomePort</PageTitle>
@@ -106,7 +107,7 @@
         await Connection.ReadingAsync();
         var (settings, hasKey) = await ReadAsync(async db =>
             (await new SettingsStore(db, Time).GetAsync<JellyStatSettings>(JellyStatSettings.Section),
-             await new SecretStore(db, Protection, Time, SecretLog).ExistsAsync(JellyStatSettings.ApiKeySecret)));
+             await new SecretStore(db, Protection, Time, FileRule, SecretLog).ExistsAsync(JellyStatSettings.ApiKeySecret)));
         settings.DisplayMode = settings.IsIframe ? JellyStatSettings.Iframe : JellyStatSettings.Native;
         _isAdmin = await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
         _form = new JellyStatForm { Settings = settings, ApiKey = hasKey ? SecretStore.Masked : string.Empty };

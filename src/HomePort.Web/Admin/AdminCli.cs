@@ -126,7 +126,7 @@ internal static class AdminCli
             builder.Logging.ClearProviders();
             configure?.Invoke(builder);
             var options = builder.AddHomePortHosting();
-            builder.AddHomePortData(options.ResolvedDataPath);
+            builder.AddHomePortData(options.ResolvedDataPath, options.SecretFileFolder);
             // link-oidc reads the provider's discovery document, and the last-way check the Entra certificate, as sign-in does.
             builder.Services.AddOidcHttp();
             builder.Services.AddSingleton<EntraCertificate>();

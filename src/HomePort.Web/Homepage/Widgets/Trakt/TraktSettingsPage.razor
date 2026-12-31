@@ -11,6 +11,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IDataProtectionProvider Protection
 @inject ILogger<SecretStore> SecretLog
+@inject SecretFileRule FileRule
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
 @inject Microsoft.Extensions.Caching.Memory.IMemoryCache Cache
@@ -128,7 +129,7 @@
         await Connection.ReadingAsync();
         var (settings, hasSecret, hasToken) = await ReadAsync(async db =>
         {
-            var secrets = new SecretStore(db, Protection, Time, SecretLog);
+            var secrets = new SecretStore(db, Protection, Time, FileRule, SecretLog);
             return (await new SettingsStore(db, Time).GetAsync<TraktSettings>(TraktSettings.Section),
                 await secrets.ExistsAsync(TraktSettings.ClientSecretSecret),
                 await secrets.ExistsAsync(TraktSettings.AccessTokenSecret));
