@@ -21,7 +21,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     private async Task<(ApiTokenRules.NewApiToken? Created, AdminError? Error)> CreateAsync(User owner, ApiTokensAdmin.TokenRequest request)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         return await ApiTokensAdmin.CreateAsync(call, request, Cancel);
     }
 
@@ -153,7 +153,7 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     private async Task<AdminError?> ExtendAsync(User owner, int id, int days, string? code = null)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         return await ApiTokensAdmin.ExtendAsync(call, id, days, code, Cancel);
     }
 
@@ -228,18 +228,15 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task The_page_wrappers_keep_working_for_script_tokens()
+    public async Task A_script_token_can_have_scopes_of_both_apis()
     {
         var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        var caller = new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null);
 
-        var (created, error) = await ApiTokenRules.CreateAsync(db, caller, TimeProvider.System, "nas", 30, [ApiTokenScopes.ConfigRead, AgentScopes.Read], Cancel);
+        var (created, error) = await Confirmed.TokenAsync(scope.ServiceProvider, owner, "nas", 30, [ApiTokenScopes.ConfigRead, AgentScopes.Read], Cancel);
 
         Assert.Null(error);
         Assert.Equal("config:read read", (await db.ApiTokens.SingleAsync(t => t.Id == created!.Id, Cancel)).Scopes);
-        // admin:high needs the page's own scope (secrets, limits); the database-only path refuses it.
-        Assert.NotNull((await ApiTokenRules.CreateAsync(db, caller, TimeProvider.System, "nas", 1, [AgentScopes.AdminHigh], Cancel)).Error);
     }
 }

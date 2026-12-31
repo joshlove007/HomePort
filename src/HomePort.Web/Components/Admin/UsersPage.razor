@@ -388,7 +388,8 @@
                 CanLinkDirectory: _directoryReady && !_following && !directoryLinked && !user.IsLocalAccount,
                 CanMakeLocal: !_following && (user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider)),
                 HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)),
-                FollowsShip: _following && !user.IsLocalAccount);
+                FollowsShip: _following && !user.IsLocalAccount,
+                IsAdmin: user.GroupId <= GroupLevels.CoAdmin);
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
             {
@@ -592,26 +593,28 @@
 
     private Task<AdminError?> CreateAsync(UserForm form) =>
         ChangeInScopeAsync(async (services, caller) =>
-            await UserFormSave.ConfirmPromotionAsync(services, caller, null, form, CancellationToken.None) ??
-            await UserFormSave.CreateAsync(services.GetRequiredService<HomePortDb>(), caller, form, Time, PasswordDialog.MinimumLength, CancellationToken.None), $"Added {form.Username.Trim()}");
+            await UserFormSave.GuardAsync(services, caller, null, form, () =>
+                UserFormSave.CreateAsync(services.GetRequiredService<HomePortDb>(), caller, form, Time, PasswordDialog.MinimumLength, CancellationToken.None), CancellationToken.None), $"Added {form.Username.Trim()}");
 
     private Task<AdminError?> UpdateAsync(int id, UserForm form) =>
         ChangeInScopeAsync(async (services, caller) =>
-            await UserFormSave.ConfirmPromotionAsync(services, caller, id, form, CancellationToken.None) ??
-            await UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), "Saved");
+            await UserFormSave.GuardAsync(services, caller, id, form, () =>
+                UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), CancellationToken.None), "Saved");
 
     private async Task ResetPasswordAsync(User user)
     {
         var parameters = new DialogParameters<PasswordDialog>
         {
             { d => d.Username, user.Username },
-            { d => d.Save, async password => await SetPasswordAsync(user.Id, password) is null },
+            { d => d.IsAdmin, user.GroupId <= GroupLevels.CoAdmin },
+            { d => d.Save, async (password, code) => await SetPasswordAsync(user.Id, password, code) is null },
         };
         await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
     }
 
-    private Task<AdminError?> SetPasswordAsync(int id, string password) =>
-        ChangeAsync((db, caller) => UserFormSave.SetPasswordAsync(db, caller, id, password, Time, CancellationToken.None), "Password set");
+    private Task<AdminError?> SetPasswordAsync(int id, string password, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, id, code, () =>
+            UserFormSave.SetPasswordAsync(services.GetRequiredService<HomePortDb>(), caller, id, password, Time, CancellationToken.None), CancellationToken.None), "Password set");
 
     // These run once UserMenu.RunAsync has the person's confirmation.
     private Task SignOutEverywhereAsync(User user) =>
@@ -622,8 +625,27 @@
     private Task DeleteAsync(User user) =>
         ChangeAsync((db, caller) => UserFormSave.DeleteAsync(db, caller, user.Id, Time, CancellationToken.None), $"Deleted {user.Username}");
 
-    private Task ResetTwoFactorAsync(User user) =>
-        ChangeInScopeAsync((services, caller) => UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None),
+    // For an Admin or Co-Admin the dialog that confirms it's you is the question.
+    private async Task ResetTwoFactorAsync(User user)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
+        {
+            await ResetTwoFactorAsync(user, null);
+            return;
+        }
+
+        var parameters = new DialogParameters<ConfirmYouDialog>
+        {
+            { d => d.Message, UserMenu.ResetTwoFactorQuestion(user.Username) },
+            { d => d.Yes, "Reset" },
+            { d => d.Save, async code => await ResetTwoFactorAsync(user, code) is null },
+        };
+        await Dialogs.ShowAsync<ConfirmYouDialog>("Reset two-factor sign-in", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+    }
+
+    private Task<AdminError?> ResetTwoFactorAsync(User user, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+            UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"Two-factor sign-in turned off for {user.Username}");
 
     private Task LinkDirectoryAsync(User user) =>

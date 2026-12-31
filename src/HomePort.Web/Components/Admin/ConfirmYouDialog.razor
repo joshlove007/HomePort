@@ -1,0 +1,53 @@
+@* Asks before something that also needs the person to confirm it's them (SignInProof). Stays open when it didn't work. *@
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudText>@Message</MudText>
+            <StepUpField SignIn="true" @ref="_field" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="SaveAsync" Disabled="@(_saving || !_ready)">@Yes</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Message { get; set; } = string.Empty;
+
+    /// <summary>The confirming button's label.</summary>
+    [Parameter, EditorRequired]
+    public string Yes { get; set; } = string.Empty;
+
+    /// <summary>Makes the change with the code typed, if any; true when it worked.</summary>
+    [Parameter, EditorRequired]
+    public Func<string?, Task<bool>> Save { get; set; } = default!;
+
+    private StepUpField? _field;
+    private bool _ready;
+    private bool _saving;
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            if (await Save(_field is null ? null : await _field.TakeCodeAsync()))
+            {
+                Dialog.Close(DialogResult.Ok(true));
+            }
+            else if (_field is not null)
+            {
+                await _field.RefreshAsync();
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

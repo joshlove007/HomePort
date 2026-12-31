@@ -1188,7 +1188,7 @@ public sealed class ShipFollowerTests : IDisposable
 
         await using var scope = _test.App.Services.CreateAsyncScope();
         Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => ShipDirectoryAdmin.SaveAsync(
-            scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), _test.Time, Ship.Snapshot(), FakeIdp.Issuer,
+            scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, admin), _test.Time, Ship.Snapshot(), FakeIdp.Issuer,
             [new(GroupLevels.Admin, _adminGroup), new(GroupLevels.User, _familyGroup)], null, Ct), Ct));
     }
 
@@ -1270,6 +1270,8 @@ public sealed class ShipFollowerTests : IDisposable
             db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = Now, LastSeen = Now, Expires = Now.AddHours(1) });
             return await db.SaveChangesAsync(Ct);
         });
+        // They just signed in at SHIP again to confirm it's them, which counts before and while HomePort follows it.
+        SignInProof.Remember(_test.App.Services, sessionId, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
         return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
     }
 }

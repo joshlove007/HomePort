@@ -216,7 +216,7 @@ public sealed class NeverExpiringTokenTests(HomePortFactory factory) : IClassFix
     private async Task<T> OnPageAsync<T>(User admin, Func<AdminCall, Task<T>> action)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        return await action(AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null)));
+        return await action(Confirmed.Page(scope.ServiceProvider, admin));
     }
 
     private Task<(ApiTokenRules.NewApiToken? Created, AdminError? Error)> CreateAsync(User owner, string? code, string? networks,

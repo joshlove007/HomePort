@@ -31,7 +31,7 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
     internal static async Task<(string Token, int Id)> TokenAsync(HomePortFactory factory, User owner, string kind, params string[] scopes)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         var (created, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(Unique("script"), 7, scopes)
         {
             Kind = kind,
@@ -795,7 +795,7 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
     {
         var owner = await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
-        var (created, error) = await ApiTokensAdmin.CreateAsync(AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null)),
+        var (created, error) = await ApiTokensAdmin.CreateAsync(Confirmed.Page(scope.ServiceProvider, owner),
             new ApiTokensAdmin.TokenRequest(null, 1, [AgentScopes.Read]) { Kind = ApiToken.KindAgent, AgentName = "fenced", AllowedNetworks = "192.0.2.0/24" }, Cancel);
         Assert.Null(error);
         Assert.Equal($"fenced for {owner.Username}", created!.Name);

@@ -251,6 +251,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   emailed once it's committed (`HomePortDb.OnCommit`). So that the check can't be walked around, the compat
   `PUT /api/v2/users/{id}` asks the same of anyone changing their own user name, password or primary address
   (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
+- **Confirming it's you** for who can sign in (`Auth/Oidc/SignInProof.cs`): `RequireAsync` or `GuardAsync` for a change to
+  an account or token on a page, `Confirmation` for the sign-in settings, `ForApiAsync` then `StillAsync` in an API. The
+  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match.
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the

@@ -33,7 +33,7 @@ internal static class StepUpAdmin
         var weaker = current.IsWeakenedBy(next);
         if (weaker)
         {
-            var refused = await FreshCode.RequireAsync(call, code, "confirm-settings-code", cancellationToken);
+            var refused = await new Confirmation(code).RequireAsync(call, "confirm-settings-code", cancellationToken);
             if (refused is not null)
             {
                 return refused;
