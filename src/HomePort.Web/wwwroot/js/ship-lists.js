@@ -52,6 +52,32 @@ export function start(name, page) {
       page.invokeMethodAsync('CameBackAsync').catch(() => {});
     }
   };
+  // SHIP's buttons take the place of HomePort's once its pages are known (and the other way round). The one that had the
+  // focus is gone then, so its row's new one gets it, unless the person went somewhere else meanwhile.
+  let last = null;
+  const remember = element => {
+    const row = element?.closest('[data-hp-ship-row]') ?? element?.closest('tr, li')?.querySelector('[data-hp-ship-row]');
+    last = row?.dataset.hpShipRow ? { element, person: row.dataset.hpShipRow } : null;
+  };
+  const track = event => remember(event.target);
+  const leave = () => {
+    last = null;
+  };
+  const drawn = new MutationObserver(() => {
+    if (!last || last.element.isConnected) {
+      return;
+    }
+    const row = document.activeElement === document.body && rowOf(last.person);
+    last = null;
+    if (row) {
+      focusIn(row);
+    }
+  });
+  // Somebody may have been quicker than this script.
+  remember(document.activeElement);
+  drawn.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener('focusin', track);
+  document.addEventListener('pointerdown', leave, true);
   document.addEventListener('click', click, true);
   document.addEventListener('hp:dock', dock);
   window.addEventListener('focus', focus);
@@ -87,6 +113,9 @@ export function start(name, page) {
       look();
     },
     stop: () => {
+      drawn.disconnect();
+      document.removeEventListener('focusin', track);
+      document.removeEventListener('pointerdown', leave, true);
       document.removeEventListener('click', click, true);
       document.removeEventListener('hp:dock', dock);
       window.removeEventListener('focus', focus);
