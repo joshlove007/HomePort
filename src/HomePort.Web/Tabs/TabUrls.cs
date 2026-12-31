@@ -108,9 +108,22 @@ internal static partial class TabUrls
         // Without a scheme it takes the one of the page it's on.
         var scheme = url.StartsWith('/') ? null : url[..url.IndexOf(':', StringComparison.Ordinal)].ToLowerInvariant();
         return scheme is null || authority.IndexOfAny(['{', '}', '%', '@']) >= 0 || TabSites.IsReadTwoWays(authority) ||
-               !Uri.TryCreate($"{scheme}://{authority}", UriKind.Absolute, out var site) || site.IdnHost.TrimEnd('.') is not { Length: > 0 } host
+               !Uri.TryCreate($"{scheme}://{authority}", UriKind.Absolute, out var site) || HostOf(site) is not { Length: > 0 } host
             ? AnySite
             : string.Create(CultureInfo.InvariantCulture, $"{scheme}://{(site.HostNameType == UriHostNameType.IPv6 ? $"[{host}]" : host.ToLowerInvariant())}{(site.IsDefaultPort ? "" : $":{site.Port}")}");
+    }
+
+    // Null for a name that can't be written in ASCII; .NET throws for some and gives others back as they are.
+    private static string? HostOf(Uri site)
+    {
+        try
+        {
+            return Ascii.IsValid(site.IdnHost) ? site.IdnHost.TrimEnd('.') : null;
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The part of <paramref name="url"/> that names the host, with a user name and port, or null when it names none.</summary>
