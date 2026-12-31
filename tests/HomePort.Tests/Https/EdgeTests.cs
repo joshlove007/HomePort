@@ -615,10 +615,40 @@ public sealed class EdgeTests : IAsyncDisposable
         }
 
         var (first, second) = (HttpPorts.Single(uri => uri.Host == "127.0.0.1"), HttpPorts.Single(uri => uri.Host == "127.0.0.2"));
+        await using var backend = await GateBackend.StartAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
+            db.GatedApps.Add(new GatedApp { Host = App, BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Open, MinGroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Ct);
+        });
+        await _factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Host", App);
+        socket.Options.SetRequestHeader("Origin", "https://" + App);
+        await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{first.Port}/ws"), Ct).WaitAsync(Guard, Ct);
+        using var client = new HttpClient(new SocketsHttpHandler { Expect100ContinueTimeout = Guard }) { Timeout = Guard };
+        using var upload = new LateContent();
+        using var sending = new HttpRequestMessage(HttpMethod.Post, new Uri(first, "/upload")) { Content = upload };
+        sending.Headers.Host = App;
+        sending.Headers.ExpectContinue = true;
+        sending.Headers.Add("Origin", "https://" + App);
+        var uploading = client.SendAsync(sending, Ct);
+        await upload.Reading.Task.WaitAsync(Guard, Ct);
         using var stays = await OpenAsync(first);
         using var goes = await OpenAsync(second);
         await Listeners.ApplyAsync(JsonSerializer.Serialize(Settings(HttpsState.Off, second.Host), JsonSerializerOptions.Web), Ct);
         Assert.False(await AnswersAsync(goes));
+
+        // One in use elsewhere isn't cut off, also when the next change comes.
+        await socket.SendAsync("still"u8.ToArray(), WebSocketMessageType.Text, true, Ct);
+        var got = await socket.ReceiveAsync(new byte[100], Ct).WaitAsync(Guard, Ct);
+        Assert.Equal((WebSocketMessageType.Text, 5), (got.MessageType, got.Count));
+        upload.Text.SetResult(new byte[200_000]);
+        using (var uploaded = await uploading)
+        {
+            Assert.Contains("200000", await uploaded.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
 
         // An idle one elsewhere closes too, for a browser to make a new one, which works.
         Assert.False(await AnswersAsync(stays));

@@ -153,8 +153,8 @@ network. Then, on the HTTPS page, set the ports to **443** and **80** and choose
 
 Choosing or changing the address, turning HTTPS off and changing its port all close a way into HomePort, perhaps the one you
 came in by. So they undo themselves after two minutes unless you confirm on Admin > Address and network that HomePort still
-opens. Only a new connection counts for that. HomePort ends those on a port that closes at once, and the others
-when they're idle.
+opens. Only a new connection counts for that. HomePort ends those on a port that closes at once. The others
+close when nothing is using them, so nobody's download or app is cut off there.
 
 **Locked out anyway?** On the server:
 
