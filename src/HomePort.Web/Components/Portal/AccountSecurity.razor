@@ -157,7 +157,12 @@
         {
             <p class="hp-account-note hp-account-note-warn" role="alert">
                 @HomePortHeader.Svg(Icons.Material.Outlined.Info)
-                <span>A HomePort code can confirm sensitive admin actions, so confirm it's you before setting one up.
+                <span>
+                    @if (HttpContext.Request.Query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } result)
+                    {
+                        <strong>@OidcConfirm.Words(result) </strong>
+                    }
+                    A HomePort code can confirm sensitive admin actions, so confirm it's you before setting one up.
                     <a class="hp-account-link" href="@OidcConfirm.Url(_confirmFirst.Id, "/account/security?homeport-2fa=1#security-2fa")">Confirm with @_confirmFirst.Name</a></span>
             </p>
         }
