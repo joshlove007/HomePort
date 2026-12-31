@@ -169,9 +169,11 @@ internal static class SessionCookie
             return;
         }
 
-        // Over http the names match, so only the marker tells an old ticket (maybe on the shared domain) apart.
+        // Over http the names match, so only the marker tells an old ticket (maybe on the shared domain) apart. Where HomePort's
+        // public address is http, a ticket from before the marker named the host gets that too.
         var marker = Marker(http);
-        if (CameFromLegacy(http) || !context.Properties.Items.TryGetValue(HostOnlyMarker, out var has) || has != marker || HasLegacyBeside(http))
+        if (CameFromLegacy(http) || !context.Properties.Items.TryGetValue(HostOnlyMarker, out var has) || HasLegacyBeside(http) ||
+            (has != marker && IsAt(AddressOf(http).PublicUrl, Uri.UriSchemeHttp, http.Request.Host.Host)))
         {
             context.Properties.Items[HostOnlyMarker] = marker;
             context.ShouldRenew = true;
