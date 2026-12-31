@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <None Include="Dock\*.js;Dock\*.mjs;Gate\*.mjs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Accessibility\*.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Accessibility\*.mjs;Backups\*.mjs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Certificates\Signed\*.pem" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
