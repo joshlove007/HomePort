@@ -100,7 +100,7 @@ public sealed partial class SelfServiceFixture : IAsyncDisposable
         Signin.Dispose();
     }
 
-    [GeneratedRegex("<section class=\"hp-card hp-signin\"[\\s\\S]*?</section>")]
+    [GeneratedRegex("<section class=\"ow-signin-card hp-signin\"[\\s\\S]*?</section>")]
     private static partial Regex CardPattern();
 
     [GeneratedRegex("token=([A-Za-z0-9_-]+)")]
