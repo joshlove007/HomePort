@@ -596,7 +596,7 @@ public sealed partial class ShipModeTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task The_password_card_names_ship_only_while_its_on(bool on)
+    public async Task The_password_card_leads_to_the_password_page_only_while_its_on(bool on)
     {
         var id = Ship.Person("alex");
         var alex = await _test.AddUserAsync("alex", GroupLevels.User, change: u => (u.DirectoryObjectId, u.PasswordHash) = (id, UserRules.HashPassword(u, Password)));
@@ -606,8 +606,7 @@ public sealed partial class ShipModeTests
 
         var page = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
 
-        Assert.Equal(on, page.Contains("changed in SHIP", StringComparison.Ordinal));
-        Assert.Equal(on, page.Contains("Managed in SHIP", StringComparison.Ordinal));
+        Assert.Equal(on, page.Contains("The password you sign in with is changed on its own page", StringComparison.Ordinal));
         Assert.Equal(!on, page.Contains("password-confirm", StringComparison.Ordinal));
         Assert.DoesNotContain("LDAP or Active Directory", page, StringComparison.Ordinal);
     }

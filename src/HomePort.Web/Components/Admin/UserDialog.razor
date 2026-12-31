@@ -44,7 +44,7 @@
                               HelperText="@($"At least {PasswordDialog.MinimumLength} characters")" />
             }
             <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(IsSelf || LevelFromShip)"
-                       HelperText="@(LevelFromShip ? "From their groups in SHIP" : IsSelf ? "You can't change your own group" : null)">
+                       HelperText="@(LevelFromShip ? "From their groups" : IsSelf ? "You can't change your own group" : null)">
                 @foreach (var group in Groups.Where(g => CallerIsAdmin || g.Id != GroupLevels.Admin || g.Id == Form.GroupId))
                 {
                     <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>

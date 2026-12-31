@@ -308,18 +308,21 @@ do there happens in SHIP:
 - Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
   card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
 - Press a SHIP group's name to see it in SHIP's card. This needs the **Group editor card** (SHIP 1.5.5 or newer).
-- **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
+- **Edit**, **Add user**, a group's **Edit and members** and **Add a group of people** open SHIP's own page in its tab, with
   a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
-- People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
-  HomePort's own.
-- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
-  SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
+- People in SHIP who have no HomePort account are listed below the accounts (**People without a HomePort account**), and
+  SHIP's groups with their members below HomePort's own (**Groups of people**).
+- Somebody without these buttons gets a quiet line instead that says where it's done, and what to do to get them.
+- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to the whole page (**View
+  your full profile**, **Open the full password page**). When SHIP's admin hasn't allowed **Account and password pages**
+  in HomePort, passwords are changed in SHIP's own window.
 
 When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
-for that long. You only see **Checking with SHIP** when SHIP takes longer than a second to answer. A newer SHIP that may tell HomePort about changes (**News
-of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
-lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
-The reason is above the list until a read works again (on a phone, **More** shows all of it).
+for that long. You only see **Checking for changes** when SHIP takes longer than a second to answer. A newer SHIP that
+may tell HomePort about changes (**News of changes** when you dock it) makes HomePort ask right after something was
+saved there. While SHIP can't be reached the lists stay as they were, and HomePort tries again after longer and longer
+waits, or when an admin comes back to the page. The reason is above the list until a read works again (on a phone,
+**More** shows all of it).
 
 Who sees what:
 

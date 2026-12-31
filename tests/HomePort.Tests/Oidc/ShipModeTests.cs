@@ -372,7 +372,8 @@ public sealed partial class ShipModeTests : IDisposable
         }
 
         Assert.Equal(!on, pages["/admin/users"].Contains("Add user", StringComparison.Ordinal));
-        Assert.Equal(on, pages["/admin/users"].Contains("Disabled in SHIP", StringComparison.Ordinal));
+        Assert.Contains(">Disabled</span>", pages["/admin/users"], StringComparison.Ordinal);
+        Assert.DoesNotContain("Disabled in SHIP", pages["/admin/users"], StringComparison.Ordinal);
     }
 
     [Fact]

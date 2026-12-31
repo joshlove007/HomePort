@@ -1,14 +1,14 @@
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
 
-@* Why SHIP's buttons aren't on a list, when there's something to do about it. *@
+@* Why a list lacks the buttons for people or groups, when there's something to do about it. *@
 @if (Ship is not null && KnownAdmin is null)
 {
-    <text>If you're an admin in SHIP, sign in to HomePort with SHIP again to get its buttons here. </text>
+    <text>If you're an admin in SHIP, sign in to HomePort with SHIP again to do it here. </text>
 }
 else if (KnownAdmin == true && Ship is { NeedsUpdate: true })
 {
-    <text>To get SHIP's buttons here, @(CallerIsAdmin ? "open SHIP's tab in" : "ask an Admin to open SHIP's tab in") <MudLink Href="/admin/tabs">Tabs</MudLink> and check for updates. </text>
+    <text>To do it here, @(CallerIsAdmin ? "open SHIP's tab in" : "ask an Admin to open SHIP's tab in") <MudLink Href="/admin/tabs">Tabs</MudLink> and check for updates. </text>
 }
 
 @code {

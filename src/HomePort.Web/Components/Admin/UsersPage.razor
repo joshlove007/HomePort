@@ -26,7 +26,7 @@
     {
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
     }
-    else if (_shipAdmin && _ship?.NewUser("users") is { } add)
+    else if (NewInShip is { } add)
     {
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" Href="@add.Href" Target="@add.Target" Rel="@add.Rel"
                    data-hp-ship="" data-enhance-nav="false">Add user</MudButton>
@@ -34,14 +34,13 @@
 </Actions>
 <ChildContent>
 
-<InShip Address="@_shipAddress" Ship="_ship">
-    People, their names and their level come from SHIP. Add or change them there.
-    @if (CallerIsAdmin)
-    {
-        <MudLink Href="@ShipMode.PagePath">Settings</MudLink><text> · </text>
-    }
-    <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="CallerIsAdmin" />
-</InShip>
+@if (_following && NewInShip is null)
+{
+    <InShip Address="@_shipAddress" Ship="_ship">
+        New people are added in SHIP.
+        <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="CallerIsAdmin" />
+    </InShip>
+}
 @if (_shipProblem is not null)
 {
     <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-4">@_shipProblem</MudAlert>
@@ -79,7 +78,7 @@
         <MudTh>Last active</MudTh>
         @if (_status is { } status)
         {
-            <MudTh>@status.TabName</MudTh>
+            <MudTh>Status</MudTh>
         }
         <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
     </HeaderContent>
@@ -108,21 +107,17 @@
                         {
                             <span class="hp-access-pill" title="Emergency Admin account, signs in only at @LocalAccount.SignInPath">Local account</span>
                         }
-                        @if (context.User.Locked)
+                        @if (context.User.Locked || context.Ship is { Locked: true })
                         {
                             <span class="hp-access-pill hp-access-pill-warn">Locked</span>
                         }
-                        @if (context.Ship is { Locked: true })
-                        {
-                            <span class="hp-access-pill hp-access-pill-warn">Locked in SHIP</span>
-                        }
                         @if (context.User.Disabled)
                         {
-                            <span class="hp-access-pill hp-access-pill-error">@(_blocked.TryGetValue(context.User.Id, out var reason) ? ShipMode.Describe(reason) : "Disabled")</span>
+                            <span class="hp-access-pill hp-access-pill-error">@(_blocked.TryGetValue(context.User.Id, out var reason) ? ShipMode.Shown(reason) : "Disabled")</span>
                         }
                         else if (context.Ship is { Enabled: false })
                         {
-                            <span class="hp-access-pill hp-access-pill-error">@ShipMode.Describe(ShipReasons.Disabled)</span>
+                            <span class="hp-access-pill hp-access-pill-error">@ShipMode.Shown(ShipReasons.Disabled)</span>
                         }
                     </div>
                     @* The user name under the display name: what people sign in with and other apps see. *@
@@ -171,9 +166,9 @@
                 <span class="mud-text-secondary">Never signed in</span>
             }
         </MudTd>
-        @if (_status is { } rowStatus)
+        @if (_status is not null)
         {
-            <MudTd DataLabel="@rowStatus.TabName"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)"></span></MudTd>
+            <MudTd DataLabel="Status"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)"></span></MudTd>
         }
         <MudTd Class="hp-access-actions">
             @* Clicks here are the buttons' own, not the row's. *@
@@ -181,7 +176,7 @@
                 @if (EditInShip(context) is { } edit)
                 {
                     <MudButton Variant="Variant.Text" Size="Size.Small" Href="@edit.Href" Target="@edit.Target" Rel="@edit.Rel" data-hp-ship="@context.Ship!.Id" data-enhance-nav="false"
-                               aria-label="@($"Edit {context.User.Username} in SHIP")">Edit</MudButton>
+                               aria-label="@($"Edit the profile of {context.User.Username}")">Edit</MudButton>
                 }
                 else if (context.Facts.CanManage)
                 {
@@ -203,7 +198,7 @@
                                 <MudMenuItem Icon="@icon" Href="@theirs.Href" Target="@theirs.Target" rel="@theirs.Rel" data-hp-ship="@context.Ship!.Id" data-enhance-nav="false">@label</MudMenuItem>
                             }
                         }
-                        <MudMenuItem Icon="@Icons.Material.Outlined.Groups" Href="@theirs.Href" Target="@theirs.Target" rel="@theirs.Rel" data-hp-ship="@context.Ship!.Id" data-enhance-nav="false">Groups in SHIP</MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Outlined.Groups" Href="@theirs.Href" Target="@theirs.Target" rel="@theirs.Rel" data-hp-ship="@context.Ship!.Id" data-enhance-nav="false">Groups</MudMenuItem>
                         <MudDivider />
                         @if (context.Facts.CanManage)
                         {
@@ -242,8 +237,8 @@
 {
     var others = _withoutAccount.Where(p => IsFound(p.Username, p.DisplayName, p.Email)).ToList();
     <section class="hp-ship-section" aria-labelledby="ship-without-account">
-        <h2 id="ship-without-account">In SHIP, without a HomePort account</h2>
-        <p>They can't sign in to HomePort. A group in SHIP that's linked to a level gives them an account.</p>
+        <h2 id="ship-without-account">People without a HomePort account</h2>
+        <p>They can't sign in to HomePort. They get an account once they're in a group that's linked to a level.</p>
         @if (others.Count > 0)
         {
             <ul class="hp-ship-list">
@@ -253,16 +248,16 @@
                         <span class="hp-ship-name">@(person.DisplayName ?? person.Username)<small>@person.Username · @(person.Email ?? "No email")</small></span>
                         @if (!person.Enabled)
                         {
-                            <span class="hp-access-pill hp-access-pill-error">Disabled in SHIP</span>
+                            <span class="hp-access-pill hp-access-pill-error">Disabled</span>
                         }
                         @if (person.Locked)
                         {
-                            <span class="hp-access-pill hp-access-pill-warn">Locked in SHIP</span>
+                            <span class="hp-access-pill hp-access-pill-warn">Locked</span>
                         }
                         @if (_shipAdmin && _ship?.User(person.Id, "users") is { } edit)
                         {
                             <MudButton Variant="Variant.Text" Size="Size.Small" Href="@edit.Href" Target="@edit.Target" Rel="@edit.Rel" data-hp-ship="@person.Id" data-enhance-nav="false"
-                                       aria-label="@($"Edit {person.Username} in SHIP")">Edit</MudButton>
+                                       aria-label="@($"Edit the profile of {person.Username}")">Edit</MudButton>
                         }
                     </li>
                 }
@@ -442,6 +437,9 @@
         return ship;
     }
 
+    // The page to add somebody on, for whoever may.
+    private ShipLink? NewInShip => _shipAdmin ? _ship?.NewUser("users") : null;
+
     private ShipLink? EditInShip(UserRow row) => _shipAdmin ? _ship?.User(row.Ship?.Id, "users") : null;
 
     private static IEnumerable<(string Label, string Icon)> ShipActions(ShipPersonRow person)
@@ -467,7 +465,7 @@
             { d => d.Subject, row.Ship!.Id.ToString("D") },
             { d => d.Edit, EditInShip(row) },
         };
-        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>($"{row.User.NameToShow} in SHIP", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
+        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>(row.User.NameToShow, parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
         await dialog.Result;
         if (_checking is not null)
         {

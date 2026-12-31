@@ -183,7 +183,16 @@ internal static class ShipMode
             : $"HomePort follows SHIP at {await AddressAsync(db, cancellationToken) ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
               "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
 
-    /// <summary>Why SHIP blocked an account, for the Users page.</summary>
+    /// <summary>Why SHIP blocked an account, for the Users page: without SHIP's name where the reason is clear without it.</summary>
+    public static string Shown(string reason) => reason switch
+    {
+        ShipReasons.Disabled => "Disabled",
+        ShipReasons.Deleted => "Deleted",
+        ShipReasons.NoGroup => "Not in a linked group",
+        _ => Describe(reason),
+    };
+
+    /// <summary>Why SHIP blocked an account, for the audit log and messages.</summary>
     public static string Describe(string reason) => reason switch
     {
         ShipReasons.Disabled => "Disabled in SHIP",

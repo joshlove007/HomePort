@@ -124,7 +124,7 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
         Assert.Contains("id=\"security-2fa\"", manage, StringComparison.Ordinal);
         Assert.Contains("Set up two-factor sign-in", manage, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dock-surface", manage, StringComparison.Ordinal);
-        Assert.Contains("Back to Surface SHIP security", manage, StringComparison.Ordinal);
+        Assert.Contains("Back to Security", manage, StringComparison.Ordinal);
     }
 
     [Fact]

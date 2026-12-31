@@ -29,14 +29,13 @@
 </Actions>
 <ChildContent>
 
-<InShip Address="@_shipAddress" Ship="_ship">
-    Who is in a group here comes from the SHIP group linked to it.
-    @if (Caller.GroupId == GroupLevels.Admin)
-    {
-        <MudLink Href="@ShipMode.PagePath">Settings</MudLink><text> · </text>
-    }
-    <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="Caller.GroupId == GroupLevels.Admin" />
-</InShip>
+@if (_shipAddress is not null && NewInShip is null)
+{
+    <InShip Address="@_shipAddress" Ship="_ship">
+        Who is in a group is changed in SHIP.
+        <ShipHint Ship="_ship" KnownAdmin="_access.KnownAdmin" CallerIsAdmin="Caller.GroupId == GroupLevels.Admin" />
+    </InShip>
+}
 @if (_access.SeesDirectory)
 {
     <ShipChecking @ref="_checking" List="groups" Ship="_ship" Asks="_access.SeesButtons" Reload="ReloadIfAdminAsync" />
@@ -125,11 +124,17 @@ else
 @if (_access.SeesDirectory)
 {
     <section class="hp-ship-section" aria-labelledby="ship-groups">
-        <h2 id="ship-groups">Groups in SHIP</h2>
-        <p>The groups SHIP shares with HomePort. One that's linked gives its people that level.</p>
+        <h2 id="ship-groups">Groups of people</h2>
+        <p>
+            A group that's linked to a level gives its people that level.
+            @if (Caller.GroupId == GroupLevels.Admin)
+            {
+                <MudLink Href="@ShipMode.PagePath" Typo="Typo.inherit">Change which are linked</MudLink>
+            }
+        </p>
         @if (_shipGroups.Count == 0)
         {
-            <p>SHIP shares no groups yet.</p>
+            <p>There are none yet.</p>
         }
         else
         {
@@ -139,7 +144,7 @@ else
                     <li data-hp-ship-row="@group.Id">
                         @if (_access.SeesButtons && _ship?.GroupCard is { } card)
                         {
-                            <button type="button" class="hp-ship-name hp-ship-open" aria-haspopup="dialog" aria-label="@($"Show {group.Name} in SHIP")" @onclick="() => OpenShipAsync(group, card)">@group.Name</button>
+                            <button type="button" class="hp-ship-name hp-ship-open" aria-haspopup="dialog" aria-label="@($"Show {group.Name}")" @onclick="() => OpenShipAsync(group, card)">@group.Name</button>
                         }
                         else
                         {
@@ -152,7 +157,7 @@ else
                         @if (_access.SeesButtons && _ship?.Group(group.Id, "groups") is { } edit)
                         {
                             <MudButton Variant="Variant.Text" Size="Size.Small" Href="@edit.Href" Target="@edit.Target" Rel="@edit.Rel" data-hp-ship="@group.Id" data-enhance-nav="false"
-                                       aria-label="@($"Edit {group.Name} and its members in SHIP")">Edit and members</MudButton>
+                                       aria-label="@($"Edit {group.Name} and its members")">Edit and members</MudButton>
                         }
                         <details class="hp-ship-members">
                             <summary>@Count(group)</summary>
@@ -162,9 +167,9 @@ else
                 }
             </ul>
         }
-        @if (_access.SeesButtons && _ship?.NewGroup("groups") is { } add)
+        @if (NewInShip is { } add)
         {
-            <MudButton Class="mt-3" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Href="@add.Href" Target="@add.Target" Rel="@add.Rel" data-hp-ship="" data-enhance-nav="false">Add group in SHIP</MudButton>
+            <MudButton Class="mt-3" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Href="@add.Href" Target="@add.Target" Rel="@add.Rel" data-hp-ship="" data-enhance-nav="false">Add a group of people</MudButton>
         }
     </section>
 }
@@ -226,6 +231,9 @@ else
         })];
     }
 
+    // The page to add a group of people on, for whoever may.
+    private ShipLink? NewInShip => _access.SeesButtons ? _ship?.NewGroup("groups") : null;
+
     // SHIP's card for a group, as Users has one for a person.
     private async Task OpenShipAsync(ShipGroupView group, DockSurfaceView card)
     {
@@ -238,7 +246,7 @@ else
             { d => d.Subject, id },
             { d => d.Edit, _ship?.Group(group.Id, "groups") },
         };
-        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>($"{group.Name} in SHIP", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
+        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>(group.Name, parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
         await dialog.Result;
         if (_checking is not null)
         {
