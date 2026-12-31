@@ -44,6 +44,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           code=true
+          # Everything not in the pattern counts as code, the shared library's pointer (external/OwnWaters) included.
           # Pull requests check out a merge commit whose first parent is the base branch.
           if [ "$EVENT" = "pull_request" ] \
               && files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ] \
@@ -82,6 +83,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: true
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -125,6 +127,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: true
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -182,7 +185,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: true
       - uses: docker/setup-buildx-action@v4
+      # The library's commit, as this commit points to it, recorded in the image.
+      - name: Read the shared library's commit
+        id: library
+        run: echo "ref=$(git rev-parse HEAD:external/OwnWaters)" >> "$GITHUB_OUTPUT"
       # Run the real image before publishing anything: it must start, report healthy, serve the home page and ship the
       # Blazor script the page references. When publishing, its layers go to the cache for Publish image to reuse.
       - name: Build image for smoke test
@@ -193,11 +201,15 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: homeport:smoke
-          build-args: VCS_REF=${{ github.sha }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            OWNWATERS_REF=${{ steps.library.outputs.ref }}
           cache-from: type=gha
           # Its own cache scope, so it doesn't replace the multi-architecture cache Publish image writes.
           cache-to: ${{ env.PUBLISH == 'true' && 'type=gha,mode=max,scope=smoke' || '' }}
       - name: Smoke test the image
+        env:
+          LIBRARY: ${{ steps.library.outputs.ref }}
         run: |
           docker run -d --name homeport-smoke -p 18080:8080 homeport:smoke
           for i in $(seq 1 30); do curl -fsS http://localhost:18080/healthz && break; sleep 1; done
@@ -210,6 +222,10 @@ jobs:
           test -n "$script"
           curl -fsS -o /dev/null "http://localhost:18080/$script"
           test "$(docker inspect -f '{{.Config.User}}' homeport:smoke)" != ""
+          # The shared library: its files are served, and the image says which commit it has.
+          curl -fsS -o /dev/null http://localhost:18080/_content/OwnWaters.UI/ownwaters.css
+          test "$(docker inspect -f '{{index .Config.Labels "io.github.joshlove007.ownwaters.revision"}}' homeport:smoke)" = "$LIBRARY"
+          docker image inspect -f 'Image size: {{.Size}} bytes' homeport:smoke
           # Accents and time zones, with the image's own settings
           docker run --rm homeport:smoke --check-text
           # AD/LDAP sign-in needs the native client library in the shell-less image, and time zones need zone data
@@ -234,6 +250,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: true
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - name: Check for Docker Hub credentials
@@ -253,6 +270,10 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # The library's commit, as this commit points to it, recorded in the image.
+      - name: Read the shared library's commit
+        id: library
+        run: echo "ref=$(git rev-parse HEAD:external/OwnWaters)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v6
         with:
@@ -272,7 +293,9 @@ jobs:
           push: ${{ steps.creds.outputs.push == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: VCS_REF=${{ github.sha }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            OWNWATERS_REF=${{ steps.library.outputs.ref }}
           cache-from: |
             type=gha
             type=gha,scope=smoke

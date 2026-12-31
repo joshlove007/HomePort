@@ -26,6 +26,13 @@ HomePort an original work, we follow a simple clean-room process. **Please read 
 - Comments only where something isn't obvious.
 - Tests use xunit. Add tests for behavior you introduce or fix.
 
+## Getting the code
+
+Clone with `git clone --recurse-submodules`, or run `git submodule update --init` in a clone you already have: the look
+HomePort shares with its sibling apps is a git submodule (`external/OwnWaters`). Change it in the
+[OwnWaters](https://github.com/joshlove007/OwnWaters) repository, never in HomePort's copy; see
+[Shared library](docs/development.md#shared-library).
+
 ## Pull requests
 
 All changes go through pull requests to `main`. CI must pass and the PR needs an approving review. Pull requests that
