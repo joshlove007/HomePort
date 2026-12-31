@@ -234,7 +234,7 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var error = await HomePort.Web.Admin.AdminWrite.RunAsync(db, () => UserAttributesSection.SaveAsync(
-            scope.ServiceProvider, new CurrentUser(null, "api", GroupLevels.Admin, null), TimeProvider.System, changed), Ct);
+            scope.ServiceProvider, new CurrentUser(null, "api", GroupLevels.Admin, null), TimeProvider.System, changed, Confirmed.Done), Ct);
 
         Assert.Null(error);
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();

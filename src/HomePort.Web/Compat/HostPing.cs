@@ -78,7 +78,7 @@ internal sealed class HostPing
 
         if (entry.Contains("://", StringComparison.Ordinal))
         {
-            return FrameCheck.IsCheckableUrl(entry, out var url) ? (url.IdnHost.Trim('[', ']'), url.Port) : null;
+            return FrameCheck.IsCheckableUrl(entry, out var url) ? (url.HostName().Trim('[', ']'), url.Port) : null;
         }
 
         // A bare IPv6 address has several colons and no brackets; anything with one colon or brackets may carry a port.
@@ -93,6 +93,6 @@ internal sealed class HostPing
             return null;
         }
 
-        return (parsed.IdnHost.Trim('[', ']'), parsed.Port);
+        return (parsed.HostName().Trim('[', ']'), parsed.Port);
     }
 }

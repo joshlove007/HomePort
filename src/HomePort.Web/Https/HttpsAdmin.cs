@@ -27,7 +27,6 @@ internal static class HttpsAdmin
 {
     public const string UpdateAction = "https.update";
     public const string ResetAction = "https.reset";
-    public const string CodePurpose = "https-code";
     public const int MaxTunnels = 20;
 
     public static async Task<AdminError?> SaveAsync(AdminCall call, HttpsEdit edit, string? requestHost, string? code, CancellationToken cancellationToken)
@@ -90,7 +89,7 @@ internal static class HttpsAdmin
                 .TryAsync(call, HttpsSettings.Section, next, UpdateAction, detail, requestHost, code, checksConnection: turns, cancellationToken);
         }
 
-        if (await FreshCode.RequireAsync(call, code, CodePurpose, cancellationToken) is { } notThem)
+        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
         {
             return notThem;
         }

@@ -1002,7 +1002,7 @@ public sealed partial class EdgeTests : IAsyncLifetime
         AdminError? error;
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
-            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, null));
+            var call = AdminCall.ForPage(scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, user));
             error = await AdminWrite.RunAsync(call.Db, () => HttpsAdmin.SaveAsync(call, edit, Portal, null, Ct), Ct);
         }
 
@@ -1022,7 +1022,7 @@ public sealed partial class EdgeTests : IAsyncLifetime
             var user = await _factory.QueryAsync(db => db.Users.FirstOrDefaultAsync(u => u.Username == "certificates", Ct)) ?? await _factory.AddUserAsync("certificates", GroupLevels.Admin);
             await using var scope = _factory.Services.CreateAsyncScope();
             var seen = (await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<CertificateSettings>(CertificateSettings.Section, Ct)).Find(id)?.Version();
-            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, null));
+            var call = AdminCall.ForPage(scope.ServiceProvider, Confirmed.Caller(scope.ServiceProvider, user));
             Assert.Null(await AdminWrite.RunAsync(call.Db, () => CertificatesAdmin.SaveAsync(call, id, certificate!, seen, null, Ct), Ct));
         }
 

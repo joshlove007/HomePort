@@ -301,7 +301,8 @@
             // A copy, so edits made while the save is running can't slip in between its checks and the write.
             var settings = FormSnapshot.Copy(_settings!);
             var typed = new SecurityAlertSecrets(_webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken);
-            await ChangeInScopeAsync((services, caller) => SecurityAlertsAdmin.SaveAsync(services, caller, settings, typed), "Security alerts saved");
+            await ChangeConfirmedAsync("Somebody who gets these alerts now won't get all of them any more.", call =>
+                SecurityAlertsAdmin.SaveAsync(call.Services, call.Caller, FormSnapshot.Copy(settings), typed, call.ConfirmAsync), "Security alerts saved");
         }
         finally
         {

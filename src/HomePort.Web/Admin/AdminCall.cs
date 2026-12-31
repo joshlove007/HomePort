@@ -1,6 +1,7 @@
 using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Admin;
 
@@ -152,6 +153,37 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     /// of refused, so the plan says what needs an Admin's approval. Null for every other call.
     /// </summary>
     public List<string>? HighRiskNotes { get; init; }
+
+    /// <summary>
+    /// What the person gave to confirm it's them, for a change that asks (<see cref="ConfirmAsync"/>). Without it only
+    /// something from the last minutes counts, so a caller that forgets it is refused.
+    /// </summary>
+    public Confirmation? Confirmation { get; init; }
+
+    /// <summary>
+    /// The one check for a change that a person confirms first (<see cref="Auth.Oidc.SignInProof"/>), run where it's made and
+    /// inside its transaction: null when it may go on. Tokens have their own rules, and the server's command line and the
+    /// first setup have no session to ask.
+    /// </summary>
+    public Task<AdminError?> ConfirmAsync(CancellationToken cancellationToken) =>
+        IsToken || Via.Kind is AdminVia.Cli or AdminVia.Setup
+            ? Task.FromResult<AdminError?>(null)
+            : (Confirmation ?? new Confirmation(null)).RequireAsync(this, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken);
+
+    /// <summary>As <see cref="ConfirmAsync(CancellationToken)"/>, for a page whose form asks for the code itself.</summary>
+    public Task<AdminError?> ConfirmAsync(string? code, CancellationToken cancellationToken) =>
+        (this with { Confirmation = Confirmation ?? new Confirmation(code) }).ConfirmAsync(cancellationToken);
+
+    /// <summary>
+    /// As <see cref="ConfirmAsync(string?, CancellationToken)"/>, where a password alone doesn't do while sensitive actions are
+    /// confirmed: HomePort's address, its https and certificates.
+    /// </summary>
+    public async Task<AdminError?> ConfirmSecondStepAsync(string? code, CancellationToken cancellationToken) =>
+        IsToken || Via.Kind is AdminVia.Cli or AdminVia.Setup || !(await StepUp.SettingsAsync(Services, cancellationToken)).Required
+            ? await ConfirmAsync(code, cancellationToken)
+            : Caller.Id is { } id && await Db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is { } user
+                ? FreshCode.Refusal(await FreshCode.CheckAsync(this, user, code, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken))
+                : new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
 
     /// <summary>
     /// The one check for a High-risk part of a change (<paramref name="what"/>): noted while planning

@@ -30,6 +30,10 @@ internal static class GroupsApiEndpoints
         public string? Name { get; set; }
         public string? Image { get; set; }
         public bool? Default { get; set; }
+
+        /// <summary>For a session that makes Co-Admin the default: these confirm it's them (<see cref="Auth.Oidc.SignInProof"/>).</summary>
+        public string? CurrentPassword { get; set; }
+        public string? Code { get; set; }
     }
 
     public static void MapGroupsAdminApi(this RouteGroupBuilder api)
@@ -120,6 +124,11 @@ internal static class GroupsApiEndpoints
         if (sent.Contains("name") && body.Name is null)
         {
             return ApiBody.Invalid("A group needs a name.");
+        }
+
+        if (body.Default == true && id <= GroupLevels.CoAdmin)
+        {
+            call = await Auth.Oidc.SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "making new accounts start as Co-Admins");
         }
 
         Group? saved = null;

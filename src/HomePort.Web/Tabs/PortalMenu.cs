@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Plugins.Speedtest;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace HomePort.Web.Tabs;
 
@@ -49,7 +50,7 @@ public sealed record LauncherGroup(string? Heading, IReadOnlyList<MenuTab> Tabs)
 /// Everything the portal layout and shell page need for the current request: the caller, their visible tabs grouped
 /// for the menu, and the default tab. Built once per request (layout and page share it).
 /// </summary>
-internal sealed class PortalMenu
+internal sealed partial class PortalMenu
 {
     public const string KomgaCookie = "komga_token";
 
@@ -141,7 +142,7 @@ internal sealed class PortalMenu
     {
         if (!_docked.TryGetValue(tab.Tab.Id, out var docked))
         {
-            docked = Dock.DockedTab.For(tab, Docks);
+            docked = Guarded(tab.Tab, NullLogger.Instance, () => Dock.DockedTab.For(tab, Docks));
             if (docked is not null && _dockPauses.TryGetValue(tab.Tab.Id, out var pause))
             {
                 docked = docked with { Pause = pause };
@@ -208,16 +209,19 @@ internal sealed class PortalMenu
 
         var publicUrl = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().PublicUrl;
 
+        var logger = http.RequestServices.GetRequiredService<ILogger<PortalMenu>>();
+
         // HomePort's own API isn't a page to show or go to.
         var visible = TabVisibility.Visible(tabs, caller.GroupId)
-            .Select(tab => ToMenuTab(tab, variables))
+            .Select(tab => Guarded(tab, logger, () => ToMenuTab(tab, variables) is not { } shown ? null
+                : shown.Url is not null && Auth.ReturnUrls.OpensOwnApi(http.Request, publicUrl, shown.Url) ? null
+                // A tab that opens a docked app in a window of its own (its docked tab is another one) leaves HomePort like any other link.
+                : shown.Kind == TabKind.NewWindow ? shown with { Url = docks.Outside(shown.Url) } : shown))
             .OfType<MenuTab>()
-            .Where(tab => tab.Url is null || !Auth.ReturnUrls.OpensOwnApi(http.Request, publicUrl, tab.Url))
-            // A tab that opens a docked app in a window of its own (its docked tab is another one) leaves HomePort like any other link.
-            .Select(tab => tab.Kind == TabKind.NewWindow ? tab with { Url = docks.Outside(tab.Url) } : tab)
             .ToList();
 
-        var docked = visible.Where(tab => tab.Kind == TabKind.Iframe).Select(tab => (tab.Tab.Id, Dock: Dock.DockedTab.For(tab, docks)))
+        var docked = visible.Where(tab => tab.Kind == TabKind.Iframe)
+            .Select(tab => (tab.Tab.Id, Dock: Guarded(tab.Tab, logger, () => Dock.DockedTab.For(tab, docks))))
             .Where(entry => entry.Dock is not null).Select(entry => new KeyValuePair<int, Dock.DockApp>(entry.Id, entry.Dock!.App));
         var dockPauses = await Dock.DockGate.CurrentManyAsync(http.RequestServices, docked, cancellationToken);
 
@@ -238,11 +242,11 @@ internal sealed class PortalMenu
             startPageApps = () => StartPageApps.For(http, caller, visible, checks.HealthRoutes, health, portal);
 
             // Only for someone the gate would let in there: the tab's own group may be wider than the app's.
-            Reachability? HealthOf(MenuTab tab) =>
+            Reachability? HealthOf(MenuTab tab) => Guarded<Reachability?>(tab.Tab, logger, () =>
                 tab.Url is not null && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal) is { } route &&
                 (tab.Tab.Ping || route.Maintenance) && Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
                     ? TabReachability.ForMenu(route, health)
-                    : null;
+                    : null);
         }
 
         if (settings.IsFrontDoor)
@@ -250,7 +254,7 @@ internal sealed class PortalMenu
             // The front door lists docked apps and the apps behind the gate; every other tab is kept, only not shown.
             var gate = http.RequestServices.GetService<Gate.Proxy.GateConfig>();
             var routes = gate?.Routes ?? [];
-            visible.RemoveAll(tab => Dock.DockedTab.For(tab, docks) is null && !IsGated(tab, routes, gate?.PortalHost));
+            visible.RemoveAll(tab => Guarded(tab.Tab, logger, () => Dock.DockedTab.For(tab, docks)) is null && !IsGated(tab, routes, gate?.PortalHost));
             navigation = PortalNavigation.Launcher;
         }
 
@@ -305,7 +309,7 @@ internal sealed class PortalMenu
             return false;
         }
 
-        var host = Gate.GateSettings.NormalizeHostName(url.IdnHost);
+        var host = Gate.GateSettings.NormalizeHostName(url.HostName());
         return routes.Any(route => route.PathPrefix is null
             ? route.Host == host
             : host == portalHost && new PathString(url.AbsolutePath).StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
@@ -322,12 +326,32 @@ internal sealed class PortalMenu
             return null;
         }
 
-        var host = Gate.GateSettings.NormalizeHostName(url.IdnHost);
+        var host = Gate.GateSettings.NormalizeHostName(url.HostName());
         var path = PathString.FromUriComponent(url);
         return routes.FirstOrDefault(route => route.PathPrefix is null
             ? route.Host == host
-            : host == Gate.GateSettings.NormalizeHostName(portal.IdnHost) && path.StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
+            : host == Gate.GateSettings.NormalizeHostName(portal.HostName()) && path.StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>
+    /// What <paramref name="read"/> finds out about one tab, or nothing when it fails: the rest of the menu doesn't depend
+    /// on it.
+    /// </summary>
+    internal static T? Guarded<T>(Tab tab, ILogger logger, Func<T?> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogBrokenTab(logger, tab.Id, exception.GetType().Name);
+            return default;
+        }
+    }
+
+    [LoggerMessage(EventId = 1402, Level = LogLevel.Warning, Message = "Tab {TabId} couldn't be read for the menu ({Error}). Check its address at Admin > Tabs.")]
+    private static partial void LogBrokenTab(ILogger logger, int tabId, string error);
 
     /// <summary>Null when the tab can't be shown (no usable URL).</summary>
     private static MenuTab? ToMenuTab(Tab tab, TabUrlContext variables)

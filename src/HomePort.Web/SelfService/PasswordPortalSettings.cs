@@ -112,9 +112,9 @@ internal sealed class PasswordPortalSettings
     /// <summary>The portal's address when it's one HomePort links to: see <see cref="Url"/>.</summary>
     internal static Uri? ParseBase(string? text) =>
         !string.IsNullOrEmpty(text) && text.Length <= UrlLimit && !text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) &&
-        Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
+        Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.HasValidHost() &&
         (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && IsLanHost(uri))) &&
-        uri.Host.Length > 0 && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0
+        uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0
             ? uri
             : null;
 
@@ -139,7 +139,7 @@ internal sealed class PasswordPortalSettings
     /// </summary>
     internal static bool IsLanHost(Uri uri)
     {
-        var host = uri.IdnHost.Trim('[', ']').TrimEnd('.');
+        var host = uri.HostName().Trim('[', ']').TrimEnd('.');
         if (IPAddress.TryParse(host, out var address))
         {
             if (address.IsIPv4MappedToIPv6)

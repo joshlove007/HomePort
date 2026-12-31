@@ -239,7 +239,7 @@ internal sealed class AddressSnapshot
         PendingUrl = pending?.OldPublicUrl;
         if (Uri.TryCreate(PendingUrl, UriKind.Absolute, out var oldUrl))
         {
-            _pendingHost = GateSettings.NormalizeHostName(oldUrl.IdnHost);
+            _pendingHost = GateSettings.NormalizeHostName(oldUrl.HostName());
             PendingOrigin = GateFramingRewrite.Origin(oldUrl);
         }
 
@@ -247,7 +247,7 @@ internal sealed class AddressSnapshot
         FormerHttp = [.. formerHttp];
         if (Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url))
         {
-            PortalHost = GateSettings.NormalizeHostName(url.IdnHost);
+            PortalHost = GateSettings.NormalizeHostName(url.HostName());
             PortalOrigin = GateFramingRewrite.Origin(url);
         }
 

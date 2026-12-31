@@ -254,7 +254,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             return null;
         }
 
-        var name = GateSettings.NormalizeHostName(uri.IdnHost);
+        var name = GateSettings.NormalizeHostName(uri.HostName());
         return name != PortalHost && Volatile.Read(ref _current).ForwardAuthByHost.TryGetValue(name, out var route) ? route : null;
     }
 

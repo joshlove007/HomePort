@@ -246,7 +246,8 @@
         {
             var settings = _settings!;
             var password = settings.Registration == SelfServiceSettings.RegistrationPassword ? _registrationPassword : null;
-            await ChangeInScopeAsync((services, caller) => SelfServiceAdmin.SaveAsync(services, caller, settings, password), "Saved");
+            await ChangeConfirmedAsync("This decides who can get an account or a new password.",
+                call => SelfServiceAdmin.SaveAsync(call.Services, call.Caller, settings, password, call.ConfirmAsync), "Saved");
         }
         finally
         {

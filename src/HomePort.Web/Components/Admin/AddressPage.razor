@@ -125,7 +125,7 @@
                         {
                             <MudCheckBox T="bool" @bind-Value="_accepted" Color="Color.Primary" Label="I understand, change it anyway" />
                         }
-                        <StepUpField @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" />
+                        <StepUpField SecondStep="true" ForSettings="true" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-address-save"
                                    Disabled="@(_busy || !_ready || (_check.Warnings.Count > 0 && !_accepted))">Try for two minutes</MudButton>
                     }
@@ -167,7 +167,7 @@
     private bool Dirty => _publicUrl.Dirty || _networks.Dirty || _sites.Dirty || _cookieDomain.Dirty || _hosts.Dirty;
 
     private bool MovesHost => _publicUrl.Dirty && Options.Address.PortalHost is { } host &&
-        (!Uri.TryCreate(_publicUrl.Text.Trim(), UriKind.Absolute, out var url) || GateSettings.NormalizeHostName(url.IdnHost) != host);
+        (!Uri.TryCreate(_publicUrl.Text.Trim(), UriKind.Absolute, out var url) || GateSettings.NormalizeHostName(url.HostName()) != host);
 
     private bool OnNewAddress => Options.Address.PortalOrigin is not { } origin || _settings?.Pending is not { } pending
         || (pending.ChecksConnection ? GateFramingRewrite.Origin(new Uri(Navigation.BaseUri)) == origin : GateSettings.NormalizeHostName(CurrentHost) == Options.Address.PortalHost);
@@ -274,7 +274,7 @@
         }
     }
 
-    private string CurrentHost => new Uri(Navigation.BaseUri).IdnHost;
+    private string CurrentHost => new Uri(Navigation.BaseUri).HostName();
 
     // Only what was changed here is sent; everything else keeps where it comes from.
     private AddressEdit Edit()

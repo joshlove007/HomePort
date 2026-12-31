@@ -111,6 +111,33 @@ public abstract class AdminPage : ComponentBase
     private protected async Task<AdminError?> ChangeInScopeAsync(Func<IServiceProvider, CurrentUser, Task<AdminError?>> change, string success)
     {
         var error = await RunAsCallerAsync(Scopes, Caller, Time, change);
+        if (error is not null)
+        {
+            await ShowRefusalAsync(error);
+        }
+
+        return await FinishAsync(error, success);
+    }
+
+    /// <summary>
+    /// <see cref="ChangeInScopeAsync"/> for a change that asks the person to confirm it's them, always or only sometimes: it
+    /// calls <see cref="AdminCall.ConfirmAsync"/> when it does, and a dialog with <paramref name="message"/>
+    /// asks for what's missing. <paramref name="reset"/> runs before each try, for what a refused one left behind.
+    /// </summary>
+    private protected async Task<AdminError?> ChangeConfirmedAsync(
+        string message, Func<AdminCall, Task<AdminError?>> change, string success, string yes = "Save", Action? reset = null)
+    {
+        var error = await ConfirmYouDialog.TryAsync(Dialogs, message, yes, confirmation =>
+        {
+            reset?.Invoke();
+            return RunAsCallerAsync(Scopes, Caller, Time, (services, caller) =>
+                change(AdminCall.ForPage(services, caller) with { Confirmation = confirmation }));
+        }, ShowRefusalAsync);
+        return await FinishAsync(error, success);
+    }
+
+    private async Task<AdminError?> FinishAsync(AdminError? error, string success)
+    {
         if (error is null)
         {
             Snackbar.Add(success, Severity.Success);
@@ -119,7 +146,6 @@ public abstract class AdminPage : ComponentBase
         }
         else
         {
-            await ShowRefusalAsync(error);
             await ShowSavedAsync();
         }
 

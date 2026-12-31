@@ -23,6 +23,12 @@ internal sealed record PasswordCheck(SignInStatus Status, User? User = null, str
     /// <summary>When an Active Directory sign-in said the password expires (UTC); the session keeps it for the portal's banner.</summary>
     public DateTime? PasswordExpires { get; init; }
 
+    /// <summary>
+    /// It failed because only the directory may check this password and it didn't answer. For the signed-in owner
+    /// (<see cref="Users.OwnerConfirmation"/>); the sign-in page doesn't tell strangers.
+    /// </summary>
+    public bool DirectoryDown { get; init; }
+
     public static PasswordCheck Failed { get; } = new(SignInStatus.Failed);
 
     public static PasswordCheck LockedOut { get; } = new(SignInStatus.LockedOut);
@@ -246,7 +252,7 @@ internal sealed partial class PasswordSignIn(
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
         if (directory.Mode == LdapSettings.External && local?.DirectorySignInDisabled != true)
         {
-            return await FailAsync(ip, account, local, settings, cancellationToken);
+            return (await FailAsync(ip, account, local, settings, cancellationToken)) with { DirectoryDown = directorySignIn is { Status: LdapBindStatus.Unreachable } };
         }
 
         if (local is null)

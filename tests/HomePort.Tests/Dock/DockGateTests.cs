@@ -252,17 +252,17 @@ public sealed class DockGateTests
         await db.SaveChangesAsync(Ct);
 
         wrong = true;
-        var failed = await DockConnect.ConnectManuallyAsync(services, caller, Host, manifest, request, tab, Ct);
+        var failed = await DockConnect.ConnectManuallyAsync(services, caller, Host, manifest, request, tab, Confirmed.Passed, Ct);
         Assert.Contains("gate serves", failed.Message, StringComparison.Ordinal);
         Assert.False(failed.Succeeded);
         wrong = false;
-        var saved = await DockConnect.ConnectManuallyAsync(services, caller, Host, manifest, request, tab, Ct);
+        var saved = await DockConnect.ConnectManuallyAsync(services, caller, Host, manifest, request, tab, Confirmed.Passed, Ct);
         Assert.True(saved.Succeeded, saved.Message);
         Assert.True((await DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), saved.TabId!.Value, Ct))!.Gated);
         Assert.True(await db.GatedApps.AnyAsync(a => a.TabId == tab.Id, Ct));
         Assert.Equal(App.ToString(), (await db.Tabs.FindAsync([tab.Id], Ct))!.Url);
         tab.GroupId = GroupLevels.Admin;
-        var synced = await AppAddresses.SyncAsync(db, services, caller, TimeProvider.System, tab, new AppAddressRequest());
+        var synced = await AppAddresses.SyncAsync(db, services, caller, TimeProvider.System, tab, new AppAddressRequest(), Confirmed.Done);
         Assert.NotNull(synced.Outcome);
         Assert.Equal(GroupLevels.Admin, db.GatedApps.Single().MinGroupId);
 

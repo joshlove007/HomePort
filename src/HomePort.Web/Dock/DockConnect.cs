@@ -86,7 +86,7 @@ internal static class DockConnect
     /// <c>state</c>, and returns the app's approval page to open at the top level.
     /// </summary>
     public static async Task<(string? Url, string? Error)> StartAsync(IServiceProvider services, CurrentUser caller, Uri host, DockManifest manifest, DockRequest request,
-        Tab draft, CancellationToken cancellationToken)
+        Tab draft, Confirmation confirmation, CancellationToken cancellationToken)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -137,9 +137,14 @@ internal static class DockConnect
             return (null, conflict);
         }
 
-        if (!request.Gated && (await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
+        if (!request.Gated && (await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).HostName(), cancellationToken)).Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
             return (null, "Tick the box accepting that the app receives HomePort's sign-in first.");
+        }
+
+        if (await ConfirmAsync(services, admin, confirmation, cancellationToken) is { } unconfirmed)
+        {
+            return (null, unconfirmed.Message);
         }
 
         var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy);
@@ -208,10 +213,20 @@ internal static class DockConnect
     /// Manual pairing (protocol §10.8): the app's admin already added HomePort by hand, so only the framing check runs.
     /// </summary>
     public static async Task<DockOutcome> ConnectManuallyAsync(IServiceProvider services, CurrentUser caller, Uri host, DockManifest manifest, DockRequest request,
-        Tab draft, CancellationToken cancellationToken) =>
+        Tab draft, Confirmation confirmation, CancellationToken cancellationToken) =>
         await AdminAsync(services, caller, cancellationToken) is not { } admin
             ? DockOutcome.Failed(AdminsOnly.Message)
+            : await ConfirmAsync(services, admin, confirmation, cancellationToken) is { } unconfirmed
+            ? DockOutcome.Failed(unconfirmed.Message)
             : await SaveAsync(services, admin, host, manifest, request, draft, manual: true, cancellationToken);
+
+    /// <summary>
+    /// Every new connection asks the Admin to confirm it's them, before the app's own page opens: a docked app can get
+    /// HomePort's sign-in cookie (on a shared cookie domain), what people type in the search, and cards inside HomePort's
+    /// pages, a password card among them. What it gets afterwards only shrinks without pairing again.
+    /// </summary>
+    public static Task<AdminError?> ConfirmAsync(IServiceProvider services, CurrentUser caller, Confirmation confirmation, CancellationToken cancellationToken) =>
+        (AdminCall.ForPage(services, caller) with { Confirmation = confirmation }).ConfirmAsync(cancellationToken);
 
     /// <summary>"Check again": the framing check for a docked tab; a refusal is remembered on the tab's pane.</summary>
     public static async Task<DockOutcome> CheckAgainAsync(IServiceProvider services, CurrentUser caller, int tabId, Uri host, CancellationToken cancellationToken)
@@ -355,9 +370,10 @@ internal static class DockConnect
     /// <summary>
     /// Takes a newer manifest for a docked tab that needs no new approval (see <see cref="DockUpdate"/>): its grants
     /// narrow to what the app still offers, and the tab follows a new embed path once that page passes the framing check.
+    /// A new embed path asks the Admin to confirm it's them, as a new connection does.
     /// </summary>
     public static async Task<AdminError?> UseManifestAsync(IServiceProvider services, CurrentUser caller, int tabId, DockManifest fresh, Uri host,
-        CancellationToken cancellationToken)
+        Confirmation confirmation, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var settings = services.GetRequiredService<SettingsStore>();
@@ -373,6 +389,11 @@ internal static class DockConnect
             return null;
         }
         var moved = current is not null && DockManifest.FromSnapshot(current.Manifest, current.Origin)?.EmbedPath != fresh.EmbedPath;
+        if (moved && await ConfirmAsync(services, admin, confirmation, cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
         if (moved && (await FramingAsync(services, admin, host, fresh, cancellationToken)) is { Value: null } refused)
         {
             return new AdminError(StatusCodes.Status409Conflict, refused.Error!);
@@ -508,7 +529,7 @@ internal static class DockConnect
             }
             return DockOutcome.Failed(proof);
         }
-        var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).IdnHost, cancellationToken);
+        var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).HostName(), cancellationToken);
         if (!request.Gated && cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
         {
             return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow the cookie domain on Admin > Address and network.");
@@ -599,7 +620,9 @@ internal static class DockConnect
             }
             else
             {
-                var (address, addressError) = await AppAddresses.SyncAsync(db, services, admin, services.GetRequiredService<TimeProvider>(), tab, new AppAddressRequest());
+                var (address, addressError) = await AppAddresses.SyncAsync(db, services, admin, services.GetRequiredService<TimeProvider>(), tab, new AppAddressRequest(),
+                    // Asked before pairing started (ConfirmAsync).
+                    _ => Task.FromResult<AdminError?>(null));
                 if (addressError is not null)
                 {
                     return addressError;
@@ -716,7 +739,7 @@ internal static class DockConnect
         AdminAudit.Add(services.GetRequiredService<HomePortDb>(), admin, services.GetRequiredService<TimeProvider>(), action, detail);
 
     // Host and port only: a path or query can carry a token.
-    private static string Target(Uri url) => $"{url.IdnHost}:{url.Port.ToString(CultureInfo.InvariantCulture)}";
+    private static string Target(Uri url) => $"{url.HostName()}:{url.Port.ToString(CultureInfo.InvariantCulture)}";
 }
 
 /// <summary>How a pairing step ended: the tab it docked and a sentence, or what went wrong.</summary>

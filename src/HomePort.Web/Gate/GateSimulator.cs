@@ -17,12 +17,12 @@ internal static class GateSimulator
     public static GateTrial? Try(
         GateConfig config, UnknownHosts hosts, IReadOnlyList<IPNetwork> trustedProxies, Uri address, ForwardAuthIdentity? caller, IPAddress? from)
     {
-        var host = new HostString(address.IdnHost);
+        var host = new HostString(address.HostName());
         // Decoded as the gate decodes it, so an encoded slash stays encoded.
         var path = new PathString(Uri.UnescapeDataString(address.AbsolutePath.Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase)));
         // As GateMiddleware picks it: an app's own host first, else a path-mode app on a name HomePort answers for.
         var route = config.Enabled ? config.Match(host) ?? (hosts.IsKnown(host) ? config.MatchPath(path) : null)
-            : config.MatchForwardAuth(address.IdnHost);
+            : config.MatchForwardAuth(address.HostName());
         if (route is null)
         {
             return null;

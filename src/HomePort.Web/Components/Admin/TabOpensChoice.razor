@@ -91,7 +91,7 @@
             return (Severity.Info, "The app opens in place of HomePort. The HomePort bar only shows on gated apps that have it turned on (Admin > Gate).");
         }
 
-        var host = GateSettings.NormalizeHostName(url.IdnHost);
+        var host = GateSettings.NormalizeHostName(url.HostName());
         if (url.Scheme == "http")
         {
             // Browsers send Sec-Fetch-Dest (which the gate needs to tell a window from a frame) to https sites only.

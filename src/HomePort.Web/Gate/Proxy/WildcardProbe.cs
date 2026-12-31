@@ -21,7 +21,7 @@ internal sealed class WildcardProbe(HttpClient client, WildcardProbes pending)
     /// <summary>The app domain in use: <c>gate.appDomain</c>, or HomePort's own host.</summary>
     public static string? AppDomain(GateSettings settings, string? publicUrl) =>
         settings.AppDomain is { Length: > 0 } domain ? GateSettings.NormalizeHostName(domain)
-        : Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.IdnHost)
+        : Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.HostName())
         : null;
 
     /// <summary>Whether a fresh name under <paramref name="domain"/> reaches this HomePort, and what was found, in words.</summary>

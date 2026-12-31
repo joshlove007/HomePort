@@ -80,7 +80,7 @@ internal sealed record CertificateOverview(CertificateSettings Settings, IReadOn
     public static IReadOnlyList<string> NamesOf(IServiceProvider services)
     {
         var options = services.GetRequiredService<HomePortOptions>();
-        var own = options.AdditionalHosts.Prepend(Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? portal.IdnHost : null);
+        var own = options.AdditionalHosts.Prepend(Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? portal.HostName() : null);
         var apps = services.GetRequiredService<GateConfig>().Routes.Where(route => route.PathPrefix is null).Select(route => route.Host).Order(StringComparer.Ordinal);
         return [.. own.Concat(apps).Select(CertificateNames.Normalize).OfType<string>().Where(name => name != "localhost").Distinct(StringComparer.Ordinal)];
     }

@@ -22,7 +22,7 @@ internal static class SsoUrls
 
         return Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-               uri.Host.Length > 0 &&
+               uri.HasValidHost() &&
                uri.UserInfo.Length == 0 &&
                uri.Query.Length == 0 &&
                uri.Fragment.Length == 0

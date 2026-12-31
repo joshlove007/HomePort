@@ -37,7 +37,7 @@ internal static class AddressRules
         return value.Length == 0
             ? (value, null)
             : value.Length <= 500 && Uri.TryCreate(value, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" &&
-              url.IdnHost.Length > 0 && url.UserInfo.Length == 0 && url.AbsolutePath == "/" && url.Query.Length == 0 && url.Fragment.Length == 0 && !value.Any(char.IsWhiteSpace)
+              url.HasValidHost() && url.UserInfo.Length == 0 && url.AbsolutePath == "/" && url.Query.Length == 0 && url.Fragment.Length == 0 && !value.Any(char.IsWhiteSpace)
                 ? (value.TrimEnd('/'), null)
                 : (value, "Enter an address like https://homepage.example.com, with nothing after it.");
     }
@@ -185,7 +185,7 @@ internal static class AddressRules
 
         var values = next.Over(options.Compose);
         var url = Uri.TryCreate(values.PublicUrl, UriKind.Absolute, out var parsed) ? parsed : null;
-        var host = url is null ? null : GateSettings.NormalizeHostName(url.IdnHost);
+        var host = url is null ? null : GateSettings.NormalizeHostName(url.HostName());
         var origin = url is null ? null : GateFramingRewrite.Origin(url);
         var domain = string.IsNullOrWhiteSpace(values.CookieDomain) ? null : values.CookieDomain;
 
@@ -193,7 +193,7 @@ internal static class AddressRules
         var docks = await DockApps.LoadAsync(store, cancellationToken);
         var docked = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken))
             .Where(tab => docks.Apps.TryGetValue(tab.Id, out var dock) && DockApps.Applies(tab, dock))
-            .Select(tab => (tab.Name, Host: GateSettings.NormalizeHostName(new Uri(docks.Apps[tab.Id].Origin).IdnHost)))
+            .Select(tab => (tab.Name, Host: GateSettings.NormalizeHostName(new Uri(docks.Apps[tab.Id].Origin).HostName())))
             .ToList();
         var taken = gated.Select(app => (app.Name, Host: GateSettings.NormalizeHostName(app.Host).Split(':')[0])).Concat(docked).ToList();
 

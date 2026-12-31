@@ -90,6 +90,16 @@ internal static class GroupsCompatEndpoints
             return OrganizrResponse.Error("Cannot change group_id", StatusCodes.Status409Conflict);
         }
 
+        var caller = CompatCaller.From(http);
+        (string? Stamp, AdminError? Error) confirmation = default;
+        var needsProof = body.Flag("default") && id <= GroupLevels.CoAdmin && CompatCaller.IsPerson(http, caller);
+        if (needsProof)
+        {
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(
+                http, caller, body.Text("code"), body.Text("current_password"), "making new accounts start as Co-Admins", passwordField: "current_password");
+            db.ChangeTracker.Clear();
+        }
+
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             var group = await db.Groups.FirstOrDefaultAsync(g => g.Id == id, cancellationToken);
@@ -131,6 +141,12 @@ internal static class GroupsCompatEndpoints
                     return invalid;
                 }
 
+                if (group.Id <= GroupLevels.CoAdmin &&
+                    (needsProof ? confirmation.Error ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, confirmation.Stamp, cancellationToken) : NotWithTheKey) is { } refused)
+                {
+                    return refused;
+                }
+
                 await GroupRules.MakeDefaultAsync(db, group, cancellationToken);
                 changed.Add("default");
             }
@@ -141,6 +157,9 @@ internal static class GroupsCompatEndpoints
         }, cancellationToken);
         return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Group info updated");
     }
+
+    private static readonly AdminError NotWithTheKey = new(StatusCodes.Status403Forbidden,
+        "The API key and tokens can't make new accounts start as Co-Admins here. An Admin does it on HomePort's Groups page.");
 
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {

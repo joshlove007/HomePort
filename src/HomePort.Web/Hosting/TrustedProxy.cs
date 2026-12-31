@@ -100,7 +100,7 @@ internal static class TrustedProxy
         var host = header[(header.LastIndexOf(',') + 1)..].Trim();
         return host.Length is > 0 and <= 255 && !host.Any(char.IsControl) &&
                Uri.TryCreate($"http://{host}/", UriKind.Absolute, out var uri) &&
-               uri.UserInfo.Length == 0 && uri.PathAndQuery == "/" && uri.Fragment.Length == 0 && uri.IdnHost.Length > 0
+               uri.UserInfo.Length == 0 && uri.PathAndQuery == "/" && uri.Fragment.Length == 0 && uri.HasValidHost()
             ? host
             : null;
     }

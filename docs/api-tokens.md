@@ -2,8 +2,8 @@
 
 Scoped tokens for scripts that call HomePort's Organizr-compatible API (`/api/v2/...`), and for scripts and AI agents
 that call HomePort's own [admin API](admin-api.md) (`/api/admin/v1/...`). They're a HomePort extra:
-Organizr only has one install-wide API key, which can do everything an admin can. That key still works exactly as
-before (Admin > Sign-in > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
+Organizr only has one install-wide API key, which can do everything an admin can. That key still works, with
+[some limits](#what-configwrite-may-change) (Admin > Sign-in > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
 what its scopes allow, ends on a date you choose (a service token can be set to [never expire](#tokens-that-never-expire)), names itself in the audit log and can be revoked on its own.
 
 ## Making a token
@@ -107,7 +107,7 @@ and a backup restore turns it off again. What it covers and what still needs you
 | `config:write` | `PUT /api/v2/config`, for the keys listed under [What `config:write` may change](#what-configwrite-may-change). Doesn't include reading; add `config:read` when the script reads too. |
 | `homepage:read` | `GET` on the homepage widget routes, `/api/v2/homepage/...`, except the donation routes (they start a payment). |
 | `forward-auth` | The Organizr-compatible forward-auth check, `/api/v2/auth/{group}` and its aliases, passes as an admin. |
-| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. Neither can add, change or delete an Admin or Co-Admin, or move anyone into or out of those groups (403): use *Admin > Users*, or the [admin API](admin-api.md#adminhigh) with an `admin:high` token. That differs from Organizr on purpose. |
+| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. Neither can add, change or delete an Admin or Co-Admin, or move anyone into or out of those groups (403): use *Admin > Users*, or the [admin API](admin-api.md#adminhigh) with an `admin:high` token. Neither can change the sign-in, directory, email and other settings an Admin [confirms](sso.md#what-else-asks-for-it), nor make Co-Admin the default group (403, see [below](#what-configwrite-may-change)). That differs from Organizr on purpose. |
 | `metrics:read` | `GET /metrics`, HomePort's own Prometheus metrics (counts only, see [deploy.md](deploy.md#12-monitoring-and-reminders)). Nothing on `/api/v2` or the admin API, and `admin` doesn't include it. Listed under *HomePort itself* on the token form. |
 
 Where a scope applies, the token is level 0 with no account of its own, like the API key without a session.
@@ -152,7 +152,11 @@ the SSO auto-redirect, group mappings, `registrationPassword` and self-service, 
 `iframeAllow`); certificate options
 (`<app>DisableCertCheck`, `<app>UseCustomCertificate`); payment keys (`homepageDonateSecretToken`,
 `homepageDonatePublicToken`); the Plex server id (`plexID`); Trakt's own access and refresh tokens; and any key
-HomePort doesn't know. Use a token with `admin` (or the admin pages) for those.
+HomePort doesn't know. A token with `admin`, or the Organizr API key, may change those of the homepage, the portal's looks
+and the plugins. **The others need a person**: on the admin pages, or signed in with `current_password`. `PUT /api/v2/config`
+answers `403` with the key's name and changes nothing. Organizr lets its API key change everything; HomePort doesn't, on
+purpose. Sending such a key back as it was, or masked, is fine, and
+replacing the client secrets above keeps working.
 
 ## Using a token
 

@@ -137,6 +137,11 @@ internal static class GroupsAdmin
             return high;
         }
 
+        if (group.Id <= GroupLevels.CoAdmin && await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
         await GroupRules.MakeDefaultAsync(call.Db, group, cancellationToken);
         return null;
     }

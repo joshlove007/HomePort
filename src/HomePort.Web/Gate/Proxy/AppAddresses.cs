@@ -165,7 +165,7 @@ internal static class AppAddresses
         }
 
         var settings = await services.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var portalHost = GateSettings.NormalizeHostName(portal.IdnHost);
+        var portalHost = GateSettings.NormalizeHostName(portal.HostName());
         var domain = WildcardProbe.AppDomain(settings, options.PublicUrl);
         var wildcard = settings.Wildcard is { } check && check.Domain == domain ? check : null;
         // A subdomain signs people in through the host cookie handshake, which always comes back on the scheme's default
@@ -192,7 +192,7 @@ internal static class AppAddresses
         // A tab that already points at a gated app someone added by hand keeps using it.
         var tabAddress = TabAddress(tab);
         if (existing is null && Uri.TryCreate(tabAddress, UriKind.Absolute, out var current) &&
-            await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == null && a.PathPrefix == null && a.Host == GateSettings.NormalizeHostName(current.IdnHost), cancellationToken) is { } manual)
+            await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == null && a.PathPrefix == null && a.Host == GateSettings.NormalizeHostName(current.HostName()), cancellationToken) is { } manual)
         {
             return plan with { Manual = manual };
         }
@@ -231,7 +231,7 @@ internal static class AppAddresses
                 : plan with { Problem = $"Where it really runs: {backendError}", NeedsBackend = true };
         }
 
-        var backendHost = GateSettings.NormalizeHostName(backend.IdnHost);
+        var backendHost = GateSettings.NormalizeHostName(backend.HostName());
         if (backendHost == portalHost)
         {
             return plan with { Problem = "Where it really runs is HomePort's own address. Enter the app's own address, such as http://192.168.1.10:8096.", NeedsBackend = true };
@@ -369,7 +369,8 @@ internal static class AppAddresses
     /// with a reverse proxy rule of its own never reaches HomePort. Returns what happened, or why nothing may be saved.
     /// </summary>
     public static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(
-        HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request, string? via = null)
+        HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request,
+        Func<CancellationToken, Task<AdminError?>> confirm, string? via = null)
     {
         if (tab.Id != 0 && tab.Type == TabType.Iframe &&
             await Dock.DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) is { Gated: true } dock &&
@@ -536,6 +537,11 @@ internal static class AppAddresses
             changed!.Add(nameof(GatedApp.HeaderRules));
         }
 
+        if (GateAdmin.NeedsProof(db, row) && await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return (null, unconfirmed);
+        }
+
         tab.Url = plan.Address;
         var opening = await GateAdmin.OpeningAsync(db, row);
         await db.SaveChangesAsync();
@@ -659,7 +665,9 @@ internal static class AppAddresses
                 "This tab's address is its app address on the gate. Change where it really runs in the tab editor."));
         }
 
-        var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix, OwnAddress = true }, via);
+        var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix, OwnAddress = true },
+            // The app keeps its server, and HomePort picks the address: nothing here for anybody to choose.
+            _ => Task.FromResult<AdminError?>(null), via);
         return (outcome is not null, error);
     }
 
@@ -744,7 +752,7 @@ internal static class AppAddresses
 
     /// <summary>The tab's address is the app's own (its host, or a path under its prefix).</summary>
     internal static bool PointsAt(string? url, GatedApp app) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.IdnHost) == app.Host &&
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.HostName()) == app.Host &&
         (app.PathPrefix is null || GatePathPrefix.IsUnder(uri.AbsolutePath, app.PathPrefix));
 
     private static string Describe(GatedApp app, Tab tab, IEnumerable<string>? changed) =>

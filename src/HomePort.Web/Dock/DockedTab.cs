@@ -65,7 +65,7 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
     /// <summary>The same-site, https badge read, only for a pairing granted badge (protocol §8.5).</summary>
     public string? BadgesUrl(Uri host) =>
         Grants.Contains("badge") && Manifest.BadgesPath is { } path && host.Scheme == Uri.UriSchemeHttps &&
-        Uri.TryCreate(App.Origin, UriKind.Absolute, out var app) && app.Scheme == Uri.UriSchemeHttps && DockSites.SameSite(app.IdnHost, host.IdnHost)
+        Uri.TryCreate(App.Origin, UriKind.Absolute, out var app) && app.Scheme == Uri.UriSchemeHttps && DockSites.SameSite(app.HostName(), host.HostName())
             ? App.Origin + path : null;
 
     /// <summary>Where the pane starts: the app's page for a deep link <c>?at=</c> that passes §9, else the tab's address.</summary>

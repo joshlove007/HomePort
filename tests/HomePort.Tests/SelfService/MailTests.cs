@@ -52,7 +52,7 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
         var coAdmin = await SignedInAdminAsync("mail-coadmin", GroupLevels.CoAdmin);
 
         Assert.Equal((false, MailAdmin.AdminOnly), await SendTestAsync(coAdmin, "inbox@example.test"));
-        var error = await _fixture.Signin.WithScopeAsync(services => MailAdmin.SaveAsync(services, coAdmin, new MailSettings(), null));
+        var error = await _fixture.Signin.WithScopeAsync(services => MailAdmin.SaveAsync(services, coAdmin, new MailSettings(), null, Confirmed.Done));
         Assert.Equal(StatusCodes.Status403Forbidden, error!.Status);
     }
 
@@ -129,7 +129,7 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
         Assert.Null(await SecretAsync());
 
         var unencrypted = await _fixture.Signin.WithScopeAsync(services =>
-            MailAdmin.SaveAsync(services, admin, Settings(25, MailSettings.SecurityNone, customCa: false), SmtpPassword));
+            MailAdmin.SaveAsync(services, admin, Settings(25, MailSettings.SecurityNone, customCa: false), SmtpPassword, Confirmed.Done));
         Assert.Contains("unencrypted", unencrypted!.Message, StringComparison.Ordinal);
     }
 
@@ -248,7 +248,7 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
         Assert.Null(await TrySaveAsync(admin, settings, password));
 
     private Task<AdminError?> TrySaveAsync(CurrentUser admin, MailSettings settings, string? password) =>
-        _fixture.Signin.WithScopeAsync(services => MailAdmin.SaveAsync(services, admin, settings, password));
+        _fixture.Signin.WithScopeAsync(services => MailAdmin.SaveAsync(services, admin, settings, password, Confirmed.Done));
 
     private Task<MailSettings> SavedAsync() =>
         _fixture.Signin.WithScopeAsync(services => services.GetRequiredService<SettingsStore>().GetAsync<MailSettings>(MailSettings.Section, Cancel));

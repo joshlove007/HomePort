@@ -149,8 +149,8 @@ internal static class GateRules
             return false;
         }
 
-        return !Uri.TryCreate(origin, UriKind.Absolute, out var page) || Hosting.PageConnectionOrigin.IsHttpPageOnHttps(request, page) ||
-            GateSettings.NormalizeHostName(page.IdnHost).Trim('[', ']') is var name &&
+        return !Uri.TryCreate(origin, UriKind.Absolute, out var page) || !page.HasValidHost() || Hosting.PageConnectionOrigin.IsHttpPageOnHttps(request, page) ||
+            GateSettings.NormalizeHostName(page.HostName()).Trim('[', ']') is var name &&
             name != GateSettings.NormalizeHostName(host).Trim('[', ']') && !AppAddresses.CookieReaches(sharedCookieDomain, name);
     }
 
@@ -304,7 +304,7 @@ internal static class GateRules
     public static (Uri? Url, string? Error) CheckBackend(string? text, bool allowLocal)
     {
         if (!Uri.TryCreate(text?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") ||
-            !string.IsNullOrEmpty(url.UserInfo) || !string.IsNullOrEmpty(url.Query) || !string.IsNullOrEmpty(url.Fragment) || url.AbsoluteUri.Length > 2000)
+            !string.IsNullOrEmpty(url.UserInfo) || !string.IsNullOrEmpty(url.Query) || !string.IsNullOrEmpty(url.Fragment) || url.AbsoluteUri.Length > 2000 || !url.HasValidHost())
         {
             return (null, "The backend must be an http(s) URL like http://192.168.1.10:8989, without user name, query or fragment.");
         }
@@ -319,7 +319,7 @@ internal static class GateRules
 
     internal static bool IsLocal(Uri url)
     {
-        var host = url.IdnHost.Trim('[', ']').TrimEnd('.');
+        var host = url.HostName().Trim('[', ']').TrimEnd('.');
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
         {
             return true;

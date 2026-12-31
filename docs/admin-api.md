@@ -548,7 +548,10 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   from the authenticator app for someone who has one, in the body of `PATCH /users/{id}` when it changes an Admin's or
   Co-Admin's user name, email addresses or principal name, of `PUT /users/{id}/password` and `POST /users/{id}/reset-2fa`
   for another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **Ask for a second factor** is on,
-  that's done on the Users page: `403` `auth.confirm-on-page`). Without it: `403` `stepup.confirm`, with what to send, or
+  that's done on the Users page: `403` `auth.confirm-on-page`). The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
+  when the app gets another host or address, or [more than before](sso.md#what-else-asks-for-it), and
+  `POST /gate/import?preview=false` when the import does one of those (there the two go in the file's own JSON object).
+  Without it: `403` `stepup.confirm`, with what to send, or
   the address where someone who only uses single sign-on signs in again first. Not right: `403` `stepup.password` or
   `stepup.code`; too many wrong ones: `429` `stepup.limit`. A token never sends these.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,

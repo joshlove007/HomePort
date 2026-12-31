@@ -44,9 +44,9 @@ internal sealed record SecurityAlertNetwork(Func<bool, HttpMessageHandler> Creat
     /// <summary>What's wrong with <paramref name="url"/> as a place to send alerts, or null: https only, no user name or password, no fragment.</summary>
     public static string? Problem(string url, string what, bool allowLan)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !uri.HasValidHost())
         {
-            return $"The {what} must be an https:// address.";
+            return $"The {what} must be an https:// address with a valid host name.";
         }
 
         if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
@@ -102,7 +102,7 @@ internal sealed record SecurityAlertNetwork(Func<bool, HttpMessageHandler> Creat
         }
 
         return string.Equals(first.Scheme, second.Scheme, StringComparison.OrdinalIgnoreCase) &&
-               string.Equals(first.IdnHost, second.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(first.HostName(), second.HostName(), StringComparison.OrdinalIgnoreCase) &&
                first.Port == second.Port &&
                string.Equals(Path(first), Path(second), StringComparison.Ordinal) &&
                string.Equals(Query(first), Query(second), StringComparison.Ordinal);

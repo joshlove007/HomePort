@@ -93,20 +93,7 @@ internal static class FreshCode
         return FreshCodeResult.Ok;
     }
 
-    /// <summary>
-    /// <see cref="CheckAsync"/> for the signed-in person confirming their own action, as the refusal to show (null when it
-    /// passes). <paramref name="purpose"/> names the wrong-code limit.
-    /// </summary>
-    public static async Task<AdminError?> RequireAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken)
-    {
-        if (call.Caller.Id is not { } callerId || await call.Db.Users.FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken) is not { } user)
-        {
-            return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
-        }
-
-        return Refusal(await CheckAsync(call, user, code, purpose, cancellationToken));
-    }
-
+    /// <summary>The refusal to show, or null when it passed.</summary>
     internal static AdminError? Refusal(FreshCodeResult result) =>
         result switch
         {
@@ -125,12 +112,37 @@ internal static class FreshCode
 internal sealed class Confirmation(string? code)
 {
     private bool _passed;
+    private Func<AdminCall, CancellationToken, Task<AdminError?>>? _instead;
+
+    /// <summary>
+    /// Checked before the write transaction (<see cref="Oidc.SignInProof.ForApiAsync"/>): the stamp must still hold, or
+    /// <paramref name="error"/> is the refusal.
+    /// </summary>
+    public static Confirmation Checked(string? stamp, AdminError? error) => new(null)
+    {
+        _instead = async (call, cancellationToken) => error ?? await Oidc.SignInProof.StillAsync(call.Db, call.Caller, stamp, cancellationToken),
+    };
+
+    /// <summary>For a plan's steps: nobody is asked now, and <paramref name="note"/> says that approving the plan has to.</summary>
+    public static Confirmation Noting(Action note) => new(null)
+    {
+        _instead = (_, _) =>
+        {
+            note();
+            return Task.FromResult<AdminError?>(null);
+        },
+    };
 
     public async Task<AdminError?> RequireAsync(AdminCall call, string purpose, CancellationToken cancellationToken)
     {
         if (_passed)
         {
             return null;
+        }
+
+        if (_instead is not null)
+        {
+            return await _instead(call, cancellationToken);
         }
 
         var refused = await Oidc.SignInProof.RequireForSettingsAsync(call, code, purpose, cancellationToken);

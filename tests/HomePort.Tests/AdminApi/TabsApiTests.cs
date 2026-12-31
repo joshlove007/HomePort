@@ -204,6 +204,32 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_host_name_that_isnt_valid_is_refused_and_a_saved_one_can_be_corrected_or_deleted()
+    {
+        const string Invalid = "https://app-.bücher.example/";
+        var (token, _) = await AgentAsync(AgentScopes.Read, AgentScopes.ConfigApply);
+        Tab[] saved = [.. Enumerable.Range(0, 2).Select(_ => new Tab { Name = Unique("odd"), Url = Invalid, Image = "x.png", Enabled = true, GroupId = GroupLevels.User })];
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.AddRange(saved);
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var url = await SendAsync(HttpMethod.Post, "/tabs", token, $$"""{ "name": "{{Unique("t")}}", "url": "{{Invalid}}", "image": "x.png" }""");
+        using var local = await SendAsync(HttpMethod.Post, "/tabs", token, $$"""{ "name": "{{Unique("t")}}", "url": "https://x.example.com/", "localUrl": "{{Invalid}}", "image": "x.png" }""");
+        using var read = await SendAsync(HttpMethod.Get, "/tabs", token);
+        using var renamed = await SendAsync(HttpMethod.Patch, $"/tabs/{saved[0].Id}", token, $$"""{ "name": "{{Unique("renamed")}}" }""");
+        using var corrected = await SendAsync(HttpMethod.Patch, $"/tabs/{saved[0].Id}", token, """{ "url": "https://bücher.example/" }""");
+        using var one = await SendAsync(HttpMethod.Get, $"/tabs/{saved[1].Id}", token);
+        using var deleted = await SendAsync(HttpMethod.Delete, $"/tabs/{saved[1].Id}", token, ifMatch: one.Headers.ETag!.Tag);
+
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity), (url.StatusCode, local.StatusCode));
+        Assert.Equal(TabRules.AddressMessage, (await ProblemAsync(url)).GetProperty("title").GetString());
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK), (read.StatusCode, renamed.StatusCode, corrected.StatusCode));
+        Assert.True(deleted.IsSuccessStatusCode, deleted.StatusCode.ToString());
+    }
+
+    [Fact]
     public async Task A_homeport_page_needs_a_web_address_to_become_an_app_tab()
     {
         var (token, _) = await AgentAsync(AgentScopes.ConfigApply);

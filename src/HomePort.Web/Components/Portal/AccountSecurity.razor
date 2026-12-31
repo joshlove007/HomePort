@@ -510,6 +510,7 @@
             {
                 SignInProofProblem.WrongPassword => new FormError("security-error", "That password isn't right. Nothing was changed.", "totp-start-password"),
                 SignInProofProblem.Wait => new FormError("security-error", "Too many wrong tries, or it couldn't be checked right now. Wait a few minutes and try again."),
+                SignInProofProblem.DirectoryDown => new FormError("security-error", SignInProof.DirectoryDownWords),
                 _ => new FormError("security-error", "Confirm it's you before you set up two-factor sign-in.", _proof.Password ? "totp-start-password" : null),
             };
             return;

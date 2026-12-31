@@ -34,9 +34,9 @@ internal static class DockSites
     /// </summary>
     public static Task<string?> RefusalAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
     {
-        var appHost = Gate.GateSettings.NormalizeHostName(app.IdnHost);
+        var appHost = Gate.GateSettings.NormalizeHostName(app.HostName());
         var ownNames = services.GetRequiredService<HomePortOptions>().AdditionalHosts.Select(name => Gate.GateSettings.NormalizeHostName(name ?? string.Empty).Trim('[', ']'));
-        if (appHost == Gate.GateSettings.NormalizeHostName(host.IdnHost) || ownNames.Contains(appHost.Trim('[', ']')))
+        if (appHost == Gate.GateSettings.NormalizeHostName(host.HostName()) || ownNames.Contains(appHost.Trim('[', ']')))
         {
             return Task.FromResult<string?>("That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.");
         }
@@ -61,7 +61,7 @@ internal static class DockSites
     }
 
     /// <summary>Schemeful same-site: HTTP and HTTPS never share a browser site, even on sibling hosts.</summary>
-    public static bool SameSite(Uri a, Uri b) => a.Scheme == b.Scheme && SameSite(a.IdnHost, b.IdnHost);
+    public static bool SameSite(Uri a, Uri b) => a.Scheme == b.Scheme && SameSite(a.HostName(), b.HostName());
 
     /// <summary>The registrable domain the heuristic picks for <paramref name="host"/>.</summary>
     internal static string Site(string host)

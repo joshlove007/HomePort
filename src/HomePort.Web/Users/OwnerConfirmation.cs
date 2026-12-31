@@ -14,6 +14,9 @@ internal static class OwnerConfirmation
     /// <summary>The <see cref="AdminError.Code"/> when the password itself was missing or wrong, not when it couldn't be checked.</summary>
     public const string PasswordRefused = "account.password-refused";
 
+    /// <summary>The <see cref="AdminError.Code"/> when only the directory can check the password and it doesn't answer.</summary>
+    public const string DirectoryDown = "account.directory-down";
+
     /// <summary>
     /// The security stamp the password was checked under, which must still hold when saving; else why not.
     /// <paramref name="missing"/> is what to say when no password was given.
@@ -43,6 +46,11 @@ internal static class OwnerConfirmation
         if (check.Status == SignInStatus.LockedOut)
         {
             return Refused("Too many wrong passwords. Please wait a minute and try again.");
+        }
+
+        if (check.DirectoryDown)
+        {
+            return Refused("The directory doesn't answer, so your password can't be checked. Nothing was changed. Try again when it's back.", DirectoryDown);
         }
 
         if (check is not { Status: SignInStatus.Success, User: { } checkedUser } || checkedUser.Id != user.Id)

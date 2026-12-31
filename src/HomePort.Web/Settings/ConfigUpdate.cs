@@ -31,15 +31,14 @@ internal static class ConfigUpdate
     public const string ApiKeyKey = "organizrAPI";
 
     // What a Co-Admin may change: how the portal looks and what the homepage shows, the sign-in page's wording and the
-    // SSO auto-redirect (as on the admin pages). Who can sign in as whom, directory and SSO trust, integration
+    // SSO auto-redirect (as on the admin pages). Where that page's links lead, who can sign in as whom, directory and SSO trust, integration
     // credentials and the URLs they're sent to, certificate checks, and keys HomePort doesn't know are for Admins and
     // the API key.
     private static readonly HashSet<string> CoAdminSections = new(StringComparer.Ordinal) { "portal", "bookmarks", "speedtest", "homepage.speedtest" };
 
     private static readonly HashSet<string> CoAdminProperties = new(StringComparer.Ordinal)
     {
-        "signin.layout", "signin.resetUrl", "signin.resetText", "signin.forgotUsernameUrl", "signin.forgotUsernameText",
-        "signin.registerUrl", "signin.registerText", "signin.newTab",
+        "signin.layout", "signin.resetText", "signin.forgotUsernameText", "signin.registerText", "signin.newTab",
         "oidc.autoRedirect", "oidc.autoRedirectProvider",
         "homepage.pihole.combine", "homepage.pihole.headerToggle", "homepage.pihole.refreshMs",
         "homepage.adguard.queriesToggle", "homepage.adguard.queriesBlockedToggle", "homepage.adguard.percentToggle",
@@ -174,6 +173,14 @@ internal static class ConfigUpdate
             if (await plan.ApplyAsync(db, services.GetRequiredService<SecretStore>(), now, cancellationToken) is { } error)
             {
                 return error;
+            }
+
+            // The key and admin tokens have nobody to ask. What asks a person is theirs only as far as a config:write token
+            // goes; sent back unchanged, or masked, it's no change.
+            if (!person && !caller.IsScopedToken && plan.Changed.FirstOrDefault(key => NeedsProof(key) && !ScopedTokenMay(key)) is { } key)
+            {
+                return new AdminError(StatusCodes.Status403Forbidden,
+                    $"{key} can't be changed with the API key or an API token. An Admin changes it on HomePort's admin pages, or here signed in, with {PasswordField}.");
             }
 
             if (person && plan.Changed.Any(NeedsProof) &&
