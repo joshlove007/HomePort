@@ -81,11 +81,11 @@ internal static partial class OidcConfirm
     }
 
     /// <summary>
-    /// An answer this browser no longer remembers starting: nothing is confirmed, and no form can be named. One for how they
-    /// sign in (<paramref name="signIns"/>) started on the account page, in the same tab, so it goes back there.
+    /// An answer this browser no longer remembers starting: nothing is confirmed, and no form can be named. One for linking
+    /// or unlinking (<paramref name="signIns"/>) started on the account page, in the same tab, so it goes back there.
     /// </summary>
     public static IResult Lost(HttpContext http, string providerId, bool signIns) =>
-        Back(signIns ? http.Request.PathBase + SignInsPage : DoneUrl(http.Request.PathBase, providerId, null), "failed");
+        Back(signIns ? AccountLinkEndpoints.PageWith(http.Request.PathBase) : DoneUrl(http.Request.PathBase, providerId, null), "failed");
 
     /// <summary>An answer that came too late or was already used: back to the page, in the session that asked, with nothing changed.</summary>
     public static IResult Unfinished(HttpContext http, OidcPending pending, bool expired)

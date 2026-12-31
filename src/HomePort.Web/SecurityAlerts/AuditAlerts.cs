@@ -202,6 +202,19 @@ internal static partial class AuditAlerts
                     $"{CertificateBy(entry)} replaced one of HomePort's certificates with a new one for the same names. The audit log has its fingerprint.",
                     entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            case Certificates.CertificateWatch.UnusableAction:
+                // HomePort writes these itself: ids, host names and dates only.
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "HomePort can't use a certificate",
+                    $"{entry.Detail}. Add or replace it on Admin > Gate > Certificates.",
+                    entry.Time, "certificate-unusable:" + entry.Id.ToString(CultureInfo.InvariantCulture))
+                { Always = true });
+                break;
+            case Certificates.CertificateWatch.ExpiringAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "A HomePort certificate expires soon",
+                    $"{entry.Detail}. Replace it on Admin > Gate > Certificates before then, or browsers refuse to open HomePort there.",
+                    entry.Time, "certificate-expiring:" + entry.Id.ToString(CultureInfo.InvariantCulture))
+                { Always = true });
+                break;
             case SecurityAlertsAdmin.SourceOffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
@@ -249,10 +262,10 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:oidc-provider:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
-            case Auth.Oidc.OidcLinkTickets.AuditAction:
-                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A sign-in is being linked to an admin",
-                    $"{By(entry)} started linking a single sign-on account ({entry.Detail}) to their admin account. It can then confirm " +
-                    "sensitive actions. Remove it on Admin > Single sign-on if this wasn't them.",
+            case Auth.Oidc.OidcAccounts.LinkAction when IsPrivileged(scan, entry.UserId) && entry.Detail?.EndsWith(Auth.ShipDirectory.ShipAccountSignIn.ByShipsId, StringComparison.Ordinal) != true:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A sign-in was linked to an admin",
+                    $"A single sign-on account was linked to the admin account {Name(entry.Username ?? "someone")} ({entry.Detail}). It can sign in to it, " +
+                    "and may confirm sensitive actions. If that wasn't them, remove it on the provider's page under Admin > Single sign-on and end their sessions.",
                     entry.Time, "protection-off:oidc-link:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;

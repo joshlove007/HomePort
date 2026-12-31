@@ -1,3 +1,5 @@
+using HomePort.Web.Hosting;
+
 namespace HomePort.Web.Compat;
 
 /// <summary>
@@ -37,7 +39,7 @@ internal static class CompatFormKey
         return origin.Length == 0 ||
                (Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
                 string.Equals(uri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(uri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(HostNames.Ascii(uri.Host), request.HostName(), StringComparison.OrdinalIgnoreCase) &&
                 uri.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80)));
     }
 }

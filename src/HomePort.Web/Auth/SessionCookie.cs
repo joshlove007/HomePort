@@ -52,7 +52,7 @@ internal static class SessionCookie
             return true;
         }
 
-        return IsAt(AddressOf(http).PublicUrlFor(http), Uri.UriSchemeHttps, http.Request.Host.Host);
+        return IsAt(AddressOf(http).PublicUrlFor(http), Uri.UriSchemeHttps, http.Request.HostName());
     }
 
     private static Address.AddressSnapshot AddressOf(HttpContext http) => http.RequestServices.GetRequiredService<HomePortOptions>().Address;
@@ -67,13 +67,13 @@ internal static class SessionCookie
     internal static bool PlainInUse(HttpContext http)
     {
         var address = AddressOf(http);
-        var host = http.Request.Host.Host;
+        var host = http.Request.HostName();
         return IsAt(address.PublicUrl, Uri.UriSchemeHttp, host) ||
                (address.Waiting && (address.PendingUrl is null || IsAt(address.PendingUrl, Uri.UriSchemeHttp, host)));
     }
 
     /// <summary>The host a cookie issued to this request is for when it goes over plain http, else null.</summary>
-    internal static string? PlainHost(HttpContext http) => UsesSecureName(http) ? null : http.Request.Host.Host.ToLowerInvariant();
+    internal static string? PlainHost(HttpContext http) => UsesSecureName(http) ? null : http.Request.HostName().ToLowerInvariant();
 
     /// <summary>
     /// Whether an Organizr-compatible cookie issued over plain http for <paramref name="plainHost"/> at
@@ -185,7 +185,7 @@ internal static class SessionCookie
         // public address is http, a ticket from before the marker named the host gets that too.
         var marker = Marker(http);
         if (CameFromLegacy(http) || !context.Properties.Items.TryGetValue(HostOnlyMarker, out var has) || HasLegacyBeside(http) ||
-            (has != marker && IsAt(AddressOf(http).PublicUrl, Uri.UriSchemeHttp, http.Request.Host.Host)))
+            (has != marker && IsAt(AddressOf(http).PublicUrl, Uri.UriSchemeHttp, http.Request.HostName())))
         {
             context.Properties.Items[HostOnlyMarker] = marker;
             context.ShouldRenew = true;
@@ -326,7 +326,7 @@ internal sealed class SessionCookieManager : ICookieManager
         }
 
         if (context.RequestServices.GetRequiredService<HomePortOptions>().CookieDomain is { } domain && !string.IsNullOrWhiteSpace(domain) &&
-            !System.Net.IPAddress.TryParse(context.Request.Host.Host, out _))
+            !System.Net.IPAddress.TryParse(context.Request.HostName(), out _))
         {
             _inner.DeleteCookie(context, SessionCookie.LegacyName, LegacyOptions(domain.Trim()));
         }

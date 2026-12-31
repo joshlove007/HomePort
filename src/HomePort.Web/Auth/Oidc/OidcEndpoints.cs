@@ -23,7 +23,7 @@ internal static partial class OidcEndpoints
             .RequireGroup(GroupLevels.CoAdmin);
 
         // A signed-in user links an identity to their account; the only way admins get SSO (spec §9 item 7).
-        app.MapGet("/oidc/{provider}/link", async (HttpContext http, string provider, string? rd, string? ticket) =>
+        app.MapGet("/oidc/{provider}/link", async (HttpContext http, string provider, string? ticket) =>
         {
             provider = provider.ToLowerInvariant();
             var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
@@ -32,23 +32,22 @@ internal static partial class OidcEndpoints
                 return Results.NotFound();
             }
 
-            // The page that sent them here made a ticket, for an Admin after confirming (OidcLinkTickets). A provider that
+            // The page that sent them here made a ticket once they confirmed it's them (OidcLinkTickets). A provider that
             // can't be reached gives it back, so trying again doesn't need another confirmation.
             var caller = CurrentUser.From(http);
             var cache = http.RequestServices.GetRequiredService<IMemoryCache>();
             if (!OidcLinkTickets.Take(cache, ticket, caller.SessionId, provider))
             {
-                return OidcErrors.Page(http, "Linking a sign-in starts on HomePort's own page, and each start works once. Go back to Admin > Single sign-on and use Link my account there.");
+                return OidcErrors.Page(http, "Linking a sign-in starts on HomePort's own page, and each start works once. Go to Account > Security and use Link my account there.", retry: AccountLinkEndpoints.Section);
             }
 
             try
             {
-                return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", caller.Id));
+                return Results.Redirect(await AccountLinkEndpoints.ToProviderAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), ticket!, chooseAccount: true));
             }
             catch (Exception exception) when (IsProviderFailure(exception))
             {
-                OidcLinkTickets.GiveBack(cache, ticket);
-
+                OidcLinkTickets.GiveBack(cache, ticket, caller.SessionId);
                 // "Try again" asks for this same link (with its ticket), not a sign-in.
                 LogStartFailed(Logger(http), exception, provider);
                 return OidcErrors.Page(http, exception is OidcConfigurationException ? exception.Message : "The identity provider can't be reached right now. Try again in a moment.",
@@ -61,6 +60,7 @@ internal static partial class OidcEndpoints
             .RequireGroup(GroupLevels.AnySignedIn);
         app.MapGet(OidcConfirm.DonePath, (HttpContext http, string? confirm, string? page, string? provider) => OidcConfirm.DonePage(http, confirm, page, provider));
 
+        app.MapAccountLinkEndpoints();
         app.MapGet(OidcShipStep.Path, (Delegate)OidcShipStep.StartAsync);
 
         app.MapOidcLogoutEndpoints();

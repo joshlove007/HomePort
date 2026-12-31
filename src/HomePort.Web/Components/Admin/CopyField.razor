@@ -1,0 +1,33 @@
+@* A value HomePort made for another app's settings: a read-only field with a copy button. *@
+<div class="@($"hp-copy-field {Class}")">
+    <MudTextField T="string" Value="@Value" ReadOnly="true" Immediate="true" Label="@Label" HelperText="@HelperText" InputId="@Id" Variant="@Variant" Margin="@Margin" />
+    <CopyButton For="@Id" What="@What" />
+</div>
+
+@code {
+    /// <summary>The input's id, unique on the page.</summary>
+    [Parameter, EditorRequired]
+    public string Id { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public string? Value { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>What the button copies: "the redirect URI".</summary>
+    [Parameter, EditorRequired]
+    public string What { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? HelperText { get; set; }
+
+    [Parameter]
+    public Variant Variant { get; set; } = Variant.Outlined;
+
+    [Parameter]
+    public Margin Margin { get; set; } = Margin.Dense;
+
+    [Parameter]
+    public string? Class { get; set; }
+}

@@ -67,6 +67,15 @@ internal sealed record CertificateOverview(CertificateSettings Settings, IReadOn
         return new CertificateOverview(settings, rows, choices) { Aside = files.Aside() };
     }
 
+    /// <summary>The names that have a valid certificate now and wouldn't without <paramref name="row"/>'s, or only without its previous one.</summary>
+    public IReadOnlyList<string> Losing(CertificateStatus row, bool onlyPrevious, DateTime now)
+    {
+        var rest = Certificates.Where(other => other != row).Select(other => new ServableCertificate(other.Item.Id, other.Item.ByHand, other.Current, other.Previous))
+            .Append(new ServableCertificate(row.Item.Id, row.Item.ByHand, onlyPrevious ? row.Current : null, null)).ToList();
+        return [.. Names.Where(choice => choice.Version is { } version && CertificateChooser.IsValid(version, now) &&
+            (CertificateChooser.Choose(choice.Name, rest, null, null, now).Version is not { } other || !CertificateChooser.IsValid(other, now))).Select(choice => choice.Name)];
+    }
+
     /// <summary>The names HomePort answers to that a certificate can have: its own, then those of the gate's apps.</summary>
     public static IReadOnlyList<string> NamesOf(IServiceProvider services)
     {

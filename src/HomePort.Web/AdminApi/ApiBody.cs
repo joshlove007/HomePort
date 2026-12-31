@@ -68,6 +68,16 @@ internal static class ApiBody
         }
     }
 
+    /// <summary>
+    /// A <c>422</c> about one field, for code an admin page and the API share: the page shows <paramref name="message"/>,
+    /// the API answers it under <c>errors</c> too.
+    /// </summary>
+    public static Admin.AdminError FieldError(string field, string message) =>
+        new(StatusCodes.Status422UnprocessableEntity, message, new InvalidField(field));
+
+    /// <summary>The JSON name of the field a refusal is about, in <see cref="Admin.AdminError.Data"/>.</summary>
+    internal sealed record InvalidField(string Name);
+
     /// <summary>A <c>422</c> for a body that can't be used, with per-field messages when there are any.</summary>
     public static IResult Invalid(string title, IDictionary<string, string[]>? errors = null) =>
         AdminProblem.Result(StatusCodes.Status422UnprocessableEntity, "validation", title, errors);

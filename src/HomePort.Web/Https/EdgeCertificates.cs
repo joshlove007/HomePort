@@ -96,12 +96,12 @@ internal sealed partial class EdgeCertificates(
     public SslServerAuthenticationOptions Answer(TlsHandshakeCallbackContext handshake, HttpsSettings settings)
     {
         var edge = handshake.Connection.Features.Get<EdgeConnection>();
-        var name = GateSettings.NormalizeHostName(handshake.ClientHelloInfo.ServerName);
+        var name = GateSettings.NormalizeHostName(HostNames.Ascii(handshake.ClientHelloInfo.ServerName));
         SslStreamCertificateContext context;
         if (name.Length == 0)
         {
             var peer = (handshake.Connection.RemoteEndPoint as IPEndPoint)?.Address;
-            var (client, _) = networks.Client(peer, settings.Bound, options.Address.Networks);
+            var (client, _) = networks.Client(peer, settings, options.Address.Networks);
             context = (client is not null && SetupOptions.IsLocal(client)) || (peer is not null && IPAddress.IsLoopback(HostNetworks.Plain(peer))) ? MakeUp(string.Empty, settings) : throw new AuthenticationException("No name was asked for.");
         }
         else if (!names.IsKnown(name))
@@ -153,7 +153,7 @@ internal sealed partial class EdgeCertificates(
 /// </summary>
 internal sealed class EdgeNames(UnknownHosts hosts, GateConfig gate, WildcardProbes probes)
 {
-    /// <param name="name">Normalized (<see cref="GateSettings.NormalizeHostName"/>).</param>
+    /// <param name="name">Normalized (<see cref="GateSettings.NormalizeHostName"/>, in ASCII).</param>
     public bool IsKnown(string name) => IsServed(name) || probes.IsUnderWay(name);
 
     /// <summary>HomePort's own name or an app's.</summary>

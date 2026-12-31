@@ -96,8 +96,7 @@ internal static class AddressEndpoints
         var id = (await http.Request.ReadFormAsync(http.RequestAborted))[IdField].ToString();
         var (settings, _, _) = await AddressSettings.ReadAsync(db, http.RequestAborted);
         var problem = settings.Pending is { } pending && pending.Id == id
-            ? Problem(http, options, pending) ?? http.RequestServices.GetServices<ITriedSetting>().Where(setting => pending.Sections.Exists(section => section.Section == setting.Section))
-                .Select(setting => setting.Problem(http)).FirstOrDefault(found => found is not null)
+            ? Problem(http, options, pending) ?? SectionProblem(http, http.RequestServices.GetServices<ITriedSetting>(), pending)
             : null;
         if (problem == OldConnection && !http.Request.Query.ContainsKey(AgainParameter))
         {
@@ -120,6 +119,10 @@ internal static class AddressEndpoints
         return Results.LocalRedirect($"{PagePath}?{ResultParameter}={problem}");
     }
 
+    /// <summary>The same as <see cref="Problem"/>, for the other settings the change covers.</summary>
+    internal static string? SectionProblem(HttpContext http, IEnumerable<ITriedSetting> tried, PendingAddress pending) =>
+        pending.Sections.Select(before => tried.FirstOrDefault(setting => setting.Section == before.Section)?.Problem(http, before.Json)).FirstOrDefault(found => found is not null);
+
     /// <summary>
     /// Why this request doesn't prove that the new settings work, as the page's code for it, or null when it does: it has to
     /// come to the public address, over https when that is https, with the proxy's headers believed. A change of the address
@@ -129,7 +132,7 @@ internal static class AddressEndpoints
     internal static string? Problem(HttpContext http, HomePortOptions options, PendingAddress pending)
     {
         var address = options.Address;
-        if (address.PortalHost is { } host && GateSettings.NormalizeHostName(http.Request.Host.Host) != host)
+        if (address.PortalHost is { } host && GateSettings.NormalizeHostName(http.Request.HostName()) != host)
         {
             return "host";
         }
@@ -160,7 +163,7 @@ internal static class AddressEndpoints
     /// </summary>
     internal static bool Reached(HttpContext http, HomePortOptions options, PendingAddress pending) =>
         Problem(http, options, pending) is null &&
-        (options.Address.PortalOrigin is not { } origin || OriginOf(http, http.Request.Host.Value) == origin || OriginOf(http, TrustedProxy.ForwardedHost(http)) == origin);
+        (options.Address.PortalOrigin is not { } origin || OriginOf(http, http.Request.Authority()) == origin || OriginOf(http, TrustedProxy.ForwardedHost(http)) == origin);
 
     private static string? OriginOf(HttpContext http, string? host) => host is null ? null : GateFramingRewrite.NormalizeOrigin($"{http.Request.Scheme}://{host}");
 

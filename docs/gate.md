@@ -956,6 +956,9 @@ HomePort, so don't give an app a name that's already in use there.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
   Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
   `PublicUrl`, so they show inside iframe tabs, and by no other site.
+- An app whose saved settings the gate can't use, such as an address that isn't a valid name, is closed for everybody while
+  the other apps keep working. Its Status says so, `GET /gate/health` has the reason in `problem` with `served` false, and
+  HomePort's log has the details.
 - The health check also notes the app's framing headers for the admin page ([Showing inside HomePort](#showing-inside-homeport)),
   sending the same `Host` live requests do (the public host name when **Send the public host name** is on).
 - Decisions are logged at Debug; denied requests, dropped HomePort cookies and unreadable framing policies are counted

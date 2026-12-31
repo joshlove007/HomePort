@@ -51,11 +51,11 @@ internal static class ReturnUrls
             return "/";
         }
 
-        var allowed = new List<string>(settings.ReturnHosts) { http.Request.Host.Host };
+        var allowed = new List<string>(settings.ReturnHosts) { http.Request.HostName() };
         var portal = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl && Uri.TryCreate(publicUrl, UriKind.Absolute, out var parsed) ? parsed : null;
         if (portal is not null)
         {
-            allowed.Add(portal.Host);
+            allowed.Add(portal.HostName());
         }
 
         allowed.AddRange(await http.RequestServices.GetRequiredService<SignInReturnHosts>().GetAsync(http, cancellationToken));
@@ -66,13 +66,13 @@ internal static class ReturnUrls
 
         // HomePort's own address written out is a path on it, whatever its host is reached as.
         var path = uri.PathAndQuery + uri.Fragment;
-        var own = http.Request.Host;
-        if (IsHost(uri, own.Host) && (own.Port is { } port ? uri.Port == port : uri.IsDefaultPort))
+        var (own, ownPort) = (http.Request.HostName(), http.Request.Host.Port);
+        if (IsHost(uri, own) && (ownPort is { } port ? uri.Port == port : uri.IsDefaultPort))
         {
             return IsLocalPath(path) ? PageOrHome(http.Request, path) : "/";
         }
 
-        return (IsHost(uri, own.Host) || IsHost(uri, portal?.Host)) && !IsPage(http.Request, path) ? "/" : uri.AbsoluteUri;
+        return (IsHost(uri, own) || IsHost(uri, portal?.HostName())) && !IsPage(http.Request, path) ? "/" : uri.AbsoluteUri;
     }
 
     /// <summary><paramref name="localPath"/> if it's a page to return to (<see cref="IsPage"/>), else the home page.</summary>
@@ -195,8 +195,8 @@ internal static class ReturnUrls
 
         // An address whose host can't be told could be anywhere.
         return !Uri.TryCreate((scheme == 5 ? "http://" : "https://") + (slash < 0 ? rest : rest[..slash]), UriKind.Absolute, out var opened) || !opened.HasValidHost() ||
-               (IsHost(opened, request.Host.Host) && (request.Host.Port is { } port ? opened.Port == port : opened.IsDefaultPort)) ||
-               (Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) && IsHost(opened, portal.Host) && (opened.Port == portal.Port || (portal.IsDefaultPort && opened.IsDefaultPort)));
+               (IsHost(opened, request.HostName()) && (request.Host.Port is { } port ? opened.Port == port : opened.IsDefaultPort)) ||
+               (Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) && IsHost(opened, portal.HostName()) && (opened.Port == portal.Port || (portal.IsDefaultPort && opened.IsDefaultPort)));
     }
 
     // Whether the path is, or on its way through dot segments ever was, in HomePort's API or its audit download.

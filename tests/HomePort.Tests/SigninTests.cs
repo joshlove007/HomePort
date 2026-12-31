@@ -1691,7 +1691,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     [GeneratedRegex("name=\"PendingKey\" value=\"([^\"]+)\"")]
     private static partial Regex PendingKey();
 
-    [GeneratedRegex("<span class=\"hp-account-key\">([A-Z2-7]+)</span>")]
+    [GeneratedRegex("<span class=\"hp-account-key\"[^>]*>([A-Z2-7]+)</span>")]
     private static partial Regex EnrollKey();
 
     [GeneratedRegex("name=\"EnrollToken\" value=\"([^\"]+)\"")]

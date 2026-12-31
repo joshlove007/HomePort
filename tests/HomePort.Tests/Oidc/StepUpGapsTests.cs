@@ -78,67 +78,16 @@ public sealed class StepUpGapsTests : IDisposable
     }
 
     [Fact]
-    public async Task Linking_a_sign_in_to_an_admin_needs_a_ticket_that_works_once_for_that_session()
+    public async Task A_link_needs_a_ticket_from_the_page()
     {
         await _test.ConfigureAsync();
-        var admin = await _test.AddUserAsync("alex", GroupLevels.Admin);
-        using var client = await _test.SignedInClientAsync(admin);
-        var caller = await CallerAsync(admin);
-
-        using (var bare = await client.GetAsync(new Uri("oidc/keycloak/link", UriKind.Relative), Ct))
-        {
-            Assert.NotEqual(HttpStatusCode.Redirect, bare.StatusCode);
-        }
-
-        Assert.Equal((null, SignInProof.NothingYet), await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct));
-        GavePassword(admin, caller);
-        var (url, refused) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct);
-        Assert.Null(refused);
-        using (var linked = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct))
-        {
-            Assert.Equal(HttpStatusCode.Redirect, linked.StatusCode);
-            Assert.StartsWith(FakeIdp.Issuer, linked.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
-        }
-
-        using (var again = await client.GetAsync(new Uri(url.TrimStart('/'), UriKind.Relative), Ct))
-        {
-            Assert.NotEqual(HttpStatusCode.Redirect, again.StatusCode);
-        }
-
-        Assert.Contains(OidcLinkTickets.AuditAction, await ActionsAsync());
-
-        // With a code set up, it's asked for.
-        Forget(caller);
-        await GiveCodeAsync(admin);
-        Assert.NotNull((await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct)).Refused);
-        Assert.Null((await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", Code(), "/admin/oidc", Ct)).Refused);
-    }
-
-    [Theory]
-    [InlineData(GroupLevels.User, true)]
-    [InlineData(GroupLevels.Admin, false)]
-    public async Task Every_link_starts_with_a_ticket_from_the_page(int group, bool required)
-    {
-        await _test.ConfigureAsync();
-        await using (var scope = _test.App.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = required }, Ct);
-        }
-
-        var person = await _test.AddUserAsync("sam", group);
+        var person = await _test.AddUserAsync("sam", GroupLevels.User);
         using var client = await _test.SignedInClientAsync(person);
 
-        using (var bare = await client.GetAsync(new Uri("oidc/keycloak/link?rd=%2F", UriKind.Relative), Ct))
-        {
-            Assert.NotEqual(HttpStatusCode.Redirect, bare.StatusCode);
-            Assert.False(bare.Headers.Contains("Set-Cookie"));
-        }
+        using var bare = await client.GetAsync(new Uri("oidc/keycloak/link", UriKind.Relative), Ct);
 
-        // An Admin confirms it, also while no second step is asked for: here with a sign-in just now.
-        var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, await CallerAsync(person), "keycloak", null, "/", Ct);
-        using var linked = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct);
-        Assert.StartsWith(FakeIdp.Issuer, linked.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
-        Assert.Equal(group == GroupLevels.Admin, (await ActionsAsync()).Contains(OidcLinkTickets.AuditAction));
+        Assert.NotEqual(HttpStatusCode.Redirect, bare.StatusCode);
+        Assert.False(bare.Headers.Contains("Set-Cookie"));
     }
 
     [Fact]
@@ -151,8 +100,8 @@ public sealed class StepUpGapsTests : IDisposable
         var started = new List<Uri>();
         for (var i = 0; i < 2; i++)
         {
-            var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/account", Ct);
-            using var start = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct);
+            var ticket = OidcLinkTickets.Issue(_test.App.Services.GetRequiredService<IMemoryCache>(), caller.SessionId!, await _test.StampAsync(person.Id), "keycloak");
+            using var start = await client.GetAsync(new Uri("oidc/keycloak/link?ticket=" + ticket, UriKind.Relative), Ct);
             started.Add(start.Headers.Location!);
         }
 
@@ -160,29 +109,39 @@ public sealed class StepUpGapsTests : IDisposable
         {
             var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"];
             using var back = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
-            Assert.Equal("/account", back.Headers.Location?.OriginalString);
+            Assert.StartsWith("/account/security?signin=review&provider=keycloak&ticket=", back.Headers.Location?.OriginalString, StringComparison.Ordinal);
         }
     }
 
     [Fact]
-    public void A_ticket_is_only_for_its_own_session_and_provider()
+    public void A_ticket_works_once_for_its_own_session_and_provider_and_in_order()
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         Assert.False(OidcLinkTickets.Take(cache, "made-up", "session", "keycloak"));
         Assert.False(OidcLinkTickets.Take(cache, null, "session", "keycloak"));
 
         // Someone else's session or another provider can't use it, and doesn't use it up either.
-        var ticket = OidcLinkTickets.Issue(cache, "session", "keycloak");
+        var ticket = OidcLinkTickets.Issue(cache, "session", "stamp", "keycloak");
         Assert.False(OidcLinkTickets.Take(cache, ticket, "other-session", "keycloak"));
         Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "google"));
+        Assert.Null(OidcLinkTickets.AtProvider(cache, ticket, "session", "keycloak"));
         Assert.True(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
         Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
 
         // The provider couldn't be reached: the link gives it back, once more for the same session only.
-        OidcLinkTickets.GiveBack(cache, ticket);
-        Assert.False(OidcLinkTickets.Take(cache, ticket, "other-session", "keycloak"));
-        Assert.True(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
+        OidcLinkTickets.GiveBack(cache, ticket, "other-session");
         Assert.False(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
+        OidcLinkTickets.GiveBack(cache, ticket, "session");
+        Assert.True(OidcLinkTickets.Take(cache, ticket, "session", "keycloak"));
+
+        // Saved only after the provider answered, and once.
+        Assert.Null(OidcLinkTickets.Finish(cache, ticket, "session"));
+        var waiting = OidcLinkTickets.AtProvider(cache, ticket, "session", "keycloak")!;
+        Assert.True(OidcLinkTickets.Answer(waiting, new OidcIdentity(FakeIdp.Issuer, "sub-sam", "sam", null, null, [])));
+        Assert.False(OidcLinkTickets.Answer(waiting, new OidcIdentity(FakeIdp.Issuer, "sub-other", "other", null, null, [])));
+        Assert.Null(OidcLinkTickets.Finish(cache, ticket, "other-session"));
+        Assert.Equal("sub-sam", OidcLinkTickets.Finish(cache, ticket, "session")?.Identity?.Subject);
+        Assert.Null(OidcLinkTickets.Finish(cache, ticket, "session"));
     }
 
     [Fact]
@@ -191,10 +150,10 @@ public sealed class StepUpGapsTests : IDisposable
         await _test.ConfigureAsync();
         var admin = await _test.AddUserAsync("alex", GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(admin);
-        var caller = await CallerAsync(admin);
-        GavePassword(admin, caller);
-        var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/admin/oidc", Ct);
-        var link = new Uri(url!.TrimStart('/'), UriKind.Relative);
+        var session = (await CallerAsync(admin)).SessionId!;
+        var url = "/oidc/keycloak/link?ticket=" + OidcLinkTickets.Issue(
+            _test.App.Services.GetRequiredService<IMemoryCache>(), session, await _test.StampAsync(admin.Id), "keycloak");
+        var link = new Uri(url.TrimStart('/'), UriKind.Relative);
 
         _test.Idp.PlainHttpTokenEndpoint = true;
         using (var down = await client.GetAsync(link, Ct))
@@ -252,7 +211,7 @@ public sealed class StepUpGapsTests : IDisposable
         using var cache = new MemoryCache(new MemoryCacheOptions());
         for (var round = 0; round < 50; round++)
         {
-            var ticket = OidcLinkTickets.Issue(cache, "session", "keycloak");
+            var ticket = OidcLinkTickets.Issue(cache, "session", "stamp", "keycloak");
             using var start = new Barrier(8);
             var takes = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
             {
@@ -331,7 +290,7 @@ public sealed class StepUpGapsTests : IDisposable
 
         var caller = await CallerAsync(admin);
         _test.Time.Offset = TimeSpan.FromHours(2);
-        Assert.StartsWith("This is your last way to confirm", await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, link.Id, Ct), StringComparison.Ordinal);
+        Assert.StartsWith("This is your last way to confirm", await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, link.Id, Ct, await _test.StampAsync(caller.Id)), StringComparison.Ordinal);
         Assert.True(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.Id == link.Id, Ct)));
     }
 
