@@ -138,6 +138,21 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal(2, other.Of(ShipOutcome.LosesAccess).Count());
     }
 
+    [Theory]
+    [InlineData(10, 10, true)]
+    [InlineData(9, 10, true)]
+    [InlineData(8, 10, false)]
+    [InlineData(2, 2, false)]
+    public void A_group_with_everybody_or_nearly_everybody_is_noticed(int inside, int all, bool expected)
+    {
+        var people = Enumerable.Range(0, all).Select(i => _ship.Person($"person{i}")).ToArray();
+        // Disabled people don't count, on either side.
+        var off = _ship.Person("off", enabled: false);
+        var group = _ship.Group("Domain Users", [.. people.Take(inside), off]);
+
+        Assert.Equal(expected, Assert.Single(Plan([Link(GroupLevels.Admin, group)]).Levels).CoversEveryone);
+    }
+
     [Fact]
     public void What_matters_comes_first_and_every_row_is_in_one_section()
     {

@@ -223,7 +223,8 @@ people and groups in SHIP. It's a preview for now: it never changes an account, 
 2. Choose **Read from SHIP**. HomePort uses the same client ID and secret as for sign-in, and keeps the answer only
    while the page is open.
 3. Choose the SHIP group for each HomePort level. When someone is in several, the best level counts, and groups inside
-   groups count too. Saving keeps only these choices.
+   groups count too. Saving keeps only these choices. The page warns when a group holds
+   everybody or nearly everybody, as Domain Users does. Never use such a group for Admin or Co-Admin.
 
 **Who is who.** An account that has signed in with SHIP, or that came from the same directory, is matched by its id
 there, also when SHIP's address has changed since. Any other account is matched by its user name, if HomePort trusts

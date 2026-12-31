@@ -59,6 +59,10 @@
                                     <MudAutocomplete T="Guid?" Value="choice.ShipGroupId" ValueChanged="@(id => Pick(choice, id))" Label="@GroupLabels.Name(choice.GroupId, _groups)"
                                                      SearchFunc="SearchAsync" ToStringFunc="GroupName" Clearable="true" ResetValueOnEmptyText="true" MaxItems="50"
                                                      Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="@LevelText(state)" />
+                                    @if (state is { CoversEveryone: true })
+                                    {
+                                        <MudAlert Severity="@(choice.GroupId <= GroupLevels.CoAdmin ? Severity.Error : Severity.Info)" Class="mt-2">@EveryoneText(state, choice.GroupId)</MudAlert>
+                                    }
                                     @if (state is { Frozen: true } || Missing(choice).Count > 0)
                                     {
                                         <MudAlert Severity="@(state is { Frozen: true } ? Severity.Warning : Severity.Info)" Class="mt-2">
@@ -351,6 +355,14 @@
         state.GroupMissing
             ? $"SHIP no longer lists {Named(state.Name, state.ShipGroupId)}. It may have been renamed, deleted or taken off the list of groups HomePort may see. Nobody loses this level because of it. Put it back in SHIP, or pick another group here."
             : $"SHIP no longer lists {string.Join(", ", state.MissingInside.Select(n => Named(n.Name, n.Id)))} inside this group. People who had the level through it keep it. Check in SHIP whether it was renamed or left out by mistake.";
+
+    private string EveryoneText(ShipLevelState state, int level)
+    {
+        var who = state.People == state.Everyone ? $"everybody in SHIP ({state.People} people)" : $"nearly everybody in SHIP ({state.People} of {state.Everyone} people)";
+        return level <= GroupLevels.CoAdmin
+            ? $"This would make {who} {GroupLabels.Name(level, _groups)}. Pick a group that holds only the people who should be."
+            : $"This group holds {who}, so they all get at least this level. Groups like Domain Users always hold everyone.";
+    }
 
     // Names every group, because the tick is for exactly these.
     private static string AcceptText(List<ShipNestedGroup> missing) =>

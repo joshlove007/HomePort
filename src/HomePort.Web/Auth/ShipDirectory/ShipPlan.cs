@@ -58,6 +58,15 @@ internal sealed record ShipLevelState(int GroupId, Guid ShipGroupId, string? Nam
 {
     /// <summary>Whether people could seem to lose this level only because SHIP didn't list a group.</summary>
     public bool Frozen => GroupMissing || MissingInside.Count > 0;
+
+    /// <summary>How many active people SHIP lists in all.</summary>
+    public int Everyone { get; init; }
+
+    /// <summary>
+    /// Whether the group holds everybody, or at least nine in ten: a primary group such as Domain Users does. Fine for
+    /// Users, seldom meant for Admins. With one or two people it says nothing.
+    /// </summary>
+    public bool CoversEveryone => Everyone > 2 && People * 10 >= Everyone * 9;
 }
 
 /// <summary>The whole preview. Working it out reads nothing and changes nothing.</summary>

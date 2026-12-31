@@ -108,6 +108,51 @@ public sealed class ShipDirectoryTests : IDisposable
     }
 
     [Fact]
+    public async Task An_answer_shaped_like_a_real_domains_is_read_whole()
+    {
+        // As a real SHIP answered: Domain Users holds everybody, a disabled person is listed, and helper groups have no name.
+        var people = Enumerable.Range(1, 8).Select(i => _test.Ship.Person($"person{i}")).Append(_test.Ship.Person("off", enabled: false)).ToArray();
+        var everybody = _test.Ship.Group("Domain Users", people);
+        _test.Ship.Group("Family", people[..3]);
+        var helpers = new[] { _test.Ship.Group(null, [people[0]]), _test.Ship.Group(null, [people[1]]) };
+        var admins = _test.Ship.Group("Administrators", [], helpers);
+
+        var snapshot = await ReadAsync();
+        var plan = ShipPlanner.Plan(snapshot, [new() { GroupId = GroupLevels.Admin, ShipGroupId = admins }, new() { GroupId = GroupLevels.User, ShipGroupId = everybody }], []);
+
+        Assert.Equal((9, 5, 2), (snapshot.People.Count, snapshot.Groups.Count, snapshot.Groups.Values.Count(g => g.Hidden)));
+        Assert.Equal([2, 8], plan.Levels.Select(l => l.People));
+        Assert.Equal([false, true], plan.Levels.Select(l => l.CoversEveryone));
+        Assert.Equal(["person1", "person2"], plan.Rows.Where(r => r.After == GroupLevels.Admin).Select(r => r.Name));
+        Assert.DoesNotContain(plan.Rows, r => r.Name == "off");
+    }
+
+    [Theory]
+    [InlineData("filter_changed")]
+    [InlineData("cursor_expired")]
+    public async Task Starting_over_works_whatever_reason_ship_gives_and_also_halfway(string reason)
+    {
+        _test.Ship.Person("alex");
+        _test.Ship.Person("robin");
+        _test.Ship.Person("sam");
+        var refused = false;
+        _test.Ship.Instead = request =>
+        {
+            // The token of the second page isn't good any more.
+            if (refused || !request.RequestUri!.Query.Contains("page=", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            refused = true;
+            return FakeShipFeed.Json(new { error = "resync_required", reason }, HttpStatusCode.Gone);
+        };
+
+        Assert.Equal(3, (await ReadAsync()).People.Count);
+        Assert.True(refused);
+    }
+
+    [Fact]
     public async Task An_older_ship_without_totals_is_fine_but_totals_that_never_match_are_not()
     {
         _test.Ship.Person("alex");

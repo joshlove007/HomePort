@@ -134,7 +134,10 @@ internal static class ShipPlanner
 
         var found = snapshot.Groups.GetValueOrDefault(link.ShipGroupId);
         return (new ShipLevelState(link.GroupId, link.ShipGroupId, found?.Name ?? link.Name, found is null, [.. missing.Values],
-            people.Count(id => snapshot.People[id].Enabled), nested), people);
+            people.Count(id => snapshot.People[id].Enabled), nested)
+        {
+            Everyone = snapshot.People.Values.Count(p => p.Enabled),
+        }, people);
     }
 
     private static IEnumerable<ShipPlanRow> NewPerson(ShipPerson person, int? target, int[] frozen, Accounts directory)
