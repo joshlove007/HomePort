@@ -43,6 +43,8 @@ internal static class HostingSetup
         // DSM's reverse proxy uses: a 32 KB request line, 64 KB of headers in all (Kestrel's defaults are 8 KB and 32 KB).
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
+            // No "Server: Kestrel": it helps nobody, and a gated app's answer carries the app's own or none.
+            kestrel.AddServerHeader = false;
             kestrel.Limits.MaxRequestLineSize = 32 * 1024;
             kestrel.Limits.MaxRequestHeadersTotalSize = 64 * 1024;
         });

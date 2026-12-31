@@ -186,7 +186,9 @@ public sealed class GateDockTests
 
         Assert.InRange(rounds, 1, GateSignInLoops.LoopAfter);
         Assert.Contains("Allow cookies for ship.example.test", html, StringComparison.Ordinal);
-        Assert.Contains($"href=\"{App}/\" target=\"_blank\"", html, StringComparison.Ordinal);
+        // The new window says it's outside the tab, or the app could send it back there, to this page. Reload stays inside.
+        Assert.Contains($"href=\"{App}/?dock_standalone=1\" target=\"_blank\"", html, StringComparison.Ordinal);
+        Assert.Contains($"data-reload=\"{App}/\"", html, StringComparison.Ordinal);
     }
 
     [Fact]

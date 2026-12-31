@@ -51,6 +51,9 @@ internal sealed class PortalSettings
     /// </summary>
     public string IconBackgrounds { get; set; } = "none";
 
+    /// <summary>Show the icons docked apps have for their sections, beside the names (<see cref="Dock.DockIcons"/>). HomePort's own.</summary>
+    public bool SectionIcons { get; set; } = true;
+
     /// <summary>
     /// <c>any</c> (the default: the portal may frame any http(s) page) or <c>tabs</c> (only the origins of the caller's
     /// iframe tabs plus <see cref="FrameSourcesList"/>, CSP <c>frame-src</c>). HomePort's own, set on Admin › Portal › Portal settings.

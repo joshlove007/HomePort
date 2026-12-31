@@ -18,7 +18,8 @@ public sealed partial class ShipWidget
         var (settings, reading) = await ShipFeed.LoadSavedAsync(context);
         var time = context.Services.GetRequiredService<TimeProvider>();
         var showHints = GroupLevels.Allows(CurrentUser.From(context.Http).GroupId, GroupLevels.CoAdmin);
-        return ShipCard.Build(reading, settings, time.GetUtcNow(), time.LocalTimeZone, showHints);
+        var docks = await Dock.DockApps.LoadAsync(context.Services.GetRequiredService<SettingsStore>(), context.Aborted);
+        return ShipCard.Build(reading, settings, docks, time.GetUtcNow(), time.LocalTimeZone, showHints);
     }
 
     /// <summary>Only the URL is required: a request straight from one of SHIP's allowed networks needs no token, and without one the card says SHIP wants it.</summary>

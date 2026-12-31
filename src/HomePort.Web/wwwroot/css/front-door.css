@@ -83,6 +83,10 @@
   white-space: nowrap;
 }
 
+.hp-frontdoor-tile .hp-off-note {
+  text-align: center;
+}
+
 .hp-frontdoor-status {
   margin-top: 2rem;
   padding: 1.25rem 1.5rem;
@@ -129,6 +133,7 @@
 
 @media (max-width: 520px) {
   .hp-frontdoor-grid {
-    grid-template-columns: repeat(2, 1fr);
+    /* 0, not auto: a long name without spaces ends in an ellipsis instead of pushing the second column off the screen. */
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

@@ -20,7 +20,9 @@ internal static class SelfServiceLinks
 {
     public static async Task<List<SignInLink>> ForSignInAsync(IServiceProvider services, SigninSettings signin, CancellationToken cancellationToken)
     {
-        var portal = (await services.GetRequiredService<SettingsStore>().GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken)).PasswordPortal;
+        var store = services.GetRequiredService<SettingsStore>();
+        var docks = await Dock.DockApps.LoadAsync(store, cancellationToken);
+        var portal = (await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken)).PasswordPortal;
         var resetText = string.IsNullOrWhiteSpace(signin.ResetText) ? "Forgot password?" : signin.ResetText;
         var usernameText = string.IsNullOrWhiteSpace(signin.ForgotUsernameText) ? "Forgot username?" : signin.ForgotUsernameText;
         var registerText = string.IsNullOrWhiteSpace(signin.RegisterText) ? "Create account" : signin.RegisterText;
@@ -32,7 +34,7 @@ internal static class SelfServiceLinks
             : (await Registration.StateAsync(services, cancellationToken)).Open ? new SignInLink(Registration.RegisterPath, registerText, false)
             : portal.RegisterLink is { } portalRegister ? new SignInLink(portalRegister, registerText, true)
             : null;
-        return [.. new[] { reset, username, register }.OfType<SignInLink>()];
+        return [.. new[] { reset, username, register }.OfType<SignInLink>().Select(link => link with { Href = docks.Outside(link.Href) })];
     }
 
     private static string? SafeLink(string? url) =>

@@ -96,7 +96,7 @@ public sealed record HeaderModel
             Title = current is { OpensInPortal: true } ? current.Name : null,
             TitleIcon = current is { OpensInPortal: true } ? current.Icon : null,
             ShowTabActions = onShell && menu.PortalTabs.Any(tab => tab.Kind == TabKind.Iframe),
-            FrameUrl = current is { Kind: TabKind.Iframe } ? current.Url : null,
+            FrameUrl = current is not { Kind: TabKind.Iframe } ? null : menu.DockFor(current) is null ? current.Url : Dock.DockRules.Standalone(current.Url!),
             ShowSignIn = !path.Equals(AuthSetup.SignInPath, StringComparison.OrdinalIgnoreCase),
             Theme = HeaderTheme.From(http),
             UiLanguage = UiText.For(http.Request).Language,

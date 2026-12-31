@@ -207,6 +207,12 @@ public sealed class GatedApp
     public bool FixHttpRedirects { get; set; }
 
     /// <summary>
+    /// Shows the app to the signed-in people the gate lets in, without a tab: on the front door's start page, or in the full
+    /// portal's menu. Only for an app without a <see cref="TabId"/>; off for a new app.
+    /// </summary>
+    public bool ShowOnStartPage { get; set; }
+
+    /// <summary>
     /// The gate tells the app who's signed in (<c>Remote-User</c>, <c>Remote-Email</c>, <c>Remote-Groups</c>,
     /// <c>Remote-Name</c>). On by default (existing rows too: the migration's default is true); an open app without
     /// sign-in paths never gets them either way, and whatever a browser sends under those names is always dropped.
