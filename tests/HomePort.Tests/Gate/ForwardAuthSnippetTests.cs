@@ -136,7 +136,7 @@ public sealed class ForwardAuthSnippetTests
     [InlineData(ForwardAuthProxy.Nginx, "upstream sonarr-example-com {\n    server 192.168.1.20:8080;\n}\n", "proxy_pass http://sonarr-example-com/books$request_uri;")]
     [InlineData(ForwardAuthProxy.NginxProxyManager, "proxy_pass $forward_scheme://$server:$port/books$request_uri;", "location / {")]
     [InlineData(ForwardAuthProxy.Traefik, "    sonarr-example-com-path:\n      addPrefix:\n        prefix: \"/books\"\n  routers:", "\"sonarr-example-com-check\", \"sonarr-example-com-path\"]")]
-    [InlineData(ForwardAuthProxy.Caddy, "        rewrite * /books{uri}\n        reverse_proxy 192.168.1.20:8080\n", "route {")]
+    [InlineData(ForwardAuthProxy.Caddy, "        rewrite * /books{uri}\n        reverse_proxy 192.168.1.20:8080\n", "    route {\n        # Nobody gets above /books with .. in the address.\n        @above vars_regexp {path} `(^|[/\\\\])\\.\\.([/\\\\]|$)`\n        respond @above 400\n        request_header")]
     public void An_app_under_a_path_gets_it_in_front_of_every_page(ForwardAuthProxy proxy, string first, string second)
     {
         var text = Text(proxy, ByGroup with { Group = null, Backend = "http://192.168.1.20:8080/books/" });

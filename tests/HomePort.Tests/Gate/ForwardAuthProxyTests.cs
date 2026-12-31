@@ -97,6 +97,16 @@ public sealed class ForwardAuthProxyTests
                 Assert.Equal(basePath + "/calendar%2Fweek", running.Asked);
             }
 
+            if (basePath.Length > 0)
+            {
+                // However it's written, the rest of the app's server stays out of reach. The app itself resolves what it gets.
+                foreach (var above in new[] { "/../admin", "/%2e%2e/admin", "/calendar/../../admin" })
+                {
+                    (status, _, _) = await running.GetAsync(above, cookies);
+                    Assert.True(running.Asked is null || running.Asked.StartsWith(basePath + "/", StringComparison.Ordinal), $"{above}: {status} {running.Asked}");
+                }
+            }
+
             // Nobody is signed in here, so nothing HomePort says replaces the browser's own claims: they have to go.
             (status, _, seen) = await running.GetAsync("/public/page", null);
             Assert.Equal(HttpStatusCode.OK, status);
@@ -181,7 +191,9 @@ public sealed class ForwardAuthProxyTests
         public async Task<(HttpStatusCode Status, string? Location, Dictionary<string, string> Seen)> GetAsync(string path, string? cookies)
         {
             using var client = Client();
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{Host}:{port}{path}");
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                // As written: a browser would resolve .. in it first.
+                new Uri($"https://{Host}:{port}{path}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }));
             request.Headers.Host = Host;
             foreach (var claim in new[] { "Remote-User", "Remote-Email", "Remote-Groups", "Remote-Name", "Remote_User", "Remote_Groups", "Remote.User" })
             {
