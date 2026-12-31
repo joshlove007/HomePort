@@ -144,6 +144,17 @@ internal static class SignInProof
     }
 
     /// <summary>
+    /// As <see cref="RequireAsync"/>, for work that can't run in this call's transaction and may ask the person something first:
+    /// what's remembered stays until <see cref="UsedUp"/>.
+    /// </summary>
+    public static Task<AdminError?> RequireAndKeepAsync(AdminCall call, string? code, string purpose, CancellationToken cancellationToken) =>
+        CheckOnPageAsync(call, code, purpose, cancellationToken);
+
+    /// <summary>The work <see cref="RequireAndKeepAsync"/> was for is done.</summary>
+    public static void UsedUp(IServiceProvider services, CurrentUser caller) =>
+        services.GetRequiredService<IMemoryCache>().Remove(Key(caller.SessionId!));
+
+    /// <summary>
     /// For the sign-in settings (<see cref="Confirmation"/>): as <see cref="RequireAsync"/>, but what's remembered counts for
     /// the next save too, and single sign-on as long as an Admin set.
     /// </summary>
@@ -267,7 +278,7 @@ internal static class SignInProof
     public static (TimeSpan? AtMost, bool JustNow) Rule(StepUpSettings settings, bool forSettings) =>
         (forSettings && settings.Required ? null : JustNow, forSettings && !settings.Required);
 
-    private static void Forget(AdminCall call) => call.Services.GetRequiredService<IMemoryCache>().Remove(Key(call.Caller.SessionId!));
+    private static void Forget(AdminCall call) => UsedUp(call.Services, call.Caller);
 
     // While following SHIP, only a sign-in there counts.
     private static async Task<bool> RememberedAsync(IServiceProvider services, string sessionId, User user, CancellationToken cancellationToken)

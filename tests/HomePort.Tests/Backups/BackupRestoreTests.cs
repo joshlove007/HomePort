@@ -36,7 +36,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
             await InScopeAsync(before, services => services.GetRequiredService<SecretStore>().SetAsync("test.token", "synthetic-value-1", Ct));
             await File.WriteAllTextAsync(Path.Combine(tabsFolder, "upload-kept.png"), "synthetic image", Ct);
 
-            var (export, error) = await InScopeAsync(before, services => BackupsAdmin.ExportAsync(services, admin, Passphrase, Passphrase, includeKeyRing: false, Ct));
+            var (export, error) = await InScopeAsync(before, services => BackupsAdmin.ExportAsync(services, admin, Passphrase, Passphrase, includeKeyRing: false, Confirmed.Again(services, admin), Ct));
             Assert.Null(error);
             using (var download = await client.GetAsync(new Uri($"/api/backups/exports/{export!.Ticket}", UriKind.Relative), Ct))
             {
@@ -84,7 +84,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
             Assert.Equal(report.SecretsTotal, report.SecretsReadable);
             Assert.Empty(Directory.EnumerateDirectories(Path.Combine(data.Path, BackupFolders.WorkFolderName), "rehearsal-*"));
 
-            var (marker, stageError) = await InScopeAsync(before, services => BackupsAdmin.StageAsync(services, admin, upload, Ct));
+            var (marker, stageError) = await InScopeAsync(before, services => BackupsAdmin.StageAsync(services, admin, upload, Confirmed.Again(services, admin), Ct));
             Assert.Null(stageError);
             Assert.Equal(admin.Username, marker!.StagedBy);
             Assert.NotNull(PendingRestore.Read(data.Path));
@@ -210,7 +210,7 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         Assert.False(Directory.Exists(upload.ExtractedPath));
         Assert.Single(await factory.AuditAsync("database.restore.rejected"), a => a.UserId == admin.Id);
         Assert.Equal(StatusCodes.Status409Conflict, (await InScopeAsync(factory, services => BackupsAdmin.RehearseAsync(services, admin, upload, Ct))).Error!.Status);
-        Assert.Equal(StatusCodes.Status409Conflict, (await InScopeAsync(factory, services => BackupsAdmin.StageAsync(services, admin, upload, Ct))).Error!.Status);
+        Assert.Equal(StatusCodes.Status409Conflict, (await InScopeAsync(factory, services => BackupsAdmin.StageAsync(services, admin, upload, Confirmed.Again(services, admin), Ct))).Error!.Status);
         Assert.Null(PendingRestore.Read(factory.DataPath));
     }
 
@@ -224,15 +224,15 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         using var disposeClient = adminClient;
         var (backup, _) = await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
 
-        foreach (var path in new[] { "/admin/backups", $"/api/backups/files/{backup!.Name}", "/api/backups/exports/anything" })
+        foreach (var path in new[] { "/admin/backups", "/api/backups/exports/anything" })
         {
             using var denied = await coAdminClient.GetAsync(new Uri(path, UriKind.Relative), Ct);
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         }
 
         Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, coAdmin, Ct))).Error!.Status);
-        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.ExportAsync(services, coAdmin, Passphrase, Passphrase, true, Ct))).Error!.Status);
-        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.DeleteBackupAsync(services, coAdmin, backup.Name, Ct)))!.Status);
+        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.ExportAsync(services, coAdmin, Passphrase, Passphrase, true, Confirmed.Again(services, coAdmin), Ct))).Error!.Status);
+        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.DeleteBackupAsync(services, coAdmin, backup!.Name, Ct)))!.Status);
         Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.CancelStagedAsync(services, coAdmin, Ct)))!.Status);
         using (var upload = new RestoreUpload(factory.DataPath))
         {
@@ -242,9 +242,23 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
         using var page = await adminClient.GetAsync(new Uri("/admin/backups", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Contains("Backup &amp; restore", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        using var file = await adminClient.GetAsync(new Uri($"/api/backups/files/{backup.Name}", UriKind.Relative), Ct);
+        // Without confirming it's them, nobody gets a ticket; with it, the ticket works once and the backup stays.
+        var (none, refused) = await InScopeAsync(factory, services => BackupsAdmin.DownloadBackupAsync(services, admin, backup!.Name, null, Ct));
+        Assert.Null(none);
+        Assert.Equal("stepup.needs-2fa", refused!.Code);
+        var (ticket, _) = await InScopeAsync(factory, services => BackupsAdmin.DownloadBackupAsync(services, admin, backup!.Name, Confirmed.Again(services, admin), Ct));
+        using (var other = await coAdminClient.GetAsync(new Uri($"/api/backups/exports/{ticket}", UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
+        }
+
+        using var file = await adminClient.GetAsync(new Uri($"/api/backups/exports/{ticket}", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.OK, file.StatusCode);
-        Assert.Contains(await factory.AuditAsync("database.backup.download"), a => a.UserId == admin.Id);
+        Assert.Contains(await factory.AuditAsync("database.backup.download"), a => a.UserId == admin.Id && a.Detail == $"Backup {backup!.Name}");
+        await file.Content.ReadAsByteArrayAsync(Ct);
+        using var again = await adminClient.GetAsync(new Uri($"/api/backups/exports/{ticket}", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        Assert.True(File.Exists(Path.Combine(factory.DataPath, DatabaseSetup.BackupFolderName, backup!.Name)));
     }
 
     [Fact]
@@ -331,11 +345,42 @@ public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<
     }
 
     [Fact]
+    public async Task Each_export_and_restore_asks_the_admin_to_confirm_its_them()
+    {
+        using var data = new TempDirectory();
+        using var app = new HomePortFactory { Settings = [("HomePort:DataPath", data.Path)] };
+        var (admin, client) = await AdminAsync(app, "confirming-admin");
+        using var disposeClient = client;
+        Task<(ExportReady? Export, AdminError? Error)> ExportAsync(bool confirm) => InScopeAsync(app, services =>
+            BackupsAdmin.ExportAsync(services, admin, Passphrase, Passphrase, false, confirm ? Confirmed.Again(services, admin) : null, Ct));
+
+        Assert.Equal("stepup.needs-2fa", (await ExportAsync(confirm: false)).Error?.Code);
+        Assert.Empty(await app.AuditAsync("database.export"));
+        // A passphrase that won't do leaves the confirmation for the next try; an export uses it up.
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await InScopeAsync(app, services =>
+            BackupsAdmin.ExportAsync(services, admin, Passphrase, null, false, Confirmed.Again(services, admin), Ct))).Error?.Status);
+        var (export, error) = await ExportAsync(confirm: false);
+        Assert.Null(error);
+        Assert.Equal("stepup.needs-2fa", (await ExportAsync(confirm: false)).Error?.Code);
+
+        using var download = await client.GetAsync(new Uri($"/api/backups/exports/{export!.Ticket}", UriKind.Relative), Ct);
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(await download.Content.ReadAsStreamAsync(Ct), Ct);
+        Assert.Null((await InScopeAsync(app, services => BackupsAdmin.OpenAsync(services, admin, upload, Passphrase, Ct))).Error);
+        Assert.True((await InScopeAsync(app, services => BackupsAdmin.RehearseAsync(services, admin, upload, Ct))).Report!.Passed);
+        Assert.Equal("stepup.needs-2fa", (await InScopeAsync(app, services => BackupsAdmin.StageAsync(services, admin, upload, null, Ct))).Error?.Code);
+        Assert.Null(PendingRestore.Read(data.Path));
+
+        Assert.Null((await InScopeAsync(app, services => BackupsAdmin.StageAsync(services, admin, upload, Confirmed.Again(services, admin), Ct))).Error);
+        Assert.NotNull(PendingRestore.Read(data.Path));
+    }
+
+    [Fact]
     public async Task An_export_needs_the_passphrase_typed_twice()
     {
         var admin = await AdminCallerAsync("export-confirm");
 
-        var (export, error) = await InScopeAsync(factory, services => BackupsAdmin.ExportAsync(services, admin, Passphrase, null, false, Ct));
+        var (export, error) = await InScopeAsync(factory, services => BackupsAdmin.ExportAsync(services, admin, Passphrase, null, false, null, Ct));
 
         Assert.Null(export);
         Assert.Equal("The two passphrases aren't the same.", error!.Message);

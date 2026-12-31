@@ -2,6 +2,7 @@ using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Hosting;
@@ -17,7 +18,8 @@ internal sealed record ExportReady(string Ticket, string FileName, long Size, bo
 
 /// <summary>
 /// What the Backup &amp; restore page does (<c>Components/Admin/BackupsPage.razor</c>). Every action checks first that
-/// the caller is still a signed-in Admin (not a Co-Admin), and is audited without passphrases or file contents.
+/// the caller is still a signed-in Admin (not a Co-Admin), and is audited without passphrases or file contents. What takes
+/// the data out of HomePort, or replaces it, also asks them to confirm it's them (<see cref="SignInProof"/>), each time.
 /// </summary>
 internal static class BackupsAdmin
 {
@@ -26,6 +28,8 @@ internal static class BackupsAdmin
 
     private static readonly AdminError AdminsOnly =
         new(StatusCodes.Status403Forbidden, "Only Admins can back up and restore. If your session ended, sign in again.");
+
+    private const string Purpose = "backup-code";
 
     private static readonly SemaphoreSlim Staging = new(1, 1);
 
@@ -104,6 +108,25 @@ internal static class BackupsAdmin
         }
     }
 
+    /// <summary>A ticket to download backup <paramref name="name"/> with, once (<see cref="BackupExports"/>).</summary>
+    public static async Task<(string? Ticket, AdminError? Error)> DownloadBackupAsync(
+        IServiceProvider services, CurrentUser caller, string name, string? code, CancellationToken cancellationToken)
+    {
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return (null, AdminsOnly);
+        }
+
+        if (DatabaseBackups.Find(services.GetRequiredService<HomePortDb>(), name) is not { } path)
+        {
+            return (null, new AdminError(StatusCodes.Status404NotFound, "That backup is gone already."));
+        }
+
+        return await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused
+            ? (null, refused)
+            : (services.GetRequiredService<BackupExports>().Add(path, admin.Id!.Value, name, keep: true), null);
+    }
+
     public static async Task<AdminError?> DeleteBackupAsync(IServiceProvider services, CurrentUser caller, string name, CancellationToken cancellationToken)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
@@ -153,7 +176,7 @@ internal static class BackupsAdmin
     }
 
     public static async Task<(ExportReady? Export, AdminError? Error)> ExportAsync(
-        IServiceProvider services, CurrentUser caller, string? passphrase, string? confirmation, bool includeKeyRing, CancellationToken cancellationToken)
+        IServiceProvider services, CurrentUser caller, string? passphrase, string? confirmation, bool includeKeyRing, string? code, CancellationToken cancellationToken)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -163,6 +186,11 @@ internal static class BackupsAdmin
         if (BackupExport.CheckPassphrase(passphrase, confirmation) is { } problem)
         {
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, problem));
+        }
+
+        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused)
+        {
+            return (null, refused);
         }
 
         if (!services.GetRequiredService<RequestLimits>().TryHit($"backup-export:{admin.Id!.Value.ToString(CultureInfo.InvariantCulture)}", ExportsPerWindow, MaintenanceCompatEndpoints.BackupWindow))
@@ -285,7 +313,7 @@ internal static class BackupsAdmin
 
     /// <summary>Step 3: stages the checked files for the next start.</summary>
     public static async Task<(PendingRestoreMarker? Marker, AdminError? Error)> StageAsync(
-        IServiceProvider services, CurrentUser caller, RestoreUpload upload, CancellationToken cancellationToken)
+        IServiceProvider services, CurrentUser caller, RestoreUpload upload, string? code, CancellationToken cancellationToken)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -315,6 +343,11 @@ internal static class BackupsAdmin
 
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
+        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused)
+        {
+            return (null, refused);
+        }
+
         var dataPath = services.GetRequiredService<HomePortOptions>().ResolvedDataPath;
         PendingRestoreMarker marker;
         await Staging.WaitAsync(cancellationToken);

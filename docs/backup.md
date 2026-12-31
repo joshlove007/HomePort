@@ -38,7 +38,8 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
 - **Back up now** makes a copy of the live database with SQLite's online backup (consistent, nothing stops). The page
   lists every copy, newest first, with its size, why it was made (by hand, scheduled, before an update, before a
   restore) and the HomePort version, plus the database version (the date of its newest migration, like
-  `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one.
+  `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one. A download asks you to
+  confirm it's you first; then the row's **Download** button works once, only for you, for 15 minutes.
 - **Schedule and keep**: back up every day or every week (counted from the last scheduled run, which is kept in the
   `backups.schedule` settings section, so deleting backups doesn't bring the next one forward; checked every 15
   minutes), and keep only the newest *N* backups of any kind (0 keeps all; the safety copy below is kept on top). The
@@ -60,14 +61,16 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
   gets `-2`, `-3`, ... after the highest number that second already has (never a gap a deleted one left) and never
   replaces it (a restore's safety copy and the copy before the restored database's migrations, say).
 - The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups);
-  a backup made there is audited and pruned like one from the page.
+  a backup made there is audited and pruned like one from the page. They list, make and delete backups but don't hand
+  them out.
 
 A backup on the server is a plain SQLite file: its secrets are encrypted, but password hashes and user data are not.
 Treat downloads like the data folder.
 
 ## Encrypted export
 
-Type a passphrase (at least 12 characters) twice, decide about the key ring and choose **Create export**. HomePort
+Type a passphrase (at least 12 characters) twice, decide about the key ring and choose **Create export**. Confirm it's
+you, as before a change to an Admin's account. HomePort
 copies the database (online backup, into an owner-only work folder that is deleted right after), packs it with the
 files and encrypts the lot. The download link works **once**, only for you, for 15 minutes; the encrypted file is
 deleted after the download or when the link expires. Nothing unencrypted is ever written into the archive: the only
@@ -105,7 +108,8 @@ Restoring takes three steps on the page and a restart:
    the restore; notes (the names of secrets that will need entering again, no enabled Admin account, how many
    accounts' recovery codes will be cleared) are shown.
    An archive whose manifest says it was made more than 5 minutes in the future is refused when it's opened.
-3. **Restore at the next start.** Only after a rehearsal passed. The checked files are moved to `<data>/restore-pending/`
+3. **Restore at the next start.** Only after a rehearsal passed, and after you confirmed it's you: the archive's accounts
+   and passwords count from then on. The checked files are moved to `<data>/restore-pending/`
    and a marker is written last. Nothing changes yet; the page says "Restart HomePort to finish the restore" and can
    cancel it.
 

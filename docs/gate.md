@@ -1055,6 +1055,9 @@ app's prefix) to standard output, where `docker logs homeport` shows it:
   the signed-in caller's user name, allowed or not, else `guest`; `client` the address the LAN rules use (`null` when a
   trusted proxy didn't say); `lan` whether it counts as the app's LAN; `app` the app's id; `bytes` the response body
   sent; `durationMs` until the request was done (for a WebSocket, until it closed).
+- When `client` is `null`, `"passedOnBy": "192.168.1.20"` is the address that connected. **That's not the visitor's own**, and no
+  rule uses it: it's a proxy, a tunnel, a router or Docker, so you can find out which device passes requests on.
+  `clientUnknown` says why, with the same words as `why` in [`GET /https/visitors`](admin-api.md).
 - Strings are JSON-escaped, so nothing a client sends can start a line of its own.
 - With another proxy, each forward-auth check by one app's rules (`/auth/check?app=`) is a line too, with
   `"forwardAuth": true`: `path` and `method` are the ones the proxy named (`path` empty when it named none), `status`
