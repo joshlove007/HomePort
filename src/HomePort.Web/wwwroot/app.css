@@ -2532,7 +2532,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   }
 }
 
-/* Blazor's error bar (interactive pages) */
+/* Blazor's error bar (interactive pages): above everything, since a broken page's menu and dialogs don't close any more. */
 #blazor-error-ui {
   background: #fef3c7;
   color: #0f172a;
@@ -2544,7 +2544,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   padding: .6rem 1.25rem .7rem;
   position: fixed;
   width: 100%;
-  z-index: 1000;
+  z-index: calc(var(--mud-zindex-tooltip, 1600) + 1);
 }
 
 #blazor-error-ui .dismiss {

@@ -330,6 +330,15 @@ public sealed class HomepageChromeTests
         return (.2126 * Channel(1)) + (.7152 * Channel(3)) + (.0722 * Channel(5));
     }
 
+    [Fact]
+    public void The_error_bar_lies_above_the_admin_menu_and_dialogs()
+    {
+        var css = File.ReadAllText(Path.Combine(WebRoot(), "app.css"));
+        var start = css.IndexOf("#blazor-error-ui {", StringComparison.Ordinal);
+
+        Assert.Contains("z-index: calc(var(--mud-zindex-tooltip, 1600) + 1);", css[start..css.IndexOf('}', start)], StringComparison.Ordinal);
+    }
+
     private static string WebRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
