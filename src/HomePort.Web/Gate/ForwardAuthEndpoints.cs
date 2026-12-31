@@ -222,7 +222,8 @@ internal static class ForwardAuthEndpoints
 
         var access = forwarded is { } path ? GatePathRules.Access(route, path) : GatePathRules.UnknownPathAccess(route);
         var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
-        if (access.Refuses(lan))
+        // A path the gate would refuse is refused here too, in whichever header it came.
+        if (access.Refuses(lan) || http.Request.Headers["X-Forwarded-Uri"].Concat(http.Request.Headers["X-Original-URI"]).Any(uri => GatePaths.Refuses(route, uri?.Split('?')[0])))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }

@@ -262,6 +262,15 @@ once an hour per app, naming the kind of cookie, never its value. This only cove
 reverse proxy serves directly can still set cookies for the whole domain, so keep the
 [host-only cookie](#host-only-cookie) in mind for apps you don't trust.
 
+### The address the app gets
+
+The app gets the path the browser asked for, with `.` and `..` parts resolved first, as browsers and servers do.
+
+When the app is a folder on its server (the backend address has a path, like `http://server/books`) or keeps its path on
+HomePort's address, its paths have to stay in there. A path that still has a `..` part however a server reads it, such as
+`/..%2Fadmin`, gets a `400` and never reaches the app. Dots inside a name (`/a..b`) are fine. A
+[forward-auth check](forward-auth.md#one-apps-rules) for such an app answers `403` for it.
+
 Gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them. That includes open `paths` pages asked for by someone signed in (the app gets their
 `Remote-*` headers); only anonymous requests for open pages keep the app's own caching, with `Cookie` and
