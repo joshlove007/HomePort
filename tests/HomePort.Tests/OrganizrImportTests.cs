@@ -2530,12 +2530,12 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         organizr.Execute("INSERT INTO tabs (id, \"order\", category_id, name, url, url_local, enabled, group_id, type) VALUES " +
-            "(60, 6, 0, 'Odd', 'https://app-.bücher.example/', '', 1, 4, 1), (61, 7, 0, 'Odd local', 'https://bücher.example/', 'https://app-.bücher.example/', 1, 4, 1)");
+            "(60, 6, 0, 'Odd', 'https://xn--ü.example/', '', 1, 4, 1), (61, 7, 0, 'Odd local', 'https://bücher.example/', 'https://xn--ü.example/', 1, 4, 1)");
 
         var report = await RunAsync(factory, organizr, apply: true);
 
         var tabs = await factory.QueryAsync(db => db.Tabs.AsNoTracking().Where(t => t.Name.StartsWith("Odd")).OrderBy(t => t.Name).ToListAsync(Cancel));
-        Assert.Equal([("https://app-.bücher.example/", null, false), ("https://bücher.example/", (string?)null, true)], tabs.Select(t => (t.Url, t.LocalUrl, t.Enabled)));
+        Assert.Equal([("https://xn--ü.example/", null, false), ("https://bücher.example/", (string?)null, true)], tabs.Select(t => (t.Url, t.LocalUrl, t.Enabled)));
         Assert.Equal(2, report.Warnings.Count(w => w.Message.StartsWith("Tab 'Odd", StringComparison.Ordinal) && w.Message.Contains("isn't valid", StringComparison.Ordinal)));
     }
 
