@@ -65,8 +65,10 @@ internal static class RestoredTokens
 
     /// <summary>What to tell admins after <paramref name="tokens"/> tokens came back revoked.</summary>
     public static string Revoked(int tokens) =>
-        $"{tokens} API token(s) from the archive came back revoked, because this server had revoked or removed them, or never had them. " +
-        "Make new ones for whatever still needs one.";
+        tokens == 1
+            ? "1 API token was revoked because it wasn't active on this server before the restore. Anything that uses it needs a new one."
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{tokens} API tokens were revoked because they weren't active on this server before the restore. Anything that uses them needs a new one.");
 
     /// <summary>The scopes in both. None in common: what it had just before, since a token without scopes means nothing.</summary>
     private static string Scopes(string? archived, string? before)

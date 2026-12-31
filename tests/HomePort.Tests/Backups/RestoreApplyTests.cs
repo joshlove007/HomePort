@@ -251,8 +251,8 @@ public sealed class RestoreApplyTests
         Assert.Equal(soon, tokens["shortened"].Expires);
         Assert.Equal(soon, tokens["extended"].Expires);
         Assert.InRange(tokens["endless"].Expires, DateTime.UtcNow.AddDays(89), DateTime.UtcNow.AddDays(91));
-        Assert.Contains(after.Services.GetRequiredService<RestoreOutcomes>().Last!.Warnings, warning => warning.StartsWith("3 API token(s)", StringComparison.Ordinal));
-        Assert.Contains("3 API token(s)", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+        Assert.Contains(after.Services.GetRequiredService<RestoreOutcomes>().Last!.Warnings, warning => warning.StartsWith("3 API tokens were revoked", StringComparison.Ordinal));
+        Assert.Contains("3 API tokens were revoked", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
     }
 
     [Fact]
