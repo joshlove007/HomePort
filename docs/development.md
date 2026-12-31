@@ -1735,6 +1735,10 @@ How it fits together:
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
   Without an enabled homepage tab nobody sees any of it (`Homepage/HomepageTab.cs`): *Admin > Portal > Homepage*, the
   settings page of a widget that's on and the Overview say so, and the first two offer to add the tab or turn it on.
+  An Admin who doesn't want it says "I don't use the homepage" on the Overview: its tabs go off, nothing asks about it
+  any more, and `HomepageGate` answers for its widgets as if they were off, so no app is asked. The choice is the
+  `overview` settings section (`Admin/Overview/SetupChoices.cs`, which also holds the hidden import and gate steps) and
+  counts only while no tab shows the homepage. *Admin > Portal > Homepage* has the way back.
   Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
   so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
   need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>

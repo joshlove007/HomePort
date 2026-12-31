@@ -56,6 +56,8 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Contains("The client secret for Synology expires on", html, StringComparison.Ordinal);
         Assert.Contains("Version", html, StringComparison.Ordinal);
         Assert.Contains("<dt>Database</dt>", html, StringComparison.Ordinal);
+        // app.css hides .hp-health, the menu's up or down dot, until a tab was checked.
+        Assert.DoesNotContain("class=\"hp-health\"", html, StringComparison.Ordinal);
         Assert.Contains("Protect admins with two-factor sign-in", html, StringComparison.Ordinal);
         Assert.Contains("Bring in Organizr, or keep a backup", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/admin/import\"", html, StringComparison.Ordinal);

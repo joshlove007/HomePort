@@ -19,7 +19,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Admin.Overview;
 
 /// <summary>A step of the Overview's setup checklist. <paramref name="Optional"/> steps don't keep the checklist open.</summary>
-public sealed record SetupStep(string Title, string Hint, string Href, bool Done, bool Optional = false);
+/// <param name="Key">What an Admin hides it by (<see cref="SetupChoices"/>); null when it can't be hidden.</param>
+public sealed record SetupStep(string Title, string Hint, string Href, bool Done, bool Optional = false, string? Key = null);
 
 public enum HealthLevel
 {
@@ -56,6 +57,9 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     /// <summary>Every required step is done, so the checklist can go.</summary>
     public bool SetupDone => Setup.All(step => step.Done || step.Optional);
 
+    /// <summary>How many optional steps an Admin hid and can show again.</summary>
+    public int HiddenSteps { get; init; }
+
     /// <param name="caller">As they are now (<c>AdminPage.ResolveCallerAsync</c>).</param>
     /// <param name="withActivity">Also read the activity list (the page shows it; the admin API doesn't).</param>
     internal static async Task<AdminOverview> LoadAsync(IServiceProvider services, CurrentUser caller, bool withActivity, CancellationToken cancellationToken)
@@ -79,20 +83,23 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         // Admins only, like the Security alerts page.
         var alerts = isAdmin ? await SecurityAlertStatus.LoadAsync(services, cancellationToken) : null;
 
-        // Front door only has no homepage, so its widgets are neither a step nor a health row.
+        // Without a homepage (Front door only, or an Admin said it isn't used) its widgets are neither a step nor a health row.
         var frontDoor = await PortalMode.IsFrontDoorAsync(settings, cancellationToken);
-        var homepageShown = (await HomepageTab.FindAsync(db, settings, cancellationToken)).Shown;
+        var homepage = await HomepageTab.FindAsync(db, settings, cancellationToken);
+        var homepageShown = homepage.Shown;
+        var usesHomepage = !frontDoor && !homepage.Off;
+        var choices = await SetupChoices.LoadAsync(settings, cancellationToken);
         var setup = new List<SetupStep>
         {
             new("Add your apps as tabs", tabs > 0 ? $"{HumanText.Count(tabs, "tab")} in the menu." : "Tabs are the apps in the portal's menu.", "/admin/tabs", tabs > 0),
         };
-        if (!frontDoor)
+        if (usesHomepage)
         {
             setup.Add(new("Turn on homepage widgets",
                 widgetTypes.Count == 0 ? "Live cards for media, downloads, calendars and more."
                     : homepageShown ? $"{HumanText.Count(widgetTypes.Count, "widget")} on."
                     : $"{HumanText.Count(widgetTypes.Count, "widget")} on, but no tab shows the homepage yet.",
-                "/admin/homepage", widgetTypes.Count > 0 && homepageShown));
+                "/admin/homepage", widgetTypes.Count > 0 && homepageShown, Key: SetupChoices.Homepage));
         }
 
         setup.Add(new("Choose how people sign in", SignInHint(sso, ldap), "/admin/signin", sso.Count > 0 || ldap.UsedForSignIn || signinSaved));
@@ -114,12 +121,13 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             var imported = await db.AuditLog.AnyAsync(entry => entry.Action == "import.organizr", cancellationToken);
             setup.Add(new("Bring in Organizr, or keep a backup",
                 imported ? "Imported from Organizr." : backup is not null ? $"A copy of the database was made {HumanText.Ago(backup.Value, now)}." : "Back up the data folder's database and keys/ together.",
-                "/admin/import", imported || backup is not null));
+                "/admin/import", imported || backup is not null, Key: SetupChoices.Import));
         }
 
         setup.Add(new("Built-in gate (optional)",
             gate.ProxyEnabled ? $"On, for {HumanText.Count(gatedApps, "app")}." : "Puts HomePort's sign-in in front of other apps' hosts.",
-            "/admin/gate", gate.ProxyEnabled, Optional: true));
+            "/admin/gate", gate.ProxyEnabled, Optional: true, Key: SetupChoices.Gate));
+        setup.RemoveAll(step => step.Key is SetupChoices.Import or SetupChoices.Gate && choices.Hides(step.Key));
 
         var health = new List<HealthRow>
         {
@@ -140,7 +148,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             health.Add(CredentialsRow(await CredentialReminders.FindAsync(db, services.GetRequiredService<HomepageWidgets>(), now, cancellationToken)));
         }
 
-        if (!frontDoor)
+        if (usesHomepage)
         {
             var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, cancellationToken);
             health.Add(WidgetRow(widgetTypes, homepageShown, prints, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
@@ -159,7 +167,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         if (!withActivity)
         {
-            return new AdminOverview(isAdmin, setup, health, []);
+            return new AdminOverview(isAdmin, setup, health, []) { HiddenSteps = choices.HiddenOptional };
         }
 
         var entries = await db.AuditLog.AsNoTracking()
@@ -170,7 +178,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         var widgetTitles = services.GetRequiredService<HomepageWidgets>().All.ToDictionary(widget => widget.Type, widget => widget.Title, StringComparer.Ordinal);
 
-        return new AdminOverview(isAdmin, setup, health, ActivityLines(entries, groupNames, now, widgetTitles));
+        return new AdminOverview(isAdmin, setup, health, ActivityLines(entries, groupNames, now, widgetTitles)) { HiddenSteps = choices.HiddenOptional };
     }
 
     /// <summary>
