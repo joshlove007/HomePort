@@ -414,6 +414,21 @@ public sealed class GateStreamingTests(StreamingFixture fixture) : IClassFixture
         Assert.Equal(crossSite, GateRules.IsCrossSite(request, "app.example.com", cookieDomain));
     }
 
+    [Theory]
+    [InlineData("https", "https://app.example.com", false)]
+    [InlineData("https", "http://app.example.com", true)]
+    [InlineData("https", "http://other.example.com", true)]
+    [InlineData("http", "http://app.example.com", false)]
+    [InlineData("http", "https://other.example.com", false)]
+    public void The_origins_scheme_has_to_fit(string scheme, string origin, bool crossSite)
+    {
+        var request = new Microsoft.AspNetCore.Http.DefaultHttpContext().Request;
+        request.Scheme = scheme;
+        request.Headers.Origin = origin;
+
+        Assert.Equal(crossSite, GateRules.IsCrossSite(request, "app.example.com", ".example.com"));
+    }
+
     private static string NewId() => Guid.NewGuid().ToString("N")[..12];
 
     private static string NewId(out string id) => id = NewId();

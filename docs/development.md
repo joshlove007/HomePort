@@ -1838,7 +1838,7 @@ SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`
 `calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
 
 Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
-register in the Trakt app; the settings page shows it). The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+register in the Trakt app; the settings page shows it). The page's Connect button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
 `TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
 replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
 

@@ -33,6 +33,21 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
     });
 
     [Fact]
+    public async Task A_tab_on_homeports_own_api_isnt_shown_or_opened()
+    {
+        await SeedAsync(
+            new Tab { Name = "Shell Window", Url = "https://{domain}/api/v2/status", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 1 },
+            new Tab { Name = "Shell Frame", Url = "/api/v2/status", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.User, Order = 2 });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("Shell-Api", GroupLevels.User));
+
+        using var window = await client.GetAsync(new Uri("/tab/Shell%20Window", UriKind.Relative), Ct);
+        using var frame = await client.GetAsync(new Uri("/tab/Shell%20Frame", UriKind.Relative), Ct);
+
+        Assert.Equal((System.Net.HttpStatusCode.NotFound, System.Net.HttpStatusCode.NotFound), (window.StatusCode, frame.StatusCode));
+        Assert.DoesNotContain("Shell Window", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Signed_in_user_sees_their_tabs_in_categories_with_variables_filled_in()
     {
         await _factory.UpdateAsync(db =>

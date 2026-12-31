@@ -420,11 +420,10 @@
 
     private string? UrlError => Shows(nameof(Tab.Url)) && TabRules.CheckUrls(Tab) is not null
         ? string.IsNullOrWhiteSpace(Tab.Url) && string.IsNullOrWhiteSpace(Tab.LocalUrl) ? "Add the app's address"
-            : TabRules.IsAddressOrEmpty(Tab.Url) ? null : TabRules.AddressMessage
+            : TabRules.UrlProblem(Tab.Url)
         : null;
 
-    private string? LocalUrlError => Shows(nameof(Tab.LocalUrl)) && Tab.Type != TabType.Internal && !TabRules.IsAddressOrEmpty(Tab.LocalUrl)
-        ? TabRules.AddressMessage : null;
+    private string? LocalUrlError => Shows(nameof(Tab.LocalUrl)) && Tab.Type != TabType.Internal ? TabRules.UrlProblem(Tab.LocalUrl) : null;
 
     private string? IconError => _submitted && TabRules.CheckImage(Tab.Image) is not null ? "Choose an icon" : null;
 

@@ -122,7 +122,8 @@ internal static class GateRules
     /// <summary>
     /// Whether another site's page made this request to <paramref name="host"/>. Browsers say so in <c>Sec-Fetch-Site</c>,
     /// except Chromium on a WebSocket handshake; that always names its page in <c>Origin</c>, which must then be the app's
-    /// own host or one the shared cookie (<paramref name="sharedCookieDomain"/>) reaches. Neither header: not a browser's page.
+    /// own host or one the shared cookie (<paramref name="sharedCookieDomain"/>) reaches, with a scheme that
+    /// fits. Neither header: not a browser's page.
     /// </summary>
     public static bool IsCrossSite(HttpRequest request, string host, string? sharedCookieDomain)
     {
@@ -136,7 +137,7 @@ internal static class GateRules
             return false;
         }
 
-        return !Uri.TryCreate(origin, UriKind.Absolute, out var page) ||
+        return !Uri.TryCreate(origin, UriKind.Absolute, out var page) || Hosting.PageConnectionOrigin.IsHttpPageOnHttps(request, page) ||
             GateSettings.NormalizeHostName(page.IdnHost).Trim('[', ']') is var name &&
             name != GateSettings.NormalizeHostName(host).Trim('[', ']') && !AppAddresses.CookieReaches(sharedCookieDomain, name);
     }
