@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
@@ -16,11 +17,19 @@ namespace HomePort.Web.Users;
 /// Validation and guard rules for user accounts, shared by the admin page and the compat routes
 /// (docs/spec/api/users-groups.md, docs/spec/auth-and-sso.md §9).
 /// </summary>
-internal static class UserRules
+internal static partial class UserRules
 {
     public const int UsernameLimit = 50;
     public const int EmailLimit = 50;
     public const int PasswordLimit = 200;
+
+    /// <summary>The rule of <see cref="IsAllowedUsername"/> as an input's <c>pattern</c> (browsers use the <c>v</c> flag).</summary>
+    public const string UsernameHtmlPattern = @"[A-Za-z0-9][A-Za-z0-9._\-]+";
+
+    /// <summary>The same rule in a few words, for under the field.</summary>
+    public const string UsernameHint = "Letters, digits, dots, dashes and underscores.";
+
+    public const string UsernameRefused = "user.invalid-username";
 
     /// <summary>Where an account came from when HomePort created it with a password (see <see cref="User.AuthSource"/>).</summary>
     public const string LocalSource = "local";
@@ -37,6 +46,28 @@ internal static class UserRules
         !string.IsNullOrEmpty(user.PasswordHash);
 
     private static readonly PasswordHasher<User> Hasher = new();
+
+    /// <summary>
+    /// What a new user name may be, whoever makes it: 2 to 50 letters, digits, dots, dashes and underscores, starting with
+    /// a letter or digit, which every app behind HomePort can take. Nothing that looks like an email address (so it can't
+    /// pose as someone else's) and not <c>guest</c>, the name forward auth gives guests. Only for names people choose here:
+    /// names an account already has, and those a directory, SHIP, single sign-on or an import brings, are never refused.
+    /// </summary>
+    public static bool IsAllowedUsername(string username) =>
+        UsernamePattern().IsMatch(username) && !username.Equals("guest", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Why <paramref name="username"/> can't be a new name (<see cref="IsAllowedUsername"/>), or null.</summary>
+    /// <param name="current">The name the account has now, which stays allowed (its capitals may change), or null.</param>
+    public static string? UsernameProblem(string username, string? current) =>
+        IsAllowedUsername(username) || (current is not null && UserIdentifier.KeyOf(username) == UserIdentifier.KeyOf(current)) ? null
+        : username.Equals("guest", StringComparison.OrdinalIgnoreCase) ? "HomePort uses the name guest for people who aren't signed in. Choose another one"
+        : $"A user name is 2 to {UsernameLimit} letters (a to z), digits, dots, dashes or underscores, starting with a letter or digit";
+
+    private static AdminError? CheckNewUsername(string username, string? current) =>
+        UsernameProblem(username, current) is { } problem ? new AdminError(StatusCodes.Status422UnprocessableEntity, problem, Code: UsernameRefused) : null;
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]{1,49}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex UsernamePattern();
 
     /// <summary>Checks the fields of a new account (the POST /api/v2/users rules) and builds it in the default group.</summary>
     public static async Task<(User? User, AdminError? Error)> CreateAsync(
@@ -87,6 +118,11 @@ internal static class UserRules
             return (null, new AdminError(conflict, $"Username: {username} or Email: {email} is already taken"));
         }
 
+        if (CheckNewUsername(username, null) is { } refused)
+        {
+            return (null, refused);
+        }
+
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var user = new User
         {
@@ -119,7 +155,8 @@ internal static class UserRules
 
     /// <summary>
     /// A username change: not empty, at most 50, not a name a directory or single sign-on provider manages for this
-    /// account (<see cref="UserIdentity"/>), not used as another user's username, principal name or email.
+    /// account (<see cref="UserIdentity"/>), not used as another user's username, principal name or email, and allowed for
+    /// new names (<see cref="IsAllowedUsername"/>) unless it's the one the account has.
     /// </summary>
     public static async Task<AdminError?> CheckUsernameAsync(HomePortDb db, string? username, int userId, CancellationToken cancellationToken)
     {
@@ -144,9 +181,13 @@ internal static class UserRules
             return readOnly;
         }
 
-        return await UserIdentity.TakenByAsync(db, username, userId, cancellationToken) is not null
-            ? new AdminError(StatusCodes.Status409Conflict, $"Username: {username} is already taken")
-            : null;
+        if (await UserIdentity.TakenByAsync(db, username, userId, cancellationToken) is not null)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, $"Username: {username} is already taken");
+        }
+
+        var current = userId <= 0 ? null : await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Username).FirstOrDefaultAsync(cancellationToken);
+        return CheckNewUsername(username, current);
     }
 
     /// <summary>

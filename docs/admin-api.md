@@ -275,7 +275,7 @@ token** at startup while no Admin exists:
 
 ```text
 HomePort has no Admin yet. Setup token (single use, valid until 06:30 UTC): hps_Q2xh... It's also in /config/setup-token.
-Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>
+Use it with POST /api/admin/v1/setup (see docs/admin-api.md), or run: docker exec -it 0123456789ab dotnet HomePort.Web.dll admin create-admin <user>
 ```
 
 - It works **once**: the first successful setup ends it for good. A refused setup (a weak password, say) leaves it for
@@ -330,6 +330,8 @@ printf 'header = "Authorization: Bearer %s"\n' "$SETUP_TOKEN" |
 }
 ```
 
+- `username` is 2 to 50 letters (a to z), digits, dots, dashes or underscores, starting with a letter or digit, and not
+  `guest` (`setup.invalid-username`).
 - The password comes from `passwordFile` (a file in `/run/secrets`, a [Docker secret](deploy.md#6-secrets)), or from
   `password` in the body over HTTPS or from a loopback or private address. From a file only the first line counts. It's
   checked like any password (at least 8 characters) and never repeated, logged or audited. The body is at most 16 KB.
@@ -515,7 +517,7 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | --- | --- | --- |
 | `GET /users` | `users` | Every account, by id: `{ "items": [...] }`. |
 | `GET /users/{id}`, `GET /users/by-name/{name}` | `users` | One account (the name ignores case), with its `ETag`. |
-| `POST /users` | `users`, High | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. `201` with `Location` and `ETag`. No `Idempotency-Key`, since the body holds a password; on a lost answer, read `GET /users/by-name/{name}`. |
+| `POST /users` | `users`, High | Add an account with a HomePort password: `{ "username", "password", "email", "displayName", "principalName", "otherEmails", "group", "locked", "disabled" }`. Starts in the default group unless `group` says otherwise. A new user name, here and in `PATCH`, is 2 to 50 letters (a to z), digits, dots, dashes or underscores, starting with a letter or digit, and not `guest` (`user.invalid-username`, 422); a name an account already has stays valid. `201` with `Location` and `ETag`. No `Idempotency-Key`, since the body holds a password; on a lost answer, read `GET /users/by-name/{name}`. |
 | `PATCH /users/{id}` | `users` | Change the fields the body gives (not the password). Takes `If-Match`. |
 | `DELETE /users/{id}` | `users`, High | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |

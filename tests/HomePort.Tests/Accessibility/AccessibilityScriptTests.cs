@@ -5,7 +5,12 @@ namespace HomePort.Tests.Accessibility;
 public sealed class AccessibilityScriptTests
 {
     [Fact]
-    public async Task The_switcher_and_admin_skip_pass_their_keyboard_tests()
+    public Task The_switcher_and_admin_skip_pass_their_keyboard_tests() => RunAsync("accessibility.test.mjs");
+
+    [Fact]
+    public Task Copy_buttons_copy_with_and_without_the_clipboard_api() => RunAsync("copy.test.mjs");
+
+    private static async Task RunAsync(string tests)
     {
         var node = Environment.GetEnvironmentVariable("HOMEPORT_NODE") is { Length: > 0 } configured && File.Exists(configured)
             ? configured
@@ -23,7 +28,7 @@ public sealed class AccessibilityScriptTests
         Assert.SkipWhen(node is null, "Node isn't installed here.");
         var start = new ProcessStartInfo(node!)
         {
-            ArgumentList = { "--test", Path.Combine(AppContext.BaseDirectory, "Accessibility", "accessibility.test.mjs") },
+            ArgumentList = { "--test", Path.Combine(AppContext.BaseDirectory, "Accessibility", tests) },
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             Environment = { ["HOMEPORT_WEB_JS"] = Scripts() },
