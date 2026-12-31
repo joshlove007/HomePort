@@ -621,7 +621,7 @@ Sign-in › Confirming sensitive actions is the short list. You confirm with:
   10 minutes, in that session only;
 - a code given for a setting counts for the same 10 minutes in that session, so adding several tabs takes one code.
   A new code each time: approving a High-risk plan, and what takes a second step on an [API token](api-tokens.md)
-  (`admin:high`, `certificates:write`, never expiring, Apply without approval). In the APIs every call sends its own;
+  (`admin:high`, `certificates:write`, `signin:write`, never expiring, Apply without approval). In the APIs every call sends its own;
 - with none of these (you only ever signed in with Plex, say) you can't go on. Sign out and in again, then set up a
   HomePort code at Account › Security within 10 minutes, or use the [`admin` command](admin-cli.md) on the server. While
   **Ask for a second factor** is off, a sign-in of the last 10 minutes is enough for the sign-in settings.
@@ -684,7 +684,10 @@ password, a code or a fresh sign-in covers one change:
 - **Backup & restore**: downloading a backup, making an export and restoring one.
 - **Import from Organizr**, when it's applied. An import that stops with something to agree to doesn't ask for a password twice.
 - **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
-  `certificates:write`, never expiring and Apply without approval take a second step while one is asked for.
+  `certificates:write`, never expiring and Apply without approval take a second step while one is asked for, and
+  `signin:write` needs you to have one in any case.
+- **How people sign in through the [admin API](admin-api.md#how-people-sign-in)**: the same changes as on the pages. A session
+  sends its password or code along, a token needs `admin:high`.
   Revoking a token or taking something away never asks.
 - **Setting up a HomePort two-factor code**, for everyone: you confirm it's you first on Account › Security, whatever
   **Confirm sensitive actions** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider

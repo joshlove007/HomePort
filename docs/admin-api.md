@@ -76,6 +76,7 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `backups` | Backups and exports. |
 | `certificates:read` | HomePort's [certificates](#certificates): names, dates, issuer and state, never a private key. `read` doesn't include it. |
 | `certificates:write` | Get certificates for HomePort and remove its own. Only for Rigging's service token, and only an Admin on the API tokens page gives it, confirming it's them. |
+| `signin:write` | Change [how people sign in](#how-people-sign-in): the sign-in page, the directory, single sign-on, recovery. Only for a script's token, and only its Admin gives it, on the API tokens page with a second step. No token has it unless somebody ticked it. |
 | `logbook:write` | Sending [Logbook events](logbook-events.md): only Rigging's or SHIP's service token, on its own, and only on the Logbook routes (a year at most). |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
@@ -432,11 +433,59 @@ The settings of some admin pages, one area each. A change is checked, saved and 
 - Settings that can't be read are never overwritten: `409` `settings.unreadable`. Restoring a backup from when they could
   brings them back.
 - Not here: the portal's mode ([`PUT /portal/mode`](#portal-mode)). [Plans](#plans) have no step for settings.
+- [How people sign in](#how-people-sign-in) has a scope and a few rules of its own.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/chat
 etag=$(hp_curl -s -D - -o /dev/null "$url" | sed -n 's/^etag: //Ip' | tr -d '\r')
 hp_curl -X PATCH -H "If-Match: $etag" -H 'Content-Type: application/json' -d '{"retentionDays": 30}' "$url"
+```
+
+### How people sign in
+
+The same `GET` and `PATCH`, with everything above, for the pages about signing in. Only Admins read and change them, and a
+token needs **`signin:write`** instead of `config:apply`.
+
+| Route | Fields |
+| --- | --- |
+| `/settings/sign-in` | `layout` (`classic`, `sso_first`, `sso_only`), `title`, `text`, `resetText`, `forgotUsernameText`, `registerText`, `newTab`; `resetUrl`, `forgotUsernameUrl`, `registerUrl`; `rememberMeDays` (1 to 365), `rememberMeDefault`, `maxLoginAttempts` (1 to 100), `lockoutMs`, `matchUserAgent`, `matchUserIp`, `returnHosts` (`app.example.com`, `*.example.com`); `organizrCookieForwardAuthOnly` (`null` is automatic), `organizrCookieHostOnly`, `retireLegacySessionCookie` |
+| `/settings/directory` | `enabled`, `mode` (`internal`, `external`, `both`), `hosts`, `useSsl`, `useStartTls`, `verifyCertificate`, `directoryType` (`activeDirectory`, `openLdap`, `freeIpa`), `baseDn`, `userPrefix`, `userSuffix`, `bindUsername`; read-only `bindPasswordSet`; write-only `bindPassword` |
+| `/settings/directory-groups` | `enabled`, `mappings` (directory group to HomePort group id), `nestedGroups`, `defaultGroupId`, `denyWhenNoMatch` |
+| `/settings/single-sign-on` | `enabled`, `autoRedirect`, `autoRedirectProvider`, `autoCreateUsers`, `linkExistingUsers`, `defaultGroupId`, `groupClaim`, `groupMappings`, `groupMappingMode` (`first`, `highest_privilege`, `lowest_privilege`), `updateGroupsOnLogin` |
+| `/settings/single-sign-on/{provider}` | one provider (`ship`, `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google`, `generic`): `enabled`, `name`, `discoveryUrl`, `tenantId`, `clientId`, `clientAuth` (`secret`, `none`, `certificate`), `clientSecretFile`, `clientSecretExpires`, `scopes`, `groupClaim`, `groupMappings`, `updateGroupsOnLogin` (`global`, `on`, `off`), `trustUsernames`, `linkAdmins`, `pinnedKeys`, `idTokenOnly`, `twoFactor` (`none`, `admins`, `everyone`), `trustProviderTwoFactor`, `twoFactorAcr`, `signOutAtProvider`, `backChannelLogout`, `frontChannelLogout`, `recheckHours`; read-only `clientSecretSet`; write-only `clientSecret` |
+| `/settings/recovery` | `recoveryEnabled`, `recoveryForAdmins`, `recoveryText`, `registration` (`off`, `open`, `password`), `registrationGroupId`, `registrationVerifyEmail`, `passwordPortalUrl`, `passwordPortalName`, `passwordPortalForgot`, `passwordPortalChange`, `passwordPortalRegister`, `passwordExpiryNoticeDays`; read-only `registrationPasswordSet`; write-only `registrationPassword` |
+
+- **The scope** is only for a script's token. Its Admin ticks it on the API tokens page and confirms with a second step.
+  An agent's or a service's token never has it, and neither the `admin` command, the setup call nor another token can give
+  it. Each request checks that the token's Admin is still an active Admin; each change, that they still have a second step
+  (`403` `auth.owner-second-step`).
+- **High risk:** everything the page confirms with you needs `admin:high` from a token, so it lasts 24 hours at most.
+  That's how HomePort's owner chose it for now, instead of a plan that waits for approval. `signin:write` alone is enough
+  for what the sign-in page says, the automatic redirect, a directory group mapping that makes nobody an Admin and lets
+  nobody new in, and recovery changes that let nobody do more. A signed-in person confirms with `currentPassword` or
+  `code`.
+- **Admin rights:** a change that may give people admin rights is `409` `signin.gives-admin-rights` and says who gets them,
+  where the page asks "Give admin rights?" and when the directory itself changes under such a mapping. Send
+  `"giveAdminRights": true` if it's meant.
+- **Who signs in:** a new provider, turning one on, or another address, tenant or client for it is `409`
+  `signin.changes-who-signs-in`. Send `"changesWhoSignsIn": true` if it's meant.
+- **A way in stays:** `409` `signin.no-admin-left` when no Admin could sign in any more, `signin.redirect-depends` when the
+  sign-in page goes straight to a provider nobody could use then, and `signin.ship-depends` when HomePort takes its people
+  from SHIP and they couldn't sign in with it.
+- **Secrets again:** with other directory servers, or another provider address or tenant, send the password or client secret
+  in the same change (or an empty one to remove it).
+- **Only for a person** (`403` `auth.not-for-tokens`), with `admin:high` or without: less safe TLS for the directory,
+  `clientSecretFile` (or another address for a provider that uses one), `trustProviderTwoFactor` and `twoFactorAcr`.
+- Not here at all: how HomePort confirms it's you, the Local account, following SHIP, the Organizr API key, uploaded
+  certificates and the background picture.
+- Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a
+  [security alert](gate.md#security-alerts) whatever is switched off there. Several within ten minutes come as one summary
+  after the first.
+
+```bash
+url=https://homeport.example.com/api/admin/v1/settings/sign-in
+etag=$(hp_curl -s -D - -o /dev/null "$url" | sed -n 's/^etag: //Ip' | tr -d '\r')
+hp_curl -X PATCH -H "If-Match: $etag" -H 'Content-Type: application/json' -d '{"title": "Welcome home"}' "$url"
 ```
 
 ## Tokens
