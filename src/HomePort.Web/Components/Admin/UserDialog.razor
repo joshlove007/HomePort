@@ -4,6 +4,7 @@
 @using HomePort.Web.Users.Identity
 @inject IServiceScopeFactory Scopes
 
+@implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
@@ -51,7 +52,7 @@
             </MudSelect>
             @if (NeedsProof)
             {
-                <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="@(Promoting ? "Yes, give them admin rights" : "Yes, change how they sign in")" />
+                <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="@(Promoting ? "Yes, give them admin rights" : "Yes, change how they sign in")" Why="@Why" OnEnter="SaveAsync" CanEnter="!_saving" />
             }
             @if (!IsNew)
             {
@@ -141,8 +142,16 @@
     // Making someone an Admin or Co-Admin, or changing how one signs in, is confirmed (UserFormSave.GuardAsync).
     private bool NeedsProof => UserFormSave.NeedsProof(IsNew ? null : _before, _form);
 
+    private string Why => Promoting
+        ? $"Making someone {(_form.GroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin")} gives them admin rights, so confirm it's you."
+        : "This changes how an Admin or Co-Admin signs in, so confirm it's you.";
+
     // The account as it was opened, for NeedsProof.
     private User _before = new() { Username = string.Empty };
+
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
+
+    public bool HasUnsavedEdits => _opened.IsDirty(_form);
 
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
@@ -165,6 +174,7 @@
             Disabled = Form.Disabled,
         };
         _before = new User { Username = Form.Username, Email = Form.Email, PrincipalName = Form.PrincipalName, OtherEmails = Form.OtherEmails, GroupId = Form.GroupId };
+        _opened.Take(_form);
         _managedLabels = [.. Managed.Values.Distinct()];
     }
 

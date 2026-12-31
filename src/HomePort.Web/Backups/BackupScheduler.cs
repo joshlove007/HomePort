@@ -16,6 +16,9 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
 {
     public static readonly TimeSpan Tick = TimeSpan.FromMinutes(15);
 
+    // Sooner after a start: HomePort may have been off for longer than the schedule.
+    private static readonly TimeSpan FirstLook = TimeSpan.FromMinutes(1);
+
     // A daily backup counts as due a little early, so it doesn't creep later by up to a tick every day.
     private static readonly TimeSpan Slack = TimeSpan.FromMinutes(20);
 
@@ -56,11 +59,11 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        for (var wait = FirstLook; !stoppingToken.IsCancellationRequested; wait = Tick)
         {
             try
             {
-                await Task.Delay(Tick, time, stoppingToken);
+                await Task.Delay(wait, time, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -102,7 +105,9 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
 
         // Kept in settings, so deleting backups (by hand or by the retention) doesn't make the next one due early. Before
         // the first recorded run, the newest scheduled backup on disk stands in.
-        var latest = state.LastRun ?? BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled).Select(b => BackupCatalog.Stamp(b.Name)).Max();
+        // A time in the future, from a clock that ran ahead, doesn't count: nothing would be backed up until then.
+        var latest = state.LastRun is { } run && !BackupCatalog.IsAhead(run, now) ? run
+            : BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled && !BackupCatalog.IsAhead(b.Created, now)).Select(b => BackupCatalog.Stamp(b.Name)).Max();
         if (latest is { } last && now - last < interval - Slack)
         {
             return null;

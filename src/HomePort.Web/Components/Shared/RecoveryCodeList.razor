@@ -1,0 +1,28 @@
+@* New recovery codes, the one time they're shown, with a way to keep them: Copy (js/copy.js) and Download, a link that holds
+   the file itself, so nothing is asked for again. On static and live pages. *@
+<pre class="hp-recovery-codes" id="recovery-codes">@string.Join('\n', Codes)</pre>
+<div class="hp-recovery-actions">
+    @if (RendererInfo.IsInteractive)
+    {
+        <CopyButton For="recovery-codes" Label="Copy" />
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Download" Href="@File" download="@FileName">Download</MudButton>
+    }
+    else
+    {
+        <button type="button" class="hp-account-button" data-hp-copy="recovery-codes" hidden><span data-hp-copy-label>Copy</span></button>
+        <a class="hp-account-button" href="@File" download="@FileName">Download</a>
+    }
+</div>
+
+@code {
+    private const string FileName = "homeport-recovery-codes.txt";
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Codes { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string Username { get; set; } = string.Empty;
+
+    private string File => "data:text/plain;charset=utf-8," + Uri.EscapeDataString(
+        $"HomePort recovery codes for {Username}\r\nEach works once instead of a code from the authenticator app. Any older ones have stopped working.\r\n\r\n{string.Join("\r\n", Codes)}\r\n");
+}

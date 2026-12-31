@@ -139,6 +139,28 @@ internal static class LocalAccount
         return (recoveryCodes, null);
     }
 
+    /// <summary>Gives it new recovery codes and nothing else, once the Admin confirmed it's them. Runs in the caller's write transaction.</summary>
+    public static async Task<(IReadOnlyList<string>? RecoveryCodes, AdminError? Error)> RenewCodesAsync(AdminCall call, string? confirm, CancellationToken cancellationToken)
+    {
+        if (call.Caller.GroupId != GroupLevels.Admin || call.IsToken || call.Caller.IsScopedToken)
+        {
+            return (null, OnlyAdmins);
+        }
+
+        if (await FindAsync(call.Db, cancellationToken) is not { } user ||
+            !await call.Services.GetRequiredService<SecretStore>().ExistsAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken))
+        {
+            return (null, new AdminError(StatusCodes.Status409Conflict, "Set up the Local account first."));
+        }
+
+        if (await Oidc.SignInProof.RequireAsync(call, confirm, "local-account-code", cancellationToken) is { } refused)
+        {
+            return (null, refused);
+        }
+
+        return (await RecoveryCodes.RenewAsync(call.Services, call.Caller, user, cancellationToken), null);
+    }
+
     /// <summary>Deletes it, with everything that's only its own, once the Admin confirmed it's them. Runs in the caller's write transaction.</summary>
     public static async Task<AdminError?> DeleteAsync(AdminCall call, string? confirm, CancellationToken cancellationToken)
     {
