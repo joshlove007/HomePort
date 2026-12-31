@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Auth;
 
@@ -26,7 +27,11 @@ internal sealed class ChatSettings
     /// <summary>HomePort's own: messages older than this many days are deleted; 0 keeps them (as Organizr does).</summary>
     public int RetentionDays { get; set; }
 
-    [System.Text.Json.Serialization.JsonIgnore]
+    /// <summary>What a newer version wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
+
+    [JsonIgnore]
     public int LoadLimit => Math.Clamp(MessageLoadLimit, 1, MaxLoadLimit);
 
     public static async Task<ChatSettings> ReadAsync(SettingsStore settings, CancellationToken cancellationToken)

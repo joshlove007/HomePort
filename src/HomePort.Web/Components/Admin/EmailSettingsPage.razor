@@ -155,7 +155,7 @@
             var settings = _settings!;
             var password = _password;
             await ChangeConfirmedAsync("Password reset links go through this email server.",
-                call => MailAdmin.SaveAsync(call.Services, call.Caller, settings, password, call.ConfirmAsync), "Saved");
+                call => MailAdmin.SaveAsync(call, settings, password, CancellationToken.None), "Saved");
         }
         finally
         {

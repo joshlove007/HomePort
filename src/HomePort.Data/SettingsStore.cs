@@ -10,6 +10,7 @@ namespace HomePort.Data;
 public sealed class SettingsStore(HomePortDb db, TimeProvider time)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Checked = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true };
 
     /// <summary>The saved settings, or a new <typeparamref name="T"/> (its defaults) when the section was never saved.</summary>
     public async Task<T> GetAsync<T>(string section, CancellationToken cancellationToken = default)
@@ -20,6 +21,17 @@ public sealed class SettingsStore(HomePortDb db, TimeProvider time)
             .Select(s => s.Json)
             .FirstOrDefaultAsync(cancellationToken);
         return json is null ? new T() : JsonSerializer.Deserialize<T>(json, Json) ?? new T();
+    }
+
+    /// <summary>
+    /// As <see cref="GetAsync{T}"/>, for code that hands the settings on: a <c>null</c> where the class has none (from an edit by hand, say) is a
+    /// <see cref="JsonException"/> too.
+    /// </summary>
+    public async Task<T> GetCheckedAsync<T>(string section, CancellationToken cancellationToken = default)
+        where T : class, new()
+    {
+        var json = await db.Settings.AsNoTracking().Where(s => s.Name == section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+        return json is null ? new T() : JsonSerializer.Deserialize<T>(json, Checked) ?? new T();
     }
 
     /// <summary>
