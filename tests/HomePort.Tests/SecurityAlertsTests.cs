@@ -629,8 +629,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             (s.Email.Enabled, s.Ntfy.Enabled) = (true, true);
             s.Email.UserIds = [1];
         }, ntfyLast: true);
-        Assert.Equal("Delivering to email and ntfy", working.Summary);
-        Assert.Equal((AdminStatus.Ok, "Ready", null), (working.Status, working[AlertChannel.Email].Label, working[AlertChannel.Ntfy].Label));
+        Assert.Equal("Delivering to ntfy · email not tried yet", working.Summary);
+        Assert.Equal((AdminStatus.Ok, null, AdminStatus.Ok), (working.Status, working[AlertChannel.Email].Shown, working[AlertChannel.Ntfy].Shown));
+
+        // Set up, but nothing went through anything yet: nobody knows whether it works, so it isn't called OK.
+        var untried = Status(s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true));
+        Assert.Equal((null, true, "Webhook and ntfy not tried yet"), (untried.Status, untried.Delivering, untried.Summary));
+        var half = Status(s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), secret: false);
+        Assert.Equal((AdminStatus.NeedsSetup, "Ntfy not tried yet · webhook needs setup"), (half.Status, half.Summary));
 
         var quiet = Status(s => (s.NewAdmin, s.FailedSignIns, s.NewDevice, s.ProtectionOff, s.ImportRun, s.BackupRestore, s.AgentPlan, s.AppPublic, s.CredentialDue, s.AlertsFromRigging, s.AlertsFromShip, s.TrustedChange, s.Certificate, s.Ntfy.Enabled) =
             (false, false, false, false, false, false, false, false, false, false, false, false, false, true));
@@ -704,6 +710,34 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         {
             await SetSecretAsync(SecurityAlertSettings.WebhookSecretName, WebhookSecret);
         }
+    }
+
+    [Fact]
+    public async Task A_pasted_signing_secret_and_token_are_checked_and_stored_without_the_spaces_around_them()
+    {
+        await UseSettingsAsync();
+        var admin = await SignedInAdminAsync("alerts-paste-admin", GroupLevels.Admin);
+        Assert.Null(await SaveAsync(admin, s => (s.Webhook.Enabled, s.Ntfy.Enabled) = (true, true), new(WebhookUrl, $" {WebhookSecret}\n", "synthetic_topic_kept_0123", $"{NtfyToken} ")));
+        Assert.Equal((WebhookSecret, NtfyToken), (await GetSecretAsync(SecurityAlertSettings.WebhookSecretName), await GetSecretAsync(SecurityAlertSettings.NtfyTokenName)));
+
+        // Too short without the spaces, and nothing but spaces is no secret at all.
+        Assert.NotNull(await SaveAsync(admin, s => s.Webhook.Enabled = true, new(SecretStore.Masked, "short".PadRight(40), SecretStore.Masked, SecretStore.Masked)));
+        Assert.NotNull(await SaveAsync(admin, s => s.Webhook.Enabled = true, new(SecretStore.Masked, new string(' ', 40), SecretStore.Masked, SecretStore.Masked)));
+        Assert.Equal(WebhookSecret, await GetSecretAsync(SecurityAlertSettings.WebhookSecretName));
+    }
+
+    [Fact]
+    public async Task The_page_says_when_a_stored_secret_has_spaces_around_it_without_showing_it()
+    {
+        await UseWebhookAsync();
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("alerts-page-spaces", GroupLevels.Admin));
+        const string Hint = "has a space at its start or end";
+        Assert.DoesNotContain(Hint, await client.GetStringAsync(new Uri("/admin/security-alerts", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+        await SetSecretAsync(SecurityAlertSettings.WebhookSecretName, WebhookSecret + " ");
+        var html = await client.GetStringAsync(new Uri("/admin/security-alerts", UriKind.Relative), Ct);
+        Assert.Contains(Hint, html, StringComparison.Ordinal);
+        Assert.DoesNotContain(WebhookSecret, html, StringComparison.Ordinal);
     }
 
     [Fact]

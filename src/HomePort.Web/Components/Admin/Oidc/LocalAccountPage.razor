@@ -111,7 +111,7 @@
                             <img src="@_qr" alt="QR code for your authenticator app" width="200" height="200" />
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">Can't scan it? Enter this key instead: <code>@_secret</code></MudText>
                         </div>
-                        <MudTextField @bind-Value="_code" Immediate="true" Label="Code from the app" MaxLength="8" InputMode="InputMode.numeric" UserAttributes="@Autocomplete("off")" />
+                        <MudTextField @bind-Value="_code" Immediate="true" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric" UserAttributes="@Autocomplete("off")" />
                         <div>
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">This account is an Admin, so confirm it's you.</MudText>
                             <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" />

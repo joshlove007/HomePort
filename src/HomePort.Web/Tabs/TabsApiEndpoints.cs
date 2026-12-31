@@ -153,6 +153,7 @@ internal static class TabsApiEndpoints
             return problem!;
         }
 
+        call = await WithProofAsync(call, body, sent, request.HttpContext);
         Tab? tab = null;
         Dictionary<string, string[]>? errors = null;
         var error = await AdminWrite.RunAsync(call, async () =>
@@ -168,6 +169,12 @@ internal static class TabsApiEndpoints
         var view = (await ContextAsync(call, cancellationToken)).View(tab!);
         return ETags.With(TypedResults.Created($"{AdminApiEndpoints.BasePath}/tabs/{view.Id}", view), view.ETag);
     }
+
+    // What the person sent to confirm it's them, for an address on a new site (TabSites).
+    private static async Task<AdminCall> WithProofAsync(AdminCall call, TabBody body, HashSet<string> sent, HttpContext http) =>
+        sent.Contains("url") || sent.Contains("localUrl")
+            ? await Auth.Oidc.SignInProof.ForCallAsync(call, http, body.Code, body.CurrentPassword, "making a tab lead to a new site")
+            : call;
 
     /// <summary>
     /// Adds a tab from <paramref name="body"/> (the fields in <paramref name="sent"/>), inside the caller's transaction: the
@@ -197,7 +204,8 @@ internal static class TabsApiEndpoints
             ?? (TabRisk.LoosensFrame(new Tab { Name = string.Empty }, tab, await PortalAsync(call, cancellationToken), dock: null)
                 ? HighRisk(call, "Frame security looser than Recommended") : null)
             ?? VariableRisk(call, before: null, tab)
-            ?? await MayTakeDefaultAsync(call, tab, cancellationToken);
+            ?? await MayTakeDefaultAsync(call, tab, cancellationToken)
+            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(tab), call.ConfirmAsync, cancellationToken);
         if (refused is not null)
         {
             return (null, refused, null);
@@ -218,7 +226,7 @@ internal static class TabsApiEndpoints
             return problem!;
         }
 
-        var db = call.Db;
+        call = await WithProofAsync(call, body, sent, request.HttpContext);
         TabEdit? edit = null;
         var error = await AdminWrite.RunAsync(call, async () =>
         {
@@ -265,6 +273,7 @@ internal static class TabsApiEndpoints
         }
 
         sent.Remove("name");
+        call = await WithProofAsync(call, body, sent, request.HttpContext);
         Tab? created = null;
         int? existing = null;
         TabEdit? edit = null;
@@ -438,7 +447,8 @@ internal static class TabsApiEndpoints
                     (current.Docked && before.Enabled && !edited.Enabled))
                 ? call.HighRisk("Switching off a tab's Dock pairing", Refusal("Switching off a tab's Dock pairing")) : null)
             ?? VariableRisk(call, before, edited)
-            ?? await MayTakeDefaultAsync(call, edited, cancellationToken);
+            ?? await MayTakeDefaultAsync(call, edited, cancellationToken)
+            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(edited, before), call.ConfirmAsync, cancellationToken);
         if (refused is not null)
         {
             return new([], false, refused);

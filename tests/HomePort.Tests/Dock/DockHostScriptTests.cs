@@ -21,13 +21,17 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task Docked_sections_fill_the_header_before_More() => RunAsync("dock-sections.test.mjs", "DOCK_UI_JS", "dock-ui.js");
 
-    private static async Task RunAsync(string tests, string variable, string script)
+    /// <summary>The page that waits while HomePort restarts (RestartHomePort.razor).</summary>
+    [Fact]
+    public Task Waiting_for_a_restart_passes_its_tests() => RunAsync("restart.test.mjs", "RESTART_JS", "restart.js", "Backups");
+
+    private static async Task RunAsync(string tests, string variable, string script, string folder = "Dock")
     {
         var node = Node();
         Assert.SkipWhen(node is null, "Node isn't installed here.");
         var start = new ProcessStartInfo(node!)
         {
-            ArgumentList = { "--test", Path.Combine(AppContext.BaseDirectory, "Dock", tests) },
+            ArgumentList = { "--test", Path.Combine(AppContext.BaseDirectory, folder, tests) },
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             Environment = { [variable] = Script(script) },

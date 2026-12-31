@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 
@@ -60,6 +61,7 @@ internal static class TabsCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
+        var confirm = await ProofAsync(http, db, body);
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             var tab = await TabRules.NewAsync(db, cancellationToken);
@@ -81,6 +83,11 @@ internal static class TabsCompatEndpoints
             if ((Apply(body, tab, out _) ?? await TabRules.ValidateAsync(db, tab, cancellationToken)) is { } invalid)
             {
                 return invalid;
+            }
+
+            if (await TabSites.CheckAsync(db, http.RequestServices.GetRequiredService<HomePortOptions>(), TabSites.Changed(tab), confirm, cancellationToken) is { } refused)
+            {
+                return refused;
             }
 
             await TabsAdmin.CreateTabAsync(db, tab, cancellationToken);
@@ -110,6 +117,7 @@ internal static class TabsCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
+        var confirm = await ProofAsync(http, db, body);
         var gateChanged = false;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
@@ -120,12 +128,13 @@ internal static class TabsCompatEndpoints
                 return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
             }
 
-            var type = tab.Type;
+            var (type, url, localUrl) = (tab.Type, tab.Url, tab.LocalUrl);
             var invalid = Apply(body, tab, out var changed)
                 ?? (body.Has("name") ? await TabRules.CheckNameAsync(db, tab.Name, tab.Id, cancellationToken) : null)
                 ?? (body.Has("url") || body.Has("url_local") || tab.Type != type ? TabRules.CheckUrls(tab) : null)
                 ?? (body.Has("image") ? TabRules.CheckImage(tab.Image) : null)
-                ?? TabRules.CheckRange(tab);
+                ?? TabRules.CheckRange(tab)
+                ?? await TabSites.CheckAsync(db, http.RequestServices.GetRequiredService<HomePortOptions>(), TabSites.Changed(tab, url, localUrl), confirm, cancellationToken);
             if (invalid is not null)
             {
                 return invalid;
@@ -223,6 +232,22 @@ internal static class TabsCompatEndpoints
         await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
         await Dock.DockApps.ForgetAsync(db, settings, id, cancellationToken);
         return OrganizrResponse.Success(message: "Tab deleted", statusCode: StatusCodes.Status204NoContent);
+    }
+
+    // For an address on a new site (TabSites): a person's session sends its password or code along. The API key and tokens
+    // that may write tabs aren't asked. Checked before the write transaction, because a directory can be slow.
+    private static async Task<Func<CancellationToken, Task<AdminError?>>> ProofAsync(HttpContext http, HomePortDb db, CompatBody body)
+    {
+        var caller = CompatCaller.From(http);
+        if (!CompatCaller.IsPerson(http, caller) || !(body.Has("url") || body.Has("url_local")))
+        {
+            return _ => Task.FromResult<AdminError?>(null);
+        }
+
+        var (stamp, error) = await Auth.Oidc.SignInProof.ForApiAsync(
+            http, caller, body.Text("code"), body.Text("current_password"), "making a tab lead to a new site", passwordField: "current_password");
+        db.ChangeTracker.Clear();
+        return async cancellationToken => error ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, stamp, cancellationToken);
     }
 
     /// <summary>Copies the tab fields that were sent into <paramref name="tab"/>; unknown keys are ignored. Fails only on a bad number.</summary>

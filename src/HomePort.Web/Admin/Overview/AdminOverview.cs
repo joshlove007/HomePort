@@ -12,6 +12,7 @@ using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Settings;
 using HomePort.Web.Tabs;
 using HomePort.Web.Users;
+using HomePort.Web.Users.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -80,6 +81,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
         // Front door only has no homepage, so its widgets are neither a step nor a health row.
         var frontDoor = await PortalMode.IsFrontDoorAsync(settings, cancellationToken);
+        var homepageShown = (await HomepageTab.FindAsync(db, settings, cancellationToken)).Shown;
         var setup = new List<SetupStep>
         {
             new("Add your apps as tabs", tabs > 0 ? $"{HumanText.Count(tabs, "tab")} in the menu." : "Tabs are the apps in the portal's menu.", "/admin/tabs", tabs > 0),
@@ -87,8 +89,10 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         if (!frontDoor)
         {
             setup.Add(new("Turn on homepage widgets",
-                widgetTypes.Count > 0 ? $"{HumanText.Count(widgetTypes.Count, "widget")} on." : "Live cards for media, downloads, calendars and more.",
-                "/admin/homepage", widgetTypes.Count > 0));
+                widgetTypes.Count == 0 ? "Live cards for media, downloads, calendars and more."
+                    : homepageShown ? $"{HumanText.Count(widgetTypes.Count, "widget")} on."
+                    : $"{HumanText.Count(widgetTypes.Count, "widget")} on, but no tab shows the homepage yet.",
+                "/admin/homepage", widgetTypes.Count > 0 && homepageShown));
         }
 
         setup.Add(new("Choose how people sign in", SignInHint(sso, ldap), "/admin/signin", sso.Count > 0 || ldap.UsedForSignIn || signinSaved));
@@ -127,12 +131,19 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         {
             health.Add(new("Database", HumanText.Size(DatabaseBytes(databasePath)), HealthLevel.Neutral,
                 backup is { } copied ? $"Last automatic copy {HumanText.Ago(copied, now)}" : "No automatic copy yet"));
+            // Only on the page: the API and diagnostics answers, which get pasted elsewhere, don't name people here.
+            if (withActivity && await UserIdentity.WrittenDifferentlyAsync(db, cancellationToken) is { Count: > 0 } alike)
+            {
+                health.Add(AlikeRow(alike));
+            }
+
             health.Add(CredentialsRow(await CredentialReminders.FindAsync(db, services.GetRequiredService<HomepageWidgets>(), now, cancellationToken)));
         }
 
         if (!frontDoor)
         {
-            health.Add(WidgetRow(widgetTypes, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
+            var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, cancellationToken);
+            health.Add(WidgetRow(widgetTypes, homepageShown, prints, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
         }
         if (SsoRow(oidc, services.GetRequiredService<EntraCertificate>(), now) is { } ssoRow)
         {
@@ -377,15 +388,24 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         : ldap.UsedForSignIn ? "Passwords are checked against your directory."
         : "HomePort passwords, a directory (LDAP) or single sign-on.";
 
-    private static HealthRow WidgetRow(List<string> enabled, WidgetHealth health, HomepageWidgets widgets, DateTime now)
+    private static HealthRow WidgetRow(
+        List<string> enabled, bool shown, IReadOnlyDictionary<string, string> prints, WidgetHealth health, HomepageWidgets widgets, DateTime now)
     {
         if (enabled.Count == 0)
         {
             return new("Homepage widgets", "None on", HealthLevel.Neutral, Href: "/admin/homepage", LinkText: "Set up");
         }
 
+        if (!shown)
+        {
+            return new("Homepage widgets", $"{enabled.Count} on, but nobody can see them", HealthLevel.Warn, "No tab shows the homepage", "/admin/homepage", "Fix");
+        }
+
         var loads = health.Snapshot().Where(load => enabled.Contains(load.Key)).ToList();
-        var failing = loads.Where(load => load.Value.Failing).Select(load => widgets.Find(load.Key)?.Title ?? load.Key).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        // Only what was found with the settings as they are now.
+        var failing = loads.Where(load => load.Value.FailingWith(prints.GetValueOrDefault(load.Key)) == true)
+            .Select(load => widgets.Find(load.Key)?.Title ?? load.Key).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var known = loads.Exists(load => load.Value.FailingWith(prints.GetValueOrDefault(load.Key)) is not null);
         var lastGood = loads.Select(load => load.Value.LastSuccess).Max();
         var failures = loads.Sum(load => load.Value.Failures);
         var lastGoodText = lastGood is { } good ? $"Last good load {HumanText.Ago(good, now)}" : "No good load yet";
@@ -396,6 +416,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 lastGoodText + failuresText, "/admin/homepage", "Check")
             : lastGood is null
                 ? new("Homepage widgets", $"{enabled.Count} on", HealthLevel.Neutral, "Not loaded since HomePort started")
+                : !known ? new("Homepage widgets", $"{enabled.Count} on", HealthLevel.Neutral, "Not loaded since their settings changed")
                 : new("Homepage widgets", $"{enabled.Count} on, loading fine", HealthLevel.Ok, lastGoodText + failuresText);
     }
 
@@ -410,6 +431,11 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 $"{RepositoryUrl}/compare/{commit}...main", "What's new");
     }
 
+    // With their numbers, to tell them apart.
+    private static HealthRow AlikeRow(IReadOnlyList<IReadOnlyList<(int Id, string Username)>> alike) =>
+        new("Account names", string.Join("; ", alike.Select(set => string.Join(", ", set.Select(user => $"{user.Username} (user {user.Id})")))), HealthLevel.Warn,
+            "The user name, principal name or email of these accounts only differs in how accents are written. They keep working as they are. Change all but one.", "/admin/users", "Users");
+
     private static HealthRow CredentialsRow(IReadOnlyList<CredentialDue> due) => due.Count switch
     {
         0 => new("Stored credentials", "Nothing due", HealthLevel.Ok,
@@ -423,6 +449,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     private static HealthRow AlertsRow(SecurityAlertStatus alerts) => alerts.Status switch
     {
         Components.Admin.AdminStatus.Ok => new("Security alerts", alerts.Summary, HealthLevel.Ok, alerts.EventsText),
+        null => new("Security alerts", alerts.Summary, HealthLevel.Neutral, "Send a test to find out whether it works.", "/admin/security-alerts", "Send a test"),
         Components.Admin.AdminStatus.Off => new("Security alerts", alerts.Summary, HealthLevel.Neutral, Href: "/admin/security-alerts", LinkText: "Security alerts"),
         _ => new("Security alerts", alerts.Summary, HealthLevel.Warn, alerts.EventsText, "/admin/security-alerts", alerts.Delivering ? "Check" : "Set up"),
     };

@@ -629,6 +629,33 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Equal("Änne@example.test", (await fixture.ReloadAsync(anne.Id)).PrincipalName);
     }
 
+    [Fact]
+    public async Task Accounts_whose_names_only_differ_in_how_an_accent_is_written_both_sign_in_and_admins_see_them()
+    {
+        await UseLocalAsync();
+        var one = await fixture.AddUserAsync("Re\u0301mi", "Remi-pass-1", change: u => u.PrincipalName = "re\u0301mi@corp.example");
+        var two = await fixture.AddUserAsync("R\u00e9mi", "Remi-pass-2", change: u => u.PrincipalName = "r\u00e9mi@corp.example");
+        var single = await fixture.AddUserAsync("Noe\u0308l", "Noel-pass-1");
+
+        // By user name as saved, by user name in other letters, and by principal name.
+        foreach (var (name, password) in new[]
+        {
+            ("Re\u0301mi", "Remi-pass-1"), ("RE\u0301MI", "Remi-pass-1"), ("re\u0301mi@corp.example", "Remi-pass-1"),
+            ("R\u00e9mi", "Remi-pass-2"), ("R\u00c9MI", "Remi-pass-2"), ("r\u00e9mi@corp.example", "Remi-pass-2"),
+            ("Noe\u0308l", "Noel-pass-1"), ("no\u00ebl", "Noel-pass-1"),
+        })
+        {
+            Assert.Equal(HttpStatusCode.OK, await SignInAsync(name, password));
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("R\u00c9MI", "Remi-pass-1"));
+
+        var alike = await fixture.WithScopeAsync(s => UserIdentity.WrittenDifferentlyAsync(s.GetRequiredService<HomePortDb>(), Cancel));
+        var set = Assert.Single(alike, set => set.Exists(user => user.Id == one.Id));
+        Assert.Equal([(one.Id, "Re\u0301mi"), (two.Id, "R\u00e9mi")], set);
+        Assert.DoesNotContain(alike, other => other.Exists(user => user.Id == single.Id));
+    }
+
     private static async Task<HttpResponseMessage> PostProfileAsync(HttpClient client, params (string Key, string Value)[] fields)
     {
         var url = new Uri("/account", UriKind.Relative);

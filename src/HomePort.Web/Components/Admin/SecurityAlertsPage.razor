@@ -101,7 +101,7 @@
                             <div class="hp-secret-row mt-4">
                                 <MudTextField T="string" Immediate="true" @bind-Value="_webhookSecret" Label="Signing secret" autocomplete="new-password"
                                               InputType="@(_showSecret ? InputType.Text : InputType.Password)"
-                                              HelperText="@(_showSecret ? "Copy it into the receiving app now: once saved, it can't be shown again." : "Write-only. Leave as is to keep the stored secret.")" />
+                                              HelperText="@(_showSecret ? "Copy it into the receiving app now: once saved, it can't be shown again." : _secretHasSpaces ? SpacesHint : "Write-only. Leave as is to keep the stored secret.")" />
                                 <MudButton Variant="Variant.Outlined" OnClick="GenerateSecret" Disabled="_busy">Generate</MudButton>
                             </div>
                             <MudSwitch T="bool" @bind-Value="_settings.Webhook.AllowLan" Color="Color.Warning" Label="Allow LAN addresses" Class="mt-3" />
@@ -131,7 +131,7 @@
                             <MudTextField T="string" Immediate="true" @bind-Value="_ntfyTopic" Label="Topic" InputType="InputType.Password" autocomplete="off" Class="mt-4"
                                           HelperText="Write-only: on ntfy.sh anyone who knows the topic can read it. Letters, digits, - and _; pick a long, random one, or use a token." />
                             <MudTextField T="string" Immediate="true" @bind-Value="_ntfyToken" Label="Access token (optional)" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
-                                          HelperText="Write-only. Leave as is to keep the stored token, clear it to remove it." />
+                                          HelperText="@(_tokenHasSpaces ? SpacesHint : "Write-only. Leave as is to keep the stored token, clear it to remove it.")" />
                             <MudSwitch T="bool" @bind-Value="_settings.Ntfy.AllowLan" Color="Color.Warning" Label="Allow LAN addresses" Class="mt-3" />
                         </MudCollapse>
                     </MudCardContent>
@@ -248,11 +248,15 @@
     private bool _hasWebhookSecret;
     private bool _hasNtfyTopic;
     private bool _hasNtfyToken;
+    private bool _secretHasSpaces;
+    private bool _tokenHasSpaces;
     // Channels switched off with typed changes that were put back, to say so under the switch.
     private readonly HashSet<AlertChannel> _putBack = [];
     private SecurityAlertStatus? _status;
     private List<(int Id, string Label)> _admins = [];
     private List<SecurityAlertDelivery> _deliveries = [];
+
+    private const string SpacesHint = "The stored value has a space at its start or end, so alerts may not get through. Paste it again to store it without.";
 
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
     private object Snapshot => new { _settings, _webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken };
@@ -275,6 +279,8 @@
         _webhookSecret = _hasWebhookSecret ? SecretStore.Masked : string.Empty;
         _hasNtfyToken = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTokenName);
         _ntfyToken = _hasNtfyToken ? SecretStore.Masked : string.Empty;
+        _secretHasSpaces = await HasSpacesAsync(SecurityAlertSettings.WebhookSecretName);
+        _tokenHasSpaces = await HasSpacesAsync(SecurityAlertSettings.NtfyTokenName);
         _hasWebhookUrl = await secrets.ExistsAsync(SecurityAlertSettings.WebhookUrlName);
         _webhookUrl = _hasWebhookUrl ? SecretStore.Masked : string.Empty;
         _hasNtfyTopic = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName);
@@ -291,6 +297,9 @@
         _deliveries = await db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Time).ThenByDescending(d => d.Id).Take(20).ToListAsync();
         _status = await SecurityAlertStatus.LoadAsync(services, CancellationToken.None);
         _saved.Take(Snapshot);
+
+        // Saved before pasted keys were trimmed. Only whether, never the value.
+        async Task<bool> HasSpacesAsync(string name) => await secrets.GetAsync(name) is { } value && SecretStore.Cleaned(name, value) != value;
     }
 
     private async Task SaveAsync()
@@ -403,17 +412,18 @@
         _ => _settings!.Ntfy.Enabled,
     };
 
-    private static string StripCss(AdminStatus status) => status switch
+    private static string StripCss(AdminStatus? status) => status switch
     {
         AdminStatus.Ok => "ok",
-        AdminStatus.Off => "off",
+        AdminStatus.Off or null => "off",
         _ => "warn",
     };
 
-    private static string StripIcon(AdminStatus status) => status switch
+    private static string StripIcon(AdminStatus? status) => status switch
     {
         AdminStatus.Ok => Icons.Material.Outlined.CheckCircle,
         AdminStatus.Off => Icons.Material.Outlined.NotificationsOff,
+        null => Icons.Material.Outlined.Notifications,
         _ => Icons.Material.Outlined.WarningAmber,
     };
 
@@ -423,7 +433,7 @@
             <MudText Typo="Typo.h6" HtmlTag="h2">@title</MudText>
             @if (_status is { } status)
             {
-                <StatusBadge Status="status[channel].Status" Label="@status[channel].Label" />
+                <StatusBadge Status="status[channel].Shown" Unknown="Not tried yet" Title="@(status[channel].Untried ? "Nothing went through it yet. Send a test to find out whether it works." : null)" />
             }
         </div>;
 

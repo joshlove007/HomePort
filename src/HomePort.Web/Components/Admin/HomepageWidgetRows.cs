@@ -11,9 +11,10 @@ namespace HomePort.Web.Components.Admin;
 /// <summary>
 /// A widget (installed or not) as the admin pages show it: its item, if it has one yet, its refresh setting, and its
 /// settings page and icon from the page's [AdminNav] registration. Its status is Off (switched off), Needs setup (on but
-/// missing a setting), Problem (on, and its latest load since HomePort started failed) or OK.
+/// missing a setting), Problem (on, and its latest load or test since HomePort started failed) or OK.
 /// </summary>
-internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds, AdminStatus Status)
+/// <param name="Unchecked">OK as far as the settings go, but its app hasn't been asked anything with them yet.</param>
+internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds, AdminStatus Status, bool Unchecked = false)
 {
     /// <summary>
     /// The widgets this row stands for when one settings page edits them together (<see cref="AdminNavAttribute.GroupsWidgets"/>):
@@ -45,14 +46,15 @@ internal static class HomepageWidgetRows
         var time = services.GetRequiredService<TimeProvider>();
         var settings = new SettingsStore(db, time);
         var items = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Order).ThenBy(i => i.Id).ToListAsync();
+        var prints = await services.GetRequiredService<WidgetPrints>().ReadAllAsync(db, CancellationToken.None);
         var rows = new List<WidgetRow>();
         foreach (var widget in widgets.All.Where(widget => include?.Invoke(widget) ?? true))
         {
             var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(widget.SettingsSection);
             var refreshMs = HomepageCards.ConfiguredMs(section.GetValueOrDefault(widget.Attribute.RefreshSetting));
             var item = items.FirstOrDefault(i => i.Type == widget.Type);
-            var status = item is { Enabled: true } ? await StatusAsync(services, widget, item, caller) : AdminStatus.Off;
-            rows.Add(new WidgetRow(widget.Type, widget.Title, widget, item, refreshMs / 1000, status));
+            var (status, isUnchecked) = item is { Enabled: true } ? await StatusAsync(services, widget, item, caller, prints.GetValueOrDefault(widget.Type)) : (AdminStatus.Off, false);
+            rows.Add(new WidgetRow(widget.Type, widget.Title, widget, item, refreshMs / 1000, status, isUnchecked));
         }
 
         if (include is null)
@@ -69,26 +71,30 @@ internal static class HomepageWidgetRows
 
     /// <summary>
     /// OK, unless the widget's own check (the same one the homepage uses) says a setting is missing, or its latest load
-    /// failed (<see cref="WidgetHealth"/>).
+    /// or test failed (<see cref="WidgetHealth"/>). Unchecked while nothing was read or tested with these settings.
     /// </summary>
-    private static async Task<AdminStatus> StatusAsync(IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, ClaimsPrincipal caller)
+    private static async Task<(AdminStatus Status, bool Unchecked)> StatusAsync(
+        IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, ClaimsPrincipal caller, string? print)
     {
         // A stand-in request: the live connection has none, but the checks read the services and the caller from one.
         var http = new DefaultHttpContext { RequestServices = services, User = caller };
         try
         {
             var context = new HomepageWidgetContext(http, item, widget.SettingsSection, CurrentUser.From(caller).GroupId);
-            if (await widget.Create().MissingSettingAsync(context) is not null)
+            var component = widget.Create();
+            if (await component.MissingSettingAsync(context) is not null)
             {
-                return AdminStatus.NeedsSetup;
+                return (AdminStatus.NeedsSetup, false);
             }
 
-            return services.GetService<WidgetHealth>()?.Snapshot().GetValueOrDefault(widget.Type) is { Failing: true } ? AdminStatus.Problem : AdminStatus.Ok;
+            return services.GetService<WidgetHealth>()?.Snapshot().GetValueOrDefault(widget.Type)?.FailingWith(print) is { } failing
+                ? (failing ? AdminStatus.Problem : AdminStatus.Ok, false)
+                : (AdminStatus.Ok, await component.ReadsAppAsync(context));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // A broken check shouldn't break the admin page; the homepage reports the widget's own error.
-            return AdminStatus.Ok;
+            return (AdminStatus.Ok, true);
         }
     }
 
@@ -117,7 +123,7 @@ internal static class HomepageWidgetRows
                     : on.Any(part => part.Status == AdminStatus.Problem) ? AdminStatus.Problem
                     : on.Any(part => part.Status == AdminStatus.NeedsSetup) ? AdminStatus.NeedsSetup
                     : AdminStatus.Ok;
-                result.Add(new WidgetRow(page.Href, page.Title, row.Widget, null, null, status) { Parts = parts });
+                result.Add(new WidgetRow(page.Href, page.Title, row.Widget, null, null, status, on.Exists(part => part.Unchecked)) { Parts = parts });
             }
         }
 

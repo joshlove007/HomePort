@@ -84,7 +84,36 @@ name it, so the export is refused too; just try again.
 
 ## Restore
 
-Restoring takes three steps on the page and a restart:
+### A backup from the list
+
+**Restore…** in a backup's menu restores it without a download or a passphrase. HomePort copies the backup, rehearses the
+restore the way step 2 below does, and then asks, with what you'd lose: how old the backup is, how many people, groups,
+tabs and API tokens there are now and in it, whether the Local account is in it, and whether HomePort follows SHIP in it.
+You confirm it's you, and it happens at the next start, exactly like step 3 below: a copy of the current database is kept
+first, and everyone signs in again.
+
+A backup is only the database. Uploaded images and certificates stay as they are now, so a tab can point at an image
+that was deleted since. To bring those back too, restore an encrypted export.
+
+### Restarting HomePort
+
+A staged restore happens at the next start. **Restart HomePort now**, on the page, asks first, then stops HomePort cleanly,
+as `docker stop` does, and is in the audit log (`system.restart`). HomePort can't start itself: whatever runs it does that,
+and HomePort never talks to Docker. With `restart: unless-stopped` or `always`, as in the example compose file, it comes
+back by itself; with `on-failure` or no policy it doesn't, and neither does a systemd service without `Restart=always`. From the inside
+HomePort can't see which it is, so it says so before you click, with how to start it yourself.
+
+When a restore is staged, the question names it: which backup or archive, and who staged it. HomePort looks right before it
+asks and again when you say yes. If somebody staged or cancelled one in between, it asks again, and after a yes nothing can
+be staged until it's back. A restore that replaces one that's already staged says so before you confirm.
+
+The page then waits. It takes HomePort for back only when another process than the one it stopped answers
+`/healthz/ready` (its `X-HomePort-Instance` header, a new random value at every start), and loads itself again. After two
+minutes it says what to check, and keeps looking.
+
+### An encrypted export
+
+Restoring one takes three steps on the page and a restart:
 
 1. **Open the archive.** Upload the `.hpbackup` file (512 MB at most) and type its passphrase. HomePort decrypts it
    into an owner-only work folder, checks it strictly (below) and shows what it holds: when and by which HomePort
@@ -117,7 +146,7 @@ At the next start, before anything opens the database:
 
 - the current database is copied to `backups/` (its note says *before a restore* once the swap below is done);
 - the current database (with its `-wal`/`-shm` files), `images/` and `certs/` move to
-  `<data>/restore-previous/<time>/` (the newest three are kept);
+  `<data>/restore-previous/<time>/` (the newest three are kept). For a backup from the list, `images/` and `certs/` stay;
 - the archive's database and files take their place, with its sessions, password reset links and sign-in codes
   removed, so everyone signs in again and nothing revoked since the export comes back. Its config plans and the
   admin API's stored idempotent answers go too: an old plan could otherwise be approved or applied again against a
@@ -207,11 +236,14 @@ the databases in `backups/` and `restore-previous/`.) If you empty the whole fol
 
 ### Undoing a restore
 
-To undo a restore (the safety copy is a database, not an export, so the page can't stage it): stop HomePort, copy
-`backups/homeport-<time>.db` (the *before a restore* one) over `homeport.db` (removing any `homeport.db-wal` and
-`homeport.db-shm`), copy `images/` and `certs/` back from `restore-previous/<time>/` and start it. HomePort doesn't
-check anything when you copy a database by hand, so then open the API tokens page and revoke again every token that was
-revoked since the restore: the old database doesn't know about it.
+To undo a restore, restore its safety copy: **Restore…** in the menu of the backup the list calls the safety copy from
+before the restore. If what you restored was an encrypted export, its images and certificates took the place of yours: stop
+HomePort and copy `images/` and `certs/` back from `restore-previous/<time>/` as well.
+
+If HomePort doesn't start any more, do it by hand: stop it, copy `backups/homeport-<time>.db` (the *before a restore* one)
+over `homeport.db` (removing any `homeport.db-wal` and `homeport.db-shm`), copy the two folders back and start it. HomePort
+doesn't check anything when you copy a database by hand, so then open the API tokens page and revoke again every token
+that was revoked since the restore: the old database doesn't know about it.
 
 ## Audit
 
@@ -235,8 +267,10 @@ restored log) and `database.restore.failed`. Exports and restores always get the
 - Scratch copies in `<data>/backup-work/` (owner-only) live only as long as the step that made them: the throwaway
   key ring (`keyring-*`, plaintext archive keys), the rehearsal copy (`rehearsal-*`) and the export snapshot
   (`snapshot-*`, a plaintext database copy). Ones a crash or a stop part way leaves behind are deleted at the next
-  start and by the backup scheduler's round every 15 minutes, unless an operation is using them right then; uploads
-  nobody holds go after an hour and exports waiting to be downloaded after 15 minutes.
+  start and by the backup scheduler's round every 15 minutes, unless an operation is using them right then. The same goes
+  for an uploaded archive and the copy of a backup from the list (`upload-*`): they're deleted when the page closes, also
+  while a question is open, and after an hour without a step on a page that stays open. Exports
+  waiting to be downloaded go after 15 minutes.
 
 ## File format
 
@@ -256,7 +290,8 @@ chunks
 
 - PBKDF2-HMAC-SHA256 turns the passphrase (Unicode NFC, UTF-8) and salt into 32 bytes; HKDF-SHA256 expands those into
   the AES key (`info` "HomePort backup v1 aes-256-gcm") and the passphrase check ("HomePort backup v1 passphrase
-  check"). The check only tells a wrong passphrase from a damaged file; it costs an attacker as much as trying the key.
+  check"). Archives from before HomePort had ICU have the passphrase as it was typed, so opening tries that too.
+  The check only tells a wrong passphrase from a damaged file; it costs an attacker as much as trying the key.
 - Chunk *i* uses the nonce `nonce prefix ‖ i (uint32, big-endian) ‖ 1 if it is the last chunk, else 0` and the whole
   header as associated data. So the header can't be changed, and chunks can't be reordered, dropped, added or cut off
   without a tag failing.

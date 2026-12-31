@@ -648,24 +648,25 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Theory]
-    [InlineData("keycloak", false, null, null, true, false, "Not set up", "Needs a discovery URL and a client ID.")]
-    [InlineData("entra", false, null, null, true, false, "Not set up", "Needs a tenant ID and a client ID.")]
-    [InlineData("google", false, null, " ", true, false, "Not set up", "Needs a client ID.")]
+    [InlineData("keycloak", false, null, null, true, false, "Off", "Needs a discovery URL and a client ID.")]
+    [InlineData("entra", false, null, null, true, false, "Off", "Needs a tenant ID and a client ID.")]
+    [InlineData("google", false, null, " ", true, false, "Off", "Needs a client ID.")]
     [InlineData("google", false, null, "client", true, false, "Off", "set up, turned off")]
-    [InlineData("keycloak", true, "https://id.example.test/.well-known/openid-configuration", " ", true, false, "Needs a client ID", null)]
-    [InlineData("keycloak", true, null, "client", true, false, "Needs a discovery URL", null)]
+    [InlineData("keycloak", true, "https://id.example.test/.well-known/openid-configuration", " ", true, false, "Needs setup", "Needs a client ID.")]
+    [InlineData("keycloak", true, null, "client", true, false, "Needs setup", "Needs a discovery URL.")]
     [InlineData("google", true, null, "client", false, false, "Off", "single sign-on is paused")]
-    [InlineData("google", true, null, "client", true, true, "Error", null)]
-    [InlineData("google", true, null, "client", true, false, "Ready", null)]
+    [InlineData("google", true, null, "client", true, true, "Problem", "its secret or certificate has expired")]
+    [InlineData("google", true, null, "client", true, false, "OK", null)]
+    [InlineData("google", true, null, "client", true, false, null, null, false)]
     public void Provider_cards_say_what_they_need_and_whether_they_are_ready(
-        string presetId, bool enabled, string? discoveryUrl, string? clientId, bool ssoOn, bool expired, string word, string? detail)
+        string presetId, bool enabled, string? discoveryUrl, string? clientId, bool ssoOn, bool expired, string? word, string? detail, bool tried = true)
     {
         var provider = new HomePort.Web.Auth.Oidc.OidcProviderSettings { Enabled = enabled, DiscoveryUrl = discoveryUrl ?? string.Empty, ClientId = clientId ?? string.Empty };
         var preset = HomePort.Web.Auth.Oidc.OidcPresets.Find(presetId)!;
 
-        var state = HomePort.Web.Components.Admin.Oidc.OidcAdmin.StateOf(preset, provider, ssoOn, expired);
+        var state = HomePort.Web.Components.Admin.Oidc.OidcAdmin.StateOf(preset, provider, ssoOn, expired, tried);
 
-        // A provider nobody set up says what it needs on a line of its own; the others in the status.
+        // What a provider still needs is on a line of its own; anything else follows the status.
         Assert.Equal((word, detail), (state.Word, state.Detail ?? state.Needs));
     }
 

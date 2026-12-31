@@ -73,6 +73,12 @@ internal static partial class SecurityAlertsAdmin
         var secrets = services.GetRequiredService<SecretStore>();
         var saved = await SecurityAlertSettings.LoadAsync(store, CancellationToken.None);
         typed = KeepChannelsThatAreOff(submitted, saved, typed);
+        // Checked, compared and stored as the same value.
+        typed = typed with
+        {
+            WebhookSecret = SecretStore.Cleaned(SecurityAlertSettings.WebhookSecretName, typed.WebhookSecret),
+            NtfyToken = SecretStore.Cleaned(SecurityAlertSettings.NtfyTokenName, typed.NtfyToken),
+        };
         if (Problem(submitted) is { } problem)
         {
             return Invalid(problem);

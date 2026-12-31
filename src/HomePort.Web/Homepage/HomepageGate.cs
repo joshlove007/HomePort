@@ -59,6 +59,12 @@ internal static class HomepageGate
                 return (null, Disabled(widget.EnabledKey));
             }
 
+            // In the same snapshot, so it's the fingerprint of what the load is about to use.
+            if (WidgetPrints.WantedBy(http, widget.Type) is { Print: null } wanted)
+            {
+                wanted.Print = await http.RequestServices.GetRequiredService<WidgetPrints>().ReadAsync(db, widget.Type, http.RequestAborted);
+            }
+
             var context = new HomepageWidgetContext(http, item, widget.SettingsSection, callerGroupId);
             if (Check(item, widget.EnabledKey, callerGroupId, await rules(context)) is { } failure)
             {

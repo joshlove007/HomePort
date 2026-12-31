@@ -46,6 +46,8 @@
     }
 
     /// <summary>The page header doesn't load anything; the data route stays for scripts that used it.</summary>
+    public override Task<bool> ReadsAppAsync(HomepageWidgetContext context) => Task.FromResult(false);
+
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         var caller = CurrentUser.From(context.Http);

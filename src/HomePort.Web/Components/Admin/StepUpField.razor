@@ -1,5 +1,6 @@
 @using HomePort.Web.Auth
 @using HomePort.Web.Auth.Oidc
+@using Microsoft.EntityFrameworkCore
 @implements IAsyncDisposable
 @inject IServiceScopeFactory Scopes
 @inject NavigationManager Navigation
@@ -119,6 +120,10 @@
     [Parameter]
     public bool SecondStep { get; set; }
 
+    /// <summary>Each time takes a new code: approving a High-risk plan, and whatever has <see cref="SecondStep"/> outside the settings.</summary>
+    [Parameter]
+    public bool NewCode { get; set; }
+
     [Parameter]
     public string? Class { get; set; }
 
@@ -183,10 +188,16 @@
         // With a code, or a single sign-on that counts for sensitive actions, it's as for those.
         _proof = AsksAll && !status.HasCode && status.Counting is null && !(status.Required && (SecondStep || status.CanConfirm.Count > 0))
             ? await SignInProof.OfferAsync(scope.ServiceProvider, caller, CancellationToken.None, justNow)
-            : null;
+            : AsksAll && status.HasCode && status.Counting is null && !NewCode && (ForSettings || !SecondStep) && await CodeCountsAsync(scope.ServiceProvider, caller)
+                ? SignInProofOffer.None with { Confirmed = true }
+                : null;
         _status = status;
         await TellReadyAsync();
     }
+
+    private static async Task<bool> CodeCountsAsync(IServiceProvider services, CurrentUser caller) =>
+        SignInProof.CodeCounts(services, caller, await services.GetRequiredService<HomePortDb>().Users
+            .Where(u => u.Id == caller.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(CancellationToken.None));
 
     private Task CodeChangedAsync(string? code)
     {

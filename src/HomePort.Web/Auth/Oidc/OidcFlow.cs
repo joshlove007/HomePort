@@ -64,6 +64,8 @@ internal static partial class OidcFlow
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
             Confirm = options?.Confirm,
+            SecondStepFor = options?.SecondStepFor,
+            SecondStepKey = options?.SecondStepKey,
         };
         pending.Save(http);
 
@@ -116,6 +118,11 @@ internal static partial class OidcFlow
         catch (OidcSignInException exception)
         {
             LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.Message);
+            if (OidcShipStep.Answered(http) is { } asked)
+            {
+                return OidcShipStep.Failed(http, asked, exception);
+            }
+
             return OidcErrors.Page(http, exception.Message);
         }
     }
@@ -133,6 +140,11 @@ internal static partial class OidcFlow
         var expired = stateMatches && pending!.IsExpired(Now(http));
         var use = stateMatches && !expired ? pending!.TryConsume(http) : StateUse.AlreadyUsed;
         var firstUse = use == StateUse.Consumed;
+        if (stateMatches && pending!.SecondStepFor is not null)
+        {
+            // Whatever goes wrong from here on ends on the page that says what's left.
+            OidcShipStep.Answer(http, pending);
+        }
 
         // A re-check of a signed-in session (prompt=none) that this browser started: its own rules, errors included.
         if (firstUse && pending!.Recheck is not null)
@@ -154,6 +166,11 @@ internal static partial class OidcFlow
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
+            if (firstUse && pending!.SecondStepFor is not null)
+            {
+                return OidcShipStep.Refused(http, pending, query["error_description"]);
+            }
+
             if (firstUse && pending is { Retried: true } && query["error"] == "access_denied" &&
                 (await ShipMode.ProviderIdsAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)).Contains(providerId))
             {
@@ -256,6 +273,12 @@ internal static partial class OidcFlow
         // While HomePort follows SHIP, SHIP's directory says who has an account, their names and their level, not this token.
         var following = await ShipMode.IsOnAsync(db, cancellationToken);
         updateGroups &= !following;
+        if (pending.SecondStepFor is not null && !following)
+        {
+            // Turned off meanwhile: before anything is linked or made for whoever this is.
+            return OidcShipStep.Refused(http, pending, null);
+        }
+
         var user = following
             ? await ShipAccountSignIn.FindAsync(services, db, providerId, identity, now, cancellationToken)
             : await OidcAccounts.FindOrLinkAsync(
@@ -263,6 +286,22 @@ internal static partial class OidcFlow
         if (following)
         {
             await services.GetRequiredService<ShipRoles>().RememberAsync(user!.Id, identity.Issuer, claims, cancellationToken);
+        }
+
+        // Asked in place of a HomePort code: only that person, signed in at SHIP just now with a second step, gets in with it.
+        // Anything else is refused here, so it never leads to the code step again or back to SHIP.
+        if (pending.SecondStepFor is { } secondStepFor &&
+            await OidcShipStep.CheckAsync(db, pending, secondStepFor, user, provider, redeemed, now, cancellationToken) is var (stepProved, answer) && !stepProved)
+        {
+            var clock = answer is null ? null : OidcSignInTimes.ClockFault(preset, answer, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), now);
+            if (clock is not null)
+            {
+                await services.GetRequiredService<OidcSignInTimes>().NoteAsync(preset, provider, clock, OidcAnswer.Refused, cancellationToken);
+            }
+
+            await AuditAsync(db, now, secondStepFor, null, "signin.oidc-refused",
+                $"{providerId} didn't confirm a second step for this account, asked in place of the HomePort code{OidcSignInTimes.AuditNote(clock)}", cancellationToken);
+            return OidcShipStep.Refused(http, pending, null, clock is not null);
         }
 
         var stamp = user?.SecurityStamp;
@@ -338,7 +377,8 @@ internal static partial class OidcFlow
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
-            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null);
+            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null, now);
+        await services.GetRequiredService<OidcSignInTimes>().NoteAsync(preset, provider, info.TimeFault, pending.SecondStepFor is null ? OidcAnswer.SignIn : OidcAnswer.Confirmed, cancellationToken);
         switch (step)
         {
             case TwoFactorStep.RetryAtProvider:
@@ -363,6 +403,11 @@ internal static partial class OidcFlow
         if (!await FinishSignInAsync(http, user, info, providerTokens, account, stamp!, cancellationToken))
         {
             throw new OidcSignInException(EndedWhileFinishing);
+        }
+
+        if (pending.SecondStepKey is { } answered)
+        {
+            services.GetRequiredService<TwoFactorPending>().Remove(answered);
         }
 
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
@@ -612,7 +657,7 @@ internal static partial class OidcFlow
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
 internal sealed record OidcStartOptions(
     string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
-    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false)
+    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false, int? SecondStepFor = null, string? SecondStepKey = null)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";

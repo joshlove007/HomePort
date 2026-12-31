@@ -102,6 +102,15 @@ internal static class UserIdentity
         }
 
         var ids = await HoldersAsync(db, name, 2, cancellationToken);
+        if (ids.Count > 1)
+        {
+            // Accounts can have names or addresses that only differ in how an accent is written (é as one character, or
+            // e and an accent; see WrittenDifferentlyAsync): the one written like this then.
+            var written = UserIdentifier.AsWritten(name);
+            var named = await NamesAsync(db, Key(name), cancellationToken);
+            ids = [.. named.Where(account => account.Names.Any(other => UserIdentifier.AsWritten(other) == written)).Select(account => account.Id)];
+        }
+
         return ids.Count == 1 ? await db.Users.FirstOrDefaultAsync(u => u.Id == ids[0], cancellationToken) : null;
     }
 
@@ -136,6 +145,39 @@ internal static class UserIdentity
             .Take(max)
             .ToListAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// The accounts that share a name or address with another one under <see cref="Key"/> but don't write it the same way,
+    /// a set for each. Accounts from an earlier version can, and imported ones, whose addresses an import doesn't compare
+    /// with each other.
+    /// </summary>
+    public static async Task<List<List<(int Id, string Username)>>> WrittenDifferentlyAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var shared = db.UserIdentifiers.AsNoTracking().Where(row => row.Kind != UserIdentifier.OtherEmailKind)
+            .GroupBy(row => row.Key).Where(rows => rows.Select(row => row.UserId).Distinct().Count() > 1).Select(rows => rows.Key);
+        var found = new List<List<(int Id, string Username)>>();
+        foreach (var key in await shared.OrderBy(key => key).ToListAsync(cancellationToken))
+        {
+            var named = await NamesAsync(db, key, cancellationToken);
+            if (named.SelectMany(account => account.Names.Where(name => Key(name) == key)).Select(UserIdentifier.AsWritten).Distinct(StringComparer.Ordinal).Count() > 1)
+            {
+                var users = named.Select(account => (account.Id, account.Names[0])).ToList();
+                if (!found.Any(set => set.SequenceEqual(users)))
+                {
+                    found.Add(users);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>The user name of every account with <paramref name="key"/>, then their principal name and primary email if they have them; lowest id first.</summary>
+    private static async Task<List<(int Id, List<string> Names)>> NamesAsync(HomePortDb db, string key, CancellationToken cancellationToken) =>
+        [.. (await db.Users.AsNoTracking()
+            .Where(u => db.UserIdentifiers.Any(row => row.UserId == u.Id && row.Key == key && row.Kind != UserIdentifier.OtherEmailKind))
+            .OrderBy(u => u.Id).Select(u => new { u.Id, u.Username, u.PrincipalName, u.Email }).ToListAsync(cancellationToken))
+            .Select(u => (u.Id, new[] { u.Username, u.PrincipalName, u.Email }.OfType<string>().ToList()))];
 
     /// <summary>
     /// The ids (lowest first, at most <paramref name="max"/>, none of <paramref name="except"/>) of accounts that list

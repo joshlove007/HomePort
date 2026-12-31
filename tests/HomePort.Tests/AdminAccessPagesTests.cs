@@ -98,13 +98,13 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("gate.import", "Imported gate rules: 0 added, 0 updated, 0 unchanged", "nothing changed")]
     // A gated app's fields in the words its editor uses; a tab's name after them stays as written.
     [InlineData("gate.app.update", "Gated app 3 'tv.example.com': BarStyle (Pill -> TopBar), HostOnlyCookie, MinGroupId (for tab \"Mode, Enabled\")",
-        "Gated app 'tv.example.com': HomePort bar: Pill → Top bar, Use a cookie of this host only, Who can open it (for tab \"Mode, Enabled\")")]
+        "Gated app 'tv.example.com': HomePort bar: Pill → Top bar, Use a cookie of this host only, Who gets in (for tab \"Mode, Enabled\")")]
     [InlineData("gate.app.update", "Gated app 3 'tv.example.com': Mode (Gate -> Open), ActivityTimeoutSeconds",
-        "Gated app 'tv.example.com': Mode: Sign-in everywhere → No sign-in, HomePort only routes, Idle timeout")]
+        "Gated app 'tv.example.com': Sign-in: Everyone signs in → Anyone on the internet, no sign-in, Idle timeout")]
     // An app made for a tab is named by its host and the tab, never its id; the tab's name stays as written.
     [InlineData("gate.app.create", "Gated app 3 'tv.example.com' (for tab \"True group 4\")", "Gated app 'tv.example.com' (for tab \"True group 4\")")]
     [InlineData("gate.app.update", "Gated app 3 'tv.example.com': MinGroupId (for tab \"User 7 'bob': group 4\")",
-        "Gated app 'tv.example.com': Who can open it (for tab \"User 7 'bob': group 4\")")]
+        "Gated app 'tv.example.com': Who gets in (for tab \"User 7 'bob': group 4\")")]
     [InlineData("gate.app.trust", "Gated app 7 'portal.example.com/jelly' (for tab \"Bob's \"TV\")\"): trusted with HomePort sessions (path mode, shares HomePort's origin)",
         "Gated app 'portal.example.com/jelly' (for tab \"Bob's \"TV\")\"): trusted with HomePort sessions (path mode, shares HomePort's origin)")]
     [InlineData("gate.app.public", "Gated app 3 'tv.example.com': anyone who finds it can reach it without signing in to HomePort",

@@ -148,6 +148,7 @@ public sealed partial class ShipModeTests
         await StartAsync(p => p.TrustProviderTwoFactor = trusted);
         _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
         _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
         using var client = _test.Client();
         using (await _test.SignInAsync(client, OidcPresets.Ship))
         {

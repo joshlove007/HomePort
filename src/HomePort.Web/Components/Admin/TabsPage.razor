@@ -491,6 +491,11 @@ else
         IEnumerable<string>? changed = null;
         if (isNew)
         {
+            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab), call.ConfirmAsync, CancellationToken.None) is { } refused)
+            {
+                return refused;
+            }
+
             TabRules.NormalizeFrameSecurity(tab);
             await TabsAdmin.CreateTabAsync(db, tab, CancellationToken.None);
         }
@@ -501,6 +506,11 @@ else
             if (existing is null)
             {
                 return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+            }
+
+            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab, existing), call.ConfirmAsync, CancellationToken.None) is { } refused)
+            {
+                return refused;
             }
 
             changed = await TabsAdmin.UpdateTabAsync(db, existing, tab, CancellationToken.None);

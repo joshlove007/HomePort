@@ -28,7 +28,14 @@ internal sealed record GateSummaryPart(IReadOnlyList<string> Paths, GateWho Lan,
 internal sealed record GateSummaryLine(string Label, string Text);
 
 /// <summary>The names the summary uses for group levels and user ids.</summary>
-internal sealed record GateNames(IReadOnlyList<(int Id, string Name)> Groups, IReadOnlyDictionary<int, string> Users);
+internal sealed record GateNames(IReadOnlyList<(int Id, string Name)> Groups, IReadOnlyDictionary<int, string> Users)
+{
+    /// <summary>
+    /// People who can't sign in now. Set, the summary leaves them out of who gets in; <see cref="GateSummary.BlockedText"/>
+    /// names them. The editor and the import describe the settings themselves and don't set it.
+    /// </summary>
+    public IReadOnlySet<int> Blocked { get; init; } = new HashSet<int>();
+}
 
 /// <summary>
 /// Who gets into a gated app, in words, for Admin > Gate: "On your LAN (192.168.0.0/24): anyone, no sign-in · Elsewhere:
@@ -200,17 +207,17 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         return For(app, globalLan, names, form.PathRules.Count - rules.Count);
     }
 
-    /// <summary>The words for a mode, as the admin page shows it (the import file's own words are in <see cref="GateImport.ModeName"/>).</summary>
+    /// <summary>The words for a mode, the same in every OwnWaters app (docs/glossary.md there), as the admin page shows it (the import file's own words are in <see cref="GateImport.ModeName"/>).</summary>
     public static string ModeLabel(GateMode mode) => mode switch
     {
-        GateMode.Lan => "LAN skips sign-in",
-        GateMode.LanOnly => "LAN only (no sign-in, refuse others)",
-        GateMode.Paths => "Sign-in on some paths",
-        GateMode.Open => "No sign-in, HomePort only routes",
-        _ => "Sign-in everywhere",
+        GateMode.Lan => "No sign-in at home, sign-in from outside",
+        GateMode.LanOnly => "Only from home, no sign-in",
+        GateMode.Paths => "Sign-in only on some paths",
+        GateMode.Open => "Anyone on the internet, no sign-in",
+        _ => "Everyone signs in",
     };
 
-    /// <summary>The table's Mode: "LAN skips sign-in · 2 path rules".</summary>
+    /// <summary>The table's Sign-in: "Everyone signs in · 2 path rules".</summary>
     public static string ModeText(GatedApp app) =>
         ModeLabel(app.Mode) + (app.PathRules.Count > 0 ? " · " + HumanText.Count(app.PathRules.Count, "path rule") : string.Empty);
 
@@ -219,6 +226,51 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
         id == GroupLevels.AnySignedIn ? "Anyone signed in"
         : names.Groups.FirstOrDefault(group => group.Id == id).Name is { } name ? name
         : string.Create(CultureInfo.InvariantCulture, $"Group {id}");
+
+    /// <summary>
+    /// The table's Who gets in: the group's name where a sign-in decides ("User"), with whoever the allow lists
+    /// add ("User and bob", "User and 3 more"; <see cref="AllowedToo"/> has their names) and where that is when it isn't
+    /// everywhere, and "Anyone" where none does. The tooltip next to it (<see cref="Lines"/>) has the path rules.
+    /// </summary>
+    public static string WhoText(GatedApp app, GateNames names) => app.Mode switch
+    {
+        GateMode.Open => "Anyone",
+        GateMode.LanOnly => "Anyone at home",
+        GateMode.Lan => $"{Allowed(app, names)}, from outside",
+        GateMode.Paths => $"{Allowed(app, names)}, on those paths",
+        _ => Allowed(app, names),
+    };
+
+    private static string Allowed(GatedApp app, GateNames names)
+    {
+        var group = GroupLabel(app.MinGroupId, names);
+        return AllowedToo(app, names) switch
+        {
+            [] => group,
+            [var only] => $"{group} and {only}",
+            var several => $"{group} and {several.Count.ToString(CultureInfo.InvariantCulture)} more",
+        };
+    }
+
+    /// <summary>Everyone the app's allow lists add to its group, by name: "bob", "the Family group".</summary>
+    public static IReadOnlyList<string> AllowedToo(GatedApp app, GateNames names) =>
+        [.. UserNames(app.AllowedUserIds, names), .. GroupNames(app.MinGroupId, app.AllowedGroupIds, names).Select(name => $"the {name} group")];
+
+    /// <summary>"bob is blocked", "bob and carol are blocked": who the allow list names but can't sign in, or null.</summary>
+    public static string? BlockedText(GatedApp app, GateNames names) =>
+        NamesOf(app.AllowedUserIds.Where(names.Blocked.Contains), names) is { Count: > 0 } blocked
+            ? $"{Sentence(blocked)} {(blocked.Count == 1 ? "is" : "are")} blocked"
+            : null;
+
+    private static List<string> UserNames(IEnumerable<int> users, GateNames names) =>
+        NamesOf(users.Where(id => !names.Blocked.Contains(id)), names);
+
+    private static List<string> NamesOf(IEnumerable<int> users, GateNames names) =>
+        users.Distinct().Select(id => names.Users.GetValueOrDefault(id)).OfType<string>().Order(StringComparer.OrdinalIgnoreCase).ToList();
+
+    // Not the ones the threshold already covers, nor ones that no longer exist.
+    private static List<string> GroupNames(int minGroupId, IEnumerable<int> groups, GateNames names) =>
+        groups.Distinct().Where(id => id > minGroupId && names.Groups.Any(group => group.Id == id)).Order().Select(id => GroupLabel(id, names)).ToList();
 
     /// <summary>"Admins only", "Admin → User", "any signed-in user except the Guest group": who a group threshold lets in.</summary>
     public static string Groups(int minGroupId, GateNames names) => minGroupId switch
@@ -262,8 +314,8 @@ internal sealed record GateSummary(IReadOnlyList<GateSummaryPart> Parts, IReadOn
     /// <summary>"bob, carol and the Family group": the allow lists in words, or null when they add nobody.</summary>
     public static string? Also(int minGroupId, IEnumerable<int> users, IEnumerable<int> groups, GateNames names)
     {
-        var userNames = users.Distinct().Select(id => names.Users.GetValueOrDefault(id)).OfType<string>().Order(StringComparer.OrdinalIgnoreCase).ToList();
-        var groupNames = groups.Distinct().Where(id => id > minGroupId && names.Groups.Any(group => group.Id == id)).Order().Select(id => GroupLabel(id, names)).ToList();
+        var userNames = UserNames(users, names);
+        var groupNames = GroupNames(minGroupId, groups, names);
         var items = userNames.Take(NamedUsers).ToList();
         if (userNames.Count > NamedUsers)
         {

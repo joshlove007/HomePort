@@ -533,7 +533,7 @@ internal static class PlansAdmin
         // While sensitive actions are confirmed, a password alone doesn't do here.
         if (call.Via.Kind == AdminVia.Ui && !(await StepUp.SettingsAsync(call.Services, cancellationToken)).Required)
         {
-            return SignInProof.Named(await SignInProof.RequireForSettingsAsync(call, code, "plan-approve-code", cancellationToken), "plan.");
+            return SignInProof.Named(await SignInProof.RequireForSettingsAsync(call, code, "plan-approve-code", cancellationToken, newCode: true), "plan.");
         }
 
         return await FreshCode.CheckAsync(call, user, code, "plan-approve-code", cancellationToken) switch
@@ -541,6 +541,7 @@ internal static class PlansAdmin
             FreshCodeResult.Ok => null,
             FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "plan.code-limit"),
             FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "plan.code"),
+            FreshCodeResult.Used => new AdminError(StatusCodes.Status422UnprocessableEntity, FreshCode.UsedMessage, Code: "plan.code"),
             _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "plan.needs-2fa"),
         };
     }

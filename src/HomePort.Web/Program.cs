@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Address;
 using HomePort.Web.Admin;
@@ -39,6 +40,15 @@ if (args is ["--healthcheck", ..])
 {
     return await HealthProbe.RunAsync(args.Length > 1 ? args[1] : "http://127.0.0.1:8080/healthz");
 }
+
+if (args is ["--check-text"])
+{
+    return TextCheck.Run(Console.Out);
+}
+
+// Numbers, dates and sorting are the same wherever HomePort runs: the server's own language settings don't count.
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
+CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
 if (await ImportCli.TryRunAsync(args) is { } importExitCode)
 {

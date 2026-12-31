@@ -221,27 +221,6 @@ internal static partial class GateHeaderRules
         static (List<GateHeaderRule>, Dictionary<string, string>, string?) Fail(string error) => ([], [], error);
     }
 
-    // What the browser is told to be careful about. A frame rule or a content security policy can't be a header rule at all.
-    private static readonly HashSet<string> Protections = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Strict-Transport-Security", "X-Content-Type-Options", "X-XSS-Protection", "X-Permitted-Cross-Domain-Policies", "X-Download-Options",
-        "Referrer-Policy", "Permissions-Policy", "Feature-Policy", "Origin-Agent-Cluster",
-        "Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy", "Cross-Origin-Resource-Policy",
-    };
-
-    /// <summary>
-    /// Whether an Admin confirms it's them for these rules (<see cref="GateAdmin.NeedsProof"/>): one for the app's answers is
-    /// new or changed, or one that set a protection is gone. Those answers decide what people's browsers load and where they go.
-    /// </summary>
-    public static bool NeedsProof(IReadOnlyList<GateHeaderRule> before, IReadOnlyList<GateHeaderRule> after)
-    {
-        return after.Any(rule => rule.Direction == GateHeaderDirection.Response && !before.Any(old => Equal(old, rule))) ||
-            before.Any(rule => rule.Direction == GateHeaderDirection.Response && rule.Action != GateHeaderAction.Remove && Protections.Contains(rule.Name) &&
-                !after.Any(kept => Equal(kept, rule)));
-
-        static bool Equal(GateHeaderRule one, GateHeaderRule other) => Same([one], [other]);
-    }
-
     private static bool SameHeader(GateHeaderRule one, GateHeaderRule other) =>
         one.Direction == other.Direction && string.Equals(one.Name, other.Name, StringComparison.OrdinalIgnoreCase);
 

@@ -28,7 +28,8 @@ public sealed partial class AdminConfirmListTests
         "POST /api/v2/users", "PUT /api/v2/users/{id:int}", "PATCH /api/admin/v1/groups/{id:int}", "PUT /api/v2/groups/{id:int}", "PUT /api/v2/config",
         // Where what people type and send goes.
         "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PAGE /admin/forward-auth",
-        "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PAGE /admin/tabs", "PAGE /admin/portal",
+        "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
+        "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PAGE /admin/tabs", "PAGE /admin/portal",
         "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates", "PAGE /admin/homepage", "POST /api/v2/certificate/custom",
         // Everything at once, or what's written down about it.
         "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts",
@@ -57,8 +58,8 @@ public sealed partial class AdminConfirmListTests
         "PAGE /admin/announcements", "POST /api/admin/v1/announcements", "PATCH /api/admin/v1/announcements/{id:int}", "DELETE /api/admin/v1/announcements/{id:int}",
         "PAGE /admin/categories", "POST /api/admin/v1/categories", "PATCH /api/admin/v1/categories/{id:int}", "DELETE /api/admin/v1/categories/{id:int}", "PUT /api/admin/v1/categories/order",
         "POST /api/v2/categories", "PUT /api/v2/categories", "PUT /api/v2/categories/{id:int}", "DELETE /api/v2/categories/{id:int}",
-        "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}", "DELETE /api/admin/v1/tabs/{id:int}",
-        "PUT /api/admin/v1/tabs/order", "POST /api/v2/tabs", "PUT /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "DELETE /api/v2/tabs/{id:int}",
+        "DELETE /api/admin/v1/tabs/{id:int}",
+        "PUT /api/admin/v1/tabs/order", "PUT /api/v2/tabs", "DELETE /api/v2/tabs/{id:int}",
         "POST /api/admin/v1/groups", "DELETE /api/admin/v1/groups/{id:int}", "POST /api/v2/groups", "DELETE /api/v2/groups/{id:int}",
         "PUT /api/admin/v1/homepage/order", "PUT /api/admin/v1/homepage/widgets/{type}", "PUT /api/admin/v1/portal/mode",
         "PAGE /admin/avatars", "PAGE /admin/youtube", "PAGE /admin/logbook/sources/{Id:int}", "PAGE /admin/sso/plex",

@@ -31,12 +31,13 @@ internal enum RestoreStep
 /// The note a staged restore leaves in <c>restore-pending/restore.json</c>, and how far applying it got. No secrets.
 /// <see cref="Previous"/> is the folder under <c>restore-previous/</c> that this restore moves the replaced files to;
 /// <see cref="RestoreId"/> names this restore in its audit entry, so a start after a crash doesn't write it twice;
-/// <see cref="Warnings"/> are what the steps so far reported (names of unreadable secrets, never values).
+/// <see cref="Warnings"/> are what the steps so far reported (names of unreadable secrets, never values);
+/// <see cref="Backup"/> is the backup from the list it restores, null for an uploaded archive.
 /// </summary>
 internal sealed record PendingRestoreMarker(
     DateTime Staged, int? StagedById, string? StagedBy, DateTime ArchiveCreated, string? Migration, string? HomePortVersion, bool IncludesKeyRing,
     RestoreStep Step = RestoreStep.Staged, string? SafetyBackup = null, string? Previous = null, string? RestoreId = null,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null, string? Backup = null);
 
 /// <summary>What the last start did with a staged restore.</summary>
 internal sealed record RestoreOutcome(PendingRestoreMarker? Marker, bool Applied, string? SafetyBackup, string? Problem, IReadOnlyList<string> Warnings);
@@ -84,6 +85,18 @@ internal static partial class PendingRestore
         }
     }
 
+    /// <summary>The restore the next start does, or null. One this start applied keeps its marker until it's in the audit log; that one isn't waiting.</summary>
+    public static PendingRestoreMarker? Waiting(string dataPath) => Read(dataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
+
+    /// <summary>Tells one staged restore from another, so a yes only counts for the one that was named; null for none.</summary>
+    public static string? KeyOf(PendingRestoreMarker? staged) => staged is null ? null : staged.RestoreId ?? staged.Staged.ToString("O", CultureInfo.InvariantCulture);
+
+    /// <summary>"backup homeport-….db, staged by ann (2026-12-31 08:00 UTC)", for the questions before a restart and before another restore.</summary>
+    public static string Describe(PendingRestoreMarker staged) =>
+        $"{(staged.Backup is { } backup ? $"backup {backup}" : $"an archive made {Utc(staged.ArchiveCreated)}")}, staged by {staged.StagedBy ?? "an admin"} ({Utc(staged.Staged)})";
+
+    private static string Utc(DateTime time) => time.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
     /// <summary>
     /// Moves the checked files of <paramref name="upload"/> to <c>restore-pending/files</c> and writes the marker last,
     /// so a half-staged restore is never applied. Replaces a restore staged before.
@@ -95,6 +108,7 @@ internal static partial class PendingRestore
             throw new InvalidOperationException("Only an archive whose rehearsal passed can be staged.");
         }
 
+        var backup = upload.Backup;
         Cancel(dataPath);
         var folder = PrivateDirectory.Ensure(Folder(dataPath)).FullName;
         var files = Path.Combine(folder, "files");
@@ -102,14 +116,15 @@ internal static partial class PendingRestore
         upload.Reset();
 
         // Every folder an archive carries is there, empty when the archive had none: the restore replaces it either way,
-        // and a folder that's gone means it was moved in already.
-        foreach (var relative in BackupArchive.FileFolders)
+        // and a folder that's gone means it was moved in already. A backup from the list never had them, so none is there
+        // and this server keeps its own images and certificates.
+        foreach (var relative in backup is null ? BackupArchive.FileFolders : [])
         {
             PrivateDirectory.Ensure(Path.Combine(files, relative.Replace('/', Path.DirectorySeparatorChar)));
         }
 
         var marker = new PendingRestoreMarker(time.GetUtcNow().UtcDateTime, userId, username, preview.Created, preview.Migration, preview.HomePortVersion,
-            preview.IncludesKeyRing, RestoreId: Guid.NewGuid().ToString("N"));
+            preview.IncludesKeyRing, RestoreId: Guid.NewGuid().ToString("N"), Backup: backup);
         Write(folder, marker);
         return marker;
     }
