@@ -8,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
-/// Signing out together with the identity provider, each part off until an admin turns it on for a provider:
+/// Signing out together with the identity provider, each part off until an Admin turns it on for a provider. With SHIP
+/// the first two are on until an Admin turns them off (<see cref="OidcProviderSettings.SignsOutAtProvider"/>):
 /// <list type="bullet">
 /// <item>RP-initiated logout: HomePort's sign-out also sends the browser to the provider's <c>end_session_endpoint</c>,
 /// which sends it back to <see cref="SignedOutPath"/>;</item>
@@ -26,6 +27,12 @@ internal static partial class OidcLogout
 
     // Longer ID tokens are left out of the sign-out address: some proxies refuse URLs much longer than this.
     private const int MaxHintLength = 4000;
+
+    // A sign-out waits no longer than this for a slow provider.
+    private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>The sign-in page's <c>?ended=</c> value when the browser couldn't be sent to SHIP to sign out there too.</summary>
+    public const string StillAtShip = "ship";
 
     private const long MaxBodyBytes = 64 * 1024;
 
@@ -71,20 +78,26 @@ internal static partial class OidcLogout
 
         var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
         var provider = config.GetProvider(providerId);
-        if (!config.IsUsable(providerId) || !provider.SignOutAtProvider)
+        if (!config.IsUsable(providerId) || OidcPresets.Find(providerId) is not { } preset)
         {
             return null;
         }
 
-        return new ProviderSignOut(sessionId, row!.UserId, caller.Username, OidcPresets.Find(providerId)!, provider, row.IdTokenHint);
+        var isShip = await ShipSignIn.IsShipAsync(services, preset, cancellationToken);
+        return provider.SignsOutAtProvider(isShip) ? new ProviderSignOut(sessionId, row!.UserId, caller.Username, preset, provider, row.IdTokenHint, isShip) : null;
     }
 
-    /// <summary>The provider's sign-out address and name for <paramref name="signOut"/>, or null when the provider has none usable.</summary>
+    /// <summary>
+    /// The provider's sign-out address and name for <paramref name="signOut"/>, or null when the provider has none usable.
+    /// SHIP ends some sign-outs on a page that leads nowhere, so a browser is only sent there when it comes back.
+    /// </summary>
     public static async Task<(string Url, string ProviderName)?> EndSessionUrlAsync(HttpContext http, ProviderSignOut signOut)
     {
         var services = http.RequestServices;
         var (preset, provider) = (signOut.Preset, signOut.Provider);
-        if (await DiscoveryAsync(http, preset, provider) is not { EndSessionEndpoint: { } endpoint } || !OidcHttp.IsSecureUrl(endpoint))
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+        wait.CancelAfter(MaxWait);
+        if (await DiscoveryAsync(http, preset, provider, wait.Token) is not { EndSessionEndpoint: { } endpoint } discovery || !OidcHttp.IsSecureUrl(endpoint))
         {
             return null;
         }
@@ -99,6 +112,13 @@ internal static partial class OidcLogout
             parameters["id_token_hint"] = hint;
         }
 
+        var url = QueryHelpers.AddQueryString(endpoint, parameters);
+        if (signOut.IsShip && !await ShipComesBackAsync(http, discovery, url, parameters, wait.Token))
+        {
+            LogShipLeftSignedIn(Logger(http), preset.Id, parameters["post_logout_redirect_uri"]!);
+            return null;
+        }
+
         var db = services.GetRequiredService<HomePortDb>();
         db.AuditLog.Add(new AuditEntry
         {
@@ -110,7 +130,18 @@ internal static partial class OidcLogout
             SessionId = signOut.SessionId,
         });
         await db.SaveChangesAsync(http.RequestAborted);
-        return (QueryHelpers.AddQueryString(endpoint, parameters), preset.NameFor(provider));
+        return (url, preset.NameFor(provider));
+    }
+
+    private static async Task<bool> ShipComesBackAsync(HttpContext http, OidcDiscovery discovery, string url, Dictionary<string, string?> parameters, CancellationToken cancellationToken)
+    {
+        // A SHIP that sends logouts itself also asks "Sign out of SHIP?" when there's no ID token (a session from before
+        // it was kept). An older one only says they're still signed in.
+        var newer = discovery.BackChannelLogoutSupported == true;
+        // SHIP refuses its sign-out page inside a frame.
+        var framed = http.Request.Headers["Sec-Fetch-Dest"].ToString() is { Length: > 0 } destination && destination != "document";
+        return !framed && (newer || parameters.ContainsKey("id_token_hint")) &&
+               await http.RequestServices.GetRequiredService<OidcSignOutProbe>().ComesBackAsync(url, parameters["post_logout_redirect_uri"]!, newer, cancellationToken);
     }
 
     /// <summary><c>POST /api/v2/oidc/{provider}/backchannel-logout</c> (Back-Channel Logout 1.0 §2.5 to §2.8).</summary>
@@ -121,7 +152,8 @@ internal static partial class OidcLogout
         provider = provider.ToLowerInvariant();
         var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
         var settings = config.GetProvider(provider);
-        if (!config.IsUsable(provider) || !settings.BackChannelLogout)
+        if (!config.IsUsable(provider) || OidcPresets.Find(provider) is not { } preset ||
+            !settings.AcceptsBackChannelLogout(!settings.BackChannelLogout && await ShipSignIn.IsShipAsync(services, preset, cancellationToken)))
         {
             return Results.NotFound();
         }
@@ -152,8 +184,7 @@ internal static partial class OidcLogout
             return Error("invalid_request", "No logout_token.");
         }
 
-        var preset = OidcPresets.Find(provider)!;
-        if (await DiscoveryAsync(http, preset, settings) is not { } discovery || discovery.MissingField() is not null)
+        if (await DiscoveryAsync(http, preset, settings, cancellationToken) is not { } discovery || discovery.MissingField() is not null)
         {
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
@@ -252,7 +283,7 @@ internal static partial class OidcLogout
         }
 
         var preset = OidcPresets.Find(provider)!;
-        if (await DiscoveryAsync(http, preset, settings) is not { Issuer: { } issuer } discovery)
+        if (await DiscoveryAsync(http, preset, settings, cancellationToken) is not { Issuer: { } issuer } discovery)
         {
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
@@ -377,13 +408,13 @@ internal static partial class OidcLogout
         headers.ContentSecurityPolicy = $"default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {origin ?? "'none'"}";
     }
 
-    private static async Task<OidcDiscovery?> DiscoveryAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider)
+    private static async Task<OidcDiscovery?> DiscoveryAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider, CancellationToken cancellationToken)
     {
         try
         {
-            return await http.RequestServices.GetRequiredService<OidcHttp>().GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, http.RequestAborted);
+            return await http.RequestServices.GetRequiredService<OidcHttp>().GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, cancellationToken);
         }
-        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or TaskCanceledException && !http.RequestAborted.IsCancellationRequested)
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or OperationCanceledException && !http.RequestAborted.IsCancellationRequested)
         {
             LogDiscoveryFailed(Logger(http), exception, preset.Id);
             return null;
@@ -408,10 +439,14 @@ internal static partial class OidcLogout
 
     [LoggerMessage(EventId = 417, Level = LogLevel.Warning, Message = "OIDC: {Provider}'s discovery document couldn't be read for signing out")]
     private static partial void LogDiscoveryFailed(ILogger logger, Exception exception, string provider);
+
+    [LoggerMessage(EventId = 418, Level = LogLevel.Warning,
+        Message = "OIDC: signed out of HomePort only, because {Provider} wouldn't sign this browser out and send it back. SHIP must be reachable and know this return address for HomePort: {ReturnUrl}")]
+    private static partial void LogShipLeftSignedIn(ILogger logger, string provider, string returnUrl);
 }
 
 /// <summary>What signing out at the provider too needs, read before HomePort's session ends (<see cref="OidcLogout.PrepareSignOutAsync"/>).</summary>
-internal sealed record ProviderSignOut(string SessionId, int UserId, string? Username, OidcPreset Preset, OidcProviderSettings Provider, string? IdTokenHint)
+internal sealed record ProviderSignOut(string SessionId, int UserId, string? Username, OidcPreset Preset, OidcProviderSettings Provider, string? IdTokenHint, bool IsShip)
 {
     // The generated ToString would print the encrypted ID token.
     public override string ToString() => $"ProviderSignOut {{ Provider = {Preset.Id} }}";

@@ -148,9 +148,13 @@
     <MudCardContent>
         <MudForm Disabled="ReadOnly">
             <MudText Typo="Typo.h6" HtmlTag="h2">Signing out</MudText>
-            <MudSwitch T="bool" Value="Settings.SignOutAtProvider" ValueChanged="@(value => SetAsync(() => Settings.SignOutAtProvider = value))" Color="Color.Primary"
+            @if (IsShip)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">With SHIP the first two are on unless you turn them off. A SHIP that's paired with HomePort and up to date registers both addresses by itself.</MudText>
+            }
+            <MudSwitch T="bool" Value="SignsOut" ValueChanged="@(value => SetAsync(() => (Settings.SignOutAtProvider, Settings.SignOutChosen) = (value, true)))" Color="Color.Primary"
                        Label="Sign out at the provider too" />
-            @if (Settings.SignOutAtProvider)
+            @if (SignsOut)
             {
                 @if (_discovery is { } discovery && string.IsNullOrWhiteSpace(discovery.EndSessionEndpoint))
                 {
@@ -160,9 +164,9 @@
                            Label="Post-logout redirect URI to register at the provider" What="the post-logout redirect URI" />
             }
 
-            <MudSwitch T="bool" Value="Settings.BackChannelLogout" ValueChanged="@(value => SetAsync(() => Settings.BackChannelLogout = value))" Color="Color.Primary" Class="mt-4"
+            <MudSwitch T="bool" Value="TakesLogouts" ValueChanged="@(value => SetAsync(() => (Settings.BackChannelLogout, Settings.BackChannelChosen) = (value, true)))" Color="Color.Primary" Class="mt-4"
                        Label="Accept back-channel logout (the provider tells HomePort when someone signs out there)" />
-            @if (Settings.BackChannelLogout)
+            @if (TakesLogouts)
             {
                 <CopyField Id="oidc-back-channel-uri" Value="@(BaseUrl.TrimEnd('/') + OidcLogout.BackChannelPath(Preset.Id))" Class="mt-2"
                            Label="Back-channel logout URI to register at the provider" What="the back-channel logout URI" />
@@ -210,6 +214,10 @@
     [Parameter]
     public bool ReadOnly { get; set; }
 
+    /// <summary>Whether the saved provider is SHIP, which signs out together with HomePort by default.</summary>
+    [Parameter]
+    public bool IsShip { get; set; }
+
     [Parameter]
     public EventCallback Changed { get; set; }
 
@@ -218,6 +226,10 @@
     private string? _keysError;
     private string? _manualPin;
     private string? _manualPinError;
+
+    private bool SignsOut => Settings.SignsOutAtProvider(IsShip);
+
+    private bool TakesLogouts => Settings.AcceptsBackChannelLogout(IsShip);
 
     private List<string> Pins => Settings.PinnedKeys;
 

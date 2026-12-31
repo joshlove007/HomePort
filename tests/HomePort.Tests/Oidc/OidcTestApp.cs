@@ -24,6 +24,7 @@ internal sealed class OidcTestApp : IDisposable
         App = _root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
+            services.AddHttpClient<OidcSignOutProbe>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(DockApp ?? new NoDockApp())));

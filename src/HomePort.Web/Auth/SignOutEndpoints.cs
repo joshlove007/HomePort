@@ -36,6 +36,8 @@ internal static class SignOutEndpoints
             var atProvider = signOut is null ? null : await OidcLogout.EndSessionUrlAsync(http, signOut);
             return atProvider is { } provider
                 ? OidcErrors.ContinuePage("Signing out", "Signing you out", $"Signing you out of {provider.ProviderName} too…", provider.Url, $"Continue to {provider.ProviderName}")
+                // Still signed in to SHIP, perhaps: the sign-in page says so, with the way there.
+                : signOut?.IsShip == true ? Results.Redirect($"{http.Request.PathBase}{AuthSetup.SignInPath}?ended={OidcLogout.StillAtShip}")
                 : Results.Redirect(then);
         })
         // The sign-out page (Components/Portal/SignOutPage.razor) shares the path, and page routes also take posts: this

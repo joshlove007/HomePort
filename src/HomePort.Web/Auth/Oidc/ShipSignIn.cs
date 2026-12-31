@@ -86,6 +86,29 @@ internal static class ShipSignIn
             .Select(p => p.Preset)
             .FirstOrDefault();
 
+    /// <summary>Whether <paramref name="preset"/> is what SHIP sign-in goes through: the <c>ship</c> preset, or the one <see cref="Find"/> finds.</summary>
+    public static async Task<bool> IsShipAsync(IServiceProvider services, OidcPreset preset, CancellationToken cancellationToken)
+    {
+        if (preset.Id == OidcPresets.Ship)
+        {
+            return true;
+        }
+
+        var store = services.GetRequiredService<SettingsStore>();
+        return Find(await OidcConfig.LoadAsync(store, cancellationToken), await AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken)) == preset;
+    }
+
+    /// <summary>SHIP's address as sign-in uses it, or null when SHIP sign-in isn't set up.</summary>
+    public static async Task<string?> SignInAddressAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        return Find(config, await AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken)) is { } ship &&
+               ship.DiscoveryUrlFor(config.GetProvider(ship.Id)) is { } discovery
+            ? Origin(discovery)
+            : null;
+    }
+
     /// <summary>
     /// A provider that's called SHIP, or whose discovery document is where SHIP serves it on one of SHIP's addresses (the
     /// host and port must match, so another app on the same host isn't taken for SHIP).

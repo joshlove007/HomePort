@@ -25,12 +25,17 @@ internal static class OidcSetup
 
         var hooks = builder.SignInHooks();
         hooks.AddButtons(ButtonsAsync);
-        hooks.OnSigningOut((http, _, _) =>
+        hooks.OnSigningOut(async (http, _, _) =>
         {
-            FlowCookies.Append(http, NoRedirectCookie, "1", new CookieOptions { Path = "/", HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
-            return Task.CompletedTask;
+            StayOnSignInPage(http);
+            // For a session from before the cookie was set at sign-in.
+            await OidcChooser.RememberIfOidcAsync(http, CurrentUser.From(http).SessionId ?? ScreenLock.LockedSessionId(http));
         });
     }
+
+    /// <summary>The sign-in page doesn't go on to a provider by itself until the next single sign-on.</summary>
+    internal static void StayOnSignInPage(HttpContext http) =>
+        FlowCookies.Append(http, NoRedirectCookie, "1", new CookieOptions { Path = "/", HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
 
     /// <summary>The identity provider client (and the cache it keeps discovery documents in), also for the admin command.</summary>
     public static void AddOidcHttp(this IServiceCollection services)
@@ -41,6 +46,7 @@ internal static class OidcSetup
             client.Timeout = OidcHttp.Timeout;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("HomePort");
         });
+        OidcSignOutProbe.Add(services);
     }
 
     /// <summary>One button per usable provider. A return URL (<c>rd</c>) on the sign-in page is passed along.</summary>
