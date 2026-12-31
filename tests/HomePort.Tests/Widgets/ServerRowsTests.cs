@@ -216,6 +216,82 @@ public sealed class ServerRowsTests
         Assert.Equal("keyb1234,keyc1234", await InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(secret, Cancel)));
     }
 
+    [Theory]
+    [InlineData("a", "k", "k")]
+    [InlineData("a,b", ",kb", "|kb")]
+    [InlineData("a,b,c", "k1,,k3", "k1||k3")]
+    [InlineData("a,,b", "k1,k2", "k1||k2")]
+    [InlineData("a,,b", "k1,,k2", "k1||k2")]
+    [InlineData("a,,b", "k1,k2,k3", null)]
+    [InlineData("a,b", "k1", null)]
+    [InlineData("a,b", "k1,k2,k3", null)]
+    public void Healthchecks_keys_stay_at_their_own_place(string urls, string stored, string? expected) =>
+        Assert.Equal(expected, HealthChecksAdmin.KeysAtPlaces(urls, stored) is { } keys ? string.Join('|', keys) : null);
+
+    [Theory]
+    // Removing B: A has no key, so there's none left.
+    [InlineData("a,b", ",kb", 1, null, "")]
+    // Removing A: B keeps its key.
+    [InlineData("a,b", ",kb", 0, null, "kb")]
+    // Typing the key that was missing.
+    [InlineData("a,b", ",kb", null, "ka", "ka,kb")]
+    [InlineData("a,b,c", "k1,,k3", 1, null, "k1,k3")]
+    // One key more or less than there are servers: nobody can say whose is whose.
+    [InlineData("a,b,c", "k1,k2", 2, null, null)]
+    [InlineData("a,b", "k1,k2,k3", 1, null, null)]
+    public async Task A_healthchecks_server_keeps_its_own_key(string servers, string stored, int? remove, string? typedForFirst, string? expected)
+    {
+        using var factory = new HomePortFactory();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
+        // Nothing listens on these, so a test that gets as far as asking says it couldn't reach them.
+        var urls = string.Join(',', servers.Split(',').Select(name => $"http://127.0.0.1:9/{name}"));
+        await InScopeAsync(factory, async s =>
+        {
+            await s.GetRequiredService<SettingsStore>().SaveAsync(HealthChecksSettings.Section, new HealthChecksSettings { Url = urls }, Cancel);
+            await s.GetRequiredService<SecretStore>().SetAsync(HealthChecksSettings.ApiKeySecret, stored, Cancel);
+            return true;
+        });
+        var list = new ServerList(urls, Mask, await VersionAsync(factory, HealthChecksSettings.ApiKeySecret));
+        if (remove is { } at)
+        {
+            list.Rows.RemoveAt(at);
+        }
+
+        if (typedForFirst is not null)
+        {
+            list.Rows[0].Key = typedForFirst;
+        }
+
+        var (ok, message) = await TestWidgetAsync(factory, admin, "healthchecks", list.Urls, list.Keys);
+        Assert.False(ok);
+        Assert.StartsWith(expected switch { null => HealthChecksAdmin.ReenterApiKey, "" => "Enter the checks URL and one API key", _ => "Healthchecks couldn't be reached" }, message, StringComparison.Ordinal);
+
+        Assert.Equal(expected is null ? HealthChecksAdmin.ReenterApiKey : null, (await SaveWidgetAsync(factory, admin, "healthchecks", list.Urls, list.Keys))?.Message);
+        Assert.Equal(expected ?? stored, await InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(HealthChecksSettings.ApiKeySecret, Cancel)) ?? string.Empty);
+    }
+
+    [Theory]
+    [InlineData("b.test", "newb")]
+    [InlineData("c.test", "newc")]
+    public async Task A_healthchecks_server_without_a_key_is_named_as_the_reason(string second, string key)
+    {
+        using var factory = new HomePortFactory();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
+        await InScopeAsync(factory, async s =>
+        {
+            await s.GetRequiredService<SettingsStore>().SaveAsync(HealthChecksSettings.Section, new HealthChecksSettings { Url = "http://a.test,http://b.test" }, Cancel);
+            await s.GetRequiredService<SecretStore>().SetAsync(HealthChecksSettings.ApiKeySecret, ",kb", Cancel);
+            return true;
+        });
+        var list = new ServerList("http://a.test,http://b.test", Mask, await VersionAsync(factory, HealthChecksSettings.ApiKeySecret));
+        (list.Rows[1].Url, list.Rows[1].Key) = ($"http://{second}", key);
+
+        const string Reason = "Enter an API key for each server, or remove the server.";
+        Assert.Equal((false, Reason), await TestWidgetAsync(factory, admin, "healthchecks", list.Urls, list.Keys));
+        Assert.Equal(Reason, (await SaveWidgetAsync(factory, admin, "healthchecks", list.Urls, list.Keys))?.Message);
+        Assert.Equal(",kb", await InScopeAsync(factory, s => s.GetRequiredService<SecretStore>().GetAsync(HealthChecksSettings.ApiKeySecret, Cancel)));
+    }
+
     [Fact]
     public async Task Clearing_one_of_several_healthchecks_keys_says_what_to_do()
     {

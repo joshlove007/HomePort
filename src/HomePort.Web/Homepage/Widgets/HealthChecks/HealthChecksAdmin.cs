@@ -166,8 +166,25 @@ internal static class HealthChecksAdmin
 
     /// <summary>The keys with the kept ones filled in (<see cref="ServerKeys"/>), or null and why not.</summary>
     private static (string? Keys, string Problem) Filled(HealthChecksSettings saved, HealthChecksSettings next, string keys, string? stored, string? version) =>
-        ServerKeys.Fill(keys, [.. HealthChecksSettings.SplitList(next.Url)], saved.Url, ServerKeys.AtPlaces(saved.Url, [.. HealthChecksSettings.SplitList(stored)]), version,
+        KeysAtPlaces(saved.Url, stored) is not { } savedKeys ? (null, ReenterApiKey) : ServerKeys.Fill(keys, [.. HealthChecksSettings.SplitList(next.Url)], saved.Url, savedKeys, version,
             CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate)), ReenterApiKey);
+
+    /// <summary>
+    /// The stored keys, each at its server's place in <paramref name="urls"/> as stored; a server without one has an empty place.
+    /// Null when the lists don't pair one to one (an import can leave that): then nobody can say whose key is whose.
+    /// </summary>
+    internal static IReadOnlyList<string?>? KeysAtPlaces(string urls, string? stored)
+    {
+        var places = urls.Split(',');
+        var keys = (stored ?? string.Empty).Split(',', StringSplitOptions.TrimEntries);
+        if (keys.Length == places.Count(url => !string.IsNullOrWhiteSpace(url)))
+        {
+            return ServerKeys.AtPlaces(urls, keys);
+        }
+
+        // Or with the same empty places as the URLs.
+        return keys.Length == places.Length && !keys.Where((key, i) => key.Length > 0 && string.IsNullOrWhiteSpace(places[i])).Any() ? keys : null;
+    }
 
     internal static bool KeepsApiKeys(string? apiKeys) => SecretStore.KeepsStored(apiKeys);
 
