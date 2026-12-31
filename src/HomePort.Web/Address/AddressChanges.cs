@@ -475,6 +475,7 @@ internal sealed partial class AddressChanges(
             By = call.Caller.Username,
             Previous = settings.Saved,
             OldHosts = [.. new[] { now.PortalHost ?? requestHost }.Concat(now.AdditionalHosts.Select(UnknownHosts.OwnName)).OfType<string>().Distinct()],
+            OldOrigin = now.PortalOrigin,
             ChecksConnection = checksConnection,
         };
     }

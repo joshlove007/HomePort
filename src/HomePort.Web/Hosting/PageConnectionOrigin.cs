@@ -40,7 +40,8 @@ internal static partial class PageConnectionOrigin
     /// Whether <paramref name="origin"/> is the address this request came to: its <c>Host</c> with the port (so every name
     /// HomePort answers to counts, each for itself), the host a trusted proxy names, or <c>PublicUrl</c>, for a proxy that
     /// passes the host on without its port. The scheme isn't compared: a proxy may not say that the browser used https.
-    /// <c>PublicUrl</c> is read each time, so a changed address counts at once.
+    /// <c>PublicUrl</c> is read each time, so a changed address counts at once; the old one still does until the change is
+    /// confirmed or undone, so the page there can undo it.
     /// </summary>
     private static bool IsOwnAddress(HttpContext http, string origin)
     {
@@ -49,8 +50,10 @@ internal static partial class PageConnectionOrigin
             return false;
         }
 
-        return Same(http.Request.Host.Value) || Same(TrustedProxy.ForwardedHost(http)) ||
-               (Uri.TryCreate(http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl, UriKind.Absolute, out var home) && Same(home.Authority));
+        var address = http.RequestServices.GetRequiredService<HomePortOptions>().Address;
+        return Same(http.Request.Host.Value) || Same(TrustedProxy.ForwardedHost(http)) || SameAs(address.PublicUrl) || SameAs(address.PendingOrigin);
+
+        bool SameAs(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var home) && Same(home.Authority);
 
         // Read with the page's scheme, so a port left out means the same default on both sides.
         bool Same(string? authority) =>

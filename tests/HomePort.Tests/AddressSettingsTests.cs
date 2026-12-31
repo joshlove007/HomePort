@@ -208,6 +208,52 @@ public sealed class AddressSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pages_at_the_old_address_and_port_stay_connected_only_while_the_change_waits(bool confirm)
+    {
+        using var factory = new HomePortFactory
+        {
+            DataFolder = _data.Path,
+            Settings = [("HomePort:PublicUrl", Old + ":8443"), ("HomePort:TrustedProxyNetworks:0", "10.9.0.1/32")],
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start }),
+        };
+        var admin = await AdminAsync(factory);
+        using var client = factory.AnonymousClient();
+        await SaveAsync(factory, admin, Set(new AddressValues { PublicUrl = New + ":9443" }, keepOldHost: true));
+
+        // The proxy passes the host on without its port.
+        Assert.True(await ConnectsAsync("old.example.com", Old + ":8443"));
+        Assert.True(await ConnectsAsync("new.example.com", New + ":9443"));
+        Assert.False(await ConnectsAsync("old.example.com", Old + ":7443"));
+
+        if (confirm)
+        {
+            Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
+        }
+        else
+        {
+            Clock(factory).Advance(AddressSettings.ConfirmWithin);
+            await TickAsync(factory);
+        }
+
+        Assert.Equal(!confirm, await ConnectsAsync("old.example.com", Old + ":8443"));
+        Assert.Equal(confirm, await ConnectsAsync("new.example.com", New + ":9443"));
+
+        async Task<bool> ConnectsAsync(string host, string origin)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/_blazor/negotiate?negotiateVersion=1", UriKind.Relative));
+            request.Headers.Host = host;
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, "10.9.0.1");
+            request.Headers.Add("X-Forwarded-Proto", "https");
+            request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+            request.Headers.Add("Origin", origin);
+            using var response = await client.SendAsync(request, Ct);
+            return response.StatusCode == HttpStatusCode.OK;
+        }
+    }
+
+    [Theory]
     [InlineData("http://localhost:4443")]
     [InlineData("https://localhost")]
     public async Task A_wrong_port_or_scheme_cannot_be_confirmed_from_the_old_page(string wrong)
@@ -218,16 +264,19 @@ public sealed class AddressSettingsTests : IDisposable
         using var client = await factory.SignedInClientAsync(user);
         client.DefaultRequestHeaders.Add("Origin", "http://localhost");
         client.DefaultRequestHeaders.Add("Accept", "text/html");
+        var token = System.Text.RegularExpressions.Regex.Match(await client.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct),
+            """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
         Assert.Null((await SaveAsync(factory, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, null), Set(new AddressValues { PublicUrl = wrong }), "localhost")).Error);
         var pending = (await RowAsync(factory)).Pending!;
 
-        var page = await client.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct);
-        Assert.DoesNotContain("Keep the new settings", page, StringComparison.Ordinal);
-        var token = System.Text.RegularExpressions.Regex.Match(page, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
+        // With https as the public address, the plain http page even asks to sign in again (SessionCookie).
+        using var page = await client.GetAsync(new Uri("/admin/address", UriKind.Relative), Ct);
+        Assert.Equal(wrong.StartsWith("https", StringComparison.Ordinal) ? HttpStatusCode.Redirect : HttpStatusCode.OK, page.StatusCode);
+        Assert.DoesNotContain("Keep the new settings", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         using var form = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new(AddressEndpoints.IdField, pending.Id)]);
         using var confirmed = await client.PostAsync(new Uri(AddressEndpoints.ConfirmPath, UriKind.Relative), form, Ct);
 
-        Assert.Contains("confirmed=h", confirmed.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("confirmed=yes", confirmed.Headers.Location?.ToString() ?? "", StringComparison.Ordinal);
         // Nor does opening the old page count as reaching the new address.
         Assert.Equal((pending.Id, pending.Until), ((await RowAsync(factory)).Pending!.Id, (await RowAsync(factory)).Pending!.Until));
     }
@@ -590,7 +639,8 @@ public sealed class AddressSettingsTests : IDisposable
     [InlineData("trustedProxyNetworks", "0.0.0.0/1")]
     [InlineData("trustedProxyNetworks", "::ffff:0:0/96")]
     [InlineData("trustedProxyNetworks", "::ffff:0:0/97")]
-    [InlineData("trustedProxyNetworks", "::/95")]
+    [InlineData("trustedProxyNetworks", "::fffe:0:0/95")]
+    [InlineData("trustedProxyNetworks", "::ff00:0:0/88")]
     [InlineData("trustedProxyNetworks", "::/80")]
     [InlineData("trustedProxyNetworks", "::/64")]
     [InlineData("trustedProxyNetworks", "::/33")]

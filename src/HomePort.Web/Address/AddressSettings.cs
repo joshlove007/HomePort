@@ -63,6 +63,12 @@ internal sealed class PendingAddress
     /// <summary>HomePort's names before the change: they still answer while it waits, so the old page can undo it.</summary>
     public List<string> OldHosts { get; set; } = [];
 
+    /// <summary>
+    /// The public address's origin before the change, port included: pages open there keep their live connection while it
+    /// waits, also behind a proxy that passes the host on without its port.
+    /// </summary>
+    public string? OldOrigin { get; set; }
+
     /// <summary>The change touches the public address or the proxies, so the confirming request must arrive as it should.</summary>
     public bool ChecksConnection { get; set; }
 }
@@ -211,7 +217,7 @@ internal sealed class AddressSettings
 /// </summary>
 internal sealed class AddressSnapshot
 {
-    private AddressSnapshot(AddressValues values, IEnumerable<string> pendingHosts, IEnumerable<string> formerCookieDomains)
+    private AddressSnapshot(AddressValues values, PendingAddress? pending, IEnumerable<string> formerCookieDomains)
     {
         PublicUrl = values.PublicUrl;
         TrustedProxyNetworks = (values.TrustedProxyNetworks ?? []).AsReadOnly();
@@ -219,7 +225,8 @@ internal sealed class AddressSnapshot
         FrameAncestors = (values.FrameAncestors ?? []).AsReadOnly();
         CookieDomain = values.CookieDomain;
         AdditionalHosts = (values.AdditionalHosts ?? []).AsReadOnly();
-        PendingHosts = [.. pendingHosts];
+        PendingHosts = [.. pending?.OldHosts ?? []];
+        PendingOrigin = pending?.OldOrigin;
         FormerCookieDomains = [.. formerCookieDomains.Where(domain => !SameDomain(domain, CookieDomain))];
         if (Uri.TryCreate(PublicUrl, UriKind.Absolute, out var url))
         {
@@ -246,6 +253,9 @@ internal sealed class AddressSnapshot
     /// <summary>Names that only answer while a change waits to be confirmed.</summary>
     public IReadOnlyList<string> PendingHosts { get; }
 
+    /// <summary>The old public address's origin, only while a change waits (<see cref="PendingAddress.OldOrigin"/>).</summary>
+    public string? PendingOrigin { get; }
+
     public IReadOnlyList<string> FormerCookieDomains { get; }
 
     /// <summary><see cref="PublicUrl"/>'s host, lower case.</summary>
@@ -258,7 +268,7 @@ internal sealed class AddressSnapshot
     public IReadOnlyList<string> FrameOrigins { get; }
 
     /// <summary>The Compose values as they are; startup refuses the ones HomePort can't use.</summary>
-    public static AddressSnapshot FromCompose(AddressValues compose) => new(compose, [], []);
+    public static AddressSnapshot FromCompose(AddressValues compose) => new(compose, null, []);
 
     /// <summary>
     /// <paramref name="settings"/> over <paramref name="compose"/>. A saved value HomePort can't use (edited by hand, say)
@@ -310,7 +320,7 @@ internal sealed class AddressSnapshot
             return null;
         }
 
-        return (new AddressSnapshot(saved.Over(compose), settings.Pending?.OldHosts ?? [], settings.FormerCookieDomains), unusable);
+        return (new AddressSnapshot(saved.Over(compose), settings.Pending, settings.FormerCookieDomains), unusable);
     }
 
     internal static bool SameDomain(string? a, string? b) =>
