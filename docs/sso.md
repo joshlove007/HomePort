@@ -207,7 +207,8 @@ with **Link my account** and **Unlink**. The buttons on the admin pages lead the
   HomePort two-factor code, or their password (HomePort's or the directory's), or a fresh sign-in at a provider that was
   linked before this session. An Admin or Co-Admin whose single sign-on confirms sensitive actions needs that, with its
   second step, or a HomePort code; a password alone isn't enough. Someone with none of these (Plex only) signs out and in
-  again and has 10 minutes. Each confirmation counts for one link or unlink. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
+  again and has 10 minutes. A code or a fresh sign-in at a provider counts for one
+  link or unlink. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
 - **HomePort asks the provider which account to use** (`prompt=select_account`, else `login`) and then shows the name and
   address it found. Nothing is linked before **Link this account**. A provider may ignore the prompt and use the account
   the browser is signed in with; then cancel, sign out there and start again.

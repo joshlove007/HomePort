@@ -24,9 +24,15 @@ internal static class LinkedSignIns
             .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
-    /// <summary>Those that sign in to the account right now: what's left after a password change or reset.</summary>
-    public static async Task<List<LinkedSignIn>> WorkingAsync(HomePortDb db, SettingsStore settings, int userId, CancellationToken cancellationToken) =>
-        [.. (await OfAsync(db, settings, userId, cancellationToken)).Where(l => l.Usable)];
+    /// <summary>
+    /// Those to name after a password change or reset, since they still get in. One whose provider is off counts too, because
+    /// it's back once that's turned on. While HomePort follows SHIP, only that SHIP gets anybody in.
+    /// </summary>
+    public static async Task<List<LinkedSignIn>> AfterPasswordAsync(HomePortDb db, SettingsStore settings, int userId, CancellationToken cancellationToken)
+    {
+        var following = await ShipMode.IsOnAsync(db, cancellationToken);
+        return [.. (await OfAsync(db, settings, userId, cancellationToken)).Where(l => l.Usable || !following)];
+    }
 
     /// <summary>"Keycloak", "Google and Keycloak", "Entra, Google and Keycloak".</summary>
     public static string Names(IReadOnlyList<LinkedSignIn> links) =>

@@ -21,6 +21,9 @@ internal sealed record SignInProofOffer(bool Code, bool Password, IReadOnlyList<
     /// <summary>HomePort follows SHIP for this person, so only SHIP counts.</summary>
     public bool Following { get; init; }
 
+    /// <summary>The fresh sign-in or password behind <see cref="Confirmed"/>, or null when it's their sign-in just now.</summary>
+    public SignInProof.FreshSignIn? Remembered { get; init; }
+
     /// <summary>What to do when there's nothing to ask for.</summary>
     public string Missing => Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
 
@@ -108,11 +111,9 @@ internal static class SignInProof
         var offer = await OfferAsync(services, caller, user, justNow, cancellationToken);
         if (offer.Confirmed)
         {
+            services.GetRequiredService<IMemoryCache>().Remove(Key(caller.SessionId!));
             // Two requests at the same moment can't both use what's remembered.
-            var cache = services.GetRequiredService<IMemoryCache>();
-            var once = !cache.TryGetValue(Key(caller.SessionId!), out FreshSignIn? fresh) || fresh!.Use();
-            cache.Remove(Key(caller.SessionId!));
-            return once ? (user.SecurityStamp, default) : (null, SignInProofProblem.Ask);
+            return offer.Remembered?.Use() == false ? (null, SignInProofProblem.Ask) : (user.SecurityStamp, default);
         }
 
         if (offer.Code && !string.IsNullOrWhiteSpace(code))
@@ -328,7 +329,7 @@ internal static class SignInProof
             return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
         }
 
-        if (await RememberedAsync(call.Services, call.Caller.SessionId!, user, cancellationToken))
+        if (await RememberedAsync(call.Services, call.Caller.SessionId!, user, cancellationToken) is not null)
         {
             return null;
         }
@@ -371,11 +372,11 @@ internal static class SignInProof
     private static void Forget(AdminCall call) => UsedUp(call.Services, call.Caller);
 
     // While following SHIP, only a sign-in there counts.
-    private static async Task<bool> RememberedAsync(IServiceProvider services, string sessionId, User user, CancellationToken cancellationToken)
+    private static async Task<FreshSignIn?> RememberedAsync(IServiceProvider services, string sessionId, User user, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         return services.GetRequiredService<IMemoryCache>().TryGetValue(Key(sessionId), out FreshSignIn? fresh) && fresh!.Stamp == user.SecurityStamp &&
-            (!await ShipMode.FollowsAsync(db, user, cancellationToken) || await ShipMode.IsShipAsync(db, fresh.Provider, fresh.Issuer, cancellationToken));
+            (!await ShipMode.FollowsAsync(db, user, cancellationToken) || await ShipMode.IsShipAsync(db, fresh.Provider, fresh.Issuer, cancellationToken)) ? fresh : null;
     }
 
     private static async Task<SignInProofOffer> OfferAsync(IServiceProvider services, CurrentUser caller, User user, bool justNow, CancellationToken cancellationToken)
@@ -383,9 +384,9 @@ internal static class SignInProof
         var sessionId = caller.SessionId!;
         var db = services.GetRequiredService<HomePortDb>();
         var following = await ShipMode.FollowsAsync(db, user, cancellationToken);
-        if (await RememberedAsync(services, sessionId, user, cancellationToken))
+        if (await RememberedAsync(services, sessionId, user, cancellationToken) is { } remembered)
         {
-            return SignInProofOffer.None with { Confirmed = true };
+            return SignInProofOffer.None with { Confirmed = true, Remembered = remembered };
         }
 
         var settings = await StepUp.SettingsAsync(services, cancellationToken);
@@ -435,7 +436,7 @@ internal static class SignInProof
             ? await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken)
             : null;
 
-    private sealed record FreshSignIn(string Stamp, string Provider, string Issuer)
+    internal sealed record FreshSignIn(string Stamp, string Provider, string Issuer)
     {
         private int _used;
 
