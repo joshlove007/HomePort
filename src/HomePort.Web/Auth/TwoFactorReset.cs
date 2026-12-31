@@ -7,11 +7,17 @@ namespace HomePort.Web.Auth;
 /// <summary>
 /// Lets an admin turn off someone's two-factor sign-in, for a lost phone or a TOTP secret that can no longer be
 /// decrypted: <c>POST /admin/users/{id}/reset-2fa</c> (antiforgery token, Admin only). The person can then sign in with
-/// their password and set it up again.
+/// their password and set it up again. An Admin's or Co-Admin's takes <c>current_password</c> or <c>code</c> in the form
+/// (<see cref="Oidc.SignInProof"/>).
 /// </summary>
 internal static class TwoFactorReset
 {
     public static string PathFor(int userId) => $"/admin/users/{userId.ToString(System.Globalization.CultureInfo.InvariantCulture)}/reset-2fa";
+
+    public const string OwnNeedsCode = "Turn off your own two-factor sign-in under Account > Security, with a code or a recovery code. Without either, ask another Admin or use \"admin reset-2fa\" on the server.";
+
+    /// <summary>Whether someone would turn off their own from their session: that takes a code, on the account page.</summary>
+    public static bool IsOwn(CurrentUser caller, int userId) => caller.Id == userId && caller.SessionId is not null;
 
     public static void MapTwoFactorResetEndpoint(this IEndpointRouteBuilder app) =>
         app.MapPost("/admin/users/{id:int}/reset-2fa", async (int id, HttpContext http, IAntiforgery antiforgery, HomePortDb db, SecretStore secrets, TimeProvider time) =>
@@ -21,7 +27,25 @@ internal static class TwoFactorReset
                 return Results.BadRequest();
             }
 
-            return await ResetAsync(db, secrets, time, id, CurrentUser.From(http), http.RequestAborted) ? Results.NoContent() : Results.NotFound();
+            var caller = CurrentUser.From(http);
+            if (IsOwn(caller, id))
+            {
+                return Results.Text(OwnNeedsCode, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (await Users.UserFormSave.IsAdminAsync(db, id, http.RequestAborted))
+            {
+                // The antiforgery token may have come in a header, without a form.
+                var form = http.Request.HasFormContentType ? await http.Request.ReadFormAsync(http.RequestAborted) : FormCollection.Empty;
+                var (stamp, refused) = await Oidc.SignInProof.ForApiAsync(
+                    http, caller, form["code"], form["current_password"], "resetting an Admin's or Co-Admin's two-factor sign-in", passwordField: "current_password");
+                if ((refused ?? await Oidc.SignInProof.StillAsync(db, caller, stamp, http.RequestAborted)) is { } error)
+                {
+                    return Results.Text(error.Message, statusCode: error.Status);
+                }
+            }
+
+            return await ResetAsync(db, secrets, time, id, caller, http.RequestAborted) ? Results.NoContent() : Results.NotFound();
         }).RequireGroup(GroupLevels.Admin);
 
     /// <summary>Removes the user's TOTP secret, recovery codes and last used step, and records who did it. False when there's no such user, or it's the Local account, which always needs it.</summary>

@@ -282,7 +282,7 @@ public sealed class EdgeTests : IAsyncDisposable
         async Task<T> CallAsync<T>(Func<AdminCall, Task<T>> action)
         {
             await using var scope = _factory.Services.CreateAsyncScope();
-            return await action(AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, admin.GroupId, null)));
+            return await action(Confirmed.Page(scope.ServiceProvider, admin));
         }
 
         var token = await CallAsync(async call => (await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest("certificates", 30, [AgentScopes.CertificatesRead]), Ct)).Created!.Token);
@@ -435,8 +435,7 @@ public sealed class EdgeTests : IAsyncDisposable
         async Task<string> TokenAsync(params string[] scopes)
         {
             await using var scope = _factory.Services.CreateAsyncScope();
-            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, admin.GroupId, null));
-            var (token, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest("script", 30, scopes), Ct);
+            var (token, error) = await Confirmed.TokenAsync(scope.ServiceProvider, admin, "script", 30, scopes, Ct);
             Assert.Null(error);
             return token!.Token;
         }

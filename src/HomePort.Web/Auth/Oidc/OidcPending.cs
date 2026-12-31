@@ -47,6 +47,9 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>Set to confirm a sensitive action (<c>OidcConfirm</c>) for the session with this handle rather than sign in.</summary>
     public string? Confirm { get; init; }
 
+    /// <summary>With <see cref="Confirm"/>: to change how they sign in (<see cref="SignInProof"/>), not for a sensitive action.</summary>
+    public bool ForSignIns { get; init; }
+
     /// <summary>When this attempt began, in milliseconds (<see cref="Created"/> is whole seconds): a logout from then on ends it.</summary>
     public long StartedMs { get; init; }
 
@@ -56,21 +59,25 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     // A confirmation's state starts with it, so an answer whose cookie is gone still goes back there, not to the sign-in page.
     private const char ConfirmMark = 'c';
 
+    // The same for confirming a change to how they sign in (ForSignIns), which goes back to the account page.
+    private const char SignInsMark = 's';
+
     private const int StateLength = 32;
 
     /// <summary>
     /// Fresh state and nonce (32 random hex digits) and PKCE verifier (32 random bytes, hex), as Organizr makes them, but
     /// the state's last digit is the slot its cookie is in.
     /// </summary>
-    public static OidcPending Create(string providerId, DateTimeOffset now, string? returnUrl, int? linkUserId, int slot, bool confirm = false) => new(
+    public static OidcPending Create(string providerId, DateTimeOffset now, string? returnUrl, int? linkUserId, int slot, bool confirm = false, bool forSignIns = false) => new(
         providerId,
-        (confirm ? ConfirmMark.ToString() : string.Empty) + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(StateLength / 2))[..^1] + slot.ToString(CultureInfo.InvariantCulture),
+        (!confirm ? string.Empty : forSignIns ? SignInsMark.ToString() : ConfirmMark.ToString()) + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(StateLength / 2))[..^1] + slot.ToString(CultureInfo.InvariantCulture),
         Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
         Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
         now.ToUnixTimeSeconds(),
         returnUrl,
         linkUserId)
     {
+        ForSignIns = forSignIns,
         StartedMs = now.ToUnixTimeMilliseconds(),
     };
 
@@ -139,7 +146,10 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     }
 
     /// <summary>Whether a confirmation (<see cref="Confirm"/>) was started with <paramref name="state"/>, by its looks: anyone can make one up.</summary>
-    public static bool IsConfirmation(string state) => state.Length == StateLength + 1 && state[0] == ConfirmMark && CookieFor(state) is not null;
+    public static bool IsConfirmation(string state) => state.Length == StateLength + 1 && state[0] is ConfirmMark or SignInsMark && CookieFor(state) is not null;
+
+    /// <summary>Whether that confirmation was <see cref="ForSignIns"/>, by its looks as well.</summary>
+    public static bool IsForSignIns(string state) => IsConfirmation(state) && state[0] == SignInsMark;
 
     // The state comes from the address, so only a slot's own digit names a cookie.
     private static string? CookieFor(string state) =>

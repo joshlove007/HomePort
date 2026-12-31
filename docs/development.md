@@ -251,6 +251,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   emailed once it's committed (`HomePortDb.OnCommit`). So that the check can't be walked around, the compat
   `PUT /api/v2/users/{id}` asks the same of anyone changing their own user name, password or primary address
   (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
+- **Confirming it's you** for who can sign in (`Auth/Oidc/SignInProof.cs`): `RequireAsync` or `GuardAsync` for a change to
+  an account or token on a page, `Confirmation` for the sign-in settings, `ForApiAsync` then `StillAsync` in an API. The
+  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match.
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
@@ -1095,12 +1098,35 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
   (every one that fits, the rest under More, which is marked when the open section is there; when they don't all fit
   with their icons, the icons in the bar go first, and stay in the menu; at 700px and below one menu, whose button is
-  the app's name), the badge on
+  the app's name; the same sections sent again only move the mark, so the keyboard's place stays, and the last
+  page's sections stay for up to 4 seconds while an app's next page hasn't sent its own), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
   under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
+
+### SHIP's pages while HomePort follows it
+
+`ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,
+else links and the `admin.user` card for the caller. The addresses come from the manifest's `manage` object
+(`DockManage`, Dock protocol §11.5). For a docked SHIP that's the approved snapshot, and nothing for somebody who can't
+open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHIP behind the page when that's older than
+10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
+button out.
+
+- Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
+  (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back.
+- Read SHIP because of something a person did only through `ShipRefresh.RequestAsync(person)`. It merges requests into at
+  most one read every 2 seconds, and a request made during a read gets another read after it. While SHIP is failing, only
+  `person: true` (somebody came back to the page) tries before the next read is due.
+- `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
+  only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
+  server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
+  `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
+  Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be
+  saved is logged and counts as unknown.
 
 ### Iframe security
 
@@ -1323,7 +1349,9 @@ publish):
   upstream help content, Organizr's own pages and settings forms, mailing users) answer **501** with a "not supported
   in HomePort" message after the spec's level check, and never fetch or run anything.
 - Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
-  reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
+  reuse HomePort's own rules. **2FA**: `POST /2fa/google` first wants the person to confirm it's them
+  (`Auth/Oidc/SignInProof.cs`, as on the account page): `current_password` in the body, or what its 403 says to do. The
+  set-up then only works for that session and security stamp. It's kept for 15 minutes in the secret
   `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code
   against it, `PUT /2fa` turns 2FA on only after a checked code (or with `code` in its body) and answers the recovery
   codes once, `DELETE /2fa` needs a current or recovery code in its JSON body, counts towards the sign-in lockout, and checks
@@ -1476,11 +1504,11 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row); what doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
-  sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
+  sends one server's token to another. Two retries with backoff, waited out without holding a worker and then in line with the rest, through email
   (`Mailer`, to each address of each chosen account still in the Admin group separately, so only a refused address is
   retried and audited; each account's further addresses go after everything else without holding a worker; each try first checks the
   account is still an Admin, enabled, unlocked and has that address), a webhook (JSON `POST`, header

@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
 
@@ -165,6 +166,13 @@ internal static class ApiTokensAdmin
             return (null, unconfirmed);
         }
 
+        // Every other token a person makes: it outlives their session, and a password change. The setup call has its own token.
+        if (!request.Scopes.Contains(AgentScopes.AdminHigh) && !certificates && !request.NeverExpires && call.Via.Kind is not (AdminVia.Cli or AdminVia.Setup) &&
+            await SignInProof.RequireAsync(call, request.TwoFactorCode, "token-create-code", cancellationToken) is { } notConfirmed)
+        {
+            return (null, notConfirmed);
+        }
+
         return (await WriteAsync(call, owner, row!, cancellationToken), null);
     }
 
@@ -252,19 +260,13 @@ internal static class ApiTokensAdmin
         AdminAudit.Add(call, NeverExpiresAction, string.Create(CultureInfo.InvariantCulture, $"API token {id}"));
 
     private static async Task<AdminError?> CheckNeverExpiresCodeAsync(AdminCall call, User owner, string? code, CancellationToken cancellationToken) =>
-        await FreshCode.CheckAsync(call, owner, code, "token-never-expires-code", cancellationToken) switch
-        {
-            FreshCodeResult.Ok => null,
-            FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.never-expires-code-limit"),
-            FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.never-expires-code"),
-            _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.never-expires-needs-2fa"),
-        };
+        (await SignInProof.RequireSecondStepAsync(call, owner, code, "token-never-expires-code", cancellationToken)).Named("token.never-expires-");
 
     /// <summary>
     /// Pushes a token's end date out to <paramref name="days"/> from now, up to its kind's maximum, so whatever uses it
-    /// keeps working without a new token. Only its owner, on the API tokens page; an <c>admin:high</c> one again for 24
-    /// hours once they confirm it's them. One that never expires gets an end date again, any within the maximum. An ended
-    /// or revoked token stays ended.
+    /// keeps working without a new token. Only its owner, on the API tokens page, confirming it's them; an <c>admin:high</c>
+    /// one again for 24 hours. One that never expires gets an end date again, any within the maximum, without asking. An
+    /// ended or revoked token stays ended.
     /// </summary>
     public static async Task<AdminError?> ExtendAsync(AdminCall call, int id, int days, string? twoFactorCode, CancellationToken cancellationToken)
     {
@@ -291,6 +293,12 @@ internal static class ApiTokensAdmin
         if (high && await CheckOnPageAsync(call, row.User!, AgentScopes.AdminHigh, twoFactorCode, cancellationToken) is { } refused)
         {
             return refused;
+        }
+
+        // Giving one that never expires an end date only takes something away.
+        if (!high && !row.NeverExpires && await SignInProof.RequireAsync(call, twoFactorCode, "token-extend-code", cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
         }
 
         row.Expires = expires;
@@ -364,14 +372,13 @@ internal static class ApiTokensAdmin
         var networksWidened = NetworksWidened(oldNetworks, networks);
         if (scopeWidened || networksWidened)
         {
-            if (await FreshCode.CheckAsync(call, row.User!, twoFactorCode, "token-update-code", cancellationToken) is var result && result != FreshCodeResult.Ok)
+            // certificates:write takes a second step, as when making the token.
+            var unconfirmed = NeedsSecondStep(scopes) && !NeedsSecondStep(oldScopes)
+                ? await SignInProof.RequireSecondStepAsync(call, row.User!, twoFactorCode, UpdatePurpose, cancellationToken)
+                : await SignInProof.RequireAsync(call, twoFactorCode, UpdatePurpose, cancellationToken);
+            if (unconfirmed is not null)
             {
-                return result switch
-                {
-                    FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.update-code-limit"),
-                    FreshCodeResult.NoTwoFactor => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.update-needs-2fa"),
-                    _ => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.update-code"),
-                };
+                return unconfirmed.Named("token.update-");
             }
         }
 
@@ -405,6 +412,11 @@ internal static class ApiTokensAdmin
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;
     }
+
+    private const string UpdatePurpose = "token-update-code";
+
+    /// <summary>Whether a token like this is only made with a second step, not with a password alone.</summary>
+    public static bool NeedsSecondStep(IEnumerable<string> scopes) => scopes.Any(scope => scope is AgentScopes.AdminHigh or AgentScopes.CertificatesWrite);
 
     /// <summary>Whether a newly allowed network includes anything outside the old restriction.</summary>
     public static bool NetworksWidened(string? oldNetworks, string? newNetworks)
@@ -614,7 +626,7 @@ internal static class ApiTokensAdmin
 
     /// <summary>
     /// <see cref="AgentScopes.AdminHigh"/> and <see cref="AgentScopes.CertificatesWrite"/> only from an Admin on the API tokens page, who confirms it's them
-    /// (<see cref="FreshCode"/>).
+    /// (<see cref="SignInProof.RequireSecondStepAsync"/>).
     /// </summary>
     private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, User owner, string scope, string? code, CancellationToken cancellationToken)
     {
@@ -625,13 +637,7 @@ internal static class ApiTokensAdmin
                 scope + " is only given on the API tokens page, by the Admin the token is for, confirming it's them.", Code: "token.high-needs-page");
         }
 
-        return await FreshCode.CheckAsync(call, owner, code, "admin-high-code", cancellationToken) switch
-        {
-            FreshCodeResult.Ok => null,
-            FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "token.high-code-limit"),
-            FreshCodeResult.Wrong => new AdminError(StatusCodes.Status422UnprocessableEntity, "That code didn't work. Use the current code from your authenticator app.", Code: "token.high-code"),
-            _ => new AdminError(StatusCodes.Status409Conflict, FreshCode.NothingToConfirmWith, Code: "token.high-needs-2fa"),
-        };
+        return (await SignInProof.RequireSecondStepAsync(call, owner, code, "admin-high-code", cancellationToken)).Named("token.high-");
     }
 
     /// <summary>The tokens, newest first, from <paramref name="afterId"/> (a page's cursor) on.</summary>

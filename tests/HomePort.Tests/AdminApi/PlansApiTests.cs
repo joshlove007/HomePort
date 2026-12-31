@@ -1228,7 +1228,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     {
         var owner = await Factory.AddUserAsync(Unique("plans-admin"), GroupLevels.Admin);
         await using var scope = Factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         var days = kind == ApiToken.KindService ? ApiTokensAdmin.ServiceDefaultDays : ApiTokensAdmin.AgentDefaultDays;
         var (created, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, days, scopes)
         {

@@ -1,0 +1,35 @@
+@using HomePort.Web.Components.Portal
+@using HomePort.Web.Dock
+
+@* SHIP's card for one person, right in HomePort's list. SHIP decides what the admin may do there. *@
+<MudDialog>
+    <DialogContent>
+        <DockSurfaceFrame View="Card" Title="@($"{Card.TabName}: {Name}")" Subject="@Subject" Back="users" />
+    </DialogContent>
+    <DialogActions>
+        @if (Edit is not null)
+        {
+            <MudButton Href="@Edit.Href" data-hp-ship="@Subject" data-enhance-nav="false">Details and groups</MudButton>
+        }
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="() => Dialog.Close()">Done</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public DockSurfaceView Card { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Their id in SHIP.</summary>
+    [Parameter, EditorRequired]
+    public string Subject { get; set; } = string.Empty;
+
+    /// <summary>Their own page in SHIP's tab.</summary>
+    [Parameter]
+    public ShipLink? Edit { get; set; }
+}

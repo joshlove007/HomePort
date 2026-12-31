@@ -9,14 +9,17 @@ internal static class ShipPreview
 {
     private static readonly (string Title, Func<ShipPlanRow, bool> Has)[] Order =
     [
+        ("Old accounts with the same user name", r => r.IsOldAccount),
+        ("Blocked now, and SHIP gives them access", r => r.IsBlockedNow),
         ("Would lose access", r => r.Outcome == ShipOutcome.LosesAccess),
         ("Would lose access: not in a linked group", r => r is { Outcome: ShipOutcome.NotInLinkedGroup, AccountId: not null }),
         ("Would get a lower level", r => r.Outcome == ShipOutcome.LevelChange && r.After > r.Before),
-        ("New Admins and Co-Admins", r => r.Outcome is ShipOutcome.LevelChange or ShipOutcome.NewAccount && r.After <= GroupLevels.CoAdmin),
+        ("New Admins and Co-Admins", r => r.Outcome is ShipOutcome.LevelChange or ShipOutcome.NewAccount or ShipOutcome.GetsAccessBack && r.After <= GroupLevels.CoAdmin),
         ("Admins and Co-Admins matched by user name", r => r.NeedsTick && r.Outcome != ShipOutcome.CantTell),
         ("Needs sorting out first", r => r.Outcome == ShipOutcome.Conflict),
         ("Can't tell yet", r => r.Outcome == ShipOutcome.CantTell),
         ("Would get a higher level", r => r.Outcome == ShipOutcome.LevelChange),
+        ("Would get access back", r => r.Outcome == ShipOutcome.GetsAccessBack),
         ("Would get an account", r => r.Outcome == ShipOutcome.NewAccount),
         ("Not in a linked group, so no account", r => r.Outcome == ShipOutcome.NotInLinkedGroup),
         ("Stays disabled", r => r.Outcome == ShipOutcome.StaysDisabled),
