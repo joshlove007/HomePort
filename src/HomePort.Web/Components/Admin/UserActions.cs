@@ -36,7 +36,8 @@ internal sealed record UserMenuFacts(
     bool CanLinkDirectory,
     bool HasSsoLinks,
     bool CanMakeLocal = false,
-    bool FollowsShip = false);
+    bool FollowsShip = false,
+    bool IsAdmin = false);
 
 /// <summary>
 /// The users table's per-person menu: labelled items instead of a row of icons, and a confirmation for everything that
@@ -45,11 +46,18 @@ internal sealed record UserMenuFacts(
 /// </summary>
 internal static class UserMenu
 {
+    public static string ResetTwoFactorQuestion(string name) => $"Turn off {name}'s two-factor sign-in? They sign in with their password alone until they set it up again.";
+
+    public static string LinkDirectoryQuestion(string name) =>
+        $"Let the directory account named '{name}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.";
+
+    // Changing their own password or turning off their own two-factor sign-in is on the account page, which asks for the
+    // current password or a code.
     public static IReadOnlyList<UserMenuItem> For(UserMenuFacts user)
     {
         var name = user.Username;
         var items = new List<UserMenuItem>();
-        if (user.CanManage && user.HasPassword)
+        if (user.CanManage && user.HasPassword && !user.IsSelf)
         {
             // Opens the password dialog, which is its own confirmation.
             items.Add(new(UserAction.ResetPassword, "Reset password…", MudBlazor.Icons.Material.Outlined.Password));
@@ -64,16 +72,17 @@ internal static class UserMenu
                     : $"End all of {name}'s sessions? They'll have to sign in again.", "Sign out")));
         }
 
-        if (user.CallerIsAdmin && user.HasTwoFactor)
+        if (user.CallerIsAdmin && user.HasTwoFactor && !user.IsSelf)
         {
             items.Add(new(UserAction.ResetTwoFactor, "Reset two-factor sign-in…", MudBlazor.Icons.Material.Outlined.PhonelinkErase,
-                new("Reset two-factor sign-in", $"Turn off {name}'s two-factor sign-in? They sign in with their password alone until they set it up again.", "Reset")));
+                // An Admin's or Co-Admin's opens a dialog that also confirms it's you.
+                user.IsAdmin ? null : new("Reset two-factor sign-in", ResetTwoFactorQuestion(name), "Reset")));
         }
 
         if (user.CallerIsAdmin && user.CanLinkDirectory)
         {
             items.Add(new(UserAction.LinkDirectory, "Link to directory…", MudBlazor.Icons.Material.Outlined.AccountTree,
-                new("Link to directory", $"Let the directory account named '{name}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.", "Link")));
+                user.IsAdmin ? null : new("Link to directory", LinkDirectoryQuestion(name), "Link")));
         }
 
         if (user.CallerIsAdmin && user.CanMakeLocal)

@@ -20,6 +20,7 @@ internal static class DockGrants
         new("shortcuts", "Ctrl+K", "Let Ctrl+K inside {0} open HomePort's search."),
         new("surfaces", "Cards in HomePort's pages", "Show {0}'s own cards inside HomePort's account and admin pages."),
         new("status", "Account status", "Show {0}'s account status (locked, password expiry, recovery and second factor) in Admin › Users and on each person's Security page. Read from their browser with their {0} sign-in, for their own account and the ones they manage there."),
+        new("changes", "News of changes", "Let {0} say when a person or group changed there, so HomePort asks {0} for its people sooner. It never says who did what."),
     ];
 
     /// <summary>
@@ -35,7 +36,7 @@ internal static class DockGrants
     ];
 
     /// <summary>The capabilities that apply in a surface frame (protocol §8.3); the rest don't.</summary>
-    public static readonly string[] SurfaceCapabilities = ["theme", "surfaces"];
+    public static readonly string[] SurfaceCapabilities = ["theme", "surfaces", "changes"];
 
     /// <summary>
     /// Browser features a docked app may be given in the iframe's <c>allow</c> (protocol §17). Passkeys

@@ -354,7 +354,7 @@ public sealed class LocalAccountTests : IDisposable
         RunAsync(services => LocalAccount.SaveAsync(AdminCall.ForCommandLine(services), Name, password, _secret, null, null, Ct));
 
     private Task<(IReadOnlyList<string>? Codes, AdminError? Error)> SaveAsync(User caller, string name, string password, string code) =>
-        RunAsync(services => LocalAccount.SaveAsync(AdminCall.ForPage(services, new CurrentUser(caller.Id, caller.Username, caller.GroupId, null)), name, password, _secret, code, null, Ct));
+        RunAsync(services => LocalAccount.SaveAsync(Confirmed.Page(services, caller), name, password, _secret, code, null, Ct));
 
     private Task<(IReadOnlyList<string>? Codes, AdminError? Error)> RunAsync(Func<IServiceProvider, Task<(IReadOnlyList<string>?, AdminError?)>> save) =>
         _fixture.WithScopeAsync(async services =>
@@ -366,7 +366,7 @@ public sealed class LocalAccountTests : IDisposable
 
     private Task<AdminError?> DeleteAsync(User caller, string? code = null) =>
         _fixture.WithScopeAsync(services => AdminWrite.RunAsync(services.GetRequiredService<HomePortDb>(),
-            () => LocalAccount.DeleteAsync(AdminCall.ForPage(services, new CurrentUser(caller.Id, caller.Username, caller.GroupId, null)), code, Ct), Ct));
+            () => LocalAccount.DeleteAsync(AdminCall.ForPage(services, new CurrentUser(caller.Id, caller.Username, caller.GroupId, "page")), code, Ct), Ct));
 
     private Task<bool> CountsAsync(int userId, int sessions, int links) =>
         _fixture.WithScopeAsync(async services =>

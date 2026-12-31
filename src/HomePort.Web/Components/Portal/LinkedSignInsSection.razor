@@ -50,9 +50,9 @@
             <form method="post" action="@(HttpContext.Request.PathBase + (_unlinking ? AccountLinkEndpoints.UnlinkPath : AccountLinkEndpoints.LinkPath))" class="hp-account-form hp-sign-in-confirm" data-enhance="false">
                 <AntiforgeryToken />
                 <input type="hidden" name="provider" value="@asking.Id" />
-                @if (_admin)
+                @if (_admin is not null)
                 {
-                    <input type="hidden" name="@AccountLinkEndpoints.AdminParameter" value="1" />
+                    <input type="hidden" name="@AccountLinkEndpoints.AdminParameter" value="@_admin" />
                 }
                 @if (_unlinking)
                 {
@@ -64,7 +64,7 @@
                 }
                 else if (_offer.SignInAgain)
                 {
-                    <p>Confirm it's you first. Your account has no password or code to ask for, so sign out, sign in again, and come back here within @(SignInProof.JustNow.TotalMinutes) minutes.</p>
+                    <p>Confirm it's you first. @(_offer.Following ? _offer.Missing : $"Your account has no password or code to ask for, so sign out, sign in again, and come back here within {SignInProof.JustNow.TotalMinutes} minutes.")</p>
                 }
                 else
                 {
@@ -90,7 +90,7 @@
                     {
                         <a class="hp-account-link" href="@OidcConfirm.SignInsUrl(provider.Id, Here(_unlinking ? AccountLinkEndpoints.AskUnlink : AccountLinkEndpoints.AskLink, asking.Id))">Confirm with @provider.Name</a>
                     }
-                    <a class="hp-account-link" href="@(_admin ? "admin/oidc" : Here())">Cancel</a>
+                    <a class="hp-account-link" href="@(AccountLinkEndpoints.AdminPageOf(_admin)?.TrimStart('/') ?? Here())">Cancel</a>
                 </div>
             </form>
         }
@@ -118,6 +118,10 @@
         </ul>
     </section>
 }
+@if (_loaded)
+{
+    @ChildContent
+}
 
 @code {
     [CascadingParameter]
@@ -127,7 +131,7 @@
     private List<StepUpProvider> _available = [];
     private StepUpProvider? _asking;
     private bool _unlinking;
-    private bool _admin;
+    private string? _admin;
     private bool _following;
     private bool _comesBack;
     private SignInProofOffer _offer = SignInProofOffer.None;
@@ -139,7 +143,7 @@
     private string? _warning;
 
     private string Here(string? result = null, string? provider = null) =>
-        AccountLinkEndpoints.PageWith(HttpContext.Request.PathBase, result, provider, _admin && result is not null);
+        AccountLinkEndpoints.PageWith(HttpContext.Request.PathBase, result, provider, result is null ? null : _admin);
 
     private string EndingText(string name) =>
         (_otherSessions, _thisSession) switch
@@ -152,7 +156,19 @@
             (var count, true) => $"You signed in with {name} here, so you'll be signed out, and in {count.ToString(CultureInfo.InvariantCulture)} other sessions too.",
         };
 
+    /// <summary>What comes after this section and reads the same database.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private bool _loaded;
+
     protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _loaded = true;
+    }
+
+    private async Task LoadAsync()
     {
         var caller = CurrentUser.From(HttpContext);
         if (caller.Id is not { } userId)
@@ -179,7 +195,7 @@
         var query = HttpContext.Request.Query;
         var result = query[AccountLinkEndpoints.ResultParameter].ToString();
         var providerId = query[AccountLinkEndpoints.ProviderParameter].ToString();
-        _admin = query[AccountLinkEndpoints.AdminParameter].Count > 0;
+        _admin = AccountLinkEndpoints.AdminPageOf(query[AccountLinkEndpoints.AdminParameter]) is null ? null : query[AccountLinkEndpoints.AdminParameter].ToString();
         var linked = _linked.Find(l => l.Id == providerId);
         var name = linked?.Name;
         _comesBack = _following && (await ShipMode.ProviderIdsAsync(Db, aborted)).Contains(providerId);
@@ -220,6 +236,7 @@
             {
                 "code" => "That code didn't work. Use the current code from your authenticator app. After several wrong ones, wait a few minutes.",
                 "password" => "That password isn't right. Nothing was changed.",
+                "directory" => SignInProof.DirectoryDownWords,
                 "wait" => "Too many wrong tries, or it couldn't be checked right now. Wait a few minutes and try again.",
                 _ => query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } failure ? OidcConfirm.Words(failure) : null,
             }

@@ -1,0 +1,217 @@
+@implements IAsyncDisposable
+@using HomePort.Web.Dock
+@inject IJSRuntime JS
+@inject ShipRefresh Refresh
+@inject ShipManifests Manifests
+@inject TimeProvider Time
+
+@* A list with people or groups from SHIP: asks SHIP again when somebody comes back to it, and once more when SHIP's own
+   copy (kept for 10 seconds) is out of date, and says so until then. The list also loads again after any other read of
+   SHIP. Put it on the page only for somebody who sees SHIP's people there (ShipAccess). *@
+<link rel="stylesheet" href="@Assets["css/ship-lists.css"]" />
+<div class="hp-ship-checking" role="status">
+    @if (_checking)
+    {
+        <div><MudProgressCircular Size="Size.Small" Indeterminate="true" aria-hidden="true" /><span>Checking with SHIP</span></div>
+    }
+    else if (_problem is not null)
+    {
+        <div>Couldn't check with SHIP: @_problem</div>
+    }
+</div>
+
+@code {
+    /// <summary>Longer than SHIP keeps an answer.</summary>
+    internal static readonly TimeSpan Again = TimeSpan.FromSeconds(10.5);
+
+    internal sealed record Place(string? Search, int? Group, string? Person, double Scroll);
+
+    /// <summary>The list's name (<see cref="ShipDock.Lists"/>).</summary>
+    [Parameter, EditorRequired]
+    public string List { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? Search { get; set; }
+
+    [Parameter]
+    public int? Group { get; set; }
+
+    /// <summary>Puts the filters back as they were when a SHIP page was opened from here.</summary>
+    [Parameter]
+    public EventCallback<(string? Search, int? Group)> Returned { get; set; }
+
+    /// <summary>SHIP as the list shows it now.</summary>
+    [Parameter]
+    public ShipDock? Ship { get; set; }
+
+    /// <summary>Whether this person sees SHIP's buttons. Nobody else makes HomePort read SHIP.</summary>
+    [Parameter, EditorRequired]
+    public bool Asks { get; set; }
+
+    /// <summary>HomePort's copy of SHIP may be newer than the list.</summary>
+    [Parameter, EditorRequired]
+    public Func<Task> Reload { get; set; } = default!;
+
+    private readonly CancellationTokenSource _closed = new();
+    private DotNetObjectReference<ShipChecking>? _self;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _script;
+    private (string?, int?) _told;
+    private Place? _place;
+    private bool _checking;
+    private string? _problem;
+    private int _round;
+
+    protected override void OnInitialized()
+    {
+        Refresh.Updated += OnUpdated;
+        Manifests.Updated += OnUpdated;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                // SHIP may have said where its pages are after the list was read, before anybody listened.
+                if (Ship is not null && Manifests.IsNewer(Ship))
+                {
+                    OnUpdated();
+                }
+
+                _self = DotNetObjectReference.Create(this);
+                _module = await JS.InvokeAsync<IJSObjectReference>("import", _closed.Token, $"./{Assets["js/ship-lists.js"]}");
+                _script = await _module.InvokeAsync<IJSObjectReference>("start", _closed.Token, List, _self);
+                if (await _script.InvokeAsync<Place?>("place", _closed.Token) is { } place)
+                {
+                    _place = place;
+                    await Returned.InvokeAsync((place.Search, place.Group));
+                    // Not awaited: it goes on for as long as SHIP's own copy may be old.
+                    _ = CheckAsync();
+                    StateHasChanged();
+                    return;
+                }
+            }
+
+            if (_script is null)
+            {
+                return;
+            }
+
+            if (_told != (Search, Group))
+            {
+                _told = (Search, Group);
+                await _script.InvokeVoidAsync("filters", _closed.Token, Search, Group);
+            }
+
+            if (_place is { } back)
+            {
+                _place = null;
+                await _script.InvokeVoidAsync("restore", _closed.Token, back.Scroll, back.Person);
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The list still works; it only doesn't remember its place.
+        }
+    }
+
+    [JSInvokable]
+    public Task CameBackAsync()
+    {
+        _ = CheckAsync();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Back to somebody's row after a dialog about them has closed.</summary>
+    public async Task FocusAsync(string person)
+    {
+        try
+        {
+            if (_script is not null)
+            {
+                await _script.InvokeVoidAsync("focus", _closed.Token, person);
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Focus is a nicety.
+        }
+    }
+
+    /// <summary>Asks SHIP now and once more after <see cref="Again"/>. Asked again meanwhile, the wait starts over.</summary>
+    public async Task CheckAsync()
+    {
+        if (!Asks)
+        {
+            return;
+        }
+
+        var round = ++_round;
+        (_checking, _problem) = (true, null);
+        StateHasChanged();
+        string? problem = null;
+        try
+        {
+            await Refresh.RequestAsync(person: true).WaitAsync(_closed.Token);
+            await Task.Delay(Again, Time, _closed.Token);
+            if (round != _round)
+            {
+                return;
+            }
+
+            problem = await Refresh.RequestAsync(person: false).WaitAsync(_closed.Token) ? null : Refresh.Problem;
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // A busy database, say. The next read is a minute away at most.
+            problem = "HomePort was busy. It tries again by itself.";
+        }
+
+        if (round == _round)
+        {
+            (_checking, _problem) = (false, problem);
+            StateHasChanged();
+        }
+    }
+
+    private void OnUpdated() => _ = InvokeAsync(async () =>
+    {
+        if (!_closed.IsCancellationRequested)
+        {
+            await Reload();
+        }
+    });
+
+    public async ValueTask DisposeAsync()
+    {
+        Refresh.Updated -= OnUpdated;
+        Manifests.Updated -= OnUpdated;
+        await _closed.CancelAsync();
+        try
+        {
+            if (_script is not null)
+            {
+                await _script.InvokeVoidAsync("stop");
+                await _script.DisposeAsync();
+            }
+
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // The connection is gone, and the page with it.
+        }
+
+        _self?.Dispose();
+        _closed.Dispose();
+    }
+}

@@ -128,9 +128,10 @@ public sealed partial class ShipModeTests
     [Theory]
     [InlineData(true, false, "mfa")]
     [InlineData(true, true, null)]
-    [InlineData(false, false, null)]
+    [InlineData(false, false, "unavailable")]
     public async Task An_admins_ship_sign_in_needs_its_second_step_for_a_link_whatever_the_switch_says_while_its_on(bool on, bool proves, string? result)
     {
+        // While it's off, only the other provider's second step is trusted, so SHIP isn't even asked.
         var user = await AddWithBothLinksAsync(GroupLevels.Admin);
         using var client = await _test.SignedInClientAsync(user);
         await SetAsync(on);
@@ -169,6 +170,8 @@ public sealed partial class ShipModeTests
 
     private async Task StartWithOtherAsync()
     {
+        // Without anybody, SHIP's answer isn't taken.
+        Ship.Person("robin");
         await StartAsync(p => p.TrustProviderTwoFactor = false);
         await _test.ConfigureAsync("keycloak", provider: p => p.DiscoveryUrl = OtherShip + "/.well-known/openid-configuration");
     }
@@ -185,16 +188,25 @@ public sealed partial class ShipModeTests
     {
         using var start = await client.GetAsync(new Uri($"/oidc/{provider}/confirm?rd={Uri.EscapeDataString(LinkPage)}&signins=1", UriKind.Relative), Ct);
         var authorize = start.Headers.Location!;
+        if (!authorize.IsAbsoluteUri)
+        {
+            return ResultOf(authorize);
+        }
+
         Assert.StartsWith(FakeIdp.Issuer, authorize.OriginalString, StringComparison.Ordinal);
         _test.Idp.Claims["amr"] = proves ? new[] { "pwd", "mfa" } : ["pwd"];
+        _test.Idp.Claims["auth_time"] = _test.Time.GetUtcNow().ToUnixTimeSeconds();
         if (before is not null)
         {
             await before();
         }
 
         using var back = await client.GetAsync(Callback(provider, authorize), Ct);
-        return QueryHelpers.ParseQuery(back.Headers.Location!.OriginalString.Split('?', '#')[1]).TryGetValue(OidcConfirm.ResultParameter, out var result) ? result.ToString() : null;
+        return ResultOf(back.Headers.Location!);
     }
+
+    private static string? ResultOf(Uri page) =>
+        QueryHelpers.ParseQuery(page.OriginalString.Split('?', '#')[1]).TryGetValue(OidcConfirm.ResultParameter, out var result) ? result.ToString() : null;
 
     private Uri Callback(string provider, Uri authorize) =>
         new($"/api/v2/oidc/{provider}/callback?code={_test.Idp.Approve(authorize)}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative);

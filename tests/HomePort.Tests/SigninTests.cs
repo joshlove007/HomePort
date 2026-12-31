@@ -537,6 +537,38 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task Confirming_with_the_directorys_password_says_when_the_directory_does_not_answer()
+    {
+        await UseLdapAsync(LdapSettings.External);
+        var user = await _fixture.AddUserAsync("dirdown", "Old-pass-1", GroupLevels.Admin, change: u => u.AuthSource = "ldap");
+        _fixture.Ldap.Accounts["dirdown@corp.test"] = "New-pass-2";
+        var directory = new LdapSettings { Enabled = true, Mode = LdapSettings.External, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" };
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "ldap", Issuer = PasswordSignIn.DirectoryIssuer(directory), Subject = "dirdown", UserId = user.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+        async Task<(HttpStatusCode Status, string Body)> TryAsync(string password)
+        {
+            using var response = await client.PutAsJsonAsync(new Uri("/api/v2/config", UriKind.Relative), new Dictionary<string, string> { ["loginAttempts"] = "7", ["current_password"] = password }, Cancel);
+            return (response.StatusCode, await response.Content.ReadAsStringAsync(Cancel));
+        }
+
+        _fixture.Ldap.Outage = LdapBindStatus.Unreachable;
+        var down = await TryAsync("New-pass-2");
+        _fixture.Ldap.Outage = null;
+        var wrong = await TryAsync("Old-pass-1");
+        var right = await TryAsync("New-pass-2");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, down.Status);
+        Assert.Contains("directory doesn", down.Body, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, wrong.Status);
+        Assert.Contains("current_password isn", wrong.Body, StringComparison.Ordinal);
+        Assert.True(right.Status == HttpStatusCode.OK, right.Body);
+    }
+
+    [Fact]
     public async Task An_old_directory_password_the_directory_refuses_signs_nobody_in_but_still_works_offline()
     {
         await UseLdapAsync(LdapSettings.Both);
@@ -967,7 +999,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         var url = new Uri("/account/security", UriKind.Relative);
 
         var page = await client.GetStringAsync(url, Cancel);
-        using var started = await SigninFixture.PostFormAsync(client, ip, url, page, "totp-start");
+        using var started = await SigninFixture.PostFormAsync(client, ip, url, page, "totp-start", ("StartPassword", "Correct-horse-1"));
         var enrollHtml = await started.Content.ReadAsStringAsync(Cancel);
         var secret = EnrollKey().Match(enrollHtml).Groups[1].Value;
         var token = EnrollToken().Match(enrollHtml).Groups[1].Value;
@@ -1185,7 +1217,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         async Task<Func<Task<string>>> StartAsync(HttpClient client)
         {
             var ip = SigninFixture.NewIp();
-            using var started = await SigninFixture.PostFormAsync(client, ip, url, await client.GetStringAsync(url, Cancel), "totp-start");
+            using var started = await SigninFixture.PostFormAsync(client, ip, url, await client.GetStringAsync(url, Cancel), "totp-start", ("StartPassword", "Correct-horse-1"));
             var html = await started.Content.ReadAsStringAsync(Cancel);
             var secret = EnrollKey().Match(html).Groups[1].Value;
             var token = WebUtility.HtmlDecode(EnrollToken().Match(html).Groups[1].Value);

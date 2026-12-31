@@ -94,6 +94,12 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The key list answers 503 (the provider is down).</summary>
     public bool JwksDown { get; set; }
 
+    /// <summary>The discovery document answers 503 (the provider is down).</summary>
+    public bool DiscoveryDown { get; set; }
+
+    /// <summary>The discovery document never answers.</summary>
+    public bool DiscoveryHangs { get; set; }
+
     /// <summary>The key list answers 200 with a maintenance page instead of keys.</summary>
     public bool JwksHtml { get; set; }
 
@@ -139,6 +145,19 @@ internal sealed class FakeIdp : HttpMessageHandler
         if (url.AbsolutePath == "/token" && BeforeToken is not null)
         {
             await BeforeToken();
+        }
+
+        if (url.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
+        {
+            if (DiscoveryHangs)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            if (DiscoveryDown)
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
         }
 
         return url.AbsolutePath switch
@@ -249,6 +268,9 @@ internal sealed class FakeIdp : HttpMessageHandler
                publicKey.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), Base64Url.DecodeFromChars(parts[2]), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
     }
 
+    /// <summary>How far its clock is off, for <c>iat</c>.</summary>
+    public TimeSpan Clock { get; set; }
+
     private string IdToken(string nonce)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -256,7 +278,7 @@ internal sealed class FakeIdp : HttpMessageHandler
         {
             ["iss"] = TokenIssuer,
             ["aud"] = Audience,
-            ["iat"] = now,
+            ["iat"] = now + (long)Clock.TotalSeconds,
             ["exp"] = now + 300,
             ["nonce"] = nonce,
         };

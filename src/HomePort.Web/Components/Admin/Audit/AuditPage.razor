@@ -315,7 +315,8 @@ else
     }
 
     private async Task SaveRetentionAsync() =>
-        await ChangeAsync((db, caller) => AuditRetention.SetDaysAsync(db, caller, _retentionDays, Time, CancellationToken.None), "Saved");
+        await ChangeConfirmedAsync("Older entries are deleted for good.", call =>
+            AuditRetention.SetDaysAsync(call.Db, call.Caller, _retentionDays, Time, call.ConfirmAsync, CancellationToken.None), "Saved");
 
     private static DateOnly? Day(DateTime? date) => date is { } value ? DateOnly.FromDateTime(value) : null;
 

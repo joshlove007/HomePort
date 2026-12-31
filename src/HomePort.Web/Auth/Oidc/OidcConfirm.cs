@@ -28,16 +28,19 @@ internal static partial class OidcConfirm
     public const string AuditAction = "stepup.confirm";
 
     // As the ID token checks allow.
-    private static readonly TimeSpan Skew = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan Skew = TimeSpan.FromMinutes(2);
 
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
 
-    /// <summary>To confirm linking or unlinking a sign-in (<see cref="SignInProof"/>): any provider that's already linked will do.</summary>
+    /// <summary>To confirm a change to how they sign in (<see cref="SignInProof"/>): any provider that's already linked will do.</summary>
     public static string SignInsUrl(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString(Url(providerId, returnUrl), SignInsParameter, "1");
 
     public const string SignInsParameter = "signins";
+
+    /// <summary>Where two-factor sign-in is set up on the account page.</summary>
+    public const string SignInsPage = "/account/security?homeport-2fa=1#security-2fa";
 
     /// <summary>
     /// <see cref="DonePath"/> for the form <paramref name="page"/> (an id it made up), which hears how it went there, with
@@ -52,6 +55,7 @@ internal static partial class OidcConfirm
         "mfa" => "Your provider didn't confirm a second step. Turn on two-step verification there, or use a HomePort code.",
         "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
         "stale" => "Your provider didn't ask you to sign in again. Try once more.",
+        "clock" => "Your provider's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.",
         "cancelled" => "Confirming was cancelled.",
         "unavailable" => "That sign-in can't confirm this.",
         "expired" => "Confirming took longer than 10 minutes. Try again.",
@@ -107,6 +111,7 @@ internal static partial class OidcConfirm
         var preset = OidcPresets.Find(providerId)!;
         try
         {
+            await ShipDirectory.ShipMode.UseSecondStepAcrAsync(http.RequestServices.GetRequiredService<HomePortDb>(), providerId, provider, http.RequestAborted);
             var discovery = await http.RequestServices.GetRequiredService<OidcHttp>()
                 .GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, http.RequestAborted);
             return Results.Redirect(await OidcFlow.StartAsync(http, preset, provider, returnUrl, linkUserId: null,
@@ -140,6 +145,13 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "unavailable");
         }
 
+        var db = services.GetRequiredService<HomePortDb>();
+        // SHIP says why: this person has no second step there. Without a reason they just went back.
+        if (secondStep && query["error"] == "access_denied" && !string.IsNullOrWhiteSpace(query["error_description"]) && (await ShipDirectory.ShipMode.ProviderIdsAsync(db, cancellationToken)).Contains(providerId))
+        {
+            return Back(returnUrl, "mfa");
+        }
+
         if (query["error"].ToString().Length > 0 || query["code"].ToString() is not { Length: > 0 } code)
         {
             return Back(returnUrl, "cancelled");
@@ -158,7 +170,7 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
+        await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
         var tokenIssuer = redeemed.Identity.Issuer;
         if (secondStep && (!await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, tokenIssuer, provider, cancellationToken) ||
             !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr)))
@@ -167,7 +179,8 @@ internal static partial class OidcConfirm
         }
 
         // While HomePort follows SHIP, nobody else says who somebody is, also where a second step isn't asked for.
-        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
+        var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
+        if (following && !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, tokenIssuer, cancellationToken))
         {
             return Back(returnUrl, "unavailable");
         }
@@ -180,13 +193,18 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "account");
         }
 
-        var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null, now.UtcDateTime);
         var started = DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs);
-        // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed.
-        if (info.AuthTime is { } authTime && authTime < (started - Skew).UtcDateTime)
+        var preset = OidcPresets.Find(providerId)!;
+        var times = services.GetRequiredService<OidcSignInTimes>();
+        // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed. SHIP always
+        // reports it, so the one HomePort follows has to; others may leave it out.
+        if (info.AuthTime is { } authTime ? authTime < (started - Skew).UtcDateTime : following)
         {
-            return Back(returnUrl, "stale");
+            var clock = OidcSignInTimes.ClockFault(preset, info, started, now);
+            await times.NoteAsync(preset, provider, clock ?? info.TimeFault, OidcAnswer.Refused, cancellationToken);
+            return Back(returnUrl, clock is null ? "stale" : "clock");
         }
 
         var logouts = services.GetRequiredService<OidcRecentLogouts>();
@@ -200,10 +218,11 @@ internal static partial class OidcConfirm
             SignInProof.Remember(services, sessionId, stamp, providerId, issuer);
         }
 
+        await times.NoteAsync(preset, provider, info.TimeFault, OidcAnswer.Confirmed, cancellationToken);
         var confirmedAt = info.AuthTime is { } at && at < now.UtcDateTime ? at : now.UtcDateTime;
         // A session that signed in there now belongs to the provider session just used, so its logout ends this one too.
         var sid = session.Method == info.Method ? info.Sid : null;
-        // Confirming a link or unlink is only remembered for that (SignInProof): a sensitive action asks for its own, also
+        // Confirming a change to how they sign in is only remembered for that (SignInProof): a sensitive action asks for its own, also
         // when this one proved a second step.
         var sensitive = !pending.ForSignIns;
         await db.Sessions.Where(s => s.Id == sessionId && !s.Revoked).ExecuteUpdateAsync(s => s
@@ -216,7 +235,7 @@ internal static partial class OidcConfirm
             UserId = userId,
             Username = caller.Username,
             Action = AuditAction,
-            Detail = $"Confirmed it's them with {providerId}{(sensitive ? null : " to link or unlink a sign-in")}{(info.AuthTime is null ? " (it didn't say when they signed in there)" : null)}",
+            Detail = $"Confirmed it's them with {providerId}{(sensitive ? null : " to change how they sign in")}{OidcSignInTimes.AuditNote(info.TimeFault)}",
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);

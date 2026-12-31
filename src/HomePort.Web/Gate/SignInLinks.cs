@@ -14,7 +14,8 @@ internal static class SignInLinks
     /// scheme and host. While a change waits, a request at the old address gets the old one.</summary>
     public static string PortalBase(HttpContext http)
     {
-        if (http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http) is { Length: > 0 } publicUrl)
+        // Someone at the server's own address stays there: the public one may be what doesn't work.
+        if (!Https.EdgeRequests.IsLocal(http) && http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http) is { Length: > 0 } publicUrl)
         {
             return publicUrl.TrimEnd('/');
         }
@@ -63,19 +64,19 @@ internal static class SignInLinks
         if (candidate.Length > 4000 || candidate.Any(char.IsControl) ||
             !Uri.TryCreate(candidate, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
-            !string.IsNullOrEmpty(uri.UserInfo))
+            !string.IsNullOrEmpty(uri.UserInfo) || !uri.HasValidHost())
         {
             return null;
         }
 
-        return await IsProtectedAsync(http, uri.IdnHost, cancellationToken) ? candidate : null;
+        return await IsProtectedAsync(http, uri.HostName(), cancellationToken) ? candidate : null;
     }
 
     private static async Task<bool> IsProtectedAsync(HttpContext http, string host, CancellationToken cancellationToken)
     {
         if (http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { Length: > 0 } publicUrl &&
             Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) &&
-            string.Equals(portal.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+            string.Equals(portal.HostName(), host, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

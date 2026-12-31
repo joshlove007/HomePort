@@ -300,13 +300,14 @@
         }
 
         var bytes = buffer.ToArray();
-        await ChangeAsync(async (db, caller) =>
+        await ChangeConfirmedAsync("HomePort then trusts every server with a certificate from this CA, for the apps set to use it.", async call =>
         {
-            if (await HomepageRules.SaveCustomCaAsync(Options, bytes, CancellationToken.None) is { } error)
+            if ((await call.ConfirmAsync(CancellationToken.None) ?? await HomepageRules.SaveCustomCaAsync(Options, bytes, CancellationToken.None)) is { } error)
             {
                 return error;
             }
 
+            var (db, caller) = (call.Db, call.Caller);
             AdminAudit.Add(db, caller, Time, "homepage.customca", "Custom CA certificate uploaded");
             await db.SaveChangesAsync();
             return null;

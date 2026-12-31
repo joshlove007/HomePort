@@ -30,6 +30,38 @@ else if (_provider is not null)
         <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change which identity providers HomePort trusts. This is a read-only view.</MudAlert>
     }
 
+    @if (_isAdmin && _timeFault is { } fault)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4" id="hp-provider-no-time">
+            @if (fault == OidcTimeFault.ClockAhead)
+            {
+                <text>This provider's sign-in times are ahead of HomePort's clock, so HomePort can't tell whether a confirmation is fresh. Check the clock on both servers. This note goes away at the next confirmation that works.</text>
+            }
+            else if (fault == OidcTimeFault.ClockBehind)
+            {
+                <text>This provider's clock is behind HomePort's, so HomePort can't tell whether a confirmation is fresh. Check the clock on both servers. This note goes away at the next confirmation that works.</text>
+            }
+            else if (_preset.Id == "google")
+            {
+                <text>HomePort can't get the time people signed in from Google, so a confirmation there may go through without a new password. Confirming with a HomePort code is the surer way.</text>
+            }
+            else
+            {
+                <text>This provider doesn't say when people signed in, so HomePort can't tell whether a confirmation is fresh.</text>
+                @if (_preset.IsEntra)
+                {
+                    <text> In Microsoft Entra, open HomePort's app registration, choose Token configuration, Add optional claim, ID, tick <code>auth_time</code> and choose Add.</text>
+                }
+                else
+                {
+                    <text> If it can, have it put <code>auth_time</code> in its ID tokens.</text>
+                }
+                <text> This note goes away at the next sign-in or confirmation that has it.</text>
+            }
+            @(" ")<MudLink Href="@AdminPageShell.DocsUrl("sso.md#when-a-provider-doesnt-say-when-people-signed-in")" Target="_blank" rel="noopener">Read more<span class="hp-visually-hidden"> (opens in a new window)</span></MudLink>
+        </MudAlert>
+    }
+
     @if (_preset.Id == OidcPresets.Ship && _isAdmin)
     {
         <MudText Class="mb-4"><MudLink Href="/admin/oidc/ship/setup">Set up from SHIP's address</MudLink>, with the steps to register HomePort in SHIP.</MudText>
@@ -118,6 +150,15 @@ else if (_provider is not null)
         </MudCardActions>
     </MudCard>
 
+    @if (_brokenSave is { } broken)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-6" id="hp-provider-broken">
+            Saved, but HomePort can't use this provider: @broken If it's how you sign in, correct it now, because your
+            confirmation may only count for 10 minutes. After that, run <code>admin set-password</code> on the server and
+            sign in with that password.
+        </MudAlert>
+    }
+
     @if (_testResult is { } result)
     {
         <MudAlert Severity="@(result.Status == 200 ? Severity.Success : Severity.Error)" Class="mb-6">@result.Message</MudAlert>
@@ -198,7 +239,7 @@ else if (_provider is not null)
         <MudPaper Outlined="true" Class="pa-4 mt-4">
             <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Whoever controls a sign-in provider can sign in as the people linked to it, so changing one needs a second factor.</MudText>
-            <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" />
+            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" />
         </MudPaper>
     }
     <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" CanSave="_confirmReady" OnSave="SaveAsync" OnDiscard="LoadAsync" />
@@ -234,7 +275,9 @@ else if (_provider is not null)
     private List<LinkRow> _links = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
+    private OidcTimeFault? _timeFault;
     private (int Status, string Message)? _testResult;
+    private string? _brokenSave;
     private bool _busy;
     private OidcProviderSettings? _stored;
     private bool _hasStoredSecret;
@@ -298,6 +341,10 @@ else if (_provider is not null)
         var global = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section);
         (_mappingMode, _ssoEnabled, _globalMappings) = (global.GroupMappingMode, global.Enabled, global.GroupMappings ?? []);
         _global = global;
+        // Switched off, nobody can confirm there, so the note could never go away.
+        _timeFault = _provider.Enabled && _ssoEnabled
+            ? await OidcSignInTimes.FaultAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), _preset, _provider, CancellationToken.None)
+            : null;
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
         _hasStoredSecret = await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(OidcProviderSettings.SecretName(_preset.Id));
@@ -335,6 +382,7 @@ else if (_provider is not null)
         }
 
         _busy = true;
+        (_brokenSave, _testResult) = (null, null);
         try
         {
             _provider.ClientSecretFile = fileReference;
@@ -365,6 +413,12 @@ else if (_provider is not null)
             }
 
             await LoadAsync();
+            if (_isAdmin && _provider.Enabled && _ssoEnabled &&
+                await OidcEndpoints.TestDiscoveryAsync(Oidc, _preset!, _provider, CancellationToken.None) is { Status: not StatusCodes.Status200OK } failed)
+            {
+                _brokenSave = failed.Message.TrimEnd('.') + ".";
+                Snackbar.Add("HomePort can't use this provider: see the note on this page.", Severity.Warning);
+            }
         }
         finally
         {

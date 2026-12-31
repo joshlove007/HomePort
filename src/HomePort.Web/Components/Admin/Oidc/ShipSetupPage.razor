@@ -95,7 +95,7 @@ else
             }
         </MudCardContent>
         <MudCardActions>
-            <StepUpField AllowWithoutFactor="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" Class="mr-4" />
+            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" Class="mr-4" />
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy || !_confirmReady">Turn on SHIP sign-in</MudButton>
         </MudCardActions>
     </MudCard>

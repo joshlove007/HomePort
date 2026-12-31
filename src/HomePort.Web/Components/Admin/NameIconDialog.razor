@@ -15,6 +15,10 @@
                     {
                         <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">To change it, make another one the default.</MudText>
                     }
+                    @if (_isDefault && DefaultWarning is not null)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@DefaultWarning</MudAlert>
+                    }
                 </div>
             }
         </MudStack>
@@ -50,6 +54,10 @@
 
     [Parameter]
     public string DefaultLabel { get; set; } = "Default";
+
+    /// <summary>What to know before this one is the default; shown while it is.</summary>
+    [Parameter]
+    public string? DefaultWarning { get; set; }
 
     /// <summary>Stores (name, image, default); true when it worked. The dialog stays open otherwise.</summary>
     [Parameter, EditorRequired]

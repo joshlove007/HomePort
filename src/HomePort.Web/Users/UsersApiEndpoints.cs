@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -47,11 +48,28 @@ internal static class UsersApiEndpoints
         public JsonElement? Group { get; set; }
         public bool? Locked { get; set; }
         public bool? Disabled { get; set; }
+
+        /// <summary>A signed-in person confirming it's them (<see cref="SignInProof.ForCallAsync"/>); a token never needs it.</summary>
+        public string? CurrentPassword { get; set; }
+
+        public string? Code { get; set; }
     }
 
     internal sealed class PasswordBody
     {
         public string? Password { get; set; }
+        public string? CurrentPassword { get; set; }
+        public string? Code { get; set; }
+    }
+
+    /// <summary>
+    /// The optional body of <c>POST /users/{id}/reset-2fa</c>. The route doesn't declare it: with that, a request without a
+    /// body (and so without a content type) isn't matched to it.
+    /// </summary>
+    internal sealed class ProofBody
+    {
+        public string? CurrentPassword { get; set; }
+        public string? Code { get; set; }
     }
 
     public static void MapUsersAdminApi(this RouteGroupBuilder api)
@@ -119,7 +137,7 @@ internal static class UsersApiEndpoints
 
         users.MapPost("/{id:int}/reset-2fa", ResetTwoFactorAsync)
             .RequireAdminApi(AgentScopes.Users, GroupLevels.Admin, AdminRisk.High)
-            .WithIdempotency()
+            .WithIdempotency(hashBody: false)
             .WithName("users.reset-2fa")
             .WithSummary("Turn off the account's two-factor sign-in, for a lost phone")
             .Produces(StatusCodes.Status204NoContent);
@@ -158,6 +176,18 @@ internal static class UsersApiEndpoints
 
         form.Username = body.Username ?? string.Empty;
         form.Password = body.Password ?? string.Empty;
+        if (!sent.Contains("group"))
+        {
+            form.GroupId = await DefaultGroupAsync(call.Db, cancellationToken);
+        }
+
+        // While sensitive actions are confirmed on the Users page, the transaction below sends them there.
+        var needsProof = UserFormSave.NeedsProof(null, form) && await SessionPromotionAsync(call, int.MaxValue, form.GroupId, cancellationToken) is null;
+        if (needsProof)
+        {
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "making someone an Admin or Co-Admin");
+        }
+
         int? created = null;
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
@@ -170,6 +200,11 @@ internal static class UsersApiEndpoints
             if (await SessionPromotionAsync(call, int.MaxValue, form.GroupId, cancellationToken) is { } promotion)
             {
                 return promotion;
+            }
+
+            if (UserFormSave.NeedsProof(null, form) && await call.ConfirmAsync(cancellationToken) is { } changed)
+            {
+                return changed;
             }
 
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
@@ -205,6 +240,12 @@ internal static class UsersApiEndpoints
             return ApiBody.Invalid("Set a password with PUT /users/{id}/password.");
         }
 
+        var needsProof = await PatchNeedsProofAsync(call, id, body, sent, cancellationToken);
+        if (needsProof)
+        {
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "changing how an Admin or Co-Admin signs in");
+        }
+
         IResult? unusable = null;
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
@@ -234,6 +275,11 @@ internal static class UsersApiEndpoints
             if (await SessionPromotionAsync(call, user.GroupId, form.GroupId, cancellationToken) is { } promotion)
             {
                 return promotion;
+            }
+
+            if (UserFormSave.NeedsProof(user, form) && await call.ConfirmAsync(cancellationToken) is { } changed)
+            {
+                return changed;
             }
 
             var lastBefore = await AdminAudit.LastIdAsync(call.Db, cancellationToken);
@@ -291,8 +337,21 @@ internal static class UsersApiEndpoints
             return ApiBody.Invalid($"Use a password of at least {Components.Admin.PasswordDialog.MinimumLength} characters.");
         }
 
-        var error = await AdminWrite.RunAsync(call.Db, () =>
-            StampedAsync(call, () => UserFormSave.SetPasswordAsync(call.Db, call.Caller, id, password, call.Time, cancellationToken), cancellationToken), cancellationToken);
+        if (await TokenRefusalAsync(call, id, cancellationToken) is { } refused)
+        {
+            return refused.ToProblem();
+        }
+
+        // Their own goes to the account page, whatever they send.
+        var isAdmin = call.Caller.Id != id && await UserFormSave.IsAdminAsync(call.Db, id, cancellationToken);
+        if (isAdmin)
+        {
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "setting an Admin's or Co-Admin's password");
+        }
+
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+            await ForAdminAsync(call, id, cancellationToken) ??
+            await StampedAsync(call, () => UserFormSave.SetPasswordAsync(call.Db, call.Caller, id, password, call.Time, cancellationToken), cancellationToken), cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
 
@@ -307,7 +366,7 @@ internal static class UsersApiEndpoints
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
 
-    private static async Task<IResult> ResetTwoFactorAsync(AdminCall call, int id, CancellationToken cancellationToken)
+    private static async Task<IResult> ResetTwoFactorAsync(AdminCall call, int id, HttpRequest request, CancellationToken cancellationToken)
     {
         if (await call.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
         {
@@ -319,10 +378,64 @@ internal static class UsersApiEndpoints
             return notAllowed.ToProblem();
         }
 
-        var error = await AdminWrite.RunAsync(call.Db, () =>
-            StampedAsync(call, () => UserSignIns.ResetTwoFactorAsync(call.Services, call.Caller, id, cancellationToken), cancellationToken), cancellationToken);
+        if (await TokenRefusalAsync(call, id, cancellationToken) is { } refused)
+        {
+            return refused.ToProblem();
+        }
+
+        if (!call.IsToken && call.Caller.Id != id && user.GroupId <= GroupLevels.CoAdmin)
+        {
+            var body = new ProofBody();
+            if (request.ContentLength is not 0 && request.HasJsonContentType())
+            {
+                (var sent, _, var problem) = await ApiBody.ReadAsync<ProofBody>(request, cancellationToken);
+                if (sent is null)
+                {
+                    return problem!;
+                }
+
+                body = sent;
+            }
+
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "resetting an Admin's or Co-Admin's two-factor sign-in");
+        }
+
+        var error = await AdminWrite.RunAsync(call.Db, async () =>
+            await ForAdminAsync(call, id, cancellationToken) ??
+            await StampedAsync(call, () => UserSignIns.ResetTwoFactorAsync(call.Services, call.Caller, id, cancellationToken), cancellationToken), cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
+
+    // Again in the transaction: the account may have become an Admin's meanwhile. Their own is refused by the change itself.
+    private static async Task<AdminError?> ForAdminAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
+        call.Caller.Id != id && await UserFormSave.IsAdminAsync(call.Db, id, cancellationToken) ? await call.ConfirmAsync(cancellationToken) : null;
+
+    // Whether the change will need it. What's wrong with the request is for the change itself to say, and promoting someone
+    // goes to the Users page while sensitive actions are confirmed there.
+    private static async Task<bool> PatchNeedsProofAsync(AdminCall call, int id, UserBody body, HashSet<string> sent, CancellationToken cancellationToken)
+    {
+        if (call.IsToken || await call.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user ||
+            UserRules.CheckCanManage(call.Caller, user) is not null)
+        {
+            return false;
+        }
+
+        var form = UserForm.From(user);
+        return await ApplyAsync(call.Db, body, sent, form, cancellationToken) is null && UserFormSave.NeedsProof(user, form) &&
+            await SessionPromotionAsync(call, user.GroupId, form.GroupId, cancellationToken) is null;
+    }
+
+    /// <summary>
+    /// A token never sets the password or resets the two-factor sign-in of the person it belongs to, or of an Admin or
+    /// Co-Admin: whoever holds it could sign in as them.
+    /// </summary>
+    private static async Task<AdminError?> TokenRefusalAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
+        call.IsToken && (call.Caller.Id == id || await call.Db.Users.AnyAsync(u => u.Id == id && u.GroupId <= GroupLevels.CoAdmin, cancellationToken))
+            ? new AdminError(
+                StatusCodes.Status403Forbidden,
+                "A token can't set the password or reset the two-factor sign-in of its own owner, or of an Admin or Co-Admin. They do it under Account > Security, an Admin on the Users page, or use the admin command on the server.",
+                Code: "auth.not-for-tokens")
+            : null;
 
     /// <summary>A person making someone an Admin or Co-Admin through the API: they confirm on the Users page instead.</summary>
     private static async Task<AdminError?> SessionPromotionAsync(AdminCall call, int fromGroupId, int groupId, CancellationToken cancellationToken) =>

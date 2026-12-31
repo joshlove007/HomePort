@@ -142,7 +142,9 @@
     // Which widgets the strip names: a dismissal only holds while this stays the same.
     private string SetupSignature => string.Join(',', _setup.Select(view => view.Card.Type).Order(StringComparer.Ordinal));
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => PageReads.InTurnAsync(HttpContext, LoadAsync);
+
+    private async Task LoadAsync()
     {
         _first = HttpContext.Items.TryAdd(RenderedKey, true);
         var caller = CurrentUser.From(HttpContext);

@@ -94,7 +94,7 @@ public sealed class OidcEndpointTests : IDisposable
 
         // The link carries the ticket the page gives once it's confirmed (OidcLinkTickets).
         var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(Ct));
-        var ticket = OidcLinkTickets.Issue(_test.App.Services.GetRequiredService<IMemoryCache>(), session, admin.SecurityStamp, "keycloak", toAdmin: true);
+        var ticket = OidcLinkTickets.Issue(_test.App.Services.GetRequiredService<IMemoryCache>(), session, admin.SecurityStamp, "keycloak", from: AccountLinkEndpoints.FromSingleSignOn);
         using var start = await signedIn.GetAsync(new Uri($"/oidc/keycloak/link?ticket={ticket}", UriKind.Relative), Ct);
         var authorizeUrl = start.Headers.Location!;
         var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();

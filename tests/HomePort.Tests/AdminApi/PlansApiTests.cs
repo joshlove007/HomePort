@@ -51,6 +51,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         using var tooMany = await PostAsync(planner, JsonSerializer.Serialize(new { steps = Enumerable.Repeat(new { op = "tab.delete", id = tab }, 51) }));
         using var gate = await PostAsync(planner, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { enabled = false } }));
         using var noName = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }, new { op = "tab.create", body = new { url = "https://x.example.com/" } }));
+        using var badHost = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { url = "https://xn--ü.example/" } }));
         using var staleRead = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, ifMatch = "\"old\"", body = new { ping = true } }));
         using var normal = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { ping = true } }));
         using var high = await PostAsync(planner, Steps(new { op = "tab.update", id = tab, body = new { group = "Guest" } }));
@@ -64,6 +65,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         var missingName = await ProblemAsync(noName);
         Assert.Equal(2, missingName.GetProperty("step").GetInt32());
         Assert.Contains("Tab name", missingName.GetProperty("title").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, badHost.StatusCode);
         Assert.Equal(HttpStatusCode.PreconditionFailed, staleRead.StatusCode);
 
         Assert.Equal(HttpStatusCode.Created, normal.StatusCode);
@@ -95,6 +97,47 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.Equal("High", step.GetProperty("risk").GetString());
         Assert.Contains("Changing who gets into an app", step.GetProperty("reasons").EnumerateArray().Select(r => r.GetString()));
         Assert.Equal(GroupLevels.Admin, await Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).Select(a => a.MinGroupId).SingleAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Approving_a_step_that_asks_on_its_own_page_asks_also_without_the_second_factor()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var before = await UpstreamAsync();
+        using var created = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { upstream = "http://192.168.7.7:8080/" } }));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var (approver, _) = await AdminAsync(withTwoFactor: false);
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == approver.SessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Cancel));
+        await StepUpAsync(false);
+        try
+        {
+            Assert.True(Assert.Single(await PreviewAsync(approver, id)).NeedsProof);
+
+            var refused = await ApproveAsync(approver, id, code: null);
+            Assert.False(refused.Applied);
+            Assert.Contains("confirm", refused.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal((before, PlansAdmin.Pending), (await UpstreamAsync(), (await PlanRowAsync(id)).Status));
+
+            Confirmed.Again(Factory.Services, approver);
+            var applied = await ApproveAsync(approver, id, code: null);
+            Assert.True(applied.Applied, applied.Message);
+            Assert.Equal("http://192.168.7.7:8080/", await UpstreamAsync());
+
+            // Turning it off asks for nothing.
+            using var off = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { enabled = false } }));
+            Assert.False(Assert.Single(await PreviewAsync(approver, JsonElement.Parse(await off.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!)).NeedsProof);
+        }
+        finally
+        {
+            await Factory.UpdateAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).ExecuteUpdateAsync(s => s.SetProperty(a => a.BackendUrl, before), Cancel));
+            await StepUpAsync(true);
+        }
+
+        Task StepUpAsync(bool required) =>
+            Factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = required }, Cancel));
+
+        Task<string> UpstreamAsync() => Factory.QueryAsync(db => db.GatedApps.Where(a => a.Id == fixture.GatedAppId).Select(a => a.BackendUrl).SingleAsync(Cancel));
     }
 
     [Fact]
@@ -1228,7 +1271,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     {
         var owner = await Factory.AddUserAsync(Unique("plans-admin"), GroupLevels.Admin);
         await using var scope = Factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, owner.GroupId, null));
+        var call = Confirmed.Page(scope.ServiceProvider, owner);
         var days = kind == ApiToken.KindService ? ApiTokensAdmin.ServiceDefaultDays : ApiTokensAdmin.AgentDefaultDays;
         var (created, error) = await ApiTokensAdmin.CreateAsync(call, new ApiTokensAdmin.TokenRequest(null, days, scopes)
         {

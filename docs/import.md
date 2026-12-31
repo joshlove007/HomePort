@@ -13,7 +13,8 @@ The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec)
 
 **In the browser:** *Admin > System > Backup & restore > Import from Organizr* (`/admin/import`, Admin group only; also linked from the Overview and found with Ctrl K). Upload the database
 (up to 256 MB) and `config.php` (up to 1 MB), and optionally your own images, tab images and avatars in separate fields (see [Images](#images)). *Check what
-would be imported* runs a dry run and shows the report; tick the confirmation and *Import* to apply it. The uploads
+would be imported* runs a dry run and shows the report; tick the confirmation, choose *Import* and confirm it's you to apply it: it
+brings accounts, passwords and sign-in settings. The uploads
 live in an owner-only folder `<data folder>/import/upload-*` only while the page is open and are deleted after the import (folders left by
 a closed page are removed an hour later).
 
@@ -63,7 +64,8 @@ commit, so a failed apply leaves the image folders as they were. The report list
   unmapped bag.
 
 Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
-or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in is refused
+or the command, stops at once with "Another import is running". HomePort can't be set to follow SHIP while an import runs, and nothing
+is imported while it does. An import that would leave no Admin who can sign in is refused
 (a dry run lists it as a warning). "Can sign in" follows sign-in's own rules: an enabled, unlocked account in the Admin
 group with an SSO link, or, by the imported LDAP mode, an explicit directory link (below; `both` and `external`) or a password
 HomePort can check (`both` and `internal`; in `external` mode only an explicitly local-only account's password counts). The wizard checks again before every upload and run that

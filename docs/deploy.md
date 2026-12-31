@@ -252,6 +252,8 @@ for the new reverse proxy entry (a wildcard `*.example.com` certificate covers b
 Check from a browser: `https://homeport-test.example.com/healthz` says `Healthy`, the sign-in page loads, and
 `docker logs homeport` has no "Ignored X-Forwarded" warning.
 
+HomePort can also answer on HTTPS without DSM's proxy, off by default: [HomePort's own HTTPS](https.md).
+
 ## 6. Secrets
 
 - **Never in the compose file or `.env`.** HomePort has no secret environment variables (and no `*_FILE` variables).
@@ -609,8 +611,9 @@ container (on a new NAS the `secrets:` entries in the compose file fail without 
 
 **Database-only backups over the API.** Admins (or a script with the API key) can make a copy of the live database
 without stopping anything: `POST /api/v2/backup` writes `config/backups/homeport-<yyyyMMddHHmmss>.db` (owner-only),
-`GET /api/v2/backup` lists them, `GET /api/v2/backup/<name>` downloads one and `DELETE /api/v2/backup/<name>`
-removes it; each is in the audit log. Such a copy holds everything the database does: password hashes, user data and
+`GET /api/v2/backup` lists them and `DELETE /api/v2/backup/<name>` removes one; making and removing are in the audit
+log. Unlike Organizr, on purpose, the API doesn't hand out the file: an Admin downloads it on *Backup & restore* after
+confirming it's them, and a script on the server copies it from `config/backups/`. Such a copy holds everything the database does: password hashes, user data and
 the stored secrets, which stay encrypted with the keys in `config/keys`. The keys aren't in it, so keep a copy of
 `keys/` with it (and both as safe as the archive above), or the secrets have to be entered again after a restore.
 Restore it like the upgrade backups below.

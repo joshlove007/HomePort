@@ -513,7 +513,7 @@
         }
     }
 
-    private void SettleWireHost() => _wireHost = Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.IdnHost : null;
+    private void SettleWireHost() => _wireHost = Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.HostName() : null;
 
     private void StartWiring()
     {

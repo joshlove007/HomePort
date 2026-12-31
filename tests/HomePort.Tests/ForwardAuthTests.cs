@@ -1103,7 +1103,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         await WithScopeAsync(async s =>
         {
             var db = s.GetRequiredService<HomePortDb>();
-            return await AdminWrite.RunAsync(db, () => ForwardAuthPage.SaveSettingsAsync(db, caller, TimeProvider.System, hosts, redirect, url, resolvable), Cancel);
+            return await AdminWrite.RunAsync(db, () => ForwardAuthPage.SaveSettingsAsync(db, caller, TimeProvider.System, hosts, redirect, url, resolvable, Confirmed.Done), Cancel);
         });
 
     // docs/forward-auth.md "One app's rules": ?app= decides by a built-in gate app's rules, for a trusted proxy only.

@@ -2,8 +2,8 @@
 
 Scoped tokens for scripts that call HomePort's Organizr-compatible API (`/api/v2/...`), and for scripts and AI agents
 that call HomePort's own [admin API](admin-api.md) (`/api/admin/v1/...`). They're a HomePort extra:
-Organizr only has one install-wide API key, which can do everything an admin can. That key still works exactly as
-before (Admin > Sign-in > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
+Organizr only has one install-wide API key, which can do everything an admin can. That key still works, with
+[some limits](#what-configwrite-may-change) (Admin > Sign-in > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
 what its scopes allow, ends on a date you choose (a service token can be set to [never expire](#tokens-that-never-expire)), names itself in the audit log and can be revoked on its own.
 
 ## Making a token
@@ -29,6 +29,9 @@ token for a **service integration** such as Rigging: choose *A service integrati
 (Rigging's, or another service's); it's named "Rigging on nas for <you>", may only touch tabs and gated apps that
 owner has, and lasts 90 days by default ([admin-api.md](admin-api.md#owners)).
 
+Making a token, of any kind, asks you to [confirm it's you](sso.md#what-else-asks-for-it): it keeps working when your
+session ends or your password changes.
+
 HomePort shows the token **once**, right after it's made (`hp_` and 43 more characters). Copy it then: HomePort keeps
 only a SHA-256 fingerprint of it and its first 6 characters (`hp_` and three of the random ones, far too few to
 matter), and can't show it again. **In use** lists every token that still works (never cut off). Each compact row
@@ -51,8 +54,8 @@ Widening raises a security alert, and narrowing away from `config:plan` and `con
 `apitoken.revoke`, `apitoken.clear`), without the token.
 
 **Expiry** (on your own tokens) pushes a token's end date out to up to its kind's longest life from today (30 days
-for an agent's, a year otherwise), so whatever uses it needs no new token; an `admin:high` one gets another 24 hours
-after you confirm it's you. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
+for an agent's, a year otherwise), so whatever uses it needs no new token; an `admin:high` one gets another 24 hours.
+It asks you to confirm it's you. **Revoke** stops it at once and asks for confirmation; any Admin can revoke it.
 
 ## Tokens that never expire
 
@@ -80,7 +83,7 @@ expiring, and there's no reminder for it. Making one is audited (`apitoken.never
 `apitoken.extend`) and raises a security alert.
 
 **Revoke** on its page works at once, without asking again. To give it an end date instead, use **Set end date** under
-*Expiry*. After a [backup restore](backup.md#api-tokens-after-a-restore) it ends in 90 days, in case it was revoked after the backup was made; turn
+*Expiry*; that doesn't ask either. After a [backup restore](backup.md#api-tokens-after-a-restore) it ends in 90 days, in case it was revoked after the backup was made; turn
 **Never expire** on again if you still want it.
 
 On the server, `admin create-token --service ... --owns ... --from <networks> --never-expires` makes one
@@ -104,7 +107,7 @@ and a backup restore turns it off again. What it covers and what still needs you
 | `config:write` | `PUT /api/v2/config`, for the keys listed under [What `config:write` may change](#what-configwrite-may-change). Doesn't include reading; add `config:read` when the script reads too. |
 | `homepage:read` | `GET` on the homepage widget routes, `/api/v2/homepage/...`, except the donation routes (they start a payment). |
 | `forward-auth` | The Organizr-compatible forward-auth check, `/api/v2/auth/{group}` and its aliases, passes as an admin. |
-| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. |
+| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. Neither can add, change or delete an Admin or Co-Admin, or move anyone into or out of those groups (403): use *Admin > Users*, or the [admin API](admin-api.md#adminhigh) with an `admin:high` token. Neither can change the sign-in, directory, email and other settings an Admin [confirms](sso.md#what-else-asks-for-it), nor make Co-Admin the default group (403, see [below](#what-configwrite-may-change)). That differs from Organizr on purpose. |
 | `metrics:read` | `GET /metrics`, HomePort's own Prometheus metrics (counts only, see [deploy.md](deploy.md#12-monitoring-and-reminders)). Nothing on `/api/v2` or the admin API, and `admin` doesn't include it. Listed under *HomePort itself* on the token form. |
 
 Where a scope applies, the token is level 0 with no account of its own, like the API key without a session.
@@ -149,7 +152,11 @@ the SSO auto-redirect, group mappings, `registrationPassword` and self-service, 
 `iframeAllow`); certificate options
 (`<app>DisableCertCheck`, `<app>UseCustomCertificate`); payment keys (`homepageDonateSecretToken`,
 `homepageDonatePublicToken`); the Plex server id (`plexID`); Trakt's own access and refresh tokens; and any key
-HomePort doesn't know. Use a token with `admin` (or the admin pages) for those.
+HomePort doesn't know. A token with `admin`, or the Organizr API key, may change those of the homepage, the portal's looks
+and the plugins. **The others need a person**: on the admin pages, or signed in with `current_password`. `PUT /api/v2/config`
+answers `403` with the key's name and changes nothing. Organizr lets its API key change everything; HomePort doesn't, on
+purpose. Sending such a key back as it was, or masked, is fine, and
+replacing the client secrets above keeps working.
 
 ## Using a token
 

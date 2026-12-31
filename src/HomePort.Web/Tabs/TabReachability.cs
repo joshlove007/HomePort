@@ -88,7 +88,7 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
     /// </summary>
     public async Task<Reachability?> CheckAsync(int tabId, Uri app, string caller, bool fresh, CancellationToken cancellationToken)
     {
-        if (gate.Match(new HostString(app.IdnHost)) is { } route)
+        if (gate.Match(new HostString(app.HostName())) is { } route)
         {
             return FromGate(gateHealth.Status(route.Id));
         }

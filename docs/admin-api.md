@@ -520,7 +520,7 @@ Accounts and groups, with the code and rules of *Admin > Users* and *Admin > Gro
 | `DELETE /users/{id}` | `users`, High | Delete the account, its sessions, sign-in links and two-factor secret. Takes `If-Match`. `204`. |
 | `PUT /users/{id}/password` | `users`, High | `{ "password" }`: a new HomePort password; every session of the account ends. `204`. |
 | `DELETE /users/{id}/sessions` | `users` (High for an Admin or Co-Admin) | Sign the account out everywhere. `204`. |
-| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. Takes `Idempotency-Key`. |
+| `POST /users/{id}/reset-2fa` | `users`, High (Admins) | Turn off two-factor sign-in, for a lost phone. `204`. The body is optional. Takes `Idempotency-Key`; a refusal isn't kept under it. |
 | `POST /groups` | `users`, High | `{ "name", "image", "default" }`: a group at the next free level. Takes `Idempotency-Key`. |
 | `PATCH /groups/{id}` | `users` (High to rename) | Rename it, change its image, or `"default": true` to make it the group new accounts start in. Takes `If-Match`. |
 | `DELETE /groups/{id}` | `users` | Delete a custom group nobody is in. Takes `If-Match`. `204`. |
@@ -540,6 +540,20 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   someone else to claim), setting a password, resetting two-factor sign-in, adding or renaming a group (forward auth
   sends the group's name), and making Co-Admin the group new accounts start in. Locking, disabling, changing someone's
   group below Co-Admin, display names, group images and signing out someone who isn't an Admin or Co-Admin are Normal.
+- **Passwords and two-factor sign-in**: a token can't set the password or reset the two-factor sign-in of its own owner,
+  or of any Admin or Co-Admin, whatever its scopes (`403`, `auth.not-for-tokens`): whoever holds it could sign in as
+  them. A signed-in person can't do either to their own account here (`409`): Account > Security asks for the current
+  password or a code first.
+- **Confirming it's you** ([what asks for it](sso.md#what-else-asks-for-it)): a session sends `currentPassword`, or `code`
+  from the authenticator app for someone who has one, in the body of `PATCH /users/{id}` when it changes an Admin's or
+  Co-Admin's user name, email addresses or principal name, of `PUT /users/{id}/password` and `POST /users/{id}/reset-2fa`
+  for another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **Ask for a second factor** is on,
+  that's done on the Users page: `403` `auth.confirm-on-page`). The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
+  when the app gets another host or address, or [more than before](sso.md#what-else-asks-for-it), and
+  `POST /gate/import?preview=false` when the import does one of those (there the two go in the file's own JSON object).
+  Without it: `403` `stepup.confirm`, with what to send, or
+  the address where someone who only uses single sign-on signs in again first. Not right: `403` `stepup.password` or
+  `stepup.code`; too many wrong ones: `429` `stepup.limit`. A token never sends these.
 - Every change is audited as on the pages (`user.create`, `user.update`, `user.password-reset`, `user.signout-all`,
   `user.2fa.reset`, `user.delete`, `group.*`) with the token in `Via`, so the security alerts for new Admins follow it.
 
@@ -1005,9 +1019,9 @@ Later, not settled in detail: `PUT /gate/apps/owned`, your whole list of apps in
 
 ## Certificates
 
-This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). **HomePort
-keeps these certificates but doesn't use them yet:** it can't answer on HTTPS itself, so `inUse` is always `false`. The code
-`certificates.last-one` and the alerts `certificate.unusable` and `certificate.expiring` come with HTTPS.
+This is contract C26, which Rigging builds against ([#261](https://github.com/joshlove007/HomePort/issues/261)). They're
+for [HomePort's own HTTPS](https.md), which is off by default. The alerts
+`certificate.unusable` and `certificate.expiring` come before HTTPS can be more than tested.
 
 For a tool that gets certificates for HomePort, such as Rigging. **HomePort makes the private key and never gives it out.**
 The tool asks for a signing request (CSR), has it signed, and sends back the certificate with its chain. All of that is
@@ -1128,8 +1142,7 @@ compares, because devices use their own copy.
   there, its `fingerprint` always.
 - `lastRefusal` is about the request in `pending`: why its latest chain was refused. It's `null` again once that request
   is answered, replaced or gone.
-- `inUse` means HTTPS is listening and at least one address uses it. While HomePort doesn't listen on HTTPS itself, it's
-  always `false`.
+- `inUse` means HTTPS is listening and at least one address uses it. While HTTPS is off, it's `false`.
 
 **`state`.** An id that has had a certificate is in the first of these that applies, with `pending` filled in under any of
 them:
@@ -1167,7 +1180,9 @@ good for a `DELETE` until one of the first four changes.
   `precondition-failed`, with the current `ETag`.
 - **For a compromised key:** ask with `"newKey": true`, send the chain, then delete `previous` with the `ETag` from that
   `PUT`. After a `412`, read it again and delete only if `previous.fingerprint` is still the compromised one.
-- The last certificate can't be deleted while HomePort's HTTPS is on: `409` `certificates.last-one`.
+- The last certificate can't be deleted while HomePort's HTTPS is on or being tested: `409` `certificates.last-one`. That's
+  the last one HomePort has the key of, valid or not, and it goes for `previous` too when that's the last. One whose key is
+  gone can always be deleted.
 
 ### Codes for certificates
 
@@ -1183,7 +1198,7 @@ These come on top of the [common ones](#errors).
 | `certificates.request-used` | 409 | The request is closed, and this isn't what closed it. |
 | `certificates.too-many-requests` | 409 | The token has 10 pending requests. |
 | `certificates.too-many` | 409 | HomePort has 100 certificates, the most it keeps, and this `id` would be one more. |
-| `certificates.last-one` | 409 | The last certificate, while HTTPS is on. |
+| `certificates.last-one` | 409 | The last certificate, while HTTPS is on or being tested. |
 | `request.too-large` | 413 | The chain is over 64 KiB. |
 | `certificates.invalid-id`, `certificates.invalid-names` | 422 | Not an id or name as described above. |
 | `certificates.name-not-allowed` | 422 | A name outside HomePort's own domains. |
@@ -1203,7 +1218,7 @@ Admin's choice stays stored, so it wins again by itself once its certificate is 
 
 They come from the audit log: `certificate.install` (a new id or new names, always an alert) and `certificate.renew` (a
 routine renewal, which an Admin can switch off on *Security alerts*). `certificate.unusable` and `certificate.expiring` come
-later, with HTTPS.
+before HTTPS can be more than tested.
 
 ### What this HomePort can do with certificates
 
@@ -1218,6 +1233,15 @@ In [`GET /gate/capabilities`](#what-this-homeport-can-do), which a token with `g
 - `kinds`: which certificates HomePort accepts through them. `public` is one from an authority that the system HomePort
   runs on trusts. Others may follow, such as one from your own authority.
 - The family is left out when HomePort can't keep certificates, for example because it can't write to its key folder.
+
+## HTTPS
+
+[HomePort's own HTTPS](https.md) is changed on its page only. The API reads it:
+
+| Call | Scope | Answer |
+| --- | --- | --- |
+| `GET /https` | `read` | `state` (`off`, `testing`), `port`, `redirectPort`, `address`, `localUrl`, `listening`, `redirectListening`, `problem`, and `you`: who HomePort takes this call to be from |
+| `GET /https/visitors` | `audit:read` | `visitors`: the latest 30 addresses HomePort saw, and why one is unknown (`why`: `TrustedProxy`, `ThisServer`, `Gateway`, `ContainerNetwork`, `UnlistedProxy`, `CannotTell` or `None`). Kept in memory only, and empty while HTTPS is off. |
 
 ## Overview and diagnostics
 

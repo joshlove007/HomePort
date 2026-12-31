@@ -42,12 +42,12 @@ internal sealed class GateFrameHints(GateConfig config, TimeProvider time)
             return false;
         }
 
-        if (string.Equals(uri.IdnHost, config.PortalHost, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(uri.IdnHost, portal?.IdnHost, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(uri.HostName(), config.PortalHost, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(uri.HostName(), portal?.HostName(), StringComparison.OrdinalIgnoreCase))
         {
             return IsBlockedRoute(config.MatchPath(uri.AbsolutePath), portal);
         }
-        return IsBlockedRoute(config.Match(new HostString(uri.IdnHost)), portal);
+        return IsBlockedRoute(config.Match(new HostString(uri.HostName())), portal);
     }
 
     internal void Record(GateRoute route, bool refused)

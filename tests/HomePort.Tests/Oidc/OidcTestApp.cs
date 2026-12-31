@@ -1,8 +1,10 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Tests.Dock;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Dock;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
@@ -24,6 +26,7 @@ internal sealed class OidcTestApp : IDisposable
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
+            services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(DockApp ?? new NoDockApp())));
             // Tests read SHIP themselves, when they say so.
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
             services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
@@ -41,6 +44,9 @@ internal sealed class OidcTestApp : IDisposable
 
     /// <summary>SHIP's directory feed, at the same address as <see cref="Idp"/>.</summary>
     public FakeShipFeed Ship { get; } = new();
+
+    /// <summary>What answers when HomePort reads a Dock app; nothing unless set.</summary>
+    public HttpMessageHandler? DockApp { get; set; }
 
     /// <summary>Runs <see cref="SaveHook.Before"/> as any of the app's database contexts starts saving.</summary>
     public SaveHook Saves { get; } = new();
@@ -139,6 +145,13 @@ internal sealed class OidcTestApp : IDisposable
         _root.Dispose();
         Idp.DisposeKey();
     }
+}
+
+/// <summary>An address nothing answers at.</summary>
+internal sealed class NoDockApp : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        throw new HttpRequestException("No Dock app in this test.");
 }
 
 /// <summary>The real clock plus an offset tests can move.</summary>

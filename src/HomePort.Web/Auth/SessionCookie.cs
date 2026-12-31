@@ -58,7 +58,7 @@ internal static class SessionCookie
     private static Address.AddressSnapshot AddressOf(HttpContext http) => http.RequestServices.GetRequiredService<HomePortOptions>().Address;
 
     private static bool IsAt(string? address, string scheme, string host) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme == scheme && string.Equals(url.IdnHost, host, StringComparison.OrdinalIgnoreCase);
+        Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme == scheme && string.Equals(url.HostName(), host, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether <c>homeport_session</c> is the current cookie of an http address on this same host, now or until a waiting

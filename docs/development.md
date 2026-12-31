@@ -251,6 +251,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   emailed once it's committed (`HomePortDb.OnCommit`). So that the check can't be walked around, the compat
   `PUT /api/v2/users/{id}` asks the same of anyone changing their own user name, password or primary address
   (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
+- **Confirming it's you** for who can sign in (`Auth/Oidc/SignInProof.cs`): `RequireAsync` or `GuardAsync` for a change to
+  an account or token on a page, `Confirmation` for the sign-in settings, `ForApiAsync` then `StillAsync` in an API. The
+  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match.
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
@@ -896,9 +899,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   when people sign in with SHIP. `PasswordSignIn.CheckPasswordAsync` treats it as an unknown name; only `LocalSignIn`
   signs it in, with limits of its own. Anything new that disables, demotes, links or matches accounts must leave it
   alone.
-- **Users and groups from SHIP** (`Auth/ShipDirectory`, preview only): `ShipFeed` reads a snapshot,
-  `ShipSnapshotBuilder` refuses anything incomplete, and `ShipPlanner` works out the changes without a database.
-  Nothing there writes an account. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
+- **Users and groups from SHIP** (`Auth/ShipDirectory`): `ShipFeed` reads a snapshot or the changes, `ShipSnapshotBuilder`
+  refuses anything incomplete, and `ShipSync` keeps the copy (`ShipCopy`) up to date every minute. `ShipPlanner` works out
+  what that means without a database. Only `ShipFollower` makes the accounts match, with its limits on losses, and only
+  `ShipSwitch` turns it on and off or approves what waits. What it must remember about an account is in `ShipAccount`;
+  a `BlockedReason` there means that SHIP disabled it, so disabling by hand clears it. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
   never takes the level away. `ShipMode` holds what's different for accounts while HomePort follows SHIP, and the words
   every refusal uses; pages show `Components/Admin/InShip.razor` where something is done in SHIP. `ShipAccountSignIn`
   finds the account at sign-in, by id only. `ShipTies` answers whose account it is and whether they can get in: ask it
@@ -1095,12 +1100,35 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
   (every one that fits, the rest under More, which is marked when the open section is there; when they don't all fit
   with their icons, the icons in the bar go first, and stay in the menu; at 700px and below one menu, whose button is
-  the app's name), the badge on
+  the app's name; the same sections sent again only move the mark, so the keyboard's place stays, and the last
+  page's sections stay for up to 4 seconds while an app's next page hasn't sent its own), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
   under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
+
+### SHIP's pages while HomePort follows it
+
+`ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,
+else links and the `admin.user` card for the caller. The addresses come from the manifest's `manage` object
+(`DockManage`, Dock protocol §11.5). For a docked SHIP that's the approved snapshot, and nothing for somebody who can't
+open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHIP behind the page when that's older than
+10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
+button out.
+
+- Mark a link to SHIP with `data-hp-ship="<id>"` and its row with `data-hp-ship-row="<id>"`. `ShipChecking` on the page
+  (with `js/ship-lists.js`) then remembers the place in the list and reads SHIP again when somebody comes back.
+- Read SHIP because of something a person did only through `ShipRefresh.RequestAsync(person)`. It merges requests into at
+  most one read every 2 seconds, and a request made during a read gets another read after it. While SHIP is failing, only
+  `person: true` (somebody came back to the page) tries before the next read is due.
+- `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
+  only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
+  server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
+  `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
+  Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be
+  saved is logged and counts as unknown.
 
 ### Iframe security
 
@@ -1323,7 +1351,9 @@ publish):
   upstream help content, Organizr's own pages and settings forms, mailing users) answer **501** with a "not supported
   in HomePort" message after the spec's level check, and never fetch or run anything.
 - Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
-  reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
+  reuse HomePort's own rules. **2FA**: `POST /2fa/google` first wants the person to confirm it's them
+  (`Auth/Oidc/SignInProof.cs`, as on the account page): `current_password` in the body, or what its 403 says to do. The
+  set-up then only works for that session and security stamp. It's kept for 15 minutes in the secret
   `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code
   against it, `PUT /2fa` turns 2FA on only after a checked code (or with `code` in its body) and answers the recovery
   codes once, `DELETE /2fa` needs a current or recovery code in its JSON body, counts towards the sign-in lockout, and checks
@@ -1350,7 +1380,10 @@ HomePort's own API for admins, scripts and AI agents lives under `/api/admin/v1`
 [admin-api.md](admin-api.md)). New admin features get a route there, never under `/api/v2`.
 
 - Every change happens in one `<Area>Admin` class that takes an `AdminCall` (`Admin/AdminCall.cs`: the scope's
-  services, the caller, `AdminVia` and a token's scopes). Pages build it with `AdminCall.ForPage`, the CLI with
+  services, the caller, `AdminVia` and a token's scopes). A change that a person confirms first
+  calls `AdminCall.ConfirmAsync` there; an API route gets what was sent through `SignInProof.ForCallAsync`, a page through
+  `ConfirmYouDialog.TryAsync`. `AdminConfirmListTests` lists every admin page and route: add a new one there.
+  Pages build the call with `AdminCall.ForPage`, the CLI with
   `AdminCall.ForCommandLine`, API handlers take it as a parameter. See [admin-api.md](admin-api.md#one-code-path).
 - Every route calls `.RequireAdminApi(scope, level, risk)` once (`AdminApiTests` checks it): the token scope
   (`AgentScopes`), the lowest session group, and `AdminRisk.High` for changes that need `admin:high` from a token.
@@ -1476,11 +1509,11 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. What doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
-  sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
+  sends one server's token to another. Two retries with backoff, waited out without holding a worker and then in line with the rest, through email
   (`Mailer`, to each address of each chosen account still in the Admin group separately, so only a refused address is
   retried and audited; each account's further addresses go after everything else without holding a worker; each try first checks the
   account is still an Admin, enabled, unlocked and has that address), a webhook (JSON `POST`, header
@@ -2017,8 +2050,7 @@ an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads und
 
 ### Certificates
 
-`Certificates/` ([certificates.md](certificates.md)) holds the certificates HomePort will serve. Nothing listens on HTTPS
-yet.
+`Certificates/` ([certificates.md](certificates.md)) holds the certificates HomePort serves on [its own HTTPS](#https).
 
 - `CertificatesAdmin` makes every change: an Admin on the page, confirmed with `FreshCode`, never a token. The `certificates`
   settings section (`CertificateSettings`) holds only public facts.
@@ -2033,6 +2065,20 @@ yet.
 - A change that lets go of a key puts its file in `CertificateSettings.Discard` in the same save, and its caller runs
   `CertificateHousekeeping.RunAsync` after the commit, which deletes it. A crash in between only delays that to the next
   start.
+
+### HTTPS
+
+`Https/` ([https.md](https.md)) opens HomePort's own HTTPS port and a plain http port beside it, off by default.
+
+- They're Kestrel endpoints in a configuration source of their own (`EdgeEndpoints`), added once HomePort has started. Any
+  endpoint that's there at startup would take the place of `ASPNETCORE_URLS` and `ASPNETCORE_HTTP_PORTS`. So don't add one in
+  code or in `Kestrel:Endpoints`.
+- Nothing about them may keep HomePort from starting or its http port from working. Kestrel doesn't report a port it couldn't
+  open, so `EdgeListeners` connects to it and looks whether that arrives.
+- `EdgeRequests` is the first middleware. A request on these ports has its forwarded headers dropped and the connection's
+  own address, or **none** when `HostNetworks` says it can't be a visitor's. So code that reads `RemoteIpAddress` must take
+  `null` as "unknown", never as "this machine". `EdgeRequests.Is(http)` tells the two doors apart.
+- Tests set `Address` to `127.0.0.1`, so nothing listens on other addresses, and `HostNetworks.Read` to made-up networks.
 
 ## Secrets
 

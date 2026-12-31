@@ -18,7 +18,7 @@ internal static partial class ShipAccountSignIn
 
     /// <summary>The account of the person SHIP signed in, linked to this identity. Throws when they can't sign in.</summary>
     public static async Task<User> FindAsync(
-        IServiceProvider services, HomePortDb db, string providerId, OidcIdentity identity, DateTime now, CancellationToken cancellationToken, Action<User>? onLinked = null)
+        IServiceProvider services, HomePortDb db, string providerId, OidcIdentity identity, DateTime now, CancellationToken cancellationToken)
     {
         await CheckProviderAsync(db, providerId, identity.Issuer, cancellationToken);
         var id = IdOf(identity);
@@ -36,6 +36,7 @@ internal static partial class ShipAccountSignIn
             LogReadFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ShipAccountSignIn)), exception);
         }
 
+        await FollowAsync(services, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var person = await db.ShipPeople.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
             ?? throw new OidcSignInException(!await db.ShipPeople.AnyAsync(cancellationToken)
@@ -79,7 +80,6 @@ internal static partial class ShipAccountSignIn
         if (link is null)
         {
             await LinkAsync(db, user, providerId, identity, now, cancellationToken);
-            onLinked?.Invoke(user);
         }
         else
         {
@@ -90,6 +90,25 @@ internal static partial class ShipAccountSignIn
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return user;
+    }
+
+    // The copy can be newer than the accounts: HomePort stopped in between, or changing them failed. Nobody gets in with a
+    // level they no longer have.
+    private static async Task FollowAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ShipFollower.FollowAsync(services.GetRequiredService<IServiceScopeFactory>(), services.GetRequiredService<TimeProvider>(), cancellationToken);
+        }
+        catch (ShipFeedException)
+        {
+            // A level that can't be given at the moment changes nobody's access. The admin page says so.
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            LogFollowFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ShipAccountSignIn)), exception);
+            throw new OidcSignInException("HomePort couldn't bring your account up to date with SHIP. Try again in a minute, or ask an admin.");
+        }
     }
 
     /// <summary>
@@ -123,6 +142,12 @@ internal static partial class ShipAccountSignIn
         ? id
         : throw new OidcSignInException("SHIP didn't say who you are in a way HomePort understands. Update SHIP.");
 
+    /// <summary>
+    /// How such a link ends in the audit log. Nobody is told: the Admin who turned this on let SHIP say whose account it is,
+    /// and everybody's first sign-in after that makes one.
+    /// </summary>
+    public const string ByShipsId = "by the id SHIP has for them";
+
     private static async Task LinkAsync(HomePortDb db, User user, string providerId, OidcIdentity identity, DateTime now, CancellationToken cancellationToken)
     {
         // One link for each provider. An old one here is from another address of SHIP, or the same id written differently.
@@ -141,9 +166,12 @@ internal static partial class ShipAccountSignIn
             Linked = now,
             IdentifiersVouched = identity.IdentifiersVouched,
         });
-        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "oidc.link", Detail = $"Linked {providerId} by the id SHIP has for them" });
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = OidcAccounts.LinkAction, Detail = $"Linked {providerId} {ByShipsId}" });
     }
 
     [LoggerMessage(EventId = 784, Level = LogLevel.Warning, Message = "SHIP directory: reading SHIP for a sign-in failed, so the last good copy decides")]
     private static partial void LogReadFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 787, Level = LogLevel.Error, Message = "SHIP directory: couldn't bring the accounts up to date for a sign-in, so it's refused")]
+    private static partial void LogFollowFailed(ILogger logger, Exception exception);
 }

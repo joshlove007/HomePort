@@ -26,7 +26,7 @@ internal static class OidcLinkTickets
         Done,
     }
 
-    internal sealed class Ticket(string sessionId, string stamp, string provider, bool toAdmin)
+    internal sealed class Ticket(string sessionId, string stamp, string provider, string? from)
     {
         private int _step = (int)Step.Ready;
 
@@ -36,8 +36,8 @@ internal static class OidcLinkTickets
 
         public string Provider => provider;
 
-        /// <summary>Back to the single sign-on page in Admin afterwards.</summary>
-        public bool ToAdmin => toAdmin;
+        /// <summary>The admin page to go back to (<see cref="AccountLinkEndpoints.AdminPageOf"/>).</summary>
+        public string? From => from;
 
         /// <summary>Who signed in at the provider, once it answered.</summary>
         public OidcIdentity? Identity { get; internal set; }
@@ -49,10 +49,10 @@ internal static class OidcLinkTickets
     }
 
     /// <summary>A new ticket for this session and provider.</summary>
-    public static string Issue(IMemoryCache cache, string sessionId, string stamp, string providerId, bool toAdmin = false)
+    public static string Issue(IMemoryCache cache, string sessionId, string stamp, string providerId, string? from = null)
     {
         var ticket = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        cache.Set(Key(ticket), new Ticket(sessionId, stamp, providerId, toAdmin), Life);
+        cache.Set(Key(ticket), new Ticket(sessionId, stamp, providerId, from), Life);
         return ticket;
     }
 

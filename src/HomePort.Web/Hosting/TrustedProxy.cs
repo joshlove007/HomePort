@@ -26,7 +26,8 @@ internal static class TrustedProxy
             // One set for the whole request, so a change half-way can't judge an address by two lists.
             var address = options.Address;
             context.Items[AddressItem] = address;
-            if (context.Connection.RemoteIpAddress is { } remote && UntrustedProxyWarning.IsTrusted(remote, address.Networks))
+            // Never on HomePort's own outside ports, where anyone may connect (EdgeRequests).
+            if (context.Connection.RemoteIpAddress is { } remote && !Https.EdgeRequests.Is(context) && UntrustedProxyWarning.IsTrusted(remote, address.Networks))
             {
                 context.Items[Item] = true;
                 if (UntrustedProxyWarning.HasForwardedHeaders(context.Request.Headers))
@@ -99,7 +100,7 @@ internal static class TrustedProxy
         var host = header[(header.LastIndexOf(',') + 1)..].Trim();
         return host.Length is > 0 and <= 255 && !host.Any(char.IsControl) &&
                Uri.TryCreate($"http://{host}/", UriKind.Absolute, out var uri) &&
-               uri.UserInfo.Length == 0 && uri.PathAndQuery == "/" && uri.Fragment.Length == 0 && uri.IdnHost.Length > 0
+               uri.UserInfo.Length == 0 && uri.PathAndQuery == "/" && uri.Fragment.Length == 0 && uri.HasValidHost()
             ? host
             : null;
     }

@@ -14,6 +14,10 @@
                 settings ask an Admin to confirm it's them.
             </MudText>
             <MudSwitch T="bool" @bind-Value="form.Required" Color="Color.Primary" Label="Ask for a second factor" />
+            <p class="hp-choice-hint" id="hp-stepup-off">
+                Off: approving plans, certificates and HomePort's address ask for your password or a fresh sign-in (a code, if you have
+                one) instead, as changes to Admins' accounts, sign-in settings, two-factor sign-in, API tokens and where apps lead always do.
+            </p>
             <MudSwitch T="bool" @bind-Value="form.AcceptSso" Disabled="!form.Required" Color="Color.Primary"
                        Label="Accept single sign-on MFA instead of a HomePort code" />
             <p class="hp-choice-hint">
@@ -30,7 +34,7 @@
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="my-3">
                     This asks for less than before: confirm it's you. It's recorded and raises a security alert.
                 </MudAlert>
-                <StepUpField @ref="_field" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, loosen it" />
+                <StepUpField ForSettings="true" @ref="_field" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, loosen it" />
             }
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-stepup-save"
                        Disabled="@(_busy || !Dirty || (Weakening && !_ready))">Change confirmation settings</MudButton>

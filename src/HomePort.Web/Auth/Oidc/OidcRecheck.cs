@@ -198,6 +198,7 @@ internal static partial class OidcRecheck
             return await EndAsync(http, providerId, sessionId, userId, OnlyShip, returnUrl);
         }
 
+        await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
         provider.TrustProviderTwoFactor = await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, redeemed.Identity.Issuer, provider, cancellationToken);
 
         // The group the person ends up in may now need a second step this session never had (say, newly mapped to
@@ -216,7 +217,7 @@ internal static partial class OidcRecheck
         }
 
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, null,
-            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null);
+            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null, now);
         var logouts = services.GetRequiredService<OidcRecentLogouts>();
         int landedIn;
         try
@@ -235,6 +236,11 @@ internal static partial class OidcRecheck
         if (NeedsStep(landedIn))
         {
             return await EndAsync(http, providerId, sessionId, userId, "a second sign-in step is needed for this account", returnUrl);
+        }
+
+        if (await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
+        {
+            await services.GetRequiredService<ShipDirectory.ShipRoles>().RememberAsync(userId, redeemed.Identity.Issuer, redeemed.Claims, cancellationToken);
         }
 
         await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s

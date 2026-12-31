@@ -110,7 +110,9 @@
 
     private string TitleId => IsFirst ? "hp-speedtest-title" : $"hp-speedtest-title-{_number}";
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => PageReads.InTurnAsync(HttpContext, LoadAsync);
+
+    private async Task LoadAsync()
     {
         _number = (HttpContext.Items[CountKey] as int? ?? 0) + 1;
         HttpContext.Items[CountKey] = _number;

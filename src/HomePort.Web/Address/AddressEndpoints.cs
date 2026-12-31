@@ -22,6 +22,11 @@ internal static class AddressEndpoints
     public const string IdField = "id";
     public const string ResultParameter = "confirmed";
 
+    /// <summary><see cref="Problem"/>'s code for a request over a connection from before the change.</summary>
+    public const string OldConnection = "connection";
+
+    private const string AgainParameter = "again";
+
     internal sealed record SettingView(object? Value, string Source, object? Compose);
 
     internal sealed record PendingView(string Until, string? By);
@@ -90,7 +95,17 @@ internal static class AddressEndpoints
 
         var id = (await http.Request.ReadFormAsync(http.RequestAborted))[IdField].ToString();
         var (settings, _, _) = await AddressSettings.ReadAsync(db, http.RequestAborted);
-        var problem = settings.Pending is { } pending && pending.Id == id ? Problem(http, options, pending) : null;
+        var problem = settings.Pending is { } pending && pending.Id == id
+            ? Problem(http, options, pending) ?? http.RequestServices.GetServices<ITriedSetting>().Where(setting => pending.Sections.Exists(section => section.Section == setting.Section))
+                .Select(setting => setting.Problem(http)).FirstOrDefault(found => found is not null)
+            : null;
+        if (problem == OldConnection && !http.Request.Query.ContainsKey(AgainParameter))
+        {
+            // It was on its way when the settings changed. This connection closes with the answer, and the browser posts the
+            // same form again by itself over a new one: the idle ones are gone (OpenConnections).
+            return Results.LocalRedirect($"{ConfirmPath}?{AgainParameter}=1", preserveMethod: true);
+        }
+
         if (problem is null)
         {
             var call = AdminCall.ForPage(http.RequestServices, CurrentUser.From(http));

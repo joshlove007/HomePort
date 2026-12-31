@@ -138,9 +138,11 @@ internal sealed class FakeShipFeed : HttpMessageHandler
         Assert.Equal("/api/directory/v1/snapshot", url.AbsolutePath);
         Assert.All(query.Keys, key => Assert.True(key is "page" or "limit", key));
         BeforePage?.Invoke();
-        var page = query.TryGetValue("page", out var token) ? int.Parse(token.ToString()[1..], System.Globalization.CultureInfo.InvariantCulture) : 0;
-        var next = (page + 1) * PageSize < Items.Count ? $"p{page + 1}" : null;
-        var body = new Dictionary<string, object?> { ["items"] = Items.Skip(page * PageSize).Take(PageSize), ["next"] = next, ["cursor"] = page == 0 ? _snapshotCursor = Cursor() : _snapshotCursor };
+        // A page token is where the page starts, whatever the size asked for.
+        var from = query.TryGetValue("page", out var token) ? int.Parse(token.ToString()[1..], System.Globalization.CultureInfo.InvariantCulture) : 0;
+        var size = Math.Min(PageSize, int.Parse(query["limit"].ToString(), System.Globalization.CultureInfo.InvariantCulture));
+        var next = from + size < Items.Count ? $"p{from + size}" : null;
+        var body = new Dictionary<string, object?> { ["items"] = Items.Skip(from).Take(size), ["next"] = next, ["cursor"] = from == 0 ? _snapshotCursor = Cursor() : _snapshotCursor };
         if (Totals)
         {
             var people = Items.Count(i => (string)i["type"]! == "user");

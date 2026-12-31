@@ -64,6 +64,9 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
         (await PostAsync(client, "/api/v2/tabs", new { name = new string('n', 51), url = "https://x.test", image = "i" }))
             .AssertError(HttpStatusCode.Conflict, "String is over limit of: 50");
         (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t"), url = "plex local", image = "i" })).AssertError(HttpStatusCode.UnprocessableEntity, TabRules.AddressMessage);
+        (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t"), url = "https://xn--ü.example/", image = "i" })).AssertError(HttpStatusCode.UnprocessableEntity, TabRules.AddressMessage);
+        (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t"), url = "https://x.test", url_local = "https://xn--ü.example/", image = "i" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, TabRules.AddressMessage);
         (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t") })).AssertError(HttpStatusCode.UnprocessableEntity, "Tab url or url_local was not supplied");
         (await PostAsync(client, "/api/v2/tabs", new { name = Unique("t"), url_local = "http://x.lan" })).AssertError(HttpStatusCode.UnprocessableEntity, "Tab image was not supplied");
     }

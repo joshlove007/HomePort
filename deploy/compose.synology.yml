@@ -38,6 +38,9 @@ services:
     ports:
       # Localhost only: people reach HomePort through DSM's reverse proxy, never this port directly.
       - "127.0.0.1:${HOMEPORT_PORT:-8090}:8080"
+      # HomePort's own HTTPS (docs/https.md), off by default. To try it next to DSM's reverse proxy:
+      # - "8444:8443"
+      # - "8082:8081"
     networks:
       - homeport
     # HomePort itself writes only under /config; /tmp is for the .NET runtime (large request bodies, diagnostics).

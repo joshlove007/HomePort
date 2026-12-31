@@ -12,7 +12,12 @@
 
 @* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. The header is the
    portal's own (HomePortHeader, docs/development.md "Header"), so admin and portal are one app; light or dark is its
-   shared choice (the homeport_theme cookie), read while prerendering so the first paint is right. *@
+   shared choice (the homeport_theme cookie), read while prerendering so the first paint is right.
+   Blazor also renders while OnInitializedAsync still waits for a read: nothing to show until the header is there. *@
+@if (Header is null)
+{
+    return;
+}
 <MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)
 <MudPopoverProvider />
@@ -22,7 +27,7 @@
 <div class="hp-admin" data-theme="@(FollowsSystem ? null : Theme)">
     @* Portal links in the header are full page loads, not interactive navigation. *@
     <div class="hp-admin-header" data-enhance-nav="false">
-        <HomePortHeader Model="Header!">
+        <HomePortHeader Model="Header">
             <Leading>
                 <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="@Text["AdminMenu"]" title="@Text["AdminMenu"]" lang="@Text.LanguageAttribute"
                         aria-expanded="@(_drawerOpen ? "true" : "false")">
@@ -209,7 +214,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || _themeProvider is null)
+        // Not firstRender: the first may be before the header, and so the theme provider, is there.
+        if (_self is not null || _themeProvider is null)
         {
             return;
         }

@@ -49,6 +49,8 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
 * Effects: new row with default group, bcrypt password, Gravatar URL for the email
   (`https://www.gravatar.com/avatar/<md5(lowercase trimmed email)>?s=100&d=mm`), `register_date` now (UTC).
 * **200** `"User created"`, `data: null`.
+* While the default group is Co-Admin, a session MUST confirm it's them (`current_password` or `code`) and a token or API
+  key gets **403** (deliberate divergence, security).
 
 ## PUT /api/v2/users/{id}
 
@@ -72,6 +74,10 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
      HomePort SHOULD restrict `auth_service`/`plex_token` to self-service flows.
 * HomePort MUST ask for the caller's current password, sent as `current_password`, when they change their own
   `username`, `password` or `email`; missing or wrong -> **403**, nothing saved (deliberate divergence, security).
+* HomePort MUST ask a session to confirm it's them (`current_password` or `code`) when it changes another Admin's or
+  Co-Admin's `username`, `password` or `email`, or makes someone one; else **403**, nothing saved. A token or API key
+  can't change any of the three, `group_id` or `locked` for an Admin or Co-Admin, or move anyone into those groups ->
+  **403** (deliberate divergence, security). Every other user and group works as in Organizr.
 * **200** `"User info updated"`.
 
 ## DELETE /api/v2/users/{id}
@@ -79,6 +85,7 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
 * **Auth:** 1. Own id -> **409** `"Cannot delete your own user"`. Unknown -> **404** `"id not found"`.
 * Effects: all of the user's session rows deleted, then the user. **204** `"User deleted"`.
 * Organizr lets a Co-Admin delete an Admin; HomePort SHOULD require Admin to delete an Admin.
+* A token or API key can't delete an Admin or Co-Admin -> **403** (deliberate divergence, security).
 
 ## POST /api/v2/users/register (Later, behaviour for reference)
 

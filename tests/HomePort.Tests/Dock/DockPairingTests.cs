@@ -99,7 +99,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     /// <summary>Starts pairing and returns the approval page's address and its parameters.</summary>
     private async Task<(Uri Url, Dictionary<string, string> Query)> StartAsync(CurrentUser admin, DockManifest manifest, DockRequest request, Tab draft)
     {
-        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, request, draft, Ct));
+        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, request, draft, Confirmed.Passed, Ct));
         Assert.True(url is not null, error);
         var uri = new Uri(url!);
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query).ToDictionary(p => p.Key, p => p.Value.ToString());
@@ -190,15 +190,48 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     }
 
     [Fact]
+    public async Task Every_new_connection_asks_the_admin_to_confirm_before_the_app_is_asked()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        Task<(string? Url, string? Error)> Start() =>
+            InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, Everything(manifest), Draft("Asked"), new HomePort.Web.Auth.Confirmation(null), Ct));
+        Task<DockOutcome> Connect() =>
+            InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Asked"), new HomePort.Web.Auth.Confirmation(null), Ct));
+
+        Assert.Null((await Start()).Url);
+        Assert.False((await Connect()).Succeeded);
+        Assert.Null((await SavedAsync("Asked")).Tab);
+
+        Confirmed.Again(_fixture.Host.Services, admin);
+        Assert.NotNull((await Start()).Url);
+        var connected = await Connect();
+        Assert.True(connected.Succeeded, connected.Message);
+
+        // Newer files at the same address don't ask, another page there does.
+        await _fixture.Host.UpdateAsync(db => db.Sessions.Where(s => s.Id == admin.SessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Id, "asked-later"), Ct));
+        var later = admin with { SessionId = "asked-later" };
+        Task<HomePort.Web.Admin.AdminError?> Use(string json) => InScopeAsync(services => DockConnect.UseManifestAsync(
+            services, later, connected.TabId!.Value, DockManifest.Parse(json, FakeDockApp.Origin, out _)!, Host, new HomePort.Web.Auth.Confirmation(null), Ct));
+        var changed = System.Text.Json.Nodes.JsonNode.Parse(manifest.Json)!.AsObject();
+        changed["version"] = "99.1";
+        Assert.Null(await Use(changed.ToJsonString()));
+        changed["embed"] = new System.Text.Json.Nodes.JsonObject { ["url"] = "/elsewhere" };
+        Assert.Equal("stepup.needs-2fa", (await Use(changed.ToJsonString()))?.Code);
+        Assert.Equal(manifest.EmbedUrl, (await SavedAsync("Asked")).Tab!.Url);
+    }
+
+    [Fact]
     public async Task An_app_is_docked_in_one_tab_only()
     {
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        Assert.True((await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Once"), Ct))).Succeeded);
+        Assert.True((await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Once"), Confirmed.Passed, Ct))).Succeeded);
 
-        var again = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Twice"), Ct));
-        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, Everything(manifest), Draft("Twice"), Ct));
+        var again = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Twice"), Confirmed.Passed, Ct));
+        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, Everything(manifest), Draft("Twice"), Confirmed.Passed, Ct));
 
         Assert.False(again.Succeeded);
         Assert.Contains("already docked as the tab Once", again.Message, StringComparison.Ordinal);
@@ -213,14 +246,14 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var dormant = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Dormant"), Ct))).TabId!.Value;
+        var dormant = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Dormant"), Confirmed.Passed, Ct))).TabId!.Value;
         await _fixture.Host.UpdateAsync(async db =>
         {
             (await db.Tabs.FindAsync([dormant], Ct))!.Type = TabType.NewWindow;
             await db.SaveChangesAsync(Ct);
         });
 
-        Assert.True((await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Successor"), Ct))).Succeeded);
+        Assert.True((await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Successor"), Confirmed.Passed, Ct))).Succeeded);
 
         Assert.Null((await SavedAsync("Dormant")).Dock);
         Assert.NotNull((await SavedAsync("Successor")).Dock);
@@ -233,7 +266,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
         var first = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest,
-            Everything(manifest) with { Capabilities = ["theme"] }, Draft("Again"), Ct));
+            Everything(manifest) with { Capabilities = ["theme"] }, Draft("Again"), Confirmed.Passed, Ct));
         var tab = (await SavedAsync("Again")).Tab!;
 
         var (_, denied) = await StartAsync(admin, manifest, Everything(manifest), tab);
@@ -254,12 +287,12 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Same app"), Ct))).TabId!.Value;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Same app"), Confirmed.Passed, Ct))).TabId!.Value;
         var other = DockManifest.Parse(manifest.Json.Replace(manifest.Id, "other.app", StringComparison.Ordinal), manifest.Origin, out _)!;
 
-        var update = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, other, Host, Ct));
+        var update = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, other, Host, Confirmed.Passed, Ct));
         var tab = (await SavedAsync("Same app")).Tab!;
-        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, other, Everything(other), tab, Ct));
+        var (url, error) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, other, Everything(other), tab, Confirmed.Passed, Ct));
 
         Assert.Contains("another app", update!.Message, StringComparison.Ordinal);
         Assert.Null(url);
@@ -389,9 +422,9 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
 
-        var refused = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("By hand"), Ct));
+        var refused = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("By hand"), Confirmed.Passed, Ct));
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var allowed = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("By hand"), Ct));
+        var allowed = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("By hand"), Confirmed.Passed, Ct));
 
         Assert.False(refused.Succeeded);
         Assert.True(allowed.Succeeded, allowed.Message);
@@ -449,7 +482,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Moved embed"), Ct))).TabId!.Value;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Moved embed"), Confirmed.Passed, Ct))).TabId!.Value;
         var original = _fixture.App.Manifest;
         try
         {
@@ -459,12 +492,12 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
             {
             }
 
-            var refused = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Ct));
+            var refused = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Confirmed.Passed, Ct));
             Assert.NotNull(refused);
             Assert.Equal("https://ship.example.test/", (await SavedAsync("Moved embed")).Tab!.Url);
 
             _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-            Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Ct)));
+            Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, fresh, Host, Confirmed.Passed, Ct)));
             Assert.Equal("https://ship.example.test/signin", (await SavedAsync("Moved embed")).Tab!.Url);
         }
         finally
@@ -479,7 +512,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Undock me"), Ct));
+        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Undock me"), Confirmed.Passed, Ct));
 
         Assert.Null(await InScopeAsync(services => DockConnect.UndockAsync(services, admin, outcome.TabId!.Value, Ct)));
         var (tab, dock) = await SavedAsync("Undock me");
@@ -496,7 +529,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         _fixture.BeforeFrame = () => _fixture.Host.UpdateAsync(db => db.Users.Where(u => u.Id == admin.Id)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
 
-        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Demoted during docking"), Ct));
+        var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Demoted during docking"), Confirmed.Passed, Ct));
 
         Assert.False(outcome.Succeeded);
         Assert.Equal(DockConnect.AdminsOnly.Message, outcome.Message);
@@ -531,7 +564,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
             await config.ReloadAsync(Ct);
             Assert.NotNull(config.Match(new Microsoft.AspNetCore.Http.HostString(gated.Host)));
 
-            var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), tab, Ct));
+            var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), tab, Confirmed.Passed, Ct));
 
             Assert.True(outcome.Succeeded, outcome.Message);
             Assert.Null(config.Match(new Microsoft.AspNetCore.Http.HostString(gated.Host)));
@@ -552,7 +585,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Check again"), Ct))).TabId!.Value;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Check again"), Confirmed.Passed, Ct))).TabId!.Value;
         while (_fixture.App.FrameAncestors.TryTake(out _))
         {
         }
@@ -581,7 +614,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Gated later"), Ct))).TabId!.Value;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Gated later"), Confirmed.Passed, Ct))).TabId!.Value;
         var gated = new GatedApp { Host = new Uri(FakeDockApp.Origin).Host, BackendUrl = "http://192.168.1.20:8080" };
         await _fixture.Host.UpdateAsync(async db =>
         {

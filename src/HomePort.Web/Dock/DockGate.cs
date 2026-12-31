@@ -31,7 +31,7 @@ internal static class DockGate
         foreach (var (id, app) in apps.Apps)
         {
             if (!app.Gated || !Uri.TryCreate(app.Origin, UriKind.Absolute, out var origin) ||
-                origin.Scheme != Uri.UriSchemeHttps || !origin.IsDefaultPort || GateSettings.NormalizeHostName(origin.IdnHost) != route.Host ||
+                origin.Scheme != Uri.UriSchemeHttps || !origin.IsDefaultPort || GateSettings.NormalizeHostName(origin.HostName()) != route.Host ||
                 DockManifest.FromSnapshot(app.Manifest, app.Origin) is not { } manifest)
             {
                 continue;
@@ -52,7 +52,7 @@ internal static class DockGate
         var db = services.GetRequiredService<HomePortDb>();
         var settings = services.GetRequiredService<SettingsStore>();
         var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var name = GateSettings.NormalizeHostName(app.IdnHost);
+        var name = GateSettings.NormalizeHostName(app.HostName());
         var entry = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
         var found = entry.FirstOrDefault(a => GateSettings.NormalizeHostName(a.Host) == name);
         var signin = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
@@ -68,11 +68,11 @@ internal static class DockGate
             ? (found.CookieAllowList.Count == 0 ? "No app cookies (the list is empty)." : string.Join(", ", found.CookieAllowList))
             : "All cookies the browser sends, except HomePort's own credentials.";
         string? problem = null;
-        if (active && app.IdnHost.EndsWith('.'))
+        if (active && app.HostName().EndsWith('.'))
         {
             problem = "Gated docking needs the exact gate host without a trailing dot.";
         }
-        else if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.IdnHost, host.IdnHost)))
+        else if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.HostName(), host.HostName())))
         {
             problem = "Gated docking needs HomePort and the app on the same site, both over https, at exactly the gate host on the default port.";
         }
@@ -190,7 +190,7 @@ internal static class DockGate
             {
                 continue;
             }
-            var name = GateSettings.NormalizeHostName(app.IdnHost);
+            var name = GateSettings.NormalizeHostName(app.HostName());
             var found = entries.FirstOrDefault(entry => GateSettings.NormalizeHostName(entry.Host) == name);
             var active = found is { Enabled: true } && gate.ProxyEnabled && config.Enabled;
             if (Current(Info(app, host, found, entries, active, signin, forwardOnly), dock) is { } pause)
@@ -215,7 +215,7 @@ internal static class DockGate
                     continue;
                 }
 
-                var host = GateSettings.NormalizeHostName(app.IdnHost);
+                var host = GateSettings.NormalizeHostName(app.HostName());
                 var serving = after.Contains(host);
                 if (!dock.GatedChanged && dock.Gated != serving)
                 {

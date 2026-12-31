@@ -277,7 +277,7 @@ public sealed class GateStandaloneTests
         var options = factory.Services.GetRequiredService<HomePortOptions>();
         var form = new GateAppForm { Host = "new.example.com", BackendUrl = backend.Url, AllowLocalBackend = true };
 
-        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done)));
         Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, null)));
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
 
@@ -322,7 +322,7 @@ public sealed class GateStandaloneTests
             return form;
         }
 
-        Task<AdminError?> Save(CurrentUser who, GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, who, TimeProvider.System, options, form));
+        Task<AdminError?> Save(CurrentUser who, GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, who, TimeProvider.System, options, form, Confirmed.Done));
 
         Assert.Equal(AdminError.NotAuthorized, await Save(coAdmin, Form()));
         Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, coAdmin, TimeProvider.System, options, true, null)));
@@ -385,7 +385,7 @@ public sealed class GateStandaloneTests
         var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
         var options = factory.Services.GetRequiredService<HomePortOptions>();
         Task<AdminError?> SaveLan(bool on, string lan) => RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, on, lan));
-        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form));
+        Task<AdminError?> Save(GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done));
 
         var refused = await SaveLan(true, "192.168.0.0/24, 0.0.0.0/1");
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, refused?.Status);
@@ -393,7 +393,7 @@ public sealed class GateStandaloneTests
         Assert.Equal(StatusCodes.Status422UnprocessableEntity,
             (await Save(new GateAppForm { Host = "wide.example.com", BackendUrl = "http://192.168.1.10/", Mode = GateMode.Lan, LanCidrs = "8.0.0.0/12" }))?.Status);
         var import = await QueryAsync(factory, async db => (await GateImport.ImportAsync(db, caller, TimeProvider.System, options,
-            """{ "format": "homeport-gate/1", "lanNetworks": ["1.0.0.0/8"], "apps": [] }""")).Plan.Errors);
+            """{ "format": "homeport-gate/1", "lanNetworks": ["1.0.0.0/8"], "apps": [] }""", Confirmed.Done)).Plan.Errors);
         Assert.StartsWith("lanNetworks: 1.0.0.0/8 is a public network wider than /16", Assert.Single(import), StringComparison.Ordinal);
 
         // Saved before the rule: the gate still loads them, and the page warns.
@@ -442,15 +442,15 @@ public sealed class GateStandaloneTests
             AllowedGroupIds = [GroupLevels.PowerUser, GroupLevels.Guest],
         };
 
-        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form, Confirmed.Done)));
         await factory.UpdateAsync(db => db.Users.Where(u => u.Id == gone.Id).ExecuteDeleteAsync(Cancel));
         var stored = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "ids.example.com", Cancel));
         var (userIds, groupIds) = await QueryAsync(factory, async db =>
             ((await db.Users.Select(u => u.Id).ToListAsync(Cancel)).ToHashSet(), (await db.Groups.Select(g => g.Id).ToListAsync(Cancel)).ToHashSet()));
         var edited = GateAdmin.ToForm(stored, userIds, groupIds);
-        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, edited)));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, edited, Confirmed.Done)));
         var again = GateAdmin.ToForm(await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Id == stored.Id, Cancel)), userIds, groupIds);
-        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, again)));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, again, Confirmed.Done)));
         var lastAudit = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().OrderBy(a => a.Id).Select(a => a.Detail).LastAsync(Cancel));
 
         Assert.Equal([spaced.Id, comma.Id, hash.Id, gone.Id], stored.AllowedUserIds);

@@ -47,11 +47,17 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>Set to confirm a sensitive action (<c>OidcConfirm</c>) for the session with this handle rather than sign in.</summary>
     public string? Confirm { get; init; }
 
-    /// <summary>With <see cref="Confirm"/>: to link or unlink a sign-in (<see cref="SignInProof"/>), not for a sensitive action.</summary>
+    /// <summary>With <see cref="Confirm"/>: to change how they sign in (<see cref="SignInProof"/>), not for a sensitive action.</summary>
     public bool ForSignIns { get; init; }
 
     /// <summary>With <see cref="LinkUserId"/>: the ticket the link started with (<see cref="OidcLinkTickets"/>).</summary>
     public string? LinkTicket { get; init; }
+
+    /// <summary>Set when this asks SHIP for a second step in place of a HomePort code (<see cref="OidcShipStep"/>): the account that code was for.</summary>
+    public int? SecondStepFor { get; init; }
+
+    /// <summary>With <see cref="SecondStepFor"/>: the waiting code step (<see cref="TwoFactorPending"/>), which ends when this gets them in.</summary>
+    public string? SecondStepKey { get; init; }
 
     /// <summary>When this attempt began, in milliseconds (<see cref="Created"/> is whole seconds): a logout from then on ends it.</summary>
     public long StartedMs { get; init; }
@@ -62,7 +68,7 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     // A confirmation's state starts with it, so an answer whose cookie is gone still goes back there, not to the sign-in page.
     private const char ConfirmMark = 'c';
 
-    // The same for confirming a link or unlink (ForSignIns), which goes back to the account page.
+    // The same for confirming a change to how they sign in (ForSignIns), which goes back to the account page.
     private const char SignInsMark = 's';
 
     private const int StateLength = 32;
@@ -151,7 +157,7 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>Whether a confirmation (<see cref="Confirm"/>) was started with <paramref name="state"/>, by its looks: anyone can make one up.</summary>
     public static bool IsConfirmation(string state) => state.Length == StateLength + 1 && state[0] is ConfirmMark or SignInsMark && CookieFor(state) is not null;
 
-    /// <summary>Whether that confirmation was to link or unlink a sign-in, by its looks as well.</summary>
+    /// <summary>Whether that confirmation was <see cref="ForSignIns"/>, by its looks as well.</summary>
     public static bool IsForSignIns(string state) => IsConfirmation(state) && state[0] == SignInsMark;
 
     // The state comes from the address, so only a slot's own digit names a cookie.

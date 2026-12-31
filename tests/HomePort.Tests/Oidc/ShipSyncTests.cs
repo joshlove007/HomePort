@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -247,15 +248,70 @@ public sealed class ShipSyncTests : IDisposable
     [Fact]
     public async Task A_full_answer_with_too_large_pages_is_asked_for_in_smaller_ones()
     {
-        Ship.Person("alex");
-        Ship.Instead = request => request.RequestUri!.Query.Contains("limit=500", StringComparison.Ordinal)
-            ? FakeShipFeed.Json(new { padding = new string('x', ShipFeed.MaxPageBytes) }) : null;
+        Ship.PageSize = 500;
+        for (var i = 1; i <= 12; i++)
+        {
+            Big(Ship.Group($"Group {i}", []), ShipFeed.MaxPageBytes / 4);
+        }
+
+        for (var i = 1; i <= 30; i++)
+        {
+            Ship.Person($"person{i}");
+        }
 
         await StartAsync();
 
-        Assert.Single((await CopyAsync()).People);
-        Assert.Contains("limit=50", Ship.Requests[^1].Query, StringComparison.Ordinal);
+        var copy = await CopyAsync();
+        Assert.Equal((30, 12), (copy.People.Count, copy.Groups.Count));
+        var sizes = Ship.Requests.Where(r => r.Query.Contains("limit=", StringComparison.Ordinal))
+            .Select(r => int.Parse(QueryHelpers.ParseQuery(r.Query)["limit"].ToString(), System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Assert.Equal([500, 250, 125, 62, 31, 15, 7, 3], sizes.Take(8));
+        // Past the big ones it asks for more at a time again.
+        Assert.True(sizes[^1] > 3, string.Join(", ", sizes));
     }
+
+    [Fact]
+    public async Task A_group_too_large_for_any_page_is_named()
+    {
+        Ship.Person("alex");
+        await StartAsync();
+        var id = Ship.Group("Every\u202eone\u0007", []);
+        Big(id, ShipFeed.MaxPageBytes);
+        Ship.ForgetCursors();
+
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.Contains($"the group \"Everyone\" ({id}) is too large", Sync.Status.Problem, StringComparison.Ordinal);
+        Assert.Contains("fewer members", Sync.Status.Problem, StringComparison.Ordinal);
+        Assert.DoesNotContain("Update SHIP", Sync.Status.Problem, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("members")]
+    [InlineData("name")]
+    [InlineData("stranger")]
+    public async Task An_odd_group_is_named(string odd)
+    {
+        Ship.Person("alex");
+        await StartAsync();
+        var id = Ship.Group("Family", []);
+        var item = Ship.Items.Single(i => (string)i["id"]! == id.ToString());
+        _ = odd switch
+        {
+            "members" => item["members"] = null,
+            "name" => item["name"] = "Family" + new string('y', 5000),
+            _ => item["members"] = new[] { Guid.NewGuid() },
+        };
+        Ship.ForgetCursors();
+
+        Assert.False(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.Contains("the group \"Family", Sync.Status.Problem, StringComparison.Ordinal);
+        Assert.Contains(id.ToString(), Sync.Status.Problem, StringComparison.Ordinal);
+        Assert.InRange(Sync.Status.Problem!.Length, 1, 600);
+    }
+
+    private void Big(Guid id, int size) => Ship.Items.Single(i => (string)i["id"]! == id.ToString())["padding"] = new string('x', size);
 
     [Fact]
     public async Task Everybody_waiting_shares_one_read_and_one_failure()

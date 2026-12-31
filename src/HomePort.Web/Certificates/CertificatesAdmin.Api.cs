@@ -210,6 +210,11 @@ internal static partial class CertificatesAdmin
             return stale;
         }
 
+        if (await LastOneAsync(call, settings, item, onlyPrevious, cancellationToken) is { } last)
+        {
+            return last;
+        }
+
         if (!onlyPrevious)
         {
             Remove(call, settings, item);
@@ -259,7 +264,7 @@ internal static partial class CertificatesAdmin
     {
         var options = call.Services.GetRequiredService<HomePortOptions>();
         var gate = await call.Services.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var host = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? portal.IdnHost : null;
+        var host = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? portal.HostName() : null;
         return [.. new[] { gate.AppDomain, options.CookieDomain?.Trim().TrimStart('.'), host }.Select(CertificateNames.Normalize).OfType<string>()];
     }
 

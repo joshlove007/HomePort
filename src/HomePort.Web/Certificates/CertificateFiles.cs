@@ -122,6 +122,41 @@ internal sealed class CertificateFiles(HomePortOptions options, IDataProtectionP
         }
     }
 
+    /// <summary>
+    /// The stored certificate with its key, ready to answer on https, or null in the cases of <see cref="Check"/>. The only way
+    /// a key leaves this folder of code, and only inside the TLS context.
+    /// </summary>
+    public ServedCertificate? Open(CertificateVersion version)
+    {
+        if (Check(version) is not { } facts || ReadKey(version.File) is not { } key)
+        {
+            return null;
+        }
+
+        // Handed over to the context, so they aren't disposed here.
+        var chain = new X509Certificate2Collection();
+        try
+        {
+            chain.ImportFromPem(File.ReadAllText(PathOf(version.File, ChainSuffix)));
+            using var own = chain[0];
+            chain.RemoveAt(0);
+            using var rsa = own.GetRSAPublicKey() is null ? null : RSA.Create();
+            using var ecdsa = rsa is null ? ECDsa.Create() : null;
+            rsa?.ImportPkcs8PrivateKey(key, out _);
+            ecdsa?.ImportPkcs8PrivateKey(key, out _);
+            using var complete = rsa is not null ? own.CopyWithPrivateKey(rsa) : own.CopyWithPrivateKey(ecdsa!);
+            return new ServedCertificate(facts, ServedCertificate.ContextOf(complete, chain));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException || CertificateReader.IsBadInput(exception))
+        {
+            return null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
     /// <summary>Deletes a key and its chain; false when a file is still there.</summary>
     public bool Delete(string name)
     {

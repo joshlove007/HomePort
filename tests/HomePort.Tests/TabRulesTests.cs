@@ -142,6 +142,11 @@ public sealed class TabRulesTests
     [InlineData("https:plex", false)]
     [InlineData("{domain}/plex", false)]
     [InlineData("javascript:alert(1)", false)]
+    [InlineData("https://bücher.example/", true)]
+    [InlineData("https://{username}.bücher.example/", true)]
+    [InlineData("https://xn--ü.example/", false)]
+    [InlineData("//xn--ü.example/", false)]
+    [InlineData("/\\xn--ü.example/", false)]
     public void Only_a_web_address_or_a_site_path_can_be_saved(string url, bool allowed)
     {
         Assert.Equal(allowed, TabUrls.IsAddress(url));

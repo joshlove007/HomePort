@@ -49,6 +49,7 @@ internal static class ShipCopy
             {
                 ChangedAt = p.ChangedAt,
                 Removed = p.RemovedReason is not null,
+                OutOfScope = p.RemovedReason == ShipReasons.OutOfScope,
             });
         var groups = await db.ShipGroups.AsNoTracking().ToListAsync(cancellationToken);
         return Snapshot(people, groups, await db.ShipGroupMembers.AsNoTracking().ToListAsync(cancellationToken));

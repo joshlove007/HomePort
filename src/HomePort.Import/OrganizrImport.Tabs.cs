@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -202,6 +203,16 @@ public sealed partial class OrganizrImport
                     run.Report.Warn($"Tab '{name}' opens an Organizr page HomePort doesn't have; it's imported disabled.");
                     tab.Enabled = false;
                 }
+            }
+            else if (!HasUsableHost(url ?? localUrl))
+            {
+                run.Report.Warn($"Tab '{name}' has an address with a host name that isn't valid; it's imported disabled. Correct the address at Admin > Tabs.");
+                tab.Enabled = false;
+            }
+            else if (!HasUsableHost(localUrl))
+            {
+                run.Report.Warn($"Tab '{name}' is imported without its local address: the host name in it isn't valid.");
+                localUrl = null;
             }
 
             var organizrCategory = Int(row, "category_id") ?? 0;
@@ -406,4 +417,18 @@ public sealed partial class OrganizrImport
         await db.SaveChangesAsync(cancellationToken);
         imported.ForEach(c => run.Made.Of(MadeBookmarkCategories)[c.Id] = c.Category.Id);
     }
+
+    /// <summary>
+    /// False only for a web address whose host name isn't valid (HomePort's own editor refuses those too). URL variables
+    /// stand for anything.
+    /// </summary>
+    internal static bool HasUsableHost(string? address)
+    {
+        address = UrlVariable().Replace(address?.Trim() ?? string.Empty, "x");
+        address = address.StartsWith("//", StringComparison.Ordinal) ? "https:" + address : address;
+        return !Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) || uri.HasValidHost();
+    }
+
+    [GeneratedRegex(@"\{[a-z_]+\}")]
+    private static partial Regex UrlVariable();
 }

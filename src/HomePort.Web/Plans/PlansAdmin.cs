@@ -7,6 +7,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate.Proxy;
 using Microsoft.EntityFrameworkCore;
@@ -330,7 +331,7 @@ internal static class PlansAdmin
     /// Approves and applies the plan in one transaction, as the Admin of <paramref name="call"/> (re-read first), only
     /// when it's the plan they were shown (<paramref name="shownHash"/>, checked against HomePort's own hash of the stored
     /// steps), still pending, and every step's precondition still holds. A High-risk plan also needs them to confirm it's
-    /// them (<see cref="FreshCode"/>). Any refusal applies nothing. A plan applies once: a second approval (another tab, a double
+    /// them (<see cref="FreshCode"/>), and so does one with a step that asks on its own page (<see cref="StepResult.NeedsProof"/>). Any refusal applies nothing. A plan applies once: a second approval (another tab, a double
     /// click) changes nothing and says so.
     /// </summary>
     public static async Task<Outcome> ApproveAsync(AdminCall call, string id, string shownHash, string? code, CancellationToken cancellationToken)
@@ -393,6 +394,13 @@ internal static class PlansAdmin
             if (plan.Risk != nameof(AdminRisk.High) && results.FirstOrDefault(r => r.HighRisks.Count > 0) is { } riskier)
             {
                 return StepError(riskier with { Error = PlanRunner.ChangedSince });
+            }
+
+            // Whoever approves makes the change, so it asks them what it would ask on its own page. High risk already has.
+            if (plan.Risk != nameof(AdminRisk.High) && results.Any(r => r.NeedsProof) &&
+                await call.ConfirmAsync(code, cancellationToken) is { } unconfirmed)
+            {
+                return unconfirmed;
             }
 
             db.ChangeTracker.Clear();
@@ -520,6 +528,12 @@ internal static class PlansAdmin
             return (await StepUp.SettingsAsync(call.Services, cancellationToken)).Required
                 ? new AdminError(StatusCodes.Status403Forbidden, "A High-risk plan is approved by an Admin who confirms it's them.", Code: "plan.needs-2fa")
                 : null;
+        }
+
+        // While sensitive actions are confirmed, a password alone doesn't do here.
+        if (call.Via.Kind == AdminVia.Ui && !(await StepUp.SettingsAsync(call.Services, cancellationToken)).Required)
+        {
+            return SignInProof.Named(await SignInProof.RequireForSettingsAsync(call, code, "plan-approve-code", cancellationToken), "plan.");
         }
 
         return await FreshCode.CheckAsync(call, user, code, "plan-approve-code", cancellationToken) switch

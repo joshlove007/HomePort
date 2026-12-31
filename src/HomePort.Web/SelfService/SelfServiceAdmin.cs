@@ -12,7 +12,7 @@ internal static class SelfServiceAdmin
     public const int RecoveryTextLimit = 500;
 
     /// <summary>Saves the settings and the registration password (masked = unchanged, empty = removed); run inside the page's change scope.</summary>
-    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, SelfServiceSettings submitted, string? registrationPassword)
+    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser caller, SelfServiceSettings submitted, string? registrationPassword, Func<CancellationToken, Task<AdminError?>> confirm)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -63,7 +63,14 @@ internal static class SelfServiceAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Enter the registration password people will need.");
         }
 
-        await services.GetRequiredService<SettingsStore>().SaveAsync(SelfServiceSettings.Section, submitted);
+        var store = services.GetRequiredService<SettingsStore>();
+        if (OpensUp(await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section), submitted, !SecretStore.KeepsStored(registrationPassword)) &&
+            await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
+        await store.SaveAsync(SelfServiceSettings.Section, submitted);
         await secrets.ApplyAsync(SelfServiceSettings.RegistrationPasswordSecret, registrationPassword);
         var portal = PasswordPortalSettings.ParseBase(submitted.PasswordPortal.Url) is { } portalUrl ? $"password portal {portalUrl.Authority}" : "no password portal";
         var expiry = submitted.PasswordExpiryNoticeDays > 0 ? $"expiry notice {submitted.PasswordExpiryNoticeDays.ToString(System.Globalization.CultureInfo.InvariantCulture)} days" : "expiry notice off";
@@ -72,5 +79,20 @@ internal static class SelfServiceAdmin
             (SecretStore.KeepsStored(registrationPassword) ? string.Empty : "; registration password changed"));
         await db.SaveChangesAsync();
         return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="after"/> gives more people a way in than <paramref name="before"/>, or sends them somewhere else
+    /// with their password. Texts, the expiry notice and turning things off don't.
+    /// </summary>
+    internal static bool OpensUp(SelfServiceSettings before, SelfServiceSettings after, bool newRegistrationPassword)
+    {
+        var (from, to) = (before.PasswordPortal, after.PasswordPortal);
+        return (!before.RecoveryEnabled && after.RecoveryEnabled) ||
+            (!before.RecoveryForAdmins && after.RecoveryForAdmins) ||
+            (after.RegistrationOn && (before.Registration != after.Registration || newRegistrationPassword)) ||
+            (before.RegistrationVerifyEmail && !after.RegistrationVerifyEmail) ||
+            before.RegistrationGroupId != after.RegistrationGroupId ||
+            (to.Url.Length > 0 && (from.Url, from.Forgot, from.Change, from.Register) != (to.Url, to.Forgot, to.Change, to.Register));
     }
 }

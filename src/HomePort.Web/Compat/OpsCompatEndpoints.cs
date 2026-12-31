@@ -95,12 +95,24 @@ internal static class OpsCompatEndpoints
             await stream.CopyToAsync(buffer, http.RequestAborted);
         }
 
+        var caller = CompatCaller.From(http);
+        if (CompatCaller.IsPerson(http, caller))
+        {
+            var (stamp, unconfirmed) = await Auth.Oidc.SignInProof.ForApiAsync(
+                http, caller, form["code"], form["current_password"], "changing the CA HomePort trusts", passwordField: "current_password");
+            db.ChangeTracker.Clear();
+            if ((unconfirmed ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, stamp, http.RequestAborted)) is { } refused)
+            {
+                return refused.ToCompatResult();
+            }
+        }
+
         if (await HomepageRules.SaveCustomCaAsync(options, buffer.ToArray(), http.RequestAborted) is { } error)
         {
             return error.ToCompatResult();
         }
 
-        AdminAudit.Add(db, CompatCaller.From(http), time, "homepage.customca", "Custom CA certificate uploaded");
+        AdminAudit.Add(db, caller, time, "homepage.customca", "Custom CA certificate uploaded");
         await db.SaveChangesAsync(http.RequestAborted);
         return OrganizrResponse.Success(null, "Custom certificate uploaded");
     }

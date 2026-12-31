@@ -119,7 +119,11 @@ internal sealed class GateImportFile
 public sealed record GateImportChange(string Host, string Action, string Details, bool ChangesAccess = false);
 
 /// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
-public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, string? LanChange, IReadOnlyList<string> Errors);
+public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, string? LanChange, IReadOnlyList<string> Errors)
+{
+    /// <summary>Why nothing was imported, when it's not about the file.</summary>
+    internal AdminError? Refusal { get; init; }
+}
 
 /// <summary>
 /// Imports gate rules from a small JSON format (docs/gate.md "Importing gate rules"): apps by host, upstream, group, allow
@@ -167,7 +171,8 @@ internal static class GateImport
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         try
         {
-            return await ImportAsync(db, caller, time, options, text, call);
+            // Nothing stays, so nobody has to confirm anything.
+            return await ImportAsync(db, caller, time, options, text, _ => Task.FromResult<AdminError?>(null), call);
         }
         finally
         {
@@ -181,9 +186,10 @@ internal static class GateImport
     /// everything back. Returns the plan and, when nothing may be applied, the error. Through the admin API
     /// (<paramref name="call"/>), an app the call may not change (<see cref="AdminCall.MayChange"/>) refuses the whole file,
     /// new apps belong to <see cref="AdminCall.OwnerForNew"/> and the audit entries say which token made them.
+    /// <paramref name="confirm"/> runs once when an app in it asks (<see cref="GateAdmin.NeedsProof"/>).
     /// </summary>
     public static async Task<(GateImportPlan Plan, AdminError? Error)> ImportAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, AdminCall? call = null)
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, Func<CancellationToken, Task<AdminError?>> confirm, AdminCall? call = null)
     {
         void Audit(string action, string detail)
         {
@@ -244,6 +250,7 @@ internal static class GateImport
         var userIds = users.Select(u => u.Id).ToHashSet();
         var groupIds = groups.Select(g => g.Id).ToHashSet();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var needsProof = false;
         foreach (var (item, index) in (file.Apps ?? []).Select((item, index) => (item, index)))
         {
             var label = string.IsNullOrWhiteSpace(item.Host) ? $"apps[{index}]" : item.Host.Trim();
@@ -262,7 +269,7 @@ internal static class GateImport
             }
 
             // HomePort's own host is never an app of the file's (path-mode apps live there; the form refuses it).
-            if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) && host == GateSettings.NormalizeHostName(portal.IdnHost))
+            if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) && host == GateSettings.NormalizeHostName(portal.HostName()))
             {
                 errors.Add($"{host}: that is HomePort's own host; it can't be gated.");
                 continue;
@@ -320,6 +327,7 @@ internal static class GateImport
                 app!.Owner = call.OwnerForNew;
             }
 
+            needsProof |= GateAdmin.NeedsProof(db, app!);
             var opening = await GateAdmin.OpeningAsync(db, app!);
             await db.SaveChangesAsync();
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
@@ -338,6 +346,11 @@ internal static class GateImport
         {
             var failed = Failed(changes, lanChange, errors);
             return ownerRefusal is null ? failed : (failed.Item1, ownerRefusal);
+        }
+
+        if (needsProof && await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return (Failed(changes, lanChange, [unconfirmed.Message]).Item1 with { Refusal = unconfirmed }, unconfirmed);
         }
 
         var added = changes.Count(c => c.Action == "Add");
@@ -373,7 +386,7 @@ internal static class GateImport
     /// commit and the reload both worked.
     /// </summary>
     public static async Task<GateImportPlan> ApplyAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, HomePortOptions options, Func<Task> reload, string? text)
+        IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, HomePortOptions options, Func<Task> reload, string? text, Confirmation confirmation)
     {
         GateImportPlan? plan = null;
         AdminError? error;
@@ -381,7 +394,8 @@ internal static class GateImport
         {
             error = await Components.Admin.AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, current) =>
             {
-                (plan, var importError) = await ImportAsync(services.GetRequiredService<HomePortDb>(), current, time, options, text);
+                var call = AdminCall.ForPage(services, current) with { Confirmation = confirmation };
+                (plan, var importError) = await ImportAsync(call.Db, current, time, options, text, call.ConfirmAsync);
                 return importError;
             });
         }

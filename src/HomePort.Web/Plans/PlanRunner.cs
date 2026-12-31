@@ -19,6 +19,9 @@ internal sealed record StepResult(
 {
     /// <summary>What the step left behind (<see cref="PlanSnapshots.Outcome"/>); kept with the step when a plan is made.</summary>
     public string? Outcome { get; init; }
+
+    /// <summary>The Admin who approves it confirms it's them first (<see cref="AdminCall.ConfirmAsync"/>), whatever the risk.</summary>
+    public bool NeedsProof { get; init; }
 }
 
 /// <summary>
@@ -66,7 +69,9 @@ internal static class PlanRunner
                 break;
             }
 
-            var (error, createdId, reloadsGate) = await ExecuteAsync(call with { HighRiskNotes = notes }, step, cancellationToken);
+            var needsProof = false;
+            var (error, createdId, reloadsGate) = await ExecuteAsync(
+                call with { HighRiskNotes = notes, Confirmation = Auth.Confirmation.Noting(() => needsProof = true) }, step, cancellationToken);
             if (error is null && step.Op == PlanOps.CategoryCreate && createdId is { } category)
             {
                 createdCategories.Add(category);
@@ -83,7 +88,7 @@ internal static class PlanRunner
                 error = ChangedSince;
             }
 
-            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome });
+            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, NeedsProof = needsProof });
             if (error is not null)
             {
                 break;
@@ -257,7 +262,7 @@ internal static class PlanRunner
             default:
             {
                 var options = call.Services.GetRequiredService<HomePortOptions>();
-                var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, call);
+                var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, call.ConfirmAsync, call);
                 error ??= imported.Errors.Count > 0
                     ? new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", imported.Errors), Code: "validation")
                     : GateApiEndpoints.IsHighRisk(imported) ? GateApiEndpoints.HighRisk(call, GateApiEndpoints.ImportRisk) : null;

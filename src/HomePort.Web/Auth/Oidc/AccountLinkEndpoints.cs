@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Mail;
+using HomePort.Web.Components.Admin.Oidc;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.WebUtilities;
@@ -30,8 +31,10 @@ internal static class AccountLinkEndpoints
     public const string ProviderParameter = "provider";
     public const string ProblemParameter = "problem";
 
-    /// <summary>Came from the single sign-on page in Admin, and goes back there.</summary>
+    /// <summary>Which admin page it came from and goes back to: <see cref="FromSingleSignOn"/> or <see cref="FromShipPeople"/>.</summary>
     public const string AdminParameter = "admin";
+    public const string FromSingleSignOn = "1";
+    public const string FromShipPeople = "people";
 
     // What the section shows: a question ...
     public const string AskLink = "link";
@@ -49,7 +52,6 @@ internal static class AccountLinkEndpoints
     public const string Section = Page + "#" + Anchor;
 
     private const string Page = "/account/security";
-    private const string AdminPage = "/admin/oidc";
 
     public static void MapAccountLinkEndpoints(this IEndpointRouteBuilder app)
     {
@@ -59,22 +61,22 @@ internal static class AccountLinkEndpoints
     }
 
     /// <summary>The section on the account page, asking (<see cref="AskLink"/>, <see cref="AskUnlink"/>) or with what just happened.</summary>
-    public static string PageWith(string pathBase, string? result = null, string? provider = null, bool admin = false, string? problem = null, string? ticket = null) =>
+    public static string PageWith(string pathBase, string? result = null, string? provider = null, string? admin = null, string? problem = null, string? ticket = null) =>
         QueryHelpers.AddQueryString(pathBase + Page, new Dictionary<string, string?>
         {
             [ResultParameter] = result,
             [ProviderParameter] = provider,
-            [AdminParameter] = admin ? "1" : null,
+            [AdminParameter] = admin,
             [ProblemParameter] = problem,
             [OidcLinkTickets.Parameter] = ticket,
         }.Where(p => p.Value is not null)) + "#" + Anchor;
 
     /// <summary>
-    /// From an admin page to the section, asking to link or unlink; it comes back to the single sign-on page. Always a full
+    /// From an admin page to the section, asking to link or unlink; it comes back to <paramref name="from"/>. Always a full
     /// page load: Blazor takes an ordinary link that ends in "#sign-ins" for a jump within the admin page.
     /// </summary>
-    public static void Open(NavigationManager navigation, string ask, string provider) =>
-        navigation.NavigateTo(PageWith(new Uri(navigation.BaseUri).AbsolutePath.TrimEnd('/'), ask, provider, admin: true), forceLoad: true);
+    public static void Open(NavigationManager navigation, string ask, string provider, string from = FromSingleSignOn) =>
+        navigation.NavigateTo(PageWith(new Uri(navigation.BaseUri).AbsolutePath.TrimEnd('/'), ask, provider, from), forceLoad: true);
 
     /// <summary>
     /// The address of the provider's sign-in for <paramref name="ticket"/>. It asks there which account to use: the browser
@@ -122,6 +124,14 @@ internal static class AccountLinkEndpoints
             : throw new OidcSignInException(OidcAccounts.LinkEnded);
     }
 
+    /// <summary>The admin page <paramref name="from"/> names, or null: it comes from the address, so only these count.</summary>
+    public static string? AdminPageOf(string? from) => from switch
+    {
+        FromSingleSignOn => "/admin/oidc",
+        FromShipPeople => ShipDirectoryPage.Path,
+        _ => null,
+    };
+
     private static async Task<IResult> LinkAsync(HttpContext http, IAntiforgery antiforgery, HomePortDb db, SettingsStore settings, IMemoryCache cache)
     {
         if (!await antiforgery.IsRequestValidAsync(http))
@@ -138,7 +148,7 @@ internal static class AccountLinkEndpoints
             return Results.Redirect(PageWith(pathBase, Unavailable));
         }
 
-        var admin = form[AdminParameter].Count > 0;
+        var admin = AdminPageOf(form[AdminParameter]) is null ? null : form[AdminParameter].ToString();
         var caller = CurrentUser.From(http);
         var (stamp, problem) = await SignInProof.CheckAsync(http, caller, form["code"], form["password"]);
         if (stamp is null)
@@ -183,7 +193,7 @@ internal static class AccountLinkEndpoints
             return OidcErrors.Page(http, exception.Message, retry: Section);
         }
 
-        return Results.Redirect(ticket.ToAdmin ? http.Request.PathBase + AdminPage : PageWith(http.Request.PathBase, LinkedResult, preset.Id));
+        return Results.Redirect(AdminPageOf(ticket.From) is { } page ? http.Request.PathBase + page : PageWith(http.Request.PathBase, LinkedResult, preset.Id));
     }
 
     private static async Task<IResult> UnlinkAsync(HttpContext http, IAntiforgery antiforgery, HomePortDb db, IServiceScopeFactory scopes)
@@ -204,7 +214,7 @@ internal static class AccountLinkEndpoints
             return Results.Redirect(PageWith(pathBase));
         }
 
-        var admin = form[AdminParameter].Count > 0;
+        var admin = AdminPageOf(form[AdminParameter]) is null ? null : form[AdminParameter].ToString();
         var (stamp, problem) = await SignInProof.CheckAsync(http, caller, form["code"], form["password"]);
         if (stamp is null)
         {
@@ -212,7 +222,7 @@ internal static class AccountLinkEndpoints
         }
 
         var refused = await OidcAdminActions.RemoveLinkAsync(scopes, caller, linkId.Value, http.RequestAborted, stamp);
-        return Results.Redirect(refused is null && admin ? pathBase + AdminPage : refused switch
+        return Results.Redirect(refused is null && AdminPageOf(admin) is { } page ? pathBase + page : refused switch
         {
             null => PageWith(pathBase, UnlinkedResult, provider),
             OidcAdminActions.LastSignInMethod => PageWith(pathBase, LastSignIn, provider),
@@ -228,6 +238,7 @@ internal static class AccountLinkEndpoints
         SignInProofProblem.WrongCode => "code",
         SignInProofProblem.WrongPassword => "password",
         SignInProofProblem.Wait => "wait",
+        SignInProofProblem.DirectoryDown => "directory",
         _ => null,
     };
 }

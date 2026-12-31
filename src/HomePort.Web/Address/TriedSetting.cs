@@ -16,6 +16,12 @@ internal interface ITriedSetting
     /// again a moment later when it throws.
     /// </summary>
     Task ApplyAsync(string? json, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Why this request doesn't show that the waiting change to the section works, as <see cref="AddressEndpoints.Problem"/>'s
+    /// codes, or null when it does.
+    /// </summary>
+    string? Problem(HttpContext http) => null;
 }
 
 /// <summary>What a <see cref="ITriedSetting"/> section held before the waiting change; null when it wasn't saved.</summary>

@@ -18,6 +18,8 @@
 @inject TimeProvider Time
 @inject SigninBackground Background
 @inject HomePort.Web.Gate.Proxy.GateConfig Gate
+@inject IServiceScopeFactory Scopes
+@inject IDialogService Dialogs
 
 <PageTitle>Sign-in · Admin · HomePort</PageTitle>
 
@@ -82,21 +84,21 @@
                         <MudTextField T="string" Immediate="true" Label="Text under the title" @bind-Value="_signin.Text" Lines="2" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Immediate="true" Label="Forgot password link (https://...)" @bind-Value="_signin.ResetUrl"
+                        <MudTextField T="string" Immediate="true" Label="Forgot password link (https://...)" @bind-Value="_signin.ResetUrl" Disabled="!_isAdmin"
                                       HelperText="Empty: the password portal's page, if Recovery &amp; sign-up sets one." />
                     </MudItem>
                     <MudItem xs="12" md="6">
                         <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.ResetText" Placeholder="Forgot password?" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Immediate="true" Label="Forgot username link (https://...)" @bind-Value="_signin.ForgotUsernameUrl"
+                        <MudTextField T="string" Immediate="true" Label="Forgot username link (https://...)" @bind-Value="_signin.ForgotUsernameUrl" Disabled="!_isAdmin"
                                       HelperText="Empty: no link." />
                     </MudItem>
                     <MudItem xs="12" md="6">
                         <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.ForgotUsernameText" Placeholder="Forgot username?" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Immediate="true" Label="Create account link (https://...)" @bind-Value="_signin.RegisterUrl"
+                        <MudTextField T="string" Immediate="true" Label="Create account link (https://...)" @bind-Value="_signin.RegisterUrl" Disabled="!_isAdmin"
                                       HelperText="Empty: HomePort's form while open, else the password portal's page." />
                     </MudItem>
                     <MudItem xs="12" md="6">
@@ -312,7 +314,15 @@
         </MudCard>
 
     </MudStack>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+    @if (Asks)
+    {
+        <MudPaper Outlined="true" Class="pa-4 mt-4" id="hp-signin-confirm">
+            <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">How passwords are checked, the directory and how long sessions last decide who gets in, and the links on the page decide where people go.</MudText>
+            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" />
+        </MudPaper>
+    }
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" CanSave="@(!Asks || _confirmReady)" Waiting="Confirm it's you first" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 
@@ -344,6 +354,26 @@
     private readonly FormSnapshot _saved = new();
     private LdapSettings? _storedLdap;
     private bool _hasBindPassword;
+    private SigninSettings? _storedSignin;
+    private StepUpField? _field;
+    private bool _confirmReady;
+
+    // Only the sign-in page's wording is saved without confirming it's you; the server decides again.
+    private bool Asks
+    {
+        get
+        {
+            if (!_isAdmin || _storedSignin is null || _storedLdap is null || !_saved.IsDirty(CurrentForm))
+            {
+                return false;
+            }
+
+            var form = FormSnapshot.Copy(CurrentForm!);
+            form.Signin.ReturnHosts = Split(_returnHosts);
+            form.Ldap.Hosts = Split(_hosts);
+            return SigninSettingsAdmin.NeedsProof(_storedSignin, form.Signin, _storedLdap, form.Ldap, form.BindPassword, _hasBindPassword);
+        }
+    }
 
     internal const string ReenterBindPassword =
         "Enter the lookup account password again, or clear it. You changed the servers or weakened TLS (LDAPS, StartTLS or " +
@@ -406,6 +436,7 @@
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
         _storedLdap = FormSnapshot.Copy(_ldap);
+        _storedSignin = FormSnapshot.Copy(_signin);
         _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
         _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
         _caller = CurrentUser.From((await AuthenticationState).User);
@@ -479,33 +510,21 @@
                 return;
             }
 
-            int moved;
+            var moved = 0;
+            var asked = Asks;
+            var code = _field is null ? null : await _field.TakeCodeAsync();
             // One transaction: the settings and the directory links they describe change together.
-            await using (var transaction = await Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
+            if (await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) => SigninSettingsAdmin.SaveAsync(
+                    AdminCall.ForPage(services, caller), form.Signin, form.Ldap, form.BindPassword, code, ReenterBindPassword, n => moved = n, CancellationToken.None)) is { } refused)
             {
-                var storedLdap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section);
-                if (!await MayKeepBindPasswordAsync(Settings, Secrets, form.Ldap, form.BindPassword, CancellationToken.None))
-                {
-                    Snackbar.Add(ReenterBindPassword, Severity.Error);
-                    return;
-                }
-
-                var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
-                // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
-                form.Ldap.Attributes = storedLdap.Attributes;
-                form.Ldap.Groups = storedLdap.Groups;
-                // When the Organizr cookie stopped going to other hosts: older copies stay in browsers until their sessions end (DockSites).
-                form.Signin.OrganizrCookieHostOnlySince = _signin!.OrganizrCookieHostOnlySince = !form.Signin.OrganizrCookieHostOnly ? null
-                    : await Settings.GetAsync<SigninSettings>(SigninSettings.Section) is { OrganizrCookieHostOnly: true, OrganizrCookieHostOnlySince: { } since } ? since
-                    : Time.GetUtcNow().UtcDateTime;
-                await Settings.SaveAsync(SigninSettings.Section, form.Signin);
-                // Weaker TLS is audited on its own (no values), for the security alerts.
-                HomePort.Web.SecurityAlerts.TlsChanges.AuditIfWeakened(Db, _caller, Time, LdapSettings.Section, storedLdap, form.Ldap);
-                await Settings.SaveAsync(LdapSettings.Section, form.Ldap);
-                await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, form.BindPassword);
-                moved = await DirectoryLinks.MoveToIssuerAsync(Db, oldIssuer, PasswordSignIn.DirectoryIssuer(form.Ldap), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
-                await transaction.CommitAsync();
+                // Nothing here asked for it: what's saved isn't what this page loaded.
+                Snackbar.Add(asked || refused.Code?.StartsWith("stepup.", StringComparison.Ordinal) != true ? refused.Message
+                    : "These settings were changed elsewhere meanwhile. Reload the page.", Severity.Error);
+                return;
             }
+
+            _signin!.OrganizrCookieHostOnlySince = form.Signin.OrganizrCookieHostOnlySince;
+            _storedSignin = FormSnapshot.Copy(form.Signin);
 
             if (_backgroundUrl is not null)
             {
@@ -638,9 +657,7 @@
                 bytes = buffer.ToArray();
             }
 
-            var error = await SaveLdapCaAsync(Db, _caller, Time, LdapCa, bytes, CancellationToken.None);
-            Snackbar.Add(error ?? "CA certificate saved. Use Test LDAP to check the connection.", error is null ? Severity.Success : Severity.Error);
-            _ldapCa = LdapCa.GetConnectionTrust();
+            await SaveLdapCaAsync(bytes);
         }
         finally
         {
@@ -653,9 +670,7 @@
         _busy = true;
         try
         {
-            var error = await RemoveLdapCaAsync(Db, _caller, Time, LdapCa, CancellationToken.None);
-            Snackbar.Add(error ?? "CA certificate removed.", error is null ? Severity.Success : Severity.Error);
-            _ldapCa = LdapCa.GetConnectionTrust();
+            await SaveLdapCaAsync(null);
         }
         finally
         {
@@ -663,41 +678,22 @@
         }
     }
 
-    /// <summary>
-    /// Stores the LDAP CA for <paramref name="caller"/> if they're an admin right now (it decides which directory servers
-    /// sign-in trusts, like the directory settings), and audits it. Returns an error message, or null when saved.
-    /// </summary>
-    internal static async Task<string?> SaveLdapCaAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, LdapCertificateAuthority authority, byte[] upload, CancellationToken cancellationToken)
+    // The CA decides which directory servers sign-in trusts.
+    private async Task SaveLdapCaAsync(byte[]? upload)
     {
-        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
-        {
-            return "Only admins can do that.";
-        }
-
-        var (saved, error) = await authority.SaveAsync(upload, cancellationToken);
-        if (saved)
-        {
-            AdminAudit.Add(db, caller, time, "ldap.ca", "LDAP CA certificate uploaded");
-            await db.SaveChangesAsync(cancellationToken);
-        }
-
-        return error;
-    }
-
-    /// <summary>Removes the LDAP CA if <paramref name="caller"/> is an admin right now; see <see cref="SaveLdapCaAsync"/>.</summary>
-    internal static async Task<string?> RemoveLdapCaAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, LdapCertificateAuthority authority, CancellationToken cancellationToken)
-    {
-        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
-        {
-            return "Only admins can do that.";
-        }
-
-        authority.Remove();
-        AdminAudit.Add(db, caller, time, "ldap.ca", "LDAP CA certificate removed");
-        await db.SaveChangesAsync(cancellationToken);
-        return null;
+        string? problem = null;
+        await ConfirmYouDialog.AskAsync(Dialogs, "Certificate authority",
+            upload is null ? "Remove the CA certificate? The directory's certificate is then checked against the system's trusted CAs." : "Trust this CA certificate for the directory's servers?",
+            upload is null ? "Remove" : "Save",
+            async code =>
+            {
+                var error = await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) =>
+                    SigninSettingsAdmin.SaveCaAsync(AdminCall.ForPage(services, caller), upload, code, p => problem = p, CancellationToken.None));
+                Snackbar.Add(error?.Message ?? problem ?? (upload is null ? "CA certificate removed." : "CA certificate saved. Use Test LDAP to check the connection."),
+                    error is null && problem is null ? Severity.Success : Severity.Error);
+                return error is null;
+            }, forSettings: true);
+        _ldapCa = LdapCa.GetConnectionTrust();
     }
 
     private async Task UploadBackgroundAsync(IBrowserFile? file)
@@ -811,10 +807,22 @@
             return;
         }
 
-        _newApiKey = await CompatKeys.GenerateApiKeyAsync(CancellationToken.None);
-        _hasApiKey = true;
-        AdminAudit.Add(Db, _caller, Time, HomePort.Web.SecurityAlerts.AuditAlerts.ApiKeyAction, "New API key generated");
-        await Db.SaveChangesAsync();
+        await ConfirmYouDialog.AskAsync(Dialogs, "New Organizr API key",
+            _hasApiKey ? "Make a new API key? Scripts and gates that use the current one stop working until they have the new one." : "Make an API key? It acts as an admin in the Organizr-compatible API.",
+            "Generate",
+            async code =>
+            {
+                string? made = null;
+                if (await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) =>
+                        SigninSettingsAdmin.NewApiKeyAsync(AdminCall.ForPage(services, caller), code, key => made = key, CancellationToken.None)) is { } refused)
+                {
+                    Snackbar.Add(refused.Message, Severity.Error);
+                    return false;
+                }
+
+                (_newApiKey, _hasApiKey) = (made, true);
+                return true;
+            });
     }
 
     private async Task<bool> RequireAdminAsync()

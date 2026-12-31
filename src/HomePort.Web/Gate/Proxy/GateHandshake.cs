@@ -191,7 +191,7 @@ internal static class GateHandshake
         Uri.TryCreate(returnUrl, UriKind.Absolute, out var uri) &&
         uri.Scheme is "http" or "https" &&
         string.IsNullOrEmpty(uri.UserInfo) &&
-        GateSettings.NormalizeHostName(uri.IdnHost) == route.Host &&
+        GateSettings.NormalizeHostName(uri.HostName()) == route.Host &&
         ReturnUrls.IsLocalPath(uri.PathAndQuery)
             ? uri.PathAndQuery
             : "/";
