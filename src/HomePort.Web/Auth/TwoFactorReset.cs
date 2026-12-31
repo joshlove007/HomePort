@@ -7,7 +7,8 @@ namespace HomePort.Web.Auth;
 /// <summary>
 /// Lets an admin turn off someone's two-factor sign-in, for a lost phone or a TOTP secret that can no longer be
 /// decrypted: <c>POST /admin/users/{id}/reset-2fa</c> (antiforgery token, Admin only). The person can then sign in with
-/// their password and set it up again.
+/// their password and set it up again. An Admin's or Co-Admin's takes <c>current_password</c> or <c>code</c> in the form
+/// (<see cref="Oidc.SignInProof"/>).
 /// </summary>
 internal static class TwoFactorReset
 {
@@ -26,12 +27,25 @@ internal static class TwoFactorReset
                 return Results.BadRequest();
             }
 
-            if (IsOwn(CurrentUser.From(http), id))
+            var caller = CurrentUser.From(http);
+            if (IsOwn(caller, id))
             {
                 return Results.Text(OwnNeedsCode, statusCode: StatusCodes.Status409Conflict);
             }
 
-            return await ResetAsync(db, secrets, time, id, CurrentUser.From(http), http.RequestAborted) ? Results.NoContent() : Results.NotFound();
+            if (await Users.UserFormSave.IsAdminAsync(db, id, http.RequestAborted))
+            {
+                // The antiforgery token may have come in a header, without a form.
+                var form = http.Request.HasFormContentType ? await http.Request.ReadFormAsync(http.RequestAborted) : FormCollection.Empty;
+                var (stamp, refused) = await Oidc.SignInProof.ForApiAsync(
+                    http, caller, form["code"], form["current_password"], "resetting an Admin's or Co-Admin's two-factor sign-in", passwordField: "current_password");
+                if ((refused ?? await Oidc.SignInProof.StillAsync(db, caller, stamp, http.RequestAborted)) is { } error)
+                {
+                    return Results.Text(error.Message, statusCode: error.Status);
+                }
+            }
+
+            return await ResetAsync(db, secrets, time, id, caller, http.RequestAborted) ? Results.NoContent() : Results.NotFound();
         }).RequireGroup(GroupLevels.Admin);
 
     /// <summary>Removes the user's TOTP secret, recovery codes and last used step, and records who did it. False when there's no such user, or it's the Local account, which always needs it.</summary>
