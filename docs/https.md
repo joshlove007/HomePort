@@ -156,6 +156,9 @@ came in by. So they undo themselves after two minutes unless you confirm on Admi
 opens. Only a new connection counts for that. HomePort ends those on a port that closes at once. The others
 close when nothing is using them, so nobody's download or app is cut off there.
 
+When the change closes the address you have the page open at, the page says so before you save, and names the address to
+open next. After saving it links there. Leave it alone and it comes back by itself once the change is undone.
+
 **Locked out anyway?** On the server:
 
 ```bash

@@ -43,7 +43,22 @@
                 {
                     <MudAlert Severity="Severity.Warning" id="hp-https-waiting">
                         The change is in use, but undoes itself unless you confirm that HomePort still works.
-                        <MudLink Href="@AddressEndpoints.PagePath">Confirm or undo it</MudLink>
+                        @if (_wayIn is null)
+                        {
+                            <MudLink Href="@AddressEndpoints.PagePath">Confirm or undo it</MudLink>
+                        }
+                        else if (_wayIn.Url is { } url)
+                        {
+                            @* js/reconnect.js offers this link too, once this page has lost its connection. *@
+                            <span data-hp-next>
+                                <strong>This page stops working in a moment.</strong> To confirm or undo it, open
+                                <a class="mud-typography mud-link mud-primary-text mud-link-underline-always" href="@(url + AddressEndpoints.PagePath)" data-enhance-nav="false">@url</a> @_wayIn.Words
+                            </span>
+                        }
+                        else
+                        {
+                            <span data-hp-next><strong>This page stops working in a moment.</strong> To confirm or undo it, open @_wayIn.Words</span>
+                        }
                     </MudAlert>
                 }
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-state">
@@ -106,6 +121,17 @@
                         {
                             <MudText Typo="Typo.body2" Class="mb-3">
                                 Turning HTTPS off, or changing its port or address, undoes itself after two minutes unless you confirm that you can still open HomePort.
+                            </MudText>
+                        }
+                        @if (Next is { } next)
+                        {
+                            <MudText Typo="Typo.body2" Class="mb-3" id="hp-https-next">
+                                <strong>This page stops working then.</strong> To confirm, open
+                                @if (next.Url is not null)
+                                {
+                                    <strong>@($"{next.Url} ")</strong>
+                                }
+                                @next.Words
                             </MudText>
                         }
                         <StepUpField @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
@@ -186,6 +212,7 @@
     private string _address = string.Empty;
     private string? _localAddress;
     private bool _waiting;
+    private HttpsWayIn? _wayIn;
     private bool _busy;
     private bool _ready;
     private int _attempt;
@@ -199,6 +226,10 @@
 
     private bool Dirty => _saved is { } saved && (_state != saved.State || _port != saved.Port || _redirectPort != saved.RedirectPort ||
         _address != (saved.Address ?? string.Empty) || (_address.Length == 0 && (_localAddress ?? string.Empty).Trim() != (saved.LocalAddress ?? string.Empty)));
+
+    // Where HomePort is opened after what's filled in now is saved, when that isn't here.
+    private HttpsWayIn? Next => HttpsWayIn.After(_saved!, new HttpsSettings { State = _state, Port = _port, Address = _address.Length == 0 ? null : _address },
+        new Uri(Navigation.BaseUri), You?.Door, Options.PublicUrl, Options.Address.PortalHost, Listeners.OtherPorts);
 
     private (AdminStatus Status, string Label) Badge =>
         _saved!.State == HttpsState.Off ? (AdminStatus.Off, "Off")
@@ -255,11 +286,12 @@
         {
             var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
             var edit = new HttpsEdit(_state, _port, _redirectPort, _address, _address.Length == 0 ? _localAddress : null, _saved!.Version());
-            var host = new Uri(Navigation.BaseUri).IdnHost;
+            var (host, wayIn) = (new Uri(Navigation.BaseUri).IdnHost, Next);
             if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
             {
                 await Changing.RefreshAsync();
                 await LoadAsync();
+                _wayIn = _waiting ? wayIn : null;
             }
         }
         finally
@@ -280,6 +312,7 @@
         if (_waiting && !_busy)
         {
             await LoadAsync();
+            _wayIn = _waiting ? _wayIn : null;
             StateHasChanged();
         }
     });

@@ -2620,8 +2620,19 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 
 .hp-reconnect[data-state="lost"] [data-hp-when="lost"],
 .hp-reconnect[data-state="stuck"] [data-hp-when="stuck"],
+.hp-reconnect[data-state="moved"] [data-hp-when="moved"]:not([hidden]),
 .hp-reconnect[data-state="paused"] [data-hp-when="paused"] {
   display: inline;
+}
+
+/* It can't work: this address is closed. */
+.hp-reconnect[data-state="moved"] [data-hp-reload] {
+  display: none;
+}
+
+.hp-reconnect a {
+  color: inherit;
+  font-weight: 600;
 }
 
 .hp-reconnect button {
