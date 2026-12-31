@@ -51,7 +51,7 @@
             </MudSelect>
             @if (NeedsProof)
             {
-                <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="@(Promoting ? "Yes, give them admin rights" : "Yes, change how they sign in")" />
+                <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="@(Promoting ? "Yes, give them admin rights" : "Yes, change how they sign in")" Why="@Why" OnEnter="SaveAsync" CanEnter="!_saving" />
             }
             @if (!IsNew)
             {
@@ -140,6 +140,10 @@
 
     // Making someone an Admin or Co-Admin, or changing how one signs in, is confirmed (UserFormSave.GuardAsync).
     private bool NeedsProof => UserFormSave.NeedsProof(IsNew ? null : _before, _form);
+
+    private string Why => Promoting
+        ? $"Making someone {(_form.GroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin")} gives them admin rights, so confirm it's you."
+        : "This changes how an Admin or Co-Admin signs in, so confirm it's you.";
 
     // The account as it was opened, for NeedsProof.
     private User _before = new() { Username = string.Empty };

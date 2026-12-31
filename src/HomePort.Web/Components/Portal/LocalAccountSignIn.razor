@@ -56,6 +56,9 @@
             case SignInStatus.LockedOut:
                 _error = new FormError("local-error", "Too many attempts from your address. Wait 15 minutes, or try from another network.", "local-username");
                 break;
+            case SignInStatus.CodeUsed:
+                _error = new FormError("local-error", FreshCode.UsedMessage, "local-code");
+                break;
             default:
                 _error = new FormError("local-error", "That didn't work. Check the user name, the password and the code.", "local-username");
                 break;

@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Settings;
+using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -236,10 +237,11 @@ internal static class OidcAdminActions
     /// linking. The providers' discovery documents and client secret files are read (or taken from the cache) before the
     /// write transaction, so the last-way check knows which other links work. Sessions signed in with it end too, the
     /// caller's included. For their own link <paramref name="confirmedStamp"/> is the account's security stamp when they
-    /// confirmed it's them (<see cref="SignInProof"/>); without it nothing is removed.
+    /// confirmed it's them (<see cref="SignInProof"/>); without it nothing is removed. For another Admin's or Co-Admin's link
+    /// the caller confirms it's them with <paramref name="code"/>, as on the Users page.
     /// </summary>
     public static async Task<string?> RemoveLinkAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken, string? confirmedStamp = null)
+        IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken, string? confirmedStamp = null, string? code = null)
     {
         var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
         return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
@@ -279,6 +281,12 @@ internal static class OidcAdminActions
                 !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], files, cancellationToken))
             {
                 return LastSignInMethod;
+            }
+
+            if (link.UserId != caller.Id && await UserFormSave.GuardAdminAsync(
+                    services, caller, link.UserId, code, () => Task.FromResult<AdminError?>(null), cancellationToken) is { } unconfirmed)
+            {
+                return unconfirmed.Message;
             }
 
             db.ExternalLogins.Remove(link);

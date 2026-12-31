@@ -101,6 +101,43 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task Another_admins_link_only_goes_once_the_caller_confirmed_its_them()
+    {
+        await _test.ConfigureAsync();
+        var root = await _test.AddUserAsync("root", GroupLevels.Admin);
+        var admin = await CallerAsync(root);
+        var secret = Totp.NewSecret();
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(root.Id), secret, Ct);
+        }
+
+        SignInProof.UsedUp(_test.App.Services, admin);
+        foreach (var group in new[] { GroupLevels.CoAdmin, GroupLevels.User })
+        {
+            var other = await _test.AddUserAsync($"other{group}", group);
+            var link = await _test.WithDbAsync(async db =>
+            {
+                var added = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = $"sub{group}", UserId = other.Id, Linked = DateTime.UtcNow };
+                db.ExternalLogins.Add(added);
+                await db.SaveChangesAsync(Ct);
+                return added.Id;
+            });
+            if (group == GroupLevels.CoAdmin)
+            {
+                Assert.NotNull(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, admin, link, Ct));
+                Assert.NotNull(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, admin, link, Ct, code: "000000x"));
+                Assert.True(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.Id == link, Ct)));
+            }
+
+            var code = group == GroupLevels.CoAdmin ? Totp.Code(secret, Totp.StepAt(_test.Time.GetUtcNow())) : null;
+            Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, admin, link, Ct, code: code));
+        }
+
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+    }
+
+    [Fact]
     public async Task Removing_your_own_last_way_to_sign_in_is_refused()
     {
         await _test.ConfigureAsync();

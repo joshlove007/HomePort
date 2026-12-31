@@ -90,7 +90,7 @@ else
                     }
                     else if (_owns)
                     {
-                        <StepUpField SecondStep="true" @key="@($"trust-{_attempt}")" @bind-Code="_trustCode" @bind-Ready="_trustReady" ConfirmLabel="Yes, let it apply without approval" Class="hp-token-code" />
+                        <StepUpField SecondStep="true" @key="@($"trust-{_attempt}")" @bind-Code="_trustCode" @bind-Ready="_trustReady" ConfirmLabel="Yes, let it apply without approval" Class="hp-token-code" OnEnter="() => TrustAsync(true)" CanEnter="!_busy" />
                         <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="() => TrustAsync(true)" Disabled="@(_busy || !_trustReady)">Turn on</MudButton>
                     }
                 </section>
@@ -151,7 +151,7 @@ else
                     <section class="hp-token-setting" aria-labelledby="token-code">
                         <MudText Typo="Typo.h6" HtmlTag="h2" id="token-code">Confirm wider access</MudText>
                         <MudAlert Severity="Severity.Warning" Dense="true">Adding permissions or removing or widening the network restriction asks you to confirm it's you.</MudAlert>
-                        <StepUpField SignIn="@(!NeedsSecondStep(token))" SecondStep="@NeedsSecondStep(token)" @key="@($"update-{_attempt}-{NeedsSecondStep(token)}")" @bind-Code="_updateCode" @bind-Ready="_updateReady" ConfirmLabel="Yes, widen its access" Class="hp-token-code" />
+                        <StepUpField SignIn="@(!NeedsSecondStep(token))" SecondStep="@NeedsSecondStep(token)" @key="@($"update-{_attempt}-{NeedsSecondStep(token)}")" @bind-Code="_updateCode" @bind-Ready="_updateReady" ConfirmLabel="Yes, widen its access" Class="hp-token-code" OnEnter="SaveAsync" CanEnter="!_busy" />
                     </section>
                 }
                 <div><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_busy || !Changed(token) || (Widening(token) && !_updateReady))">Save permissions and networks</MudButton></div>
@@ -175,7 +175,7 @@ else
                     }
                     @if (high || token.Expires is not null)
                     {
-                        <StepUpField SignIn="@(!high)" SecondStep="@high" @key="@($"extend-{_attempt}")" @bind-Code="_extendCode" @bind-Ready="_extendReady" ConfirmLabel="Yes, extend it" Class="hp-token-code" />
+                        <StepUpField SignIn="@(!high)" SecondStep="@high" @key="@($"extend-{_attempt}")" @bind-Code="_extendCode" @bind-Ready="_extendReady" ConfirmLabel="Yes, extend it" Class="hp-token-code" OnEnter="ExtendAsync" CanEnter="!_busy" />
                     }
                     <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="@(_busy || ((high || token.Expires is not null) && !_extendReady))">@(token.Expires is null ? "Set end date" : "Extend")</MudButton></div>
                     @if (token.Expires is not null && token.Kind == ApiToken.KindService)
@@ -188,7 +188,7 @@ else
                         else
                         {
                             <MudText Class="mud-text-secondary">It then works from its allowed networks until someone revokes it, and can't have Apply without approval. This raises a security alert.</MudText>
-                            <StepUpField SecondStep="true" @key="@($"never-{_attempt}")" @bind-Code="_neverCode" @bind-Ready="_neverReady" ConfirmLabel="Yes, let it never expire" Class="hp-token-code" />
+                            <StepUpField SecondStep="true" @key="@($"never-{_attempt}")" @bind-Code="_neverCode" @bind-Ready="_neverReady" ConfirmLabel="Yes, let it never expire" Class="hp-token-code" OnEnter="NeverExpireAsync" CanEnter="!_busy" />
                             <div><MudButton Variant="Variant.Outlined" Color="Color.Warning" OnClick="NeverExpireAsync" Disabled="@(_busy || !_neverReady)">Never expire</MudButton></div>
                         }
                     }

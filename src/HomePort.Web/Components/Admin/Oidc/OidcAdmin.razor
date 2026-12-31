@@ -155,7 +155,7 @@ else
     {
         <MudPaper Outlined="true" Class="pa-4 mt-4">
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Changing who may sign in or which group they get needs a second factor.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" />
+            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" OnEnter="SaveAsync" CanEnter="!_busy" />
         </MudPaper>
     }
     <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(!NeedsConfirmation || _confirmReady)" OnSave="SaveAsync" OnDiscard="LoadAsync" />
