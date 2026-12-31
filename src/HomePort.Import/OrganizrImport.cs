@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -53,6 +54,10 @@ public sealed partial class OrganizrImport(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
+            run.SsoBefore = await ReadSsoAsync(cancellationToken);
+            run.ModeBefore = (await ReadDirectoryAsync(cancellationToken)).Mode;
+            var adminsBefore = await AdminsWhoCanSignInAsync(run, await ReadDirectoryAsync(cancellationToken), cancellationToken);
+            run.Made = await ReadMadeAsync(run, cancellationToken);
             await ImportGroupsAsync(run, cancellationToken);
             await ImportUsersAsync(run, cancellationToken);
             await ImportSessionsAsync(run, cancellationToken);
@@ -66,8 +71,11 @@ public sealed partial class OrganizrImport(
             await LinkDirectoryAccountsAsync(run, cancellationToken);
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
+            ReportReplaced(run);
+            await SaveMadeAsync(run, cancellationToken);
             images.ReportBundledImages();
-            await CheckAnAdminRemainsAsync(run, apply, cancellationToken);
+            await CheckAnAdminRemainsAsync(run, apply, adminsBefore, cancellationToken);
+            await ReportJoiningAsync(run, apply, cancellationToken);
 
             if (apply)
             {
@@ -222,8 +230,43 @@ public sealed partial class OrganizrImport(
         /// <summary>The Organizr install's <c>uuid</c>: which installation the rows come from.</summary>
         public string SourceUuid => Loose.Text(Config.Values.GetValueOrDefault("uuid"))!;
 
-        /// <summary>Users written by this run. Only their sessions may be imported.</summary>
+        /// <summary>HomePort ids of the users written by this run.</summary>
         public HashSet<int> ImportedUserIds { get; } = [];
+
+        /// <summary>
+        /// Organizr user id to HomePort account id, for everyone this install's import has brought over: those written by
+        /// this run and the Admin running it, whose account isn't rewritten.
+        /// </summary>
+        public Dictionary<int, int> People { get; } = [];
+
+        /// <summary>What earlier imports from this install made; this run adds its own.</summary>
+        public Made Made { get; set; } = new([], beforeRecord: false);
+
+        /// <summary>Groups made or renamed in HomePort, by level, with Organizr's name for that level (null: it has none).</summary>
+        public Dictionary<int, (string Name, string? InOrganizr)> OwnGroups { get; } = [];
+
+        /// <summary>Who this run puts in which of <see cref="OwnGroups"/>, by level.</summary>
+        public SortedDictionary<int, List<string>> Joining { get; } = [];
+
+        /// <summary>Organizr category id to HomePort's <see cref="Category.CategoryId"/>.</summary>
+        public Dictionary<int, int> Categories { get; } = [];
+
+        /// <summary>Saved settings, homepage cards and secrets this run replaced with something else, by name only.</summary>
+        public List<string> ReplacedSettings { get; } = [];
+
+        public List<string> ReplacedCards { get; } = [];
+
+        public List<string> ReplacedSecrets { get; } = [];
+
+        /// <summary>HomePort's single sign-on providers and how passwords were checked, as they were before this run.</summary>
+        public Dictionary<string, SsoProvider> SsoBefore { get; set; } = [];
+
+        public string ModeBefore { get; set; } = "internal";
+
+        /// <summary>The directory settings and bind password people signed in with before this run; null when they didn't.</summary>
+        public JsonObject? LdapBefore { get; set; }
+
+        public string? BindPasswordBefore { get; set; }
 
         /// <summary>Secrets bound to an address the import kept (<see cref="KeptAddress"/>): neither replaced nor removed.</summary>
         public HashSet<string> HeldSecrets { get; } = new(StringComparer.Ordinal);

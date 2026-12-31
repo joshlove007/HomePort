@@ -19,8 +19,9 @@ sessions for a few seconds, hears about a command's changes on its next check.
 | --- | --- |
 | `list-admins` | Lists the Admin and Co-Admin accounts: where each came from, whether it has a password, two-factor sign-in and which links, and whether it can sign in right now by the current sign-in settings. Says so when no Admin can sign in. |
 | `create-admin <user> [--email <email>]` | Creates a local account in the Admin group, with a password read from standard input like `set-password`. For a fresh install with nothing to import; it also works when Admins exist (to get back in), and then says so. Refused when the user name or email is already used by another account, as a user name, a principal name or its primary email address (other email addresses don't count; checked before the password is asked for, and again when it's saved). Prints what to do next. |
-| `set-password <user>` | Sets the account's HomePort password, read from standard input (never from the command line). At least 8 characters. Ends all of the account's sessions. Works for any account, imported, directory and single sign-on ones included; the account keeps its origin. |
-| `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. |
+| `set-password <user>` | Sets the account's HomePort password, read from standard input (never from the command line). At least 8 characters. Ends all of the account's sessions. Works for any account, imported, directory and single sign-on ones included; the account keeps its origin. Refused for the Local account: use `local-account`. |
+| `local-account <user>` | Creates the [Local account](sso.md#the-local-account), the emergency Admin that signs in only at `/signin/local`, with a password read from standard input like `set-password`. When there already is one (the name must match), it gets a new password, authenticator key and recovery codes, and its sessions end. Prints the key and the codes once. Raises a security alert. |
+| `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. Refused for the Local account, which always needs it: use `local-account`. |
 | `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name. The importer no longer does this for everyone. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
 | `make-local <user>` | Removes the directory link and ID, and stops directory password sign-in for this account, even if the global mode is `external`. It requires a HomePort password; set one first if needed. That password may be a copy of the directory password (saved at a directory sign-in below Co-Admin, or imported from Organizr for anyone), so run `set-password` too if the directory password shouldn't work here. Existing SSO links stay. An explicit `link-ldap` can turn directory sign-in back on. |
 | `link-oidc <user> <provider> <subject> [--issuer <issuer>]` | Links a single sign-on identity to the account, as if its owner had linked it from their profile. `<provider>` is `ship`, `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google` or `generic`. For an Admin or Co-Admin it warns when the provider updates groups at every sign-in: signing in with it can then move the account out of its group, so don't rely on it for a recovery account. |
@@ -131,9 +132,10 @@ group mappings give, Admins included, so for a recovery account use one that kee
 make that identity an Admin. Quote a user name with spaces for the shell (`'Jane Doe'`); the commands HomePort prints
 are quoted already.
 
-**Moving from Organizr?** Don't create Admins first: the import keeps Organizr's user ids, so it replaces any HomePort
-account with the same id (its password, two-factor sign-in, sessions and links go). Import first and follow the
-[cutover steps](#cutover-signing-in-as-an-imported-admin) below and in [import.md](import.md).
+**Moving from Organizr?** The import leaves this account as it is
+([HomePort's own accounts](import.md#homeports-own-accounts)). An Organizr user with the same name is skipped, so pick
+another name for this one if you want both. For the imported Admins, follow the
+[cutover steps](#cutover-signing-in-as-an-imported-admin) below.
 
 **Locked out?** Run it again with another name when no Admin can sign in; the output names the Admins that already
 exist. Once you're back in, check that one of them can sign in, then sign in as that Admin and delete or disable the

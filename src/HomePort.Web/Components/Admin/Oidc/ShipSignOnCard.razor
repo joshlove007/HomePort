@@ -35,6 +35,10 @@
         </p>
         <div class="hp-access-ship-links">
             <MudLink Href="@ShipDocsUrl" Target="_blank" Typo="Typo.body2">SHIP's docs</MudLink>
+            @if (IsAdmin && ProviderId is not null)
+            {
+                <MudLink Href="@ShipDirectoryPage.Path" Typo="Typo.body2">Users and groups from SHIP</MudLink>
+            }
             <MudLink Href="@WithShipUrl" Target="_blank" Typo="Typo.body2">Using HomePort with SHIP</MudLink>
         </div>
     </div>

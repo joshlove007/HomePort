@@ -156,9 +156,14 @@ internal static partial class OidcAccounts
 
     public const string LinkEnded = "Your session or your account changed before the link was finished, so nothing was linked. Start again under Account > Security.";
 
-    /// <summary>Why this identity can't be linked to the account, or null: it's another account's, or the account has another one there.</summary>
+    /// <summary>Why this identity can't be linked to the account, or null: it's another account's, the account has another one there, or it's the Local account.</summary>
     public static async Task<string?> LinkProblemAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, CancellationToken cancellationToken)
     {
+        if (await db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, cancellationToken))
+        {
+            return LocalAccount.NoOtherSignIn;
+        }
+
         var owner = await db.ExternalLogins.Where(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject)
             .Select(l => (int?)l.UserId).FirstOrDefaultAsync(cancellationToken);
         return owner is not null

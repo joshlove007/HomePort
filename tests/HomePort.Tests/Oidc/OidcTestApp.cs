@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
@@ -21,6 +22,7 @@ internal sealed class OidcTestApp : IDisposable
         App = _root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
+            services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
             services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
         }));
@@ -34,6 +36,9 @@ internal sealed class OidcTestApp : IDisposable
     public WebApplicationFactory<Program> App { get; }
 
     public FakeIdp Idp { get; } = new();
+
+    /// <summary>SHIP's directory feed, at the same address as <see cref="Idp"/>.</summary>
+    public FakeShipFeed Ship { get; } = new();
 
     /// <summary>Runs <see cref="SaveHook.Before"/> as any of the app's database contexts starts saving.</summary>
     public SaveHook Saves { get; } = new();

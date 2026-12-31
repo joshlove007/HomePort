@@ -399,6 +399,23 @@ public sealed partial class AccountLinkTests : IDisposable
     }
 
     [Fact]
+    public async Task The_local_account_gets_no_link()
+    {
+        await _test.ConfigureAsync();
+        var user = await AddBobAsync();
+        using var client = await _test.SignedInClientAsync(user);
+        using var found = await AnswerAsync(client);
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsLocalAccount, true), Ct));
+
+        Assert.DoesNotContain("id=\"sign-ins\"", await PageAsync(client), StringComparison.Ordinal);
+        using var saved = await SaveAsync(client, found.Headers.Location!);
+        Assert.Contains(LocalAccount.NoOtherSignIn, WebUtility.HtmlDecode(await saved.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
+        using var refused = await AnswerAsync(client);
+        Assert.Contains(LocalAccount.NoOtherSignIn, WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
+        Assert.Empty(await LinksAsync());
+    }
+
+    [Fact]
     public async Task The_section_is_hidden_with_nothing_to_link()
     {
         var user = await _test.AddUserAsync("bob", GroupLevels.User);

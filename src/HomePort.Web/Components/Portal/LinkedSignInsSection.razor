@@ -159,7 +159,8 @@
 
         var aborted = HttpContext.RequestAborted;
         _linked = await LinkedSignIns.OfAsync(Db, Settings, userId, aborted);
-        _available = [.. (await OidcConfig.LoadAsync(Settings, aborted)).UsableProviders()
+        // The Local account never gets another way to sign in (LocalAccount.NoOtherSignIn).
+        _available = await Db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, aborted) ? [] : [.. (await OidcConfig.LoadAsync(Settings, aborted)).UsableProviders()
             .Where(p => _linked.TrueForAll(l => l.Id != p.Preset.Id))
             .Select(p => new StepUpProvider(p.Preset.Id, p.Preset.NameFor(p.Settings)))];
 

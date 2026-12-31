@@ -340,7 +340,8 @@ Admin with the admin command instead ([A fresh install](#a-fresh-install-without
    ```
 
    Options: `--skip-secrets` (enter passwords and API keys again yourself) and `--include-sessions` (carry over
-   Organizr's sign-ins; off by default, so everyone signs in once after the switch, which is the safer choice).
+   Organizr's sign-ins; off by default, so everyone signs in once after the switch, which is the safer choice). If the
+   dry run says people would get into groups you set up in HomePort, name each with `--let-people-join <group>` to agree.
 
 5. Comment the `/import` line out again, `sudo docker compose up -d`, and delete `/path/to/homeport/import`.
 
@@ -425,9 +426,8 @@ sudo docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user> 
 ```
 
 It prints the next steps: sign in at `/signin?local=1` (the password form, even when single sign-on redirects
-automatically), turn on two-factor sign-in at `/account/security`, then set up the directory or single sign-on. Don't
-create Admins before an Organizr import: the import keeps Organizr's user ids and replaces any account with the same
-id. Details: [admin-cli.md](admin-cli.md#a-fresh-install).
+automatically), turn on two-factor sign-in at `/account/security`, then set up the directory or single sign-on. An
+Organizr import later leaves this account as it is. Details: [admin-cli.md](admin-cli.md#a-fresh-install).
 
 ### AI agents
 

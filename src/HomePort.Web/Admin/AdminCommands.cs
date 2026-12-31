@@ -37,6 +37,7 @@ internal static class AdminCommands
         ["create-admin", var user] when !user.StartsWith('-') => new("create-admin", user),
         ["create-admin", var user, "--email", var email] when !user.StartsWith('-') && (!email.StartsWith('-') || UserRules.IsValidEmail(email.Trim())) =>
             new("create-admin", user, Email: email),
+        ["local-account", var user] when !user.StartsWith('-') => new("local-account", user),
         ["set-password", var user] => new("set-password", user),
         ["reset-2fa", var user] => new("reset-2fa", user),
         ["link-ldap", var user] => new("link-ldap", user),
@@ -76,6 +77,11 @@ internal static class AdminCommands
         if (command.Name == "create-admin")
         {
             return await CreateAdminAsync(services, command, input, output);
+        }
+
+        if (command.Name == "local-account")
+        {
+            return await LocalAccountAsync(services, command, input, output);
         }
 
         if (command.Name == "set-ldap-ca")
@@ -194,7 +200,7 @@ internal static class AdminCommands
                 result.Add(string.Create(CultureInfo.InvariantCulture,
                     $"{Printable(admin.Username)} (id {admin.Id}, {(admin.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")}{flags}): from {admin.AuthSource}, " +
                     $"password {YesNo(!string.IsNullOrEmpty(admin.PasswordHash))}, two-factor {YesNo(twoFactor.Contains(admin.Id))}, " +
-                    $"links {(own.Count == 0 ? "none" : string.Join(", ", own))}, can sign in {YesNo(canSignIn)}"));
+                    $"links {(own.Count == 0 ? "none" : string.Join(", ", own))}, can sign in {YesNo(canSignIn)}{(admin.IsLocalAccount ? $", the Local account (only at {LocalAccount.SignInPath})" : string.Empty)}"));
             }
 
             if (usable == 0)
@@ -258,6 +264,52 @@ internal static class AdminCommands
         return 0;
     }
 
+    /// <summary>
+    /// Makes the Local account, or gives it a new password, authenticator and recovery codes: the way back in when
+    /// nobody can reach the admin pages. Prints the key and codes once; they're nowhere else.
+    /// </summary>
+    private static async Task<int> LocalAccountAsync(IServiceProvider services, Command command, TextReader input, TextWriter output)
+    {
+        if (command.User!.Any(char.IsControl))
+        {
+            return await RefuseAsync(services, command, output, "The user name can't contain line breaks or other control characters.");
+        }
+
+        var password = await input.ReadLineAsync();
+        if (PasswordProblem(password) is { } problem)
+        {
+            return await RefuseAsync(services, command, output, problem);
+        }
+
+        var secret = Totp.NewSecret();
+        IReadOnlyList<string>? codes = null;
+        AdminError? error = null;
+        await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
+        {
+            (codes, error) = await LocalAccount.SaveAsync(AdminCall.ForCommandLine(scope), command.User, password!, secret, null, null, CancellationToken.None);
+            return error;
+        }, CancellationToken.None));
+        if (error is not null)
+        {
+            return await RefuseAsync(services, command, output, error.Message);
+        }
+
+        // There's an Admin now, as after create-admin.
+        if (services.GetService<HomePort.Web.Hosting.HomePortOptions>() is { } options)
+        {
+            AdminApi.SetupTokenStartup.Forget(options);
+        }
+
+        await output.WriteLineAsync(string.Join(Environment.NewLine,
+        [
+            $"The Local account {Printable(command.User!.Trim())} is ready. It signs in only at {LocalAccount.SignInPath} on HomePort.",
+            $"Add this key to your authenticator app: {secret}",
+            "Recovery codes, each works once. Keep them somewhere safe; they won't be shown again:",
+            .. codes!.Select(code => "  " + code),
+        ]));
+        return 0;
+    }
+
     private static async Task<Outcome> CreateAdminAccountAsync(IServiceProvider scope, HomePortDb db, string username, string? email, string? password)
     {
         if (PasswordProblem(password) is { } problem)
@@ -317,8 +369,8 @@ internal static class AdminCommands
 
         lines.Add("  2. Turn on two-factor sign-in for it at /account/security.");
         lines.Add("  3. Set up the directory or single sign-on at /admin/signin and /admin/oidc.");
-        lines.Add($"Moving from Organizr? Its import keeps Organizr's user ids, so it replaces any account with the same id (this one is id {user.Id.ToString(CultureInfo.InvariantCulture)}), " +
-                  "password, two-factor sign-in and sessions included. Follow the cutover steps in docs/import.md and docs/admin-cli.md rather than creating Admins first.");
+        lines.Add("Moving from Organizr? Its import leaves this account as it is; an Organizr user with the same name is skipped, and one with the same id gets another. " +
+                  "See docs/import.md and the cutover steps in docs/admin-cli.md.");
         return new Outcome(string.Join(Environment.NewLine, lines));
     }
 
@@ -427,6 +479,11 @@ internal static class AdminCommands
 
     private static async Task<Outcome> SetPasswordAsync(IServiceProvider scope, HomePortDb db, User user, string? password)
     {
+        if (user.IsLocalAccount)
+        {
+            return Outcome.Refused($"{user.Username} is the Local account. Use admin local-account {user.Username} to give it a new password, authenticator and recovery codes.");
+        }
+
         if (PasswordProblem(password) is { } problem)
         {
             return Outcome.Refused(problem);
@@ -528,6 +585,11 @@ internal static class AdminCommands
 
     private static async Task<Outcome> LinkOidcAsync(IServiceProvider scope, HomePortDb db, User user, Command command, string issuer)
     {
+        if (user.IsLocalAccount)
+        {
+            return Outcome.Refused(LocalAccount.NoOtherSignIn);
+        }
+
         var preset = OidcPresets.Find(command.Provider)!;
         var subject = command.Subject!;
         var config = await OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None);
