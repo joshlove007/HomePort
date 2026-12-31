@@ -696,7 +696,7 @@ public sealed class ShipFollowerTests : IDisposable
 
         var plan = await PlanAsync();
         Assert.Equal(3, ShipSwitch.SignedOut(plan, new HashSet<int>(), await _test.WithDbAsync(db => ShipSwitch.SignedInOtherwiseAsync(db, FakeIdp.Issuer, Now, Ct)), caller.Id));
-        Assert.Null(await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(), false, null, Ct));
+        Assert.Null(await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(), new HashSet<string>(), null, Ct));
         Assert.Contains("3 people have to sign in again", Assert.Single(await AuditAsync(ShipSwitch.OnAction)).Detail, StringComparison.Ordinal);
 
         var left = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().Where(s => !s.Revoked).ToDictionaryAsync(s => s.Id, s => s.Expires, Ct));
@@ -766,7 +766,7 @@ public sealed class ShipFollowerTests : IDisposable
             if (!turnedOn && e.Context!.ChangeTracker.Entries<Session>().Any(s => s.State == EntityState.Added))
             {
                 turnedOn = true;
-                refused = await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, seen, new HashSet<int>(), false, null, Ct);
+                refused = await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, seen, new HashSet<int>(), new HashSet<string>(), null, Ct);
             }
         };
 
@@ -810,8 +810,80 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Equal(works, await _test.WithDbAsync(db => ShipMode.IsOnAsync(db, Ct)));
         if (!works)
         {
-            Assert.Contains("too old to be asked for one. boss wouldn't get in", error!.Message, StringComparison.Ordinal);
+            Assert.Contains("too old to be asked for one, so no Admin would get in", error!.Message, StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [InlineData(OidcProviderSettings.TwoFactorAdmins, "second, newboss (no HomePort account yet), helper")]
+    [InlineData(OidcProviderSettings.TwoFactorEveryone, "second, newboss (no HomePort account yet), helper, sam")]
+    public async Task Whoever_an_old_ship_would_keep_out_is_named_and_an_admin_has_to_say_they_know(string rule, string names)
+    {
+        var second = Ship.Person("second");
+        var helper = Ship.Person("helper");
+        _admins.AddRange([second, Ship.Person("newboss")]);
+        var sam = Family("sam");
+        var coded = Family("coded");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await AccountAsync("second", GroupLevels.Admin, second);
+        await AccountAsync("sam", GroupLevels.User, sam);
+        var withCode = await AccountAsync("coded", GroupLevels.User, coded);
+        await AccountAsync("helper", GroupLevels.CoAdmin, helper);
+        await ReadyAsync(boss);
+        var helpers = Ship.Group("Helpers", [helper]);
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, _test.Time);
+            var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct);
+            settings.Links.Add(new ShipLevelLink { GroupId = GroupLevels.CoAdmin, ShipGroupId = helpers });
+            await store.SaveAsync(ShipDirectorySettings.Section, settings, Ct);
+            return true;
+        });
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => p.TwoFactor = rule);
+        foreach (var user in new[] { boss, withCode })
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), Totp.NewSecret(), Ct);
+        }
+
+        var plan = await PlanAsync();
+        var only = await _test.WithDbAsync(db => ShipMode.OnlyByCodeAsync(db, FakeIdp.Issuer, Ct));
+        var step = ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, plan, new HashSet<int>(), boss.Id, false) { OnlyByCode = only }).Single(s => s.Kind == ShipStepKind.SecondStep);
+
+        // The most powerful first, then by name.
+        Assert.Equal(names.Split(", ").Order(StringComparer.Ordinal), step.Who.Order(StringComparer.Ordinal));
+        Assert.Contains("People who need a second step", (await TurnOnAsync(boss, ready: true))!.Message, StringComparison.Ordinal);
+        // Said about somebody else, so it doesn't count.
+        Assert.NotNull(await TurnOnAsync(boss, ready: true, known: [(step with { Who = ["somebody"] }).Key]));
+        Assert.Null(await TurnOnAsync(boss, ready: true, known: [step.Key]));
+    }
+
+    [Theory]
+    [InlineData("oidc:ship", -1, false)]
+    [InlineData("oidc:ship", 1, true)]
+    [InlineData("oidc:keycloak", -1, true)]
+    [InlineData("ldap", null, true)]
+    [InlineData(null, null, true)]
+    public async Task The_page_says_the_same_about_the_admins_own_session_as_turning_it_on_does(string? method, int? linkedHours, bool cut)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await ReadyAsync(boss);
+        var caller = await CallerAsync(boss);
+        var until = Now.AddDays(30);
+        await _test.WithDbAsync(async db =>
+        {
+            if (linkedHours is { } hours)
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = OidcPresets.Ship, Issuer = FakeIdp.Issuer, Subject = _bossId.ToString(), UserId = boss.Id, Linked = Now.AddHours(hours) });
+            }
+
+            await db.SaveChangesAsync(Ct);
+            return await db.Sessions.Where(s => s.Id == caller.SessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Method, method).SetProperty(x => x.Expires, until), Ct);
+        });
+
+        Assert.Equal(cut, await _test.WithDbAsync(db => ShipSwitch.IsCutAsync(db, FakeIdp.Issuer, caller.SessionId, Ct)));
+        Assert.Null(await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(await PlanAsync()), new HashSet<int>(), new HashSet<string>(), null, Ct));
+        Assert.Equal(cut, await _test.WithDbAsync(db => db.Sessions.Where(s => s.Id == caller.SessionId).Select(s => s.Expires).SingleAsync(Ct)) < until);
     }
 
     [Fact]
@@ -866,13 +938,16 @@ public sealed class ShipFollowerTests : IDisposable
         var caller = await CallerAsync(boss);
         Item(_bossId)["locked"] = true;
         var plan = await PlanAsync();
-        ShipStep You(bool knows) => ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, plan, new HashSet<int>(), boss.Id, false) { KnowsLocked = knows }).Single(s => s.Kind == ShipStepKind.You);
+        ShipStep Step(params string[] known) =>
+            ShipSwitch.Steps(new ShipReadiness(null, null, Ship.Snapshot(), true, true, plan, new HashSet<int>(), boss.Id, false) { Known = known.ToHashSet() }).Single(s => s.Kind == ShipStepKind.You);
+        var key = Step().Key;
+        ShipStep You(bool knows) => knows ? Step(key) : Step();
 
         Assert.Equal((true, true), (You(false).Todo is not null, You(false).Warning is not null));
         // Still yellow once they said so.
         Assert.Equal((false, true), (You(true).Todo is not null, You(true).Warning is not null));
 
-        async Task<AdminError?> OnAsync(bool knows) => await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(), knows, null, Ct);
+        async Task<AdminError?> OnAsync(bool knows) => await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(), new HashSet<string>(knows ? [key] : []), null, Ct);
         Assert.Contains("You stay an Admin", (await OnAsync(false))!.Message, StringComparison.Ordinal);
         Assert.Null(await OnAsync(true));
     }
@@ -1131,7 +1206,7 @@ public sealed class ShipFollowerTests : IDisposable
         return ShipPlanner.Plan(Ship.Snapshot(), links, (await ShipDirectoryAdmin.LocalStateAsync(db, store, FakeIdp.Issuer, Now, Ct)).Accounts);
     });
 
-    private async Task<AdminError?> TurnOnAsync(User user, string? seen = null, bool ready = false, int[]? ticks = null)
+    private async Task<AdminError?> TurnOnAsync(User user, string? seen = null, bool ready = false, int[]? ticks = null, string[]? known = null)
     {
         if (seen is null && !ready)
         {
@@ -1139,7 +1214,7 @@ public sealed class ShipFollowerTests : IDisposable
         }
 
         seen ??= ShipSwitch.Fingerprint(await PlanAsync());
-        return await ShipSwitch.TurnOnAsync(_test.Scopes, await CallerAsync(user), _test.Time, seen, (ticks ?? []).ToHashSet(), false, null, Ct);
+        return await ShipSwitch.TurnOnAsync(_test.Scopes, await CallerAsync(user), _test.Time, seen, (ticks ?? []).ToHashSet(), new HashSet<string>(known ?? []), null, Ct);
     }
 
     private static async Task<int> GateAsync(HttpClient client, int level)

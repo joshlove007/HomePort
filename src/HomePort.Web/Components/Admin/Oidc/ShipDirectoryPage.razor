@@ -250,14 +250,14 @@
     private readonly HashSet<int> _ticks = [];
     private bool _turningOn;
     private HashSet<int> _signedInOtherwise = [];
-    private bool _knowsLocked;
-    private IReadOnlySet<int>? _onlyByCode;
+    private readonly HashSet<string> _known = [];
+    private ShipOnlyByCode? _onlyByCode;
     private StepUpField? _onField;
 
-    // How the caller signed in, null for a password.
-    private sealed record SignedInWith(string Name, bool IsShip);
+    // Without a name it's a session that doesn't say how it began.
+    private sealed record SignedInWith(string? Name, bool IsPassword, bool IsShip, bool IsCut);
 
-    private SignedInWith? _signedInWith;
+    private SignedInWith _signedInWith = new(null, false, false, true);
     private bool _canLink;
     private bool _onReady;
 
@@ -287,8 +287,10 @@
 
     private int Waiting => (_following?.Held.Count ?? 0) + (_following?.Matches.Count ?? 0);
 
-    private List<ShipStep> Steps => ShipSwitch.Steps(new ShipReadiness(
-        _setupProblem, _problem, _snapshot, _stored.Links.Count > 0 && _saved?.IsDirty(Snapshot) == false, _hasLocalAccount, _plan, _ticks, Caller.Id, _callerIsLocal) { KnowsLocked = _knowsLocked, OnlyByCode = _onlyByCode });
+    private ShipReadiness Ready => new(
+        _setupProblem, _problem, _snapshot, _stored.Links.Count > 0 && _saved?.IsDirty(Snapshot) == false, _hasLocalAccount, _plan, _ticks, Caller.Id, _callerIsLocal) { Known = _known, OnlyByCode = _onlyByCode };
+
+    private List<ShipStep> Steps => ShipSwitch.Steps(Ready);
 
     private List<ShipLinkChoice> Suggestions => _snapshot is not { } snapshot || _stored.On ? []
         : ShipDirectoryAdmin.Suggest(snapshot, [.. _choices.Where(c => c.ShipGroupId is null).Select(c => c.GroupId)], [.. _choices.Select(c => c.ShipGroupId).OfType<Guid>()]);
@@ -376,12 +378,12 @@
             // Without an address there's nothing to read: SHIP isn't set up, or not completely.
             _setupProblem = _issuer is not { } address ? _problem : await ReadAsync(db => ShipMode.SignInProblemAsync(db, address, CancellationToken.None));
             _ticks.Clear();
-            _knowsLocked = false;
+            _known.Clear();
             if (_snapshot is not null)
             {
                 await LoadMeAsync();
                 _onlyByCode = await ShipMode.CanAskSecondStepAsync(ShipHttp, _issuer!, CancellationToken.None) ? null
-                    : await ReadAsync(db => ShipMode.SecondStepByCodeAsync(db, _issuer!, CancellationToken.None));
+                    : await ReadAsync(db => ShipMode.OnlyByCodeAsync(db, _issuer!, CancellationToken.None));
                 _signedInOtherwise = await ReadAsync(db => ShipSwitch.SignedInOtherwiseAsync(db, _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
                 _local = await ReadAsync(db => ShipDirectoryAdmin.LocalStateAsync(db, new SettingsStore(db, Time), _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
             }
@@ -498,7 +500,7 @@
         try
         {
             var code = _onField is null ? null : await _onField.TakeCodeAsync();
-            var error = await ShipSwitch.TurnOnAsync(Scopes, Caller, Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(_ticks), _knowsLocked, code, CancellationToken.None);
+            var error = await ShipSwitch.TurnOnAsync(Scopes, Caller, Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(_ticks), new HashSet<string>(_known), code, CancellationToken.None);
             if (error is null)
             {
                 Snackbar.Add("HomePort follows SHIP now", Severity.Success);
@@ -617,7 +619,11 @@
                             @if (step.Warning is not null)
                             {
                                 <span>@step.Warning</span>
-                                <MudCheckBox T="bool" @bind-Value="_knowsLocked" Dense="true" Label="I know, and I turn it on anyway" />
+                                @if (step.WhoTitle is not null)
+                                {
+                                    @WhoList(step)
+                                }
+                                <MudCheckBox T="bool" Value="_known.Contains(step.Key)" ValueChanged="@(on => Know(step.Key, on))" Dense="true" Label="I know, and I turn it on anyway" />
                             }
                             @if (step.Kind == ShipStepKind.Ticks && step.Todo != ShipSwitch.First)
                             {
@@ -645,22 +651,9 @@
                                     @TickList(others)
                                 }
                             }
-                            else if (step.Who.Count > 0)
+                            else if (step.Who.Count > 0 && step.Warning is null)
                             {
-                                @if (step.WhoTitle is not null)
-                                {
-                                    <span class="mt-1">@step.WhoTitle</span>
-                                }
-                                <ul class="hp-access-links">
-                                    @foreach (var who in step.Who.Take(20))
-                                    {
-                                        <li>@who</li>
-                                    }
-                                    @if (step.Who.Count > 20)
-                                    {
-                                        <li>And @(step.Who.Count - 20) more, in the list below.</li>
-                                    }
-                                </ul>
+                                @WhoList(step)
                             }
                         </div>
                         @if (step.Todo is not null && step.Todo != ShipSwitch.First)
@@ -713,6 +706,31 @@
         </MudCardContent>
     </MudCard>;
 
+    private static RenderFragment WhoList(ShipStep step) => @<text>
+        @if (step.WhoTitle is not null)
+        {
+            <span class="mt-1">@step.WhoTitle</span>
+        }
+        <ul class="hp-access-links">
+            @foreach (var who in step.Who.Take(20))
+            {
+                <li>@who</li>
+            }
+            @if (step.Who.Count > 20)
+            {
+                <li>And @(step.Who.Count - 20) more, in the list below.</li>
+            }
+        </ul>
+    </text>;
+
+    private void Know(string key, bool on)
+    {
+        if (on ? _known.Add(key) : _known.Remove(key))
+        {
+            StateHasChanged();
+        }
+    }
+
     private RenderFragment? StepButton(ShipStepKind kind) => kind switch
     {
         ShipStepKind.SignIn => LinkButton("Set up", "/admin/oidc/ship/setup"),
@@ -755,7 +773,6 @@
         get
         {
             const string stay = "You stay signed in when you turn this on.";
-            const string day = "You stay signed in for a day at most when you turn this on.";
             if (_callerIsLocal)
             {
                 return $"you're signed in with the Local account. {stay} It keeps working the same way, at {LocalAccount.SignInPath}.";
@@ -763,15 +780,26 @@
 
             var me = _plan?.Rows.FirstOrDefault(r => r.AccountId == Caller.Id && r.ShipId is not null);
             var name = me is null ? null : $" as {me.ShipName}";
-            var wayBack = me is { Locked: true }
-                ? $" You're locked in SHIP now, and until you're unlocked there only the Local account gets you in, at {LocalAccount.SignInPath}."
-                : $" If SHIP ever doesn't let you in, use the Local account at {LocalAccount.SignInPath}.";
-            return _signedInWith switch
+            var keptOut = me is not null && Ready.IsKeptOut(me);
+            var with = _signedInWith;
+            var how = with switch
             {
-                null => $"you're signed in with a HomePort password. {day} The password stops working here: next time, choose \"Sign in with SHIP\" and sign in{name}.{wayBack}",
-                { IsShip: true } => $"you're signed in with SHIP. {stay}{(me is { Locked: true } ? null : " Next time you sign in with SHIP as you do now.")}{wayBack}",
-                { } other => $"you're signed in with {other.Name}. {day} HomePort only takes SHIP then: next time, choose \"Sign in with SHIP\" and sign in{name}.{wayBack}",
+                { IsShip: true, IsCut: true } => "with SHIP, but this sign-in is older than your account's link to it",
+                { Name: { } known } => $"with {known}",
+                _ => "but not with SHIP",
             };
+            var stays = with.IsCut ? "You stay signed in for a day at most when you turn this on." : stay;
+            var next = with switch
+            {
+                _ when me is { Locked: true } || keptOut => null,
+                { IsShip: true } => " Next time you sign in with SHIP as you do now.",
+                { IsPassword: true } => $" The password stops working here: next time, choose \"Sign in with SHIP\" and sign in{name}.",
+                _ => $" HomePort only takes SHIP then: next time, choose \"Sign in with SHIP\" and sign in{name}.",
+            };
+            var wayBack = me is { Locked: true } ? $" You're locked in SHIP now, and until you're unlocked there only the Local account gets you in, at {LocalAccount.SignInPath}."
+                : keptOut ? $" After that you may only get in with the Local account, at {LocalAccount.SignInPath}, until you have a second step (see above)."
+                : $" If SHIP ever doesn't let you in, use the Local account at {LocalAccount.SignInPath}.";
+            return $"you're signed in {how}. {stays}{next}{wayBack}";
         }
     }
 
@@ -793,15 +821,23 @@
         {
             var method = Caller.SessionId is { } session ? await db.Sessions.Where(s => s.Id == session).Select(s => s.Method).FirstOrDefaultAsync() : null;
             var ship = _issuer is null ? null : await ShipMode.ProviderIdAtAsync(db, _issuer, CancellationToken.None);
-            SignedInWith? with = null;
+            var with = new SignedInWith(null, false, false, _issuer is not null && await ShipSwitch.IsCutAsync(db, _issuer, Caller.SessionId, CancellationToken.None));
             if (OidcSessionInfo.ProviderOf(method) is { } id)
             {
                 var config = await OidcConfig.LoadAsync(new SettingsStore(db, Time), CancellationToken.None);
-                with = new(OidcPresets.Find(id)?.NameFor(config.GetProvider(id)) ?? "another provider", id == ship);
+                with = with with
+                {
+                    Name = OidcPresets.Find(id)?.NameFor(config.GetProvider(id)) ?? "another provider",
+                    IsShip = _issuer is not null && (await ShipMode.ProviderIdsAtAsync(db, _issuer, CancellationToken.None)).Contains(id),
+                };
+            }
+            else if (method is PasswordSignIn.LocalMethod or PasswordSignIn.LdapMethod)
+            {
+                with = with with { Name = method == PasswordSignIn.LdapMethod ? "a directory password" : "a HomePort password", IsPassword = true };
             }
 
             var linked = await db.ExternalLogins.AnyAsync(l => l.UserId == Caller.Id && l.Issuer == _issuer);
-            return (with is null ? null : with with { IsShip = with.IsShip && linked }, ship is not null && _setupProblem is null && !_callerIsLocal && !linked);
+            return (with, ship is not null && _setupProblem is null && !_callerIsLocal && !linked);
         });
     }
 

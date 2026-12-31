@@ -50,6 +50,48 @@ public sealed partial class ShipModeTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Whoever_has_a_homeport_code_is_asked_for_it_and_not_sent_back_to_ship(bool trusted)
+    {
+        var id = Ship.Person("alex");
+        var user = await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        var secret = Totp.NewSecret();
+        await SetSecretAsync(PasswordSignIn.TotpSecretName(user.Id), secret);
+        await StartAsync(p => (p.TrustProviderTwoFactor, p.TwoFactor) = (trusted, OidcProviderSettings.TwoFactorAdmins));
+        _test.Idp.Discovery["acr_values_supported"] = new[] { "mfa", "pwd" };
+        _test.Idp.Claims = FakeIdp.Person(id.ToString(), "alex", null);
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+        var authorize = await OidcTestApp.StartAsync(client, OidcPresets.Ship);
+        var answer = new Uri($"/api/v2/oidc/ship/callback?code={_test.Idp.Approve(authorize)}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative);
+
+        using var first = await client.GetAsync(answer, Ct);
+        Assert.Contains($"{OidcTwoStep.QueryFlag}=1", first.Headers.Location!.OriginalString, StringComparison.Ordinal);
+
+        var page = new Uri(first.Headers.Location.OriginalString, UriKind.Relative);
+        async Task PostAsync(string code)
+        {
+            var html = await client.GetStringAsync(page, Ct);
+            var key = System.Text.RegularExpressions.Regex.Match(html, "name=\"PendingKey\" value=\"([^\"]+)\"").Groups[1].Value;
+            using var posted = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", key), ("Code", code));
+        }
+
+        var step = Totp.StepAt(_test.Time.GetUtcNow());
+        var accepted = Enumerable.Range(-3, 7).Select(offset => Totp.Code(secret, step + offset)).ToHashSet();
+        await PostAsync(Enumerable.Range(0, 1000).Select(n => n.ToString("D6", System.Globalization.CultureInfo.InvariantCulture)).First(c => !accepted.Contains(c)));
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+
+        await PostAsync(Totp.Code(secret, step));
+        Assert.Equal((OidcAssurance.ByHomePort, "oidc:ship"), await _test.WithDbAsync(db => db.Sessions.Select(s => new ValueTuple<string?, string?>(s.SecondFactor, s.Method)).SingleAsync(Ct)));
+
+        // SHIP's answer is used up.
+        using var again = await client.GetAsync(answer, Ct);
+        Assert.DoesNotContain(OidcTwoStep.QueryFlag, again.Headers.Location?.OriginalString ?? "", StringComparison.Ordinal);
+        Assert.Equal(1, await _test.WithDbAsync(db => db.Sessions.CountAsync(Ct)));
+    }
+
+    [Theory]
     [InlineData("", true)]
     [InlineData("", false)]
     [InlineData("urn:example:wrong", true)]

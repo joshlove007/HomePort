@@ -120,19 +120,19 @@ internal static class ShipMode
     }
 
     /// <summary>
-    /// When the SHIP at <paramref name="address"/> can't be asked for a second step and Admins need one: the accounts that
-    /// have a HomePort code, which is the only other way. Null when Admins don't need one.
+    /// For a SHIP at <paramref name="address"/> that can't be asked for a second step: who needs one, and who has a HomePort
+    /// code, which is the only other way HomePort knows of. Null when nobody needs one.
     /// </summary>
-    public static async Task<IReadOnlySet<int>?> SecondStepByCodeAsync(HomePortDb db, string address, CancellationToken cancellationToken)
+    public static async Task<ShipOnlyByCode?> OnlyByCodeAsync(HomePortDb db, string address, CancellationToken cancellationToken)
     {
         var config = await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
-        if (await ProviderIdAtAsync(db, address, cancellationToken) is not { } provider || !OidcAssurance.Requires(config.GetProvider(provider).TwoFactor, GroupLevels.Admin))
+        if (await ProviderIdAtAsync(db, address, cancellationToken) is not { } provider || config.GetProvider(provider).TwoFactor is not { } rule || !OidcAssurance.Requires(rule, GroupLevels.Admin))
         {
             return null;
         }
 
         var stored = await db.Secrets.AsNoTracking().Where(s => s.Name.StartsWith("users.")).Select(s => s.Name).ToHashSetAsync(cancellationToken);
-        return (await db.Users.AsNoTracking().Select(u => u.Id).ToListAsync(cancellationToken)).Where(id => stored.Contains(PasswordSignIn.TotpSecretName(id))).ToHashSet();
+        return new(rule, (await db.Users.AsNoTracking().Select(u => u.Id).ToListAsync(cancellationToken)).Where(id => stored.Contains(PasswordSignIn.TotpSecretName(id))).ToHashSet());
     }
 
     /// <summary>Whether a saved link is to SHIP, also one from an address it had before: the same links <see cref="ShipTies"/> goes by.</summary>

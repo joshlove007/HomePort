@@ -327,9 +327,14 @@ internal static partial class OidcFlow
         var needsCodeAnswer = !(counts && proved) &&
                               (!provider.TrustProviderTwoFactor || linkingAdmin || OidcAssurance.Requires(provider.TwoFactor, group));
         var hasCode = needsCodeAnswer && user is not null && await services.GetRequiredService<PasswordSignIn>().HasTwoFactorAsync(user, cancellationToken);
-        // Only SHIP signs people in while HomePort follows it, so its second step is enough whatever the switch says, and
-        // whoever has no HomePort code is asked for one there. Otherwise this is the switch itself.
-        provider.TrustProviderTwoFactor |= counts && (proved || !hasCode);
+        // Only SHIP signs people in while HomePort follows it, so its second step is enough whatever the switch says. Without
+        // one, whoever has a HomePort code is asked for that right away, since they may have none in SHIP, and only the
+        // others go back to SHIP for one. Otherwise this is the switch itself.
+        if (following && counts)
+        {
+            provider.TrustProviderTwoFactor = proved || !hasCode;
+        }
+
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,

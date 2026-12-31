@@ -243,15 +243,18 @@ let in, and you tick who may come back.
 **For you** on that page says whether you stay signed in and how you sign in next time. If you've never signed in with
 SHIP, **Link my account to SHIP** tries it out first.
 
-Then read through **What would change** and choose **Turn on**. HomePort makes a backup, reads SHIP once more and checks
-everything again. If anything is different from what you saw, or something goes wrong, nothing changes.
+Then read through **What would change** and choose **Turn on**. Right above the last button you see once more who loses
+access, who gets another level and who is new. HomePort makes a backup, reads SHIP once more and checks everything again.
+If anything is different from what you saw, or something goes wrong, nothing changes. It can't be turned on while an
+import from Organizr runs.
 
 Everybody who isn't signed in with SHIP has to sign in again. Only the Local account and the Admin who turns it on stay
 signed in, the Admin for a day at most.
 
 ### While it's on
 
-HomePort reads SHIP every minute, and again when somebody signs in. New people get an account, and levels, names and
+HomePort reads SHIP every minute, when somebody signs in, and when you come back from
+[SHIP's pages](#ships-pages-and-cards-in-homeport). New people get an account, and levels, names and
 email addresses follow. People who have no access any more are disabled, never deleted, and their sessions, API tokens
 and open connections stop. HomePort passwords no longer work, except for the Local account.
 
@@ -276,6 +279,42 @@ The last Admin from SHIP never stops being one without an Admin's yes either. Ea
 **An account you disable by hand** stays disabled, whatever SHIP says. **An old account that was nobody's in SHIP** may
 have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
 person. Until then nobody gets in with it.
+
+### SHIP's pages and cards in HomePort
+
+While HomePort takes its people from SHIP, **Admin → Users** and **Admin → Groups** stay the place to look, and what you
+do there happens in SHIP:
+
+- Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
+  card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
+- **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
+  a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
+- People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
+  HomePort's own.
+- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
+  SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
+
+When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
+for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
+of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
+lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
+
+Who sees what:
+
+| | People without an account, SHIP's groups and members | SHIP's buttons |
+| --- | --- | --- |
+| HomePort Admin | Yes | When SHIP calls them an admin |
+| Co-Admin whom SHIP calls an admin | Yes | Yes |
+| Any other Co-Admin | No, only HomePort's own accounts and groups | No |
+
+SHIP says who its admins are when they sign in, and only the SHIP that HomePort follows counts. If you just became one, or
+HomePort was just switched to SHIP, sign in with SHIP again. Somebody who stops being one in SHIP keeps this view until
+HomePort checks their sign-in again or they sign in again. They can't change anything with it: SHIP checks everybody
+itself.
+
+When SHIP is docked, its buttons are only for people who can open its tab. When it isn't, the buttons can take a moment to
+appear after HomePort has started, because the page doesn't wait for SHIP. An older SHIP says less about its pages, and
+HomePort then leaves those buttons out. If SHIP was docked before it had these pages, open its tab in **Admin → Tabs** and press **Check for updates**.
 
 ### Turn it off
 
@@ -324,10 +363,10 @@ renamed. The page says when SHIP needs an update for that.
 
 **When SHIP can't be read,** can't find one of the groups in its settings for HomePort, or its answer is incomplete,
 HomePort throws the whole answer away, says what to fix and which person or group it's about, and keeps what it knew.
-Nobody loses access because of it. After 15 minutes there's an alert. If something changes while HomePort is reading, it reads
-again, up to three times.
+Nobody loses access because of it. After 15 minutes there's an alert. If something changes while HomePort is reading, it
+reads again, up to three times.
 
-**What will be different while HomePort follows SHIP** (built, but nothing can turn it on yet):
+**What's different while HomePort follows SHIP:**
 
 - People sign in with SHIP only. HomePort passwords, the directory and other providers are refused, on the sign-in page
   and in `POST /api/v2/login`. Apps that send HomePort a password, or that HomePort signs people in to with the password
@@ -337,14 +376,13 @@ again, up to three times.
   last good copy decides. Before there is one, only the Local account gets in. An account that's tied to two people
   signs neither in until an Admin sorts it out.
 - Only the SHIP at the saved address counts, compared exactly. A provider that's called SHIP but has another address
-  signs nobody in, and neither does its second step count. Somebody signed in through another provider is signed out
-  when HomePort would next ask that provider about them.
+  signs nobody in, and neither does its second step count. Sessions from another provider end when it's turned on.
 - A second step done at SHIP is enough, so HomePort's own code isn't asked as well, whatever **Trust the provider's
-  two-factor** says. When somebody needs one and SHIP didn't ask for it, HomePort goes back to SHIP for it. It
-  always asks for `mfa`, SHIP's own word, whatever acr value is saved. With that switch off, whoever has a HomePort code
-  is asked for that instead. Somebody who has no second step in SHIP is told to set one up there.
-- Following SHIP can't be turned on when Admins need a second step and SHIP is too old to be asked for one (`mfa` isn't
-  in its `acr_values_supported`), unless they have a HomePort code. Update SHIP first.
+  two-factor** says. When somebody needs one and SHIP didn't confirm it, whoever has a HomePort code is asked for that.
+  Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
+  Somebody who has no second step in SHIP either is told to set one up there.
+- A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
+  names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.
 - When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
 - The commands go by the same rules: `list-admins` and `unlink` count SHIP as the way in, `link-oidc` refuses a second
   account for a person, and `create-admin` is refused. To get in without SHIP, use the Local account.
@@ -356,42 +394,6 @@ again, up to three times.
 
 The page also lists what would stop working, such as signing in with a HomePort password and API tokens whose owner
 would no longer be an Admin. Saving the levels writes each level and its group, before and after, to the audit log.
-
-### SHIP's pages and cards in HomePort
-
-While HomePort takes its people from SHIP, **Admin > Users** and **Admin > Groups** stay the place to look, and what you
-do there happens in SHIP:
-
-- Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
-  card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
-- **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
-  a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
-- People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
-  HomePort's own.
-- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
-  SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
-
-When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
-for that long. The page says **Checking with SHIP** until then. A newer SHIP that may tell HomePort about changes (**News
-of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
-lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
-
-Who sees what:
-
-| | People without an account, SHIP's groups and members | SHIP's buttons |
-| --- | --- | --- |
-| HomePort Admin | Yes | When SHIP calls them an admin |
-| Co-Admin whom SHIP calls an admin | Yes | Yes |
-| Any other Co-Admin | No, only HomePort's own accounts and groups | No |
-
-SHIP says who its admins are when they sign in, and only the SHIP that HomePort follows counts. If you just became one, or
-HomePort was just switched to SHIP, sign in with SHIP again. Somebody who stops being one in SHIP keeps this view until
-HomePort checks their sign-in again or they sign in again. They can't change anything with it: SHIP checks everybody
-itself.
-
-When SHIP is docked, its buttons are only for people who can open its tab. When it isn't, the buttons can take a moment to
-appear after HomePort has started, because the page doesn't wait for SHIP. An older SHIP says less about its pages, and HomePort then leaves those buttons out. If SHIP was docked before it had
-these pages, open its tab in **Admin > Tabs** and press **Check for updates**.
 
 ### The Local account
 
