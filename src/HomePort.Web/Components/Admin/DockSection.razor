@@ -45,7 +45,7 @@
             <MudAlert Severity="@(update.NeedsApproval ? Severity.Warning : Severity.Info)" Dense="true" Class="mt-1" role="status">
                 @if (update.Changes.Count == 0)
                 {
-                    <div>Its manifest hasn't changed.</div>
+                    <div>Its manifest hasn't changed.@(_iconsUpdated ? " HomePort copied its section icons again." : null)</div>
                 }
                 else
                 {
@@ -288,6 +288,7 @@
     private DockManifest? _snapshot;
     private DockManifest? _manifest;
     private DockUpdate? _update;
+    private bool _iconsUpdated;
     private bool _weaker;
     private bool _busy;
     private string? _message;
@@ -744,7 +745,10 @@
                 return;
             }
             _message = null;
-            _update = new DockUpdate(_snapshot, fresh);
+            var update = new DockUpdate(_snapshot, fresh);
+            _iconsUpdated = update.Changes.Count == 0 &&
+                await DockConnect.RefreshIconsAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, fresh, Host, CancellationToken.None);
+            _update = update;
             _fresh = fresh;
         }
         finally

@@ -72,8 +72,10 @@ side.
 
 ## What people see
 
-- **Its sections after its name** in HomePort's top bar (on phones, under "Sections"), with the current one
-  highlighted. Until the app says which sections someone may see, only the ones it lists for everyone show.
+- **Its sections after its name** in HomePort's top bar, with the current one highlighted. On a phone there's no room
+  for both, so tap the app's name to open its sections. Until the app says which sections someone may see, only the
+  ones it lists for everyone show. If the app has icons for its sections, they show beside the names; **Admin > Portal >
+  Portal settings** can turn them off.
 - **Its page's title** after its name in the top bar ("SHIP › Ann Lee") and in the window title, unless it's just the
   highlighted section.
 - **Its page in the address bar**: `/#SHIP/people`. Refresh, Back, Forward and bookmarks keep it, and

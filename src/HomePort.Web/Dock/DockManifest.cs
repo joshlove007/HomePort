@@ -4,7 +4,8 @@ namespace HomePort.Web.Dock;
 
 public sealed record DockIcon(string Src, string? Sizes, string Type);
 
-public sealed record DockSection(string Id, string Label, string Path, string? Requires);
+/// <summary>A section of the app. <paramref name="Icon"/> (protocol 1.3 §11.2) is a path to a public SVG or PNG on the app's origin.</summary>
+public sealed record DockSection(string Id, string Label, string Path, string? Requires, string? Icon = null);
 
 public sealed record DockLink(string Rel, string Path, string? Label);
 
@@ -160,7 +161,7 @@ public sealed class DockManifest
             var sections = Array(root, "sections", 0, 8, required: false, unique: false, (item, at) =>
                 item.ValueKind != JsonValueKind.Object ? Fail<DockSection>(at, "must be an object")
                 : new DockSection(Token(item, "id", true, at) ?? string.Empty, Label(item, "label", 40, true, at) ?? string.Empty,
-                    Path(item, $"{at}.path", required: true) ?? "/", Token(item, "requires", false, at)));
+                    Path(item, $"{at}.path", required: true) ?? "/", Token(item, "requires", false, at), SectionIcon(item)));
             var links = Array(root, "links", 0, 8, required: false, unique: false, (item, at) =>
                 item.ValueKind != JsonValueKind.Object ? Fail<DockLink>(at, "must be an object")
                 : new DockLink(Token(item, "rel", true, at) ?? string.Empty, Path(item, $"{at}.path", required: true) ?? "/", Label(item, "label", 40, false, at)));
@@ -422,6 +423,11 @@ public sealed class DockManifest
                 ? path
                 : Fail<string>(at, "must be a path on the app's own address, starting with a single /");
         }
+
+        // An icon that breaks the rules is left out and the section stays (H19), so it's never a problem with the manifest.
+        private string? SectionIcon(JsonElement section) =>
+            section.TryGetProperty("icon", out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 2048 } icon &&
+            icon.IndexOfAny(['?', '#']) < 0 ? DockRules.Path(icon, origin) : null;
 
         private int? Integer(JsonElement parent, string at, int min, int max)
         {

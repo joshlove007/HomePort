@@ -39,13 +39,37 @@
   };
   const sectionsOf = pane => live.get(pane) || { items: manifestSections(pane), current: null };
 
-  // --- Sections, after the open tab's name: up to 4 inline, the rest under More (on phones, all under the menu) -----
+  // HomePort's own copies of the section icons, by section id (Home.razor). An icon in the app's live list is never
+  // used (the Dock spec, H19); dock-host.js drops it.
+  const iconOf = (pane, id) => {
+    try {
+      const icons = JSON.parse(pane.dataset.dockIcons || '{}');
+      return Object.hasOwn(icons, id) && /^\/images\/tabs\/[\w.-]+$/.test(icons[id]) ? icons[id] : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // --- Sections, after the open tab's name: up to 4 inline, the rest under More (on phones, all under the app's name) -----
   const link = (pane, item, current, className) => {
     const a = document.createElement('a');
     a.className = className;
     a.href = tabHref(pane, item.path);
     a.dataset.hpDockPath = item.path;
-    a.textContent = item.label;
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    const icon = iconOf(pane, item.id);
+    if (icon) {
+      const tile = document.createElement('span');
+      tile.className = 'hp-dock-section-icon';
+      const image = document.createElement('img');
+      image.alt = '';
+      image.addEventListener('error', () => tile.remove());
+      image.src = icon;
+      tile.append(image);
+      a.append(tile);
+    }
+    a.append(label);
     if (item.id === current) {
       a.setAttribute('aria-current', 'page');
     }
@@ -98,7 +122,12 @@
     wide.textContent = 'More';
     const narrow = document.createElement('span');
     narrow.className = 'hp-dock-summary-narrow';
-    narrow.textContent = 'Sections';
+    const name = document.createElement('span');
+    name.textContent = pane.dataset.tab;
+    const what = document.createElement('span');
+    what.className = 'hp-visually-hidden';
+    what.textContent = ' sections';
+    narrow.append(name, what);
     summary.append(wide, narrow);
     const panel = document.createElement('div');
     panel.className = 'hp-usermenu-panel hp-dock-menu';
