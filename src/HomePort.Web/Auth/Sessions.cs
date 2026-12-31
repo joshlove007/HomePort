@@ -129,6 +129,26 @@ internal static class Sessions
     internal static async Task<ActiveSession?> FindActiveAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken) =>
         (await ReadAsync(db, sessionId, now, cancellationToken)).Active;
 
+    /// <summary>The active ones of <paramref name="sessionIds"/> by id, by the same rules, a few hundred per query.</summary>
+    internal static async Task<IReadOnlyDictionary<string, ActiveSession>> FindActiveAsync(
+        HomePortDb db, IReadOnlyCollection<string> sessionIds, DateTime now, CancellationToken cancellationToken)
+    {
+        var active = new Dictionary<string, ActiveSession>(StringComparer.Ordinal);
+        foreach (var ids in sessionIds.Chunk(500))
+        {
+            var rows = await db.Sessions.AsNoTracking()
+                .Where(s => ids.Contains(s.Id) && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
+                .Select(s => new { s.Id, s.UserId, s.User!.Username, s.User.GroupId, s.LastSeen, s.Expires })
+                .ToListAsync(cancellationToken);
+            foreach (var row in rows)
+            {
+                active[row.Id] = new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
+            }
+        }
+
+        return active;
+    }
+
     /// <summary>
     /// The session as one read of its row and user finds it: <see cref="SessionSnapshot.Active"/> when usable (as
     /// <see cref="FindActiveAsync"/>), <see cref="SessionSnapshot.Locked"/> when only the lock screen stands in the way,

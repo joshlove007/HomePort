@@ -292,7 +292,11 @@ internal static partial class GateMiddleware
             return;
         }
 
-        await next(http);
+        // Followed while it's open, so it ends when the person's access does.
+        using (services.GetRequiredService<GateConnections>().Open(http, route, caller))
+        {
+            await next(http);
+        }
 
         if (http.GetForwarderErrorFeature() is { Exception: { } error } && IsTooLarge(error) && !http.Response.HasStarted)
         {

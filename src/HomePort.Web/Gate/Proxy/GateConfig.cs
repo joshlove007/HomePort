@@ -230,6 +230,9 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// </summary>
     public IReadOnlyList<GateRoute> HealthRoutes => [.. Routes.UnionBy(Volatile.Read(ref _current).ForwardAuthByHost.Values, route => route.Id)];
 
+    /// <summary>Another object after every reload, for telling whether the rules may have changed.</summary>
+    internal object CurrentRules => Volatile.Read(ref _current);
+
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
     /// <summary>

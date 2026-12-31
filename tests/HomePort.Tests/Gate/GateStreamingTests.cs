@@ -69,7 +69,7 @@ public sealed class StreamingFixture : IAsyncLifetime
 }
 
 /// <summary>What must pass through the gate as it happens (docs/gate.md "What works through the gate"), over real connections.</summary>
-public sealed class GateStreamingTests(StreamingFixture fixture) : IClassFixture<StreamingFixture>
+public sealed partial class GateStreamingTests(StreamingFixture fixture) : IClassFixture<StreamingFixture>
 {
     // Only turns a hang into a failure.
     private static readonly TimeSpan Guard = TimeSpan.FromMinutes(2);
@@ -336,31 +336,6 @@ public sealed class GateStreamingTests(StreamingFixture fixture) : IClassFixture
         Assert.False(fixture.Backend.Call(guest).Arrived.Task.IsCompleted);
     }
 
-    [Fact]
-    public async Task A_connection_opened_while_signed_in_stays_open_after_sign_out_but_no_new_one_opens()
-    {
-        var (user, cookie) = await SignInAsync();
-        var call = fixture.Backend.Call(NewId(out var id));
-        using var client = Client(http2: false);
-        using var socket = await ConnectAsync("app.example.com", $"/ws?id={NewId()}", cookie);
-        using var request = Request(HttpMethod.Get, "app.example.com", $"/events?id={id}", cookie);
-        await call.ToSend.Writer.WriteAsync("before", Cancel);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Cancel);
-        using var events = new StreamReader(await response.Content.ReadAsStreamAsync(Cancel));
-
-        await fixture.Factory.UpdateAsync(db => UserRules.RevokeSessionsAsync(db, user.Id, DateTime.UtcNow, Cancel));
-        // A change to the gate's settings doesn't cut open connections either.
-        await fixture.Factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
-        await socket.SendAsync("after"u8.ToArray(), WebSocketMessageType.Text, true, Cancel);
-        await call.ToSend.Writer.WriteAsync("after", Cancel);
-        call.ToSend.Writer.Complete();
-
-        Assert.Equal("after", Encoding.UTF8.GetString((await ReceiveAsync(socket)).Body));
-        Assert.Equal("data: before\n\ndata: after\n\n", await events.ReadToEndAsync(Cancel).WaitAsync(Guard, Cancel));
-        var refused = await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync("app.example.com", $"/ws?id={NewId()}", cookie));
-        Assert.Contains("401", refused.Message, StringComparison.Ordinal);
-    }
-
     [Theory]
     [InlineData("https://app.example.com", true)]
     [InlineData("https://portal.example.com:8443", true)]
@@ -436,10 +411,16 @@ public sealed class GateStreamingTests(StreamingFixture fixture) : IClassFixture
     private async Task<(User User, string Cookie)> SignInAsync(int group = GroupLevels.User)
     {
         var user = await fixture.Factory.AddUserAsync("stream-" + NewId(), group);
+        return (user, await SessionAsync(user));
+    }
+
+    /// <summary>The cookie of a new session of <paramref name="user"/>, as from one more device.</summary>
+    private async Task<string> SessionAsync(User user)
+    {
         using var client = new HttpClient(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = fixture.Http1 };
         using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
         var session = SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
-        return (user, SigninFixture.OverHttps(session));
+        return SigninFixture.OverHttps(session);
     }
 
     private HttpClient Client(bool http2) =>
@@ -464,7 +445,7 @@ public sealed class GateStreamingTests(StreamingFixture fixture) : IClassFixture
     }
 
     /// <summary>Opens a WebSocket, over HTTP/2 when given that <paramref name="http2"/> client.</summary>
-    private async Task<ClientWebSocket> ConnectAsync(string host, string path, string? cookie, HttpClient? http2 = null, string[]? protocols = null, string? origin = null)
+    private async Task<ClientWebSocket> ConnectAsync(string host, string path, string? cookie, HttpClient? http2 = null, string[]? protocols = null, string? origin = null, string? client = null)
     {
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Host", host);
@@ -477,6 +458,11 @@ public sealed class GateStreamingTests(StreamingFixture fixture) : IClassFixture
         if (origin is not null)
         {
             socket.Options.SetRequestHeader("Origin", origin);
+        }
+
+        if (client is not null)
+        {
+            socket.Options.SetRequestHeader("X-Forwarded-For", client);
         }
 
         foreach (var protocol in protocols ?? [])
