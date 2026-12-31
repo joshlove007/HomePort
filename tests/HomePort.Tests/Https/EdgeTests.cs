@@ -50,7 +50,7 @@ public sealed class EdgeTests : IAsyncDisposable
         {
             Settings =
             [
-                ("urls", "http://127.0.0.1:0;http://127.0.0.2:0"), ("HomePort:PublicUrl", "https://" + Portal),
+                ("environment", "Production"), ("urls", "http://127.0.0.1:0;http://127.0.0.2:0"), ("HomePort:PublicUrl", "https://" + Portal),
                 ("HomePort:TrustedProxyNetworks:0", "10.250.80.1/32"), ("HomePort:UnknownHosts", "Allow"),
             ],
         };
@@ -94,6 +94,18 @@ public sealed class EdgeTests : IAsyncDisposable
                 Assert.Equal((HttpStatusCode.OK, HttpVersion.Version20), (page.StatusCode, page.Version));
                 Assert.Equal(leaf, seen());
                 Assert.False(page.Headers.Contains("Strict-Transport-Security"));
+            }
+
+            // The browser isn't told to insist on https, as it is behind a proxy with https.
+            using (var plain = new HttpClient())
+            using (var proxied = new HttpRequestMessage(HttpMethod.Get, new Uri(HttpPorts[0], "/healthz")))
+            {
+                proxied.Headers.Host = Portal;
+                proxied.Headers.Add(HomePortFactory.RemoteAddressHeader, "10.250.80.1");
+                proxied.Headers.Add("X-Forwarded-Proto", "https");
+                proxied.Headers.Add("X-Forwarded-For", "203.0.113.7");
+                using var answer = await plain.SendAsync(proxied, Ct);
+                Assert.True(answer.Headers.Contains("Strict-Transport-Security"));
             }
 
             // The proxy's way still works, on both addresses.
