@@ -206,7 +206,7 @@ public sealed partial class TabsApiTests(TabsApiFixture fixture) : IClassFixture
     [Fact]
     public async Task A_host_name_that_isnt_valid_is_refused_and_a_saved_one_can_be_corrected_or_deleted()
     {
-        const string Invalid = "https://app-.bücher.example/";
+        const string Invalid = "https://xn--ü.example/";
         var (token, _) = await AgentAsync(AgentScopes.Read, AgentScopes.ConfigApply);
         Tab[] saved = [.. Enumerable.Range(0, 2).Select(_ => new Tab { Name = Unique("odd"), Url = Invalid, Image = "x.png", Enabled = true, GroupId = GroupLevels.User })];
         await Factory.UpdateAsync(async db =>

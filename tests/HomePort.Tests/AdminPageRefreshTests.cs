@@ -242,14 +242,14 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
 #pragma warning disable BL0006 // Renderer is meant for frameworks; these tests only draw a page with it.
     /// <summary>Draws interactive pages in place, which <see cref="HtmlRenderer"/> refuses to do.</summary>
-    private sealed class PageRenderer(IServiceProvider services) : StaticHtmlRenderer(services, NullLoggerFactory.Instance)
+    internal sealed class PageRenderer(IServiceProvider services) : StaticHtmlRenderer(services, NullLoggerFactory.Instance)
     {
         protected override IComponent ResolveComponentForRenderMode(
             Type componentType, int? parentComponentId, IComponentActivator componentActivator, IComponentRenderMode renderMode) =>
             componentActivator.CreateInstance(componentType);
     }
 
-    private sealed class OpenPage<T> : IAsyncDisposable
+    internal sealed class OpenPage<T> : IAsyncDisposable
         where T : AdminPage
     {
         private readonly AsyncServiceScope _scope;
@@ -270,6 +270,8 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         public User User { get; }
 
         public ISnackbar Snackbar { get; }
+
+        public IServiceProvider Services => _scope.ServiceProvider;
 
         public static async Task<OpenPage<T>> RenderAsync(IServiceProvider services, User user, string sessionId)
         {

@@ -43,7 +43,7 @@ public static partial class DatabaseSetup
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseSetup));
         await MigrateAsync(db, time, logger, cancellationToken);
         await TabSandboxMigration.ApplyAsync(db, time, cancellationToken);
-        // Before anything saves accounts: an empty table is the sign that it needs filling.
+        // Before anything looks for an account by name.
         if (await UserIdentifier.FillAsync(db, cancellationToken) is > 0 and var filled)
         {
             LogIdentifiersFilled(logger, filled);

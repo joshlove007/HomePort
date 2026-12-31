@@ -4,8 +4,8 @@ using Microsoft.Net.Http.Headers;
 namespace HomePort.Web.Components;
 
 /// <summary>
-/// The translated chrome uses small embedded dictionaries: the web project runs in invariant globalization mode,
-/// without ICU. The rest of the document stays English until its own strings are translated.
+/// The translated chrome uses small embedded dictionaries, whatever the server's culture. The rest of
+/// the document stays English until its own strings are translated.
 /// </summary>
 internal sealed class UiText
 {

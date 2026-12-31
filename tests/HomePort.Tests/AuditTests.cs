@@ -96,6 +96,13 @@ public sealed class AuditTests
     public void Ordinary_details_are_left_alone(string value) => Assert.Equal(value, AuditRedaction.Redact(value));
 
     [Fact]
+    public void A_restores_number_is_left_out_instead_of_masked_as_if_it_were_a_secret()
+    {
+        Assert.Equal("Restore: archive made 2026-12-30 10:00 UTC", AuditRedaction.Redact("Restore 0123456789abcdef0123456789abcdef: archive made 2026-12-30 10:00 UTC"));
+        Assert.Equal("Number ***", AuditRedaction.Redact("Number 0123456789abcdef0123456789abcdef"));
+    }
+
+    [Fact]
     public void Csv_rows_mask_secrets_and_name_the_result()
     {
         var row = AuditCsv.Row(new AuditEntry { Time = Now, UserId = 7, Username = "=bob", Action = "signin.failed", Detail = "token=abc123, ip=10.0.0.1", Via = "api:12" });

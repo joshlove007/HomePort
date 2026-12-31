@@ -1,0 +1,189 @@
+@* "Restart HomePort now": asks, then stops HomePort (AppRestart) while js/restart.js waits for it in the dialog below. The
+   dialog is part of the page already, so it works while HomePort doesn't run. *@
+@inherits AdminPage
+@using HomePort.Web.Backups
+@using HomePort.Web.Hosting
+@inject HomePortOptions Options
+@inject AppRestart Restart
+@inject IJSRuntime JS
+
+<MudButton Variant="Variant.Outlined" Color="Color.Inherit" Size="Size" StartIcon="@Icons.Material.Filled.RestartAlt" OnClick="RestartAsync" Disabled="@(Disabled || _busy)">Restart HomePort now</MudButton>
+@if (_noScript)
+{
+    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2" role="alert">
+        HomePort wasn't restarted: your browser couldn't load the script that waits for it (js/restart.js). Reload the page and try again. To restart it by hand: @ByHand(AppRestart.Keeper)
+    </MudAlert>
+}
+
+<dialog @ref="_waiting" class="hp-restart" aria-label="Restarting HomePort">
+    <h2>Restarting HomePort</h2>
+    <div role="status">
+        <p data-hp-when="stopping">HomePort is stopping. This can take half a minute.</p>
+        <p data-hp-when="starting">HomePort has stopped. Waiting for it to start again…</p>
+        <p data-hp-when="back">HomePort is back. Loading the page…</p>
+        <p data-hp-when="held">HomePort still hasn't stopped after two minutes, so something is holding it up. Its log may say what. If it stays like this, restart it yourself.</p>
+        <p data-hp-when="late">HomePort hasn't come back after two minutes. Check this:</p>
+    </div>
+    <ul data-hp-when="late">
+        @foreach (var check in ToCheck(AppRestart.Keeper))
+        {
+            <li>@check</li>
+        }
+    </ul>
+    <p data-hp-when="late held">This page keeps looking, and goes on by itself once HomePort is there.</p>
+</dialog>
+
+@code {
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public Size Size { get; set; } = Size.Medium;
+
+    /// <summary>Whether the page has changes nobody saved: they're lost.</summary>
+    [Parameter]
+    public bool Unsaved { get; set; }
+
+    /// <summary>After the question named, or missed, a restore the page may not show: it was read again.</summary>
+    [Parameter]
+    public EventCallback Looked { get; set; }
+
+    private ElementReference _waiting;
+    private bool _busy;
+    private bool _noScript;
+
+    private protected override Task LoadAsync() => Task.CompletedTask;
+
+    private async Task RestartAsync()
+    {
+        _busy = true;
+        _noScript = false;
+        try
+        {
+            // Loaded first, while HomePort can still send it: without it nobody would see how the restart goes.
+            await using var script = await LoadScriptAsync();
+            if (script is null)
+            {
+                _noScript = true;
+                return;
+            }
+
+            if (!await AskAsync())
+            {
+                return;
+            }
+
+            try
+            {
+                await script.InvokeVoidAsync("wait", _waiting, Restart.Instance, AppRestart.InstanceHeader);
+            }
+            finally
+            {
+                // Also when the page is gone by now: it was allowed, and it's in the audit log.
+                Restart.Stop();
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // HomePort stops all the same; the page shows the usual "connection lost" strip instead.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task<IJSObjectReference?> LoadScriptAsync()
+    {
+        try
+        {
+            return await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/restart.js"]}");
+        }
+        catch (Exception exception) when (exception is JSException or OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Asks, naming the restore that's staged right now, not when the page was opened, and asks again when it's another one
+    /// by the time the yes arrives. True when HomePort may stop.
+    /// </summary>
+    private async Task<bool> AskAsync()
+    {
+        var staged = PendingRestore.Waiting(Options.ResolvedDataPath);
+        var changed = false;
+        while (true)
+        {
+            string?[] parts =
+            [
+                RestoreWords(staged, changed),
+                "HomePort stops now. Until it's back, nobody can use it or the apps behind its gate.",
+                Unsaved ? "Changes on this page you haven't saved are lost." : null,
+                BeforeTheClick(AppRestart.Keeper),
+            ];
+            if (!await ConfirmAsync("Restart HomePort?", string.Join(" ", parts.OfType<string>()), staged is null ? "Restart now" : "Restart and restore"))
+            {
+                await Looked.InvokeAsync();
+                return false;
+            }
+
+            await using var scope = Scopes.CreateAsyncScope();
+            if (await Restart.AskAsync(scope.ServiceProvider, Caller, PendingRestore.KeyOf(staged), CancellationToken.None) is not { } error)
+            {
+                return true;
+            }
+
+            if (error.Code != BackupsAdmin.StagedChangedCode)
+            {
+                await ShowRefusalAsync(error);
+                return false;
+            }
+
+            (staged, changed) = (PendingRestore.Waiting(Options.ResolvedDataPath), true);
+        }
+    }
+
+    /// <summary>What the restart does with a staged restore; <paramref name="changed"/>: since it was asked before.</summary>
+    internal static string? RestoreWords(PendingRestoreMarker? staged, bool changed) => (staged, changed) switch
+    {
+        (null, false) => null,
+        (null, true) => "The staged restore was cancelled while you were asked, so nothing is restored.",
+        (_, false) => $"This restores {PendingRestore.Describe(staged)}. It replaces HomePort's database, and everyone signs in again.",
+        (_, true) => $"This changed while you were asked: a restart now restores {PendingRestore.Describe(staged)}. It replaces HomePort's database, and everyone signs in again.",
+    };
+
+    /// <summary>How to restart it without this page.</summary>
+    internal static string ByHand(StartedAgainBy keeper) => keeper switch
+    {
+        StartedAgainBy.Kubernetes => "kubectl rollout restart deployment homeport (or your deployment's name).",
+        StartedAgainBy.Container => "docker restart homeport (or your container's name).",
+        StartedAgainBy.Service => "systemctl restart, with your service's name.",
+        _ => "stop HomePort and start it again, the way you did before.",
+    };
+
+    /// <summary>Whether HomePort starts again by itself, as far as it knows, and how to start it when it doesn't.</summary>
+    internal static string? BeforeTheClick(StartedAgainBy keeper) => keeper switch
+    {
+        StartedAgainBy.Kubernetes => null,
+        StartedAgainBy.Container =>
+            "HomePort can't see whether its container starts again by itself. It does with the restart policy unless-stopped or always, as in HomePort's " +
+            "example compose file. Without one, start the container yourself afterwards: docker start homeport (or your container's name).",
+        StartedAgainBy.Service =>
+            "HomePort can't see whether its service starts again by itself. It does with Restart=always. Otherwise start it yourself afterwards with systemctl start.",
+        _ => "HomePort doesn't seem to run in a container or as a service, so probably nothing starts it again. Be ready to start it yourself, the way you did before.",
+    };
+
+    internal static IReadOnlyList<string> ToCheck(StartedAgainBy keeper) =>
+    [
+        keeper switch
+        {
+            StartedAgainBy.Kubernetes => "Is its pod running? kubectl get pods shows it.",
+            StartedAgainBy.Container => "Is its container running? docker ps -a shows it. If it has stopped, start it: docker start homeport (or your container's name).",
+            StartedAgainBy.Service => "Is its service running? systemctl status shows it. If it has stopped, start it with systemctl start.",
+            _ => "Was it started again? If not, start it the way you did before.",
+        },
+        "Does it stop again right away? Its log says why" + (keeper == StartedAgainBy.Container ? ": docker logs homeport." : "."),
+        "Is it an update or a restore of a big database? That can take longer.",
+    ];
+}
