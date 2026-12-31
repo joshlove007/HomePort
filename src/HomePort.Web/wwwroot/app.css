@@ -1370,6 +1370,47 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   height: 22px;
 }
 
+/* Up/down dot on the icon's corner (TabLink.razor): a full dot, a cross or an empty ring, so not by colour alone. The
+   surface-coloured edge keeps it apart from the icon. */
+.hp-icon-tile:has(.hp-health) {
+  position: relative;
+}
+
+.hp-health {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  padding: 1px;
+  border-radius: 999px;
+  background: var(--hp-surface);
+  forced-color-adjust: none;
+}
+
+.hp-health > * {
+  display: none;
+  fill: none;
+  stroke-width: 2;
+}
+
+.hp-health > .hp-health-up {
+  fill: var(--hp-ok);
+}
+
+.hp-health-down {
+  stroke: var(--hp-error);
+  stroke-linecap: round;
+}
+
+.hp-health-unknown {
+  stroke: var(--hp-muted);
+}
+
+[data-health="up"] .hp-health-up,
+[data-health="down"] .hp-health-down,
+[data-health="unknown"] .hp-health-unknown {
+  display: inline;
+}
+
 [data-icon-tiles="subtle"] .hp-icon-tile {
   border-color: var(--hp-icon-tile-border);
   background: var(--hp-icon-tile);

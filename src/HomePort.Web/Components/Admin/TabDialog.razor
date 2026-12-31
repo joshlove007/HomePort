@@ -189,16 +189,11 @@
                                                      Variant="Variant.Outlined" Margin="Margin.Dense" />
                                 </MudItem>
                             }
-                            <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
+                            <MudItem xs="12" Class="d-flex flex-column justify-center">
+                                @* Tab.PingUrl is kept for the Organizr-compatible routes and the API; the dot doesn't use it. *@
                                 <MudSwitch T="bool" @bind-Value="Tab.Ping" Label="Show whether it's up or down" Color="Color.Primary" />
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary">A dot on the tab's icon, for apps behind HomePort's gate. HomePort checks those once a minute. Other tabs show no dot.</MudText>
                             </MudItem>
-                            @if (Tab.Ping)
-                            {
-                                <MudItem xs="12" sm="6">
-                                    <MudTextField @bind-Value="Tab.PingUrl" Label="Address to check" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                                  HelperText="host, host:port or a URL" />
-                                </MudItem>
-                            }
                             @if (Tab.Type == TabType.Iframe && !DockedAnswer)
                             {
                                 <MudItem xs="12">

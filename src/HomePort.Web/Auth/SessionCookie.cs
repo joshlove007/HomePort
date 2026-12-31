@@ -67,11 +67,12 @@ internal static class SessionCookie
     /// <summary>
     /// Cookie event: an old ticket is never renewed as it is (it runs before <see cref="ValidateAsync"/>, which renews an
     /// accepted one with the marker). Otherwise a session kept behind the lock screen, which is refused without being
-    /// signed out, would get a fresh unmarked ticket every few days and outlive the migration.
+    /// signed out, would get a fresh unmarked ticket every few days and outlive the migration. The portal's minute-by-minute
+    /// question about its up/down dots never renews one either: a page left open isn't someone using HomePort.
     /// </summary>
     public static Task CheckSlidingAsync(CookieSlidingExpirationContext context)
     {
-        if (!context.Properties.Items.ContainsKey(HostOnlyMarker))
+        if (!context.Properties.Items.ContainsKey(HostOnlyMarker) || context.Request.Path.Equals(Tabs.TabsEndpoints.HealthPath, StringComparison.OrdinalIgnoreCase))
         {
             context.ShouldRenew = false;
         }

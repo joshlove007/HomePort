@@ -661,6 +661,47 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Equal("{\"state\":\"down\"}", down);
     }
 
+    [Fact]
+    public async Task Tabs_that_ask_for_it_show_the_gates_health_check_in_the_menu()
+    {
+        static Tab New(string name, string url, bool ping = true, int group = GroupLevels.User, TabType type = TabType.NewWindow) =>
+            new() { Name = name, Url = url, Type = type, Enabled = true, GroupId = group, Ping = ping, PingUrl = "http://127.0.0.1:9/" };
+        var up = New("Dot up", "https://sonarr.example.com/deep/link", type: TabType.Iframe);
+        var down = New("Dot down", "https://down.example.com/");
+        var off = New("Dot off", "https://sonarr.example.com/", ping: false);
+        var elsewhere = New("Dot elsewhere", "https://elsewhere.example.net/");
+        var disabled = New("Dot disabled app", "https://off.example.com/");
+        var admins = New("Dot admins", "https://sonarr.example.com/", group: GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.AddRange(up, down, off, elsewhere, disabled, admins);
+            await db.SaveChangesAsync(Cancel);
+        });
+        await Factory.Services.GetRequiredService<GateHealth>().CheckAllAsync(Cancel);
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("gate-dots", GroupLevels.User));
+
+        var page = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        using var states = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync(new Uri(TabsEndpoints.HealthPath, UriKind.Relative), Cancel));
+        using var guest = Factory.CreateClient();
+        var guestStates = await guest.GetStringAsync(new Uri(TabsEndpoints.HealthPath, UriKind.Relative), Cancel);
+
+        Assert.Contains($"data-hp-health=\"{up.Id}\" data-health=\"up\"", page, StringComparison.Ordinal);
+        Assert.Contains($"data-hp-health=\"{down.Id}\" data-health=\"down\"", page, StringComparison.Ordinal);
+        Assert.Contains(">(up)</span>", page, StringComparison.Ordinal);
+        Assert.Contains(">(down)</span>", page, StringComparison.Ordinal);
+        Assert.Equal("up", states.RootElement.GetProperty(Id(up)).GetString());
+        Assert.Equal("down", states.RootElement.GetProperty(Id(down)).GetString());
+        foreach (var none in new[] { off, elsewhere, disabled, admins })
+        {
+            Assert.DoesNotContain($"data-hp-health=\"{none.Id}\"", page, StringComparison.Ordinal);
+            Assert.False(states.RootElement.TryGetProperty(Id(none), out _));
+        }
+
+        Assert.Equal("{}", guestStates);
+
+        static string Id(Tab tab) => tab.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private async Task<(string Code, string State)> NewCodeAsync(string session)
     {
         using var start = await SendAsync("iso.example.com", "/", html: true);
