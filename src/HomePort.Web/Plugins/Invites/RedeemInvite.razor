@@ -85,9 +85,10 @@
 
     protected override async Task OnInitializedAsync()
     {
-        // The code is a credential: never cached, never sent on as a referrer.
+        // The code is a credential: never cached, never sent on to another site (same-origin, not no-referrer, which would
+        // make the browser send "Origin: null" with the form and fail the same-origin check).
         HttpContext.Response.Headers.CacheControl = "no-store";
-        HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+        HttpContext.Response.Headers["Referrer-Policy"] = "same-origin";
         _offered = await InviteRules.IsOfferedAsync(HttpContext.RequestServices, HttpContext.RequestAborted);
         if (HttpMethods.IsGet(HttpContext.Request.Method) && !string.IsNullOrWhiteSpace(LinkCode) && _offered)
         {
