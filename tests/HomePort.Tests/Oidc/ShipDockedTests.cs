@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
@@ -275,6 +276,24 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.True(await first);
         Assert.All(await Task.WhenAll(later), Assert.True);
         Assert.Equal(2, updates);
+    }
+
+    [Fact]
+    public async Task Pages_hear_of_every_read_that_worked_and_of_none_that_didnt()
+    {
+        await FollowAsync();
+        var sync = _test.App.Services.GetRequiredService<ShipSync>();
+        var worked = 0;
+        sync.Worked += () => Interlocked.Increment(ref worked);
+
+        Assert.True(await sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(1, worked);
+        Feed.Instead = _ => new HttpResponseMessage(HttpStatusCode.BadGateway);
+        Assert.False(await sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(1, worked);
+        Feed.Instead = null;
+        Assert.True(await sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Equal(2, worked);
     }
 
     [Theory]
