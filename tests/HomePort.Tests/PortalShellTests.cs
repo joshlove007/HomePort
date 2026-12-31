@@ -440,6 +440,7 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("<h2 data-hp-reason=\"down\" hidden>Reach Shell isn't answering</h2>", html, StringComparison.Ordinal);
         Assert.Contains("<h2 data-hp-reason=\"insecure\">Reach Shell didn't load here</h2>", html, StringComparison.Ordinal);
         Assert.Contains("data-hp-show-anyway data-hp-reason=\"down local\"", html, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"homeport\" hidden>Reach Shell opens HomePort, not an app</h2>", html, StringComparison.Ordinal);
         Assert.Contains("<h2 data-hp-reason=\"local\" hidden>Is Reach Shell running on this computer?</h2>", html, StringComparison.Ordinal);
     }
 

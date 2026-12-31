@@ -19,7 +19,7 @@
                     <div class="hp-admin-card-title">@row.Title</div>
                     <StatusBadge Status="row.Status" />
                 </div>
-                <WidgetRowControls Title="@row.Title" Enabled="row.Enabled" GroupId="row.GroupId" RefreshSeconds="row.RefreshSeconds"
+                <WidgetRowControls @key="(row.Type, Refusals)" Title="@row.Title" Enabled="row.Enabled" GroupId="row.GroupId" RefreshSeconds="row.RefreshSeconds"
                                    DefaultRefreshSeconds="row.Widget?.Attribute.RefreshSeconds" ShowRefresh="ShowRefresh" GroupChoices="_groupChoices"
                                    SwitchLabel="Shown on the homepage"
                                    EnabledChanged="enabled => SetEnabledAsync(row, enabled)" GroupChanged="groupId => SetGroupAsync(row, groupId)"
@@ -46,6 +46,8 @@
         Changes.Saved += OnSaved;
         await base.OnInitializedAsync();
     }
+
+    private protected override bool ReloadsWhenRefused => true;
 
     private protected override async Task LoadAsync()
     {

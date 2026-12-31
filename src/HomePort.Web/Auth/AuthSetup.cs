@@ -1,6 +1,7 @@
 using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 
 namespace HomePort.Web.Auth;
@@ -16,6 +17,13 @@ internal static class AuthSetup
 
     /// <summary>Query parameter carrying the return URL, the same name the forward-auth sign-in link uses.</summary>
     public const string ReturnUrlParameter = "rd";
+
+    /// <summary>The sign-in page, coming back to the page open now.</summary>
+    public static string SignInUrl(NavigationManager navigation)
+    {
+        var returnUrl = "/" + navigation.ToBaseRelativePath(navigation.Uri);
+        return returnUrl == "/" ? SignInPath : $"{SignInPath}?{ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}";
+    }
 
     /// <summary>The cookie expires after this long without a visit. The session row's own expiry is the hard limit.</summary>
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromDays(7);

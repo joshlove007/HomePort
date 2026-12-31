@@ -109,6 +109,8 @@ else
         ? $"{_categories!.Count(Matches)} of {_categories!.Count}"
         : _categories!.Count == 1 ? "1 category" : $"{_categories!.Count} categories";
 
+    private protected override bool ReloadsWhenRefused => true;
+
     private protected override async Task LoadAsync()
     {
         (_categories, _tabCounts) = await ReadAsync(async db => (

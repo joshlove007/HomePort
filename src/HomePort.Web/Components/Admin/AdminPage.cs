@@ -33,6 +33,9 @@ public abstract class AdminPage : ComponentBase
     private protected AdminChanges Changes { get; set; } = default!;
 
     [Inject]
+    private NavigationManager SignInNavigation { get; set; } = default!;
+
+    [Inject]
     private IJSRuntime JSRuntime { get; set; } = default!;
 
     private PageFocus? _focus;
@@ -61,6 +64,18 @@ public abstract class AdminPage : ComponentBase
     /// <summary>Reads what the page shows. Called on open and after every successful change.</summary>
     private protected abstract Task LoadAsync();
 
+    /// <summary>
+    /// For pages whose lists save as soon as a switch is flipped or a row dropped: a refused change reads the page again,
+    /// so it shows what is saved. Not for forms, which would lose what was typed.
+    /// </summary>
+    private protected virtual bool ReloadsWhenRefused => false;
+
+    /// <summary>
+    /// How many changes were refused. As the <c>@key</c> of a control that saves at once, it makes a new control after a
+    /// refusal: the old one keeps showing what was picked, since its value never changed.
+    /// </summary>
+    private protected int Refusals { get; private set; }
+
     private protected async Task<T> ReadAsync<T>(Func<HomePortDb, Task<T>> read)
     {
         await using var scope = Scopes.CreateAsyncScope();
@@ -69,7 +84,8 @@ public abstract class AdminPage : ComponentBase
 
     /// <summary>
     /// Runs a change as the caller (as they are in the database now) in one transaction (see <see cref="AdminWrite"/>),
-    /// shows its error or <paramref name="success"/>, and reloads the page's data. Returns the error, or null when it worked.
+    /// shows its error or <paramref name="success"/>, reloads the page's data and draws the page again (a dialog's Save
+    /// isn't one of the page's own events, so Blazor wouldn't). Returns the error, or null when it worked.
     /// </summary>
     private protected Task<AdminError?> ChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success) =>
         ChangeInScopeAsync((services, caller) => change(services.GetRequiredService<HomePortDb>(), caller), success);
@@ -89,11 +105,42 @@ public abstract class AdminPage : ComponentBase
         }
         else
         {
-            Snackbar.Add(error.Message, Severity.Error);
+            await ShowRefusalAsync(error);
+            Refusals++;
+            if (ReloadsWhenRefused)
+            {
+                await LoadAsync();
+            }
         }
 
+        await InvokeAsync(StateHasChanged);
         return error;
     }
+
+    /// <summary>Shows why a change was refused; when that's because the caller is signed out, with the way to sign in again.</summary>
+    private protected async Task ShowRefusalAsync(AdminError error)
+    {
+        if (error != AdminError.NotAuthorized ||
+            await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null)
+        {
+            Snackbar.Add(error.Message, Severity.Error);
+            return;
+        }
+
+        Snackbar.Add(SignedOutMessage, Severity.Error, options =>
+        {
+            options.RequireInteraction = true;
+            options.Action = "Sign in again";
+            options.OnClick = _ =>
+            {
+                SignInNavigation.NavigateTo(AuthSetup.SignInUrl(SignInNavigation), forceLoad: true);
+                return Task.CompletedTask;
+            };
+        });
+    }
+
+    /// <summary>For a session that ended and for a caller who is no longer a co-admin.</summary>
+    internal const string SignedOutMessage = "Nothing was changed: you're no longer signed in as an admin.";
 
     /// <summary>
     /// What every change on an admin page goes through: a fresh scope, one write transaction, and the caller re-read
