@@ -2,11 +2,15 @@ using System.Globalization;
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Admin.Overview;
+using HomePort.Web.Auth;
+using HomePort.Web.Backups;
+using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Homepage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 
@@ -57,8 +61,12 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Contains("The client secret for Synology expires on", html, StringComparison.Ordinal);
         Assert.Contains("Version", html, StringComparison.Ordinal);
         Assert.Contains("<dt>Database</dt>", html, StringComparison.Ordinal);
+        // app.css hides .hp-health, the menu's up or down dot, until a tab was checked.
+        Assert.DoesNotContain("class=\"hp-health\"", html, StringComparison.Ordinal);
         Assert.Contains("Protect admins with two-factor sign-in", html, StringComparison.Ordinal);
-        Assert.Contains("Bring in Organizr, or keep a backup", html, StringComparison.Ordinal);
+        Assert.Contains("Bring in Organizr (optional)", html, StringComparison.Ordinal);
+        Assert.Contains("Keep a backup", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/backups\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/admin/import\"", html, StringComparison.Ordinal);
         Assert.Contains("bob added a tab", html, StringComparison.Ordinal);
         Assert.Contains("Failed sign-in (unknown account)", html, StringComparison.Ordinal);
@@ -89,6 +97,70 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Equal(System.Globalization.CultureInfo.InvariantCulture, System.Globalization.CultureInfo.DefaultThreadCurrentCulture);
     }
 
+    [Theory]
+    [InlineData(BackupSettings.Off, null, 48, false, "Turn on automatic backups, or make one now.")]
+    [InlineData(BackupSettings.Off, 3, 48, true, "The last copy was made 3 days ago.")]
+    [InlineData(BackupSettings.Off, 60, 48, false, "Turn on automatic backups, or make a new one.")]
+    // Only just turned on.
+    [InlineData(BackupSettings.Daily, null, 0, true, "Automatic, every day. The first copy is on its way.")]
+    [InlineData(BackupSettings.Weekly, 60, 0, true, "Automatic, every week. The next copy is on its way.")]
+    // Running.
+    [InlineData(BackupSettings.Daily, 1, 48, true, "Automatic, every day. The last copy was made yesterday.")]
+    [InlineData(BackupSettings.Weekly, 13, 48, true, null)]
+    // On, but failing.
+    [InlineData(BackupSettings.Daily, null, 2, false, "Automatic backups are on, but there's no copy yet. Check Backup & restore.")]
+    [InlineData(BackupSettings.Daily, 3, 48, false, "Automatic backups are on, but the last copy is from 3 days ago. Check Backup & restore.")]
+    [InlineData(BackupSettings.Weekly, 14, 48, false, null)]
+    // The clock once ran ahead: a copy or saved settings from the future say nothing.
+    [InlineData(BackupSettings.Off, -40, 48, false, "Turn on automatic backups, or make one now.")]
+    [InlineData(BackupSettings.Daily, -40, 48, false, "Automatic backups are on, but there's no copy yet. Check Backup & restore.")]
+    [InlineData(BackupSettings.Daily, 50, -960, false, null)]
+    public async Task Keeping_a_backup_is_its_own_step_whether_or_not_Organizr_was_imported_or_hidden(string schedule, int? daysOld, int savedHoursAgo, bool done, string? hint)
+    {
+        var admin = await _factory.AddUserAsync("overview-backup", GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, admin.GroupId, null);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow, Action = "import.organizr" });
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(BackupSettings.Section, new BackupSettings { Schedule = schedule }, Ct);
+            (await db.Settings.SingleAsync(section => section.Name == BackupSettings.Section, Ct)).Updated = DateTime.UtcNow.AddHours(-savedHoursAgo);
+            await db.SaveChangesAsync(Ct);
+            var folder = Directory.CreateDirectory(DatabaseBackups.Folder(db)).FullName;
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                File.Delete(file);
+            }
+
+            if (daysOld is { } days)
+            {
+                // The second one made in the same second has a number.
+                var stamp = DateTime.UtcNow.AddDays(-days).AddHours(-1).ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+                await File.WriteAllTextAsync(Path.Combine(folder, $"homeport-{stamp}-2.db"), "", Ct);
+            }
+        });
+
+        var setup = await SetupAsync();
+        Assert.True(setup.Single(step => step.Key == SetupChoices.Import) is { Done: true, Optional: true });
+        Check(setup);
+        Assert.Null(await _factory.QueryAsync(db => SetupChoices.SetAsync(db, caller, TimeProvider.System, SetupChoices.Import, hidden: true, Ct)));
+        setup = await SetupAsync();
+        Assert.DoesNotContain(setup, step => step.Key == SetupChoices.Import);
+        Check(setup);
+
+        void Check(IReadOnlyList<SetupStep> steps)
+        {
+            var step = steps.Single(step => step.Href == "/admin/backups");
+            Assert.Equal((done, false, null), (step.Done, step.Optional, step.Key));
+            Assert.EndsWith(hint ?? "", step.Hint, StringComparison.Ordinal);
+        }
+
+        async Task<IReadOnlyList<SetupStep>> SetupAsync()
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return (await AdminOverview.LoadAsync(scope.ServiceProvider, caller, withActivity: false, Ct)).Setup;
+        }
+    }
+
     [Fact]
     public async Task Co_admins_only_see_what_they_may_open()
     {
@@ -104,6 +176,7 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.DoesNotContain("<dt>Database</dt>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("two-factor sign-in", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Bring in Organizr", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Keep a backup", html, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin/import\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Send security alerts somewhere", html, StringComparison.Ordinal);
         Assert.DoesNotContain("<dt>Security alerts</dt>", html, StringComparison.Ordinal);

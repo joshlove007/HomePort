@@ -11,6 +11,10 @@
    collects; FreshCode.CheckAsync and SignInProof decide on the server. Confirming opens a new tab, so what's filled in
    here stays (js/confirm.js). *@
 <div class="hp-stepup @Class" @ref="_root">
+    @if (Why is not null)
+    {
+        <MudText Typo="Typo.body2" Class="mb-1">@Why</MudText>
+    }
     @if (_proof is { } proof)
     {
         @if (_failure is not null && !proof.Confirmed)
@@ -61,7 +65,8 @@
             if (status.HasCode)
             {
                 <MudTextField T="string" Value="Code" ValueChanged="CodeChangedAsync" Immediate="true" Label="Two-factor code" MaxLength="8"
-                              InputMode="InputMode.numeric" HelperText="The current code from your authenticator app."
+                              InputMode="InputMode.numeric" OnKeyDown="KeyDownAsync"
+                              HelperText="The current code from your authenticator app, to confirm it's you."
                               UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
             }
             foreach (var provider in status.CanConfirm)
@@ -102,6 +107,18 @@
     [Parameter]
     public string ConfirmLabel { get; set; } = "Yes, go ahead";
 
+    /// <summary>Why it asks, when the page doesn't say so next to it.</summary>
+    [Parameter]
+    public string? Why { get; set; }
+
+    /// <summary>What the action's button does, for Enter in the code field.</summary>
+    [Parameter]
+    public EventCallback OnEnter { get; set; }
+
+    /// <summary>Whether that button may be used, besides <see cref="Ready"/>.</summary>
+    [Parameter]
+    public bool CanEnter { get; set; } = true;
+
     /// <summary>As <see cref="SignIn"/>, for the sign-in settings (<see cref="Confirmation"/>).</summary>
     [Parameter]
     public bool ForSettings { get; set; }
@@ -134,6 +151,7 @@
     private SignInProofOffer? _proof;
     private bool AsksAll => SignIn || SecondStep || ForSettings;
     private bool _confirmed;
+    private bool _entering;
     private string? _failure;
     private DotNetObjectReference<StepUpField>? _self;
     private IJSObjectReference? _listener;
@@ -203,6 +221,25 @@
     {
         Code = code;
         return Task.WhenAll(CodeChanged.InvokeAsync(code), TellReadyAsync());
+    }
+
+    // Once at a time: a held or second Enter would send the same code again.
+    private async Task KeyDownAsync(KeyboardEventArgs key)
+    {
+        if (key.Key is not ("Enter" or "NumpadEnter") || !OnEnter.HasDelegate || !CanEnter || !Ready || _entering)
+        {
+            return;
+        }
+
+        _entering = true;
+        try
+        {
+            await OnEnter.InvokeAsync();
+        }
+        finally
+        {
+            _entering = false;
+        }
     }
 
     private Task ConfirmedChangedAsync(bool confirmed)

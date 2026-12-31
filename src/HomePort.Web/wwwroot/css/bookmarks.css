@@ -11,7 +11,7 @@
   padding: 1.5rem;
 }
 
-.hp-bookmarks-page > h2 {
+.hp-bookmarks-page h1:not(.hp-visually-hidden) {
   font-family: var(--hp-heading-font);
   margin: 0 0 1rem;
 }

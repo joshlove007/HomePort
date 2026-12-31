@@ -2,6 +2,7 @@
 @using HomePort.Web.Dock
 @inject IJSRuntime JS
 @inject ShipRefresh Refresh
+@inject HomePort.Web.Auth.ShipDirectory.ShipSync Sync
 @inject ShipManifests Manifests
 @inject TimeProvider Time
 
@@ -9,13 +10,17 @@
    after any read of SHIP. Its line keeps its room when it's empty, so nothing moves or gets covered. Screen readers only
    hear a problem. Put it on the page only for somebody who sees SHIP's people there (ShipAccess). *@
 <link rel="stylesheet" href="@Assets["css/ship-lists.css"]" />
-<div class="hp-ship-checking">
+<div class="@(_whole && Problem is not null ? "hp-ship-checking hp-ship-whole" : "hp-ship-checking")">
     @if (_check?.IsSlow == true)
     {
         <MudProgressCircular Size="Size.Small" Indeterminate="true" aria-hidden="true" />
         <span aria-hidden="true">Checking with SHIP</span>
     }
     <span role="status" class="hp-ship-problem" title="@Problem">@Problem</span>
+    @if (Problem is not null)
+    {
+        <button type="button" class="hp-ship-more" aria-expanded="@(_whole ? "true" : "false")" @onclick="() => _whole = !_whole">@(_whole ? "Less" : "More")</button>
+    }
 </div>
 
 @code {
@@ -54,6 +59,7 @@
     private (string?, int?) _told;
     private Place? _place;
     private ShipCheck? _check;
+    private bool _whole;
 
     private string? Problem => _check is { IsSlow: false, Problem: { } problem } ? $"Couldn't check with SHIP: {problem}" : null;
 
@@ -61,6 +67,7 @@
     {
         _check = new ShipCheck(Refresh.RequestAsync, () => Refresh.Problem, StateHasChanged, Time, _closed.Token);
         Refresh.Updated += OnUpdated;
+        Sync.Worked += OnWorked;
         Manifests.Updated += OnUpdated;
     }
 
@@ -139,6 +146,15 @@
     /// <summary>Somebody may have changed something in SHIP.</summary>
     public Task CheckAsync() => Asks && _check is { } check ? check.CameBackAsync() : Task.CompletedTask;
 
+    // HomePort's own read every minute: only news when a problem still shows.
+    private void OnWorked() => _ = InvokeAsync(async () =>
+    {
+        if (_check?.Worked() == true)
+        {
+            await Reload();
+        }
+    });
+
     private void OnUpdated() => _ = InvokeAsync(async () =>
     {
         if (!_closed.IsCancellationRequested)
@@ -150,6 +166,7 @@
     public async ValueTask DisposeAsync()
     {
         Refresh.Updated -= OnUpdated;
+        Sync.Worked -= OnWorked;
         Manifests.Updated -= OnUpdated;
         await _closed.CancelAsync();
         try

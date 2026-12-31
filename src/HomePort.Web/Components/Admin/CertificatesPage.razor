@@ -145,7 +145,7 @@
                     }
                     @if (_panel != Panel.Upload || MaySendKeys)
                     {
-                        <StepUpField SecondStep="true" ForSettings="true" @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" />
+                        <StepUpField SecondStep="true" ForSettings="true" @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" OnEnter="SubmitAsync" CanEnter="@(!_busy && HasInput)" />
                     }
                 </MudStack>
                 <MudStack Row="true" Spacing="2" Class="mt-3">
@@ -291,7 +291,7 @@
                 {
                     <MudPaper Outlined="true" Class="pa-4">
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Confirm it's you to change which certificate is used.</MudText>
-                        <StepUpField SecondStep="true" ForSettings="true" @key="@($"choices-{_choicesAttempt}")" @ref="_choicesStepUp" @bind-Ready="_choicesReady" ConfirmLabel="Yes, it's me" />
+                        <StepUpField SecondStep="true" ForSettings="true" @key="@($"choices-{_choicesAttempt}")" @ref="_choicesStepUp" @bind-Ready="_choicesReady" ConfirmLabel="Yes, it's me" OnEnter="SaveChoicesAsync" CanEnter="!_busy" />
                     </MudPaper>
                 }
                 <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" CanSave="_choicesReady" OnSave="SaveChoicesAsync" OnDiscard="LoadAsync" />

@@ -295,7 +295,9 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   (`current_password`), and `UserFormSave` (the Users page) refuses changes to your own other addresses.
 - **Confirming it's you** for who can sign in (`Auth/Oidc/SignInProof.cs`): `RequireAsync` or `GuardAsync` for a change to
   an account or token on a page, `Confirmation` for the sign-in settings, `ForApiAsync` then `StillAsync` in an API. The
-  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match.
+  form shows `StepUpField` with `SignIn`, `ForSettings` or `SecondStep` to match. `OnEnter` does what
+  its button does, `CanEnter` is what else the button waits for, and `Why` says why it asks when the page doesn't. A new page
+  or route that asks also goes in `ConfirmedChanges`, the list Admin › Sign-in shows (`AdminConfirmListTests`).
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
   address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
@@ -540,6 +542,10 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   failure with a 4xx, as the Plex, Emby and Jellyfin compat reads do with 401 "API error" and 422 "connection error":
   they call `UpstreamReads.Failed(http)`, which gate refusals with the same statuses never do). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
+  The checklist's optional steps can be hidden ("Not for me"). "Keep a backup" can't: it's done when the newest
+  copy in `backups/` is at most 30 days old, or with automatic backups on at most two rounds old (2 days or 2 weeks), so
+  a schedule that fails shows. For an hour after the backup settings were saved the first copy may still be on its way.
+  Times in the future (the clock ran ahead) don't count, here, for the schedule and for the retention.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
   links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
@@ -549,7 +555,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
@@ -1552,7 +1558,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
@@ -1785,6 +1791,10 @@ How it fits together:
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
   Without an enabled homepage tab nobody sees any of it (`Homepage/HomepageTab.cs`): *Admin > Portal > Homepage*, the
   settings page of a widget that's on and the Overview say so, and the first two offer to add the tab or turn it on.
+  An Admin who doesn't want it says "I don't use the homepage" on the Overview: its tabs go off, nothing asks about it
+  any more, and `HomepageGate` answers for its widgets as if they were off, so no app is asked. The choice is the
+  `overview` settings section (`Admin/Overview/SetupChoices.cs`, which also holds the hidden import and gate steps) and
+  counts only while no tab shows the homepage. *Admin > Portal > Homepage* has the way back.
   Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
   so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
   need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>

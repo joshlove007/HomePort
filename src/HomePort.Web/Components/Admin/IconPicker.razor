@@ -45,6 +45,8 @@
         <MudTextField T="string" Value="Value" ValueChanged="SetAsync" Immediate="false" Label="Image address or icon reference" Variant="Variant.Outlined"
                       Margin="Margin.Dense" Placeholder="https://..." HelperText="An https:// image, dashboard-icons::plex or fontawesome::gear" />
     }
+    @* Always the same height, so the form's buttons don't move while someone types. *@
+    <div class="hp-icon-results">
     @if (_logos.Count > 0 || _glyphs.Count > 0)
     {
         <div class="hp-icon-choices" role="group" aria-label="Matching logos and icons">
@@ -69,6 +71,11 @@
     {
         <MudText Typo="Typo.caption" Class="mud-text-secondary">Nothing matches "@_query". Try the app's name, or upload its logo.</MudText>
     }
+    else
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">Logos and icons that match show up here.</MudText>
+    }
+    </div>
     @if (_problem is not null)
     {
         <MudText Typo="Typo.caption" Color="Color.Warning" role="alert">@_problem</MudText>

@@ -105,6 +105,80 @@ public sealed class InternationalHostTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.ServiceUnavailable, other.StatusCode);
     }
 
+    [Fact]
+    public async Task The_admin_pages_say_when_the_proxy_refuses_everything_until_it_loads_again()
+    {
+        const string Sentence = "HomePort couldn&#x27;t load the gate&#x27;s settings, so nobody gets in.";
+        var gate = _factory.Services.GetRequiredService<GateConfig>();
+        var health = _factory.Services.GetRequiredService<GateHealth>();
+        var ids = await _factory.QueryAsync(db => db.GatedApps.ToDictionaryAsync(app => app.Host, app => app.Id, Ct));
+        var admin = await _factory.AddUserAsync("gate-admin", GroupLevels.Admin);
+        using var signedIn = await SendAsync(Portal, $"/test/signin?user={admin.Id}");
+        var session = Cookies(signedIn);
+
+        async Task<string> PageAsync(string path)
+        {
+            using var page = await SendAsync(Portal, path, cookies: session);
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            return await page.Content.ReadAsStringAsync(Ct);
+        }
+
+        async Task<bool> ServedAsync(string host)
+        {
+            var json = System.Text.Json.JsonElement.Parse(await PageAsync("/api/admin/v1/gate/health"));
+            return json.GetProperty("items").EnumerateArray().Single(app => app.GetProperty("id").GetInt32() == ids[host]).GetProperty("health").GetProperty("served").GetBoolean();
+        }
+
+        Assert.Null(gate.LoadProblem);
+        Assert.True(await ServedAsync(App));
+
+        _refuse.On = true;
+        await gate.ReloadAsync(Ct);
+        Assert.StartsWith("HomePort couldn't load the gate's settings", gate.Refusal(ids[App]), StringComparison.Ordinal);
+        // The app that is refused by itself keeps its own reason.
+        Assert.Contains("isn't a valid name", gate.Refusal(ids[Broken]), StringComparison.Ordinal);
+        Assert.Null(gate.Refusal(int.MaxValue));
+        Assert.False(health.Status(ids[App])!.Up);
+        Assert.False(await ServedAsync(App));
+        Assert.Contains(Sentence, await PageAsync("/admin/gate"), StringComparison.Ordinal);
+        Assert.Contains("Couldn&#x27;t load its settings, so nobody gets in", await PageAsync("/admin"), StringComparison.Ordinal);
+
+        // As saving an app or the gate does.
+        _refuse.On = false;
+        await gate.ReloadAsync(Ct);
+        Assert.Null(gate.Refusal(ids[App]));
+        Assert.True(await ServedAsync(App));
+        Assert.DoesNotContain(Sentence, await PageAsync("/admin/gate"), StringComparison.Ordinal);
+        Assert.DoesNotContain("load its settings", await PageAsync("/admin"), StringComparison.Ordinal);
+        using var answer = await SendAsync(App, "/some/page");
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+    }
+
+    [Fact]
+    public async Task Turning_the_gate_off_ends_the_problem()
+    {
+        var gate = _factory.Services.GetRequiredService<GateConfig>();
+        _refuse.On = true;
+        await gate.ReloadAsync(Ct);
+        Assert.NotNull(gate.LoadProblem);
+
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = false, LanNetworks = [] }, Ct));
+        await gate.ReloadAsync(Ct);
+        Assert.Null(gate.LoadProblem);
+    }
+
+    [Fact]
+    public async Task Invalid_host_names_share_one_short_log_line()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() => SendAsync(Broken, "/signin"));
+        }
+
+        var line = Assert.Single(_factory.Logs.Entries, entry => entry.Category == HostNameLogs.Category && entry.Level >= Microsoft.Extensions.Logging.LogLevel.Warning);
+        Assert.Equal("Refused 1 request(s) with an invalid host name (logged once every 10 minutes at most)", line.Message);
+    }
+
     [Theory]
     [InlineData("Bücher.example.com", App)]
     [InlineData(App, App)]

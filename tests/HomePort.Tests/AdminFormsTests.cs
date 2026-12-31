@@ -286,6 +286,27 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
         Assert.Empty(deferred);
     }
 
+    [Fact]
+    public void Every_form_that_asks_to_confirm_its_you_waits_for_it_and_takes_enter()
+    {
+        var web = Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components");
+        var asking = 0;
+        foreach (var path in Directory.EnumerateFiles(web, "*.razor", SearchOption.AllDirectories).Where(path => Path.GetFileName(path) != "StepUpField.razor"))
+        {
+            var text = File.ReadAllText(path);
+            foreach (Match field in Regex.Matches(text, @"<StepUpField\b[\s\S]*?/>"))
+            {
+                asking++;
+                var ready = Regex.Match(field.Value, "@bind-Ready=\"(\\w+)\"").Groups[1].Value;
+                Assert.True(ready.Length > 0 && Regex.IsMatch(text, $@"(Disabled|CanSave)=""[^\n]*\b{ready}\b") || Regex.IsMatch(text, $@"Can\w+ => [^\n]*\b{ready}\b"),
+                    $"{Path.GetFileName(path)}: a tick or code in {ready} that no button waits for");
+                Assert.True(field.Value.Contains("OnEnter=", StringComparison.Ordinal), $"{Path.GetFileName(path)}: Enter does nothing in the code field for {ready}");
+            }
+        }
+
+        Assert.True(asking > 20, $"Only {asking} found");
+    }
+
     private static string RepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

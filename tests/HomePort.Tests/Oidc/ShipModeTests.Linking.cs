@@ -126,6 +126,35 @@ public sealed partial class ShipModeTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancelling_after_ship_refused_to_ask_which_account_isnt_a_missing_second_step(bool on)
+    {
+        // Following SHIP, only the Local account still has a password, and it links nothing: a fresh sign-in at SHIP confirms.
+        var user = await AddWithBothLinksAsync(GroupLevels.User);
+        await _test.WithDbAsync(db => db.ExternalLogins.Where(l => l.Provider == (on ? "keycloak" : OidcPresets.Ship)).ExecuteDeleteAsync(Ct));
+        using var client = await _test.SignedInClientAsync(user);
+        await SetAsync(on);
+        if (on)
+        {
+            Assert.Null(await ConfirmLinkAsync(client, OidcPresets.Ship, proves: true));
+        }
+
+        using var posted = await PostLinkAsync(client, AccountLinkEndpoints.LinkPath, OidcPresets.Ship, Password);
+        var next = WebUtility.HtmlDecode(GoesOn().Match(await posted.Content.ReadAsStringAsync(Ct)).Groups[1].Value);
+        using var start = await client.GetAsync(new Uri(next, UriKind.Relative), Ct);
+        using var retried = await client.GetAsync(Failed(start.Headers.Location!, "account_selection_required"), Ct);
+        using var cancelled = await client.GetAsync(Failed(retried.Headers.Location!, "access_denied"), Ct);
+
+        var page = await cancelled.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("/account/security#sign-ins", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("second step", page, StringComparison.OrdinalIgnoreCase);
+
+        static Uri Failed(Uri authorize, string error) =>
+            new($"/api/v2/oidc/ship/callback?error={error}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative);
+    }
+
+    [Theory]
     [InlineData(true, false, "mfa")]
     [InlineData(true, true, null)]
     [InlineData(false, false, "unavailable")]

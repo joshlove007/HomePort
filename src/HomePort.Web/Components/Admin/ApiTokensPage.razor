@@ -171,7 +171,7 @@
                     <MudAlert Severity="Severity.Warning" Dense="true">
                         admin:high lets the token make High-risk changes (sign-in, Admins, who gets through the gate) without asking you. It ends after 24 hours.
                     </MudAlert>
-                    <StepUpField SecondStep="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make an admin:high token" />
+                    <StepUpField SecondStep="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make an admin:high token" OnEnter="CreateAsync" CanEnter="!_busy" />
                 }
                 @if (Certificates)
                 {
@@ -188,11 +188,11 @@
                 @if (Never || Certificates)
                 {
                     <StepUpField SecondStep="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady"
-                                 ConfirmLabel="@(Never ? "Yes, make a token that never expires" : "Yes, let it manage certificates")" />
+                                 ConfirmLabel="@(Never ? "Yes, make a token that never expires" : "Yes, let it manage certificates")" OnEnter="CreateAsync" CanEnter="!_busy" />
                 }
                 @if (!High && !Never && !Certificates)
                 {
-                    <StepUpField SignIn="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make this token" />
+                    <StepUpField SignIn="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make this token" OnEnter="CreateAsync" CanEnter="!_busy" />
                 }
             </MudStack>
             <MudStack Row="true" Spacing="2" Class="mt-3">

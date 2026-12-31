@@ -125,9 +125,9 @@
                         {
                             <MudCheckBox T="bool" @bind-Value="_accepted" Color="Color.Primary" Label="I understand, change it anyway" />
                         }
-                        <StepUpField SecondStep="true" ForSettings="true" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" />
+                        <StepUpField SecondStep="true" ForSettings="true" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" OnEnter="SaveAsync" CanEnter="CanSave" />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-address-save"
-                                   Disabled="@(_busy || !_ready || (_check.Warnings.Count > 0 && !_accepted))">Try for two minutes</MudButton>
+                                   Disabled="@(!CanSave || !_ready)">Try for two minutes</MudButton>
                     }
                     <MudButton Variant="Variant.Text" Class="@(_check is null ? "ml-2" : "ml-2 mt-3")" Disabled="_busy" OnClick="LoadAsync">Discard</MudButton>
                 </MudPaper>
@@ -137,6 +137,8 @@
 </AdminPageShell>
 
 @code {
+    private bool CanSave => !_busy && (_check is not { Warnings.Count: > 0 } || _accepted);
+
     private AddressSettings? _settings;
     private AddressField.State _publicUrl = new("", "", true);
     private AddressField.State _networks = new("", "", true);

@@ -23,10 +23,10 @@
             <MudPaper Outlined="true" Class="pa-4 mt-4" id="hp-signon-confirm">
                 <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">These settings decide where people's passwords are sent when they sign in.</MudText>
-                <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" />
+                <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" OnEnter="SaveAsync" CanEnter="!_busy" />
             </MudPaper>
         }
-        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" CanSave="@(!Asks || _confirmReady)" Waiting="Confirm it's you first" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" CanSave="@(!Asks || _confirmReady)" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 

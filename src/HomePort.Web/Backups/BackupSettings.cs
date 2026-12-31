@@ -137,12 +137,19 @@ internal static class BackupCatalog
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : null;
 
     /// <summary>
+    /// Whether a stored time lies in the future: the server's clock ran ahead when it was written. A few minutes are only
+    /// the clock being set. Such a time says nothing about how old something is.
+    /// </summary>
+    public static bool IsAhead(DateTime time, DateTime now) => time > now + TimeSpan.FromMinutes(5);
+
+    /// <summary>
     /// Deletes all but the newest <paramref name="keepLast"/> backups (0 keeps all) and returns their names. The newest
     /// safety copy from before a restore neither counts nor goes: it's the way back from the last restore, so it stays
     /// until a newer restore's copy takes its place (and then follows the retention) or an admin deletes it. Neither
-    /// does a backup whose note can't be read, since it could be that copy.
+    /// does a backup whose note can't be read, since it could be that copy, or one dated after <paramref name="now"/>
+    /// (<see cref="IsAhead"/>), which would otherwise push out every new backup as an older one.
     /// </summary>
-    public static List<string> Prune(HomePortDb db, int keepLast)
+    public static List<string> Prune(HomePortDb db, int keepLast, DateTime now)
     {
         if (keepLast <= 0)
         {
@@ -150,7 +157,7 @@ internal static class BackupCatalog
         }
 
         var deleted = new List<string>();
-        foreach (var old in List(db).Where(row => !row.KeptSafetyCopy && row.Note.Kind != BackupNote.Unreadable).Skip(keepLast))
+        foreach (var old in List(db).Where(row => !row.KeptSafetyCopy && row.Note.Kind != BackupNote.Unreadable && !IsAhead(row.Created, now)).Skip(keepLast))
         {
             try
             {
