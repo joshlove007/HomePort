@@ -481,6 +481,38 @@ public sealed partial class ShipModeTests
 
     private static OidcIdentity Identity(Guid id) => new(FakeIdp.Issuer, id.ToString(), "x", null, null, []);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_the_followed_ship_confirms_setting_up_a_code_while_its_on(bool on)
+    {
+        var id = Ship.Person("alex");
+        var user = await _test.AddUserAsync("alex", GroupLevels.User, change: u => u.PasswordHash = UserRules.HashPassword(u, Password));
+        await StartAsync();
+        await _test.ConfigureAsync("keycloak", provider: p => p.DiscoveryUrl = OtherShip + "/.well-known/openid-configuration");
+        await LinkAsync(user.Id, id);
+        await LinkAsync(user.Id, id, "keycloak", OtherShip);
+        await _test.WithDbAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow.AddDays(-1)), Ct));
+        using var client = await _test.SignedInClientAsync(user);
+        await SetAsync(on);
+        var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
+        var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
+
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var offer = await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        Assert.Equal(!on, offer.Password);
+        Assert.Equal(on ? [OidcPresets.Ship] : [OidcPresets.Ship, "keycloak"], offer.Providers.Select(p => p.Id).OrderDescending());
+
+        // A sign-in with another provider from just before it was turned on.
+        SignInProof.Remember(scope.ServiceProvider, session, user.SecurityStamp, "keycloak", OtherShip);
+        Assert.Equal(!on, (await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct)).Confirmed);
+
+        SignInProof.Remember(scope.ServiceProvider, session, "another stamp", OidcPresets.Ship, FakeIdp.Issuer);
+        using var body = new StringContent($$"""{"current_password":"{{Password}}"}""", System.Text.Encoding.UTF8, "application/json");
+        using var posted = await client.PostAsync(new Uri("/api/v2/2fa/google", UriKind.Relative), body, Ct);
+        Assert.Equal(on ? HttpStatusCode.Forbidden : HttpStatusCode.OK, posted.StatusCode);
+    }
+
     private async Task<T> WithHttpAsync<T>(Func<HttpContext, Task<T>> work)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();

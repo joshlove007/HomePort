@@ -53,6 +53,12 @@ internal static class FreshCode
             return FreshCodeResult.Ok;
         }
 
+        return await CheckCodeAsync(call, user, code, purpose, cancellationToken);
+    }
+
+    /// <summary>Only the code: single sign-on doesn't count for it, and it's checked also when an Admin turned asking off.</summary>
+    public static async Task<FreshCodeResult> CheckCodeAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken)
+    {
         var limits = call.Services.GetRequiredService<RequestLimits>();
         var key = purpose + ":" + user.Id.ToString(CultureInfo.InvariantCulture);
         if (limits.IsLimited(key, Attempts, Window))
@@ -112,7 +118,7 @@ internal static class FreshCode
 /// settings). The first save checks it with <see cref="FreshCode.RequireAsync"/>; once that passed the later ones do too,
 /// since a code works only once and the first save itself stops single sign-on counting for this session. Someone with
 /// nothing to confirm with yet (no HomePort code, no single sign-on that could count) isn't stopped: they couldn't get
-/// one first without these very changes, and whoever holds their session could set up a code anyway. Each such change
+/// one first without these very changes. Each such change
 /// is recorded and raises a security alert. Removing the last thing they could confirm with is itself confirmed
 /// (<see cref="Oidc.OidcAdminActions.RemoveLinkAsync"/>), so a stolen session can't get here by taking it away.
 /// </summary>
