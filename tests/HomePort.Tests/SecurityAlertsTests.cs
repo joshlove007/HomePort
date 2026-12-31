@@ -1174,41 +1174,134 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public async Task Urgent_alerts_go_before_the_backlog()
     {
-        await UseWebhookAsync();
-        // Its own sender, so no other test's deliveries share its workers.
-        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
-        await sender.StartAsync(Ct);
-        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _fixture.Held.Clear();
-        _fixture.Hold = hold.Task;
-        try
+        var sent = await SentInOrderAsync(new ManualTimers { StoppedAt = Now }, sender =>
         {
-            for (var i = 0; i < 30; i++)
+            for (var i = 0; i < 6; i++)
             {
-                Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, $"Backlog check {i}", "Synthetic", Now, $"backlog-check:{i}")));
+                Queue(sender, SecurityEvent.NewDevice, $"Order: ordinary {i}");
             }
 
-            // Every worker is busy with the backlog, held by the receiver, when the urgent alert comes in.
-            await WaitUntilAsync(() => Task.FromResult(_fixture.Held.Count(body => body.Contains("Backlog check", StringComparison.Ordinal)) >= SecurityAlertSender.Parallel));
-            Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.ProtectionOff, "Urgent backlog check", "Synthetic", Now, "urgent-backlog-check")));
+            Queue(sender, SecurityEvent.ProtectionOff, "Order: urgent");
+            return Task.CompletedTask;
+        }, count: 7);
+
+        Assert.Equal(["urgent", .. Enumerable.Range(0, 6).Select(i => $"ordinary {i}")], sent);
+    }
+
+    [Fact]
+    public async Task Due_retries_wait_behind_a_new_urgent_alert_and_urgent_ones_before_everything_ordinary()
+    {
+        var clock = new ManualTimers { StoppedAt = Now };
+        _fixture.Respond = request => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("Order: retried", StringComparison.Ordinal)
+            ? HttpStatusCode.ServiceUnavailable
+            : HttpStatusCode.OK;
+        try
+        {
+            var sent = await SentInOrderAsync(clock, async sender =>
+            {
+                // All of them due at once, as after a receiver that was away for a while.
+                clock.FireAll();
+                await WaitUntilAsync(() => Task.FromResult(sender.Waiting == 6));
+                _fixture.Respond = _ => HttpStatusCode.OK;
+                Queue(sender, SecurityEvent.NewDevice, "Order: ordinary");
+                Queue(sender, SecurityEvent.ProtectionOff, "Order: urgent");
+            }, count: 8, before: async sender =>
+            {
+                for (var i = 0; i < 5; i++)
+                {
+                    Queue(sender, SecurityEvent.NewDevice, $"Order: retried {i}");
+                }
+
+                Queue(sender, SecurityEvent.ProtectionOff, "Order: retried urgent");
+                await clock.WaitForTimersAsync(6, Ct);
+            });
+
+            Assert.Equal(["urgent", "retried urgent"], sent.Take(2));
+            Assert.Equal(["retried 0", "retried 1", "retried 2", "retried 3", "retried 4"], sent.Skip(2).Take(5).Order(StringComparer.Ordinal));
+            Assert.Equal("ordinary", sent[7]);
+        }
+        finally
+        {
+            _fixture.Respond = _ => HttpStatusCode.OK;
+        }
+    }
+
+    [Fact]
+    public async Task An_ordinary_alert_is_not_passed_over_for_ever()
+    {
+        var sent = await SentInOrderAsync(new ManualTimers { StoppedAt = Now }, sender =>
+        {
+            Queue(sender, SecurityEvent.NewDevice, "Order: ordinary");
+            for (var i = 0; i < SecurityAlertSender.PassOver + 3; i++)
+            {
+                Queue(sender, SecurityEvent.ProtectionOff, $"Order: urgent {i}");
+            }
+
+            return Task.CompletedTask;
+        }, count: SecurityAlertSender.PassOver + 4);
+
+        Assert.Equal(SecurityAlertSender.PassOver, sent.IndexOf("ordinary"));
+        Assert.Equal(Enumerable.Range(0, SecurityAlertSender.PassOver + 3).Select(i => $"urgent {i}"), sent.Where(title => title != "ordinary"));
+    }
+
+    private void Queue(SecurityAlertSender sender, SecurityEvent kind, string title) =>
+        Assert.True(sender.TryQueue(new SecurityAlert(kind, title, "Synthetic", Now, title)));
+
+    // The order a sender of its own sends "Order: ..." alerts in. Every worker is held by the receiver while queue adds
+    // them, then one is let go, so it alone takes everything that waits, one after the other. (With all of them free the
+    // order of arrival says little: three can get through a backlog while the fourth still prepares the urgent alert.)
+    private async Task<List<string>> SentInOrderAsync(ManualTimers clock, Func<SecurityAlertSender, Task> queue, int count, Func<SecurityAlertSender, Task>? before = null)
+    {
+        await UseWebhookAsync();
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services, clock, new SecurityAlertRetry([TimeSpan.FromMinutes(1)]));
+        await sender.StartAsync(Ct);
+        var one = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var others = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task HeldAsync(int workers) => WaitUntilAsync(() => Task.FromResult(_fixture.Held.Count(body => body.Contains("Holds a worker", StringComparison.Ordinal)) == workers));
+        try
+        {
+            if (before is not null)
+            {
+                await before(sender);
+            }
+
+            _fixture.Held.Clear();
+            _fixture.Hold = one.Task;
+            Queue(sender, SecurityEvent.NewDevice, "Holds a worker 0");
+            await HeldAsync(1);
+            _fixture.Hold = others.Task;
+            for (var i = 1; i < SecurityAlertSender.Parallel; i++)
+            {
+                Queue(sender, SecurityEvent.NewDevice, $"Holds a worker {i}");
+            }
+
+            await HeldAsync(SecurityAlertSender.Parallel);
+            _fixture.Hold = null;
+            await queue(sender);
+            while (_fixture.Requests.Reader.TryRead(out _))
+            {
+                // Earlier requests, such as the first tries of what is retried.
+            }
+
+            one.SetResult();
+            var sent = new List<string>();
+            while (sent.Count < count)
+            {
+                var request = await NextRequestAsync(r => r.Text.Contains("\"title\":\"Order: ", StringComparison.Ordinal));
+                using var json = JsonDocument.Parse(request.Body);
+                sent.Add(json.RootElement.GetProperty("title").GetString()!["Order: ".Length..]);
+            }
+
+            return sent;
         }
         finally
         {
             _fixture.Hold = null;
-            hold.SetResult();
+            one.TrySetResult();
+            others.TrySetResult();
+            await sender.StopAsync(Ct);
+            sender.Dispose();
         }
-
-        // The held ones finish first; the first worker free takes the urgent alert, the others may each start one more of
-        // the backlog meanwhile. The rest of the backlog waits.
-        var before = 0;
-        while (!(await NextRequestAsync(r => r.Text.Contains("acklog check", StringComparison.Ordinal))).Text.Contains("Urgent backlog check", StringComparison.Ordinal))
-        {
-            before++;
-        }
-
-        await sender.StopAsync(Ct);
-        sender.Dispose();
-        Assert.InRange(before, 0, (2 * SecurityAlertSender.Parallel) - 1);
     }
 
     [Fact]
@@ -2200,7 +2293,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     private async Task DeliverWithOwnSenderAsync(SecurityAlert alert)
     {
         using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
         await sender.DeliverAsync(alert, Ct);
+        await sender.StopAsync(Ct);
     }
 
     private async Task UseSettingsAsync(Action<SecurityAlertSettings>? change = null)
