@@ -166,10 +166,10 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:oidc-provider:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
-            case Auth.Oidc.OidcLinkTickets.AuditAction:
-                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A sign-in is being linked to an admin",
-                    $"{By(entry)} started linking a single sign-on account ({entry.Detail}) to their admin account. It can then confirm " +
-                    "sensitive actions. Remove it on Admin > Single sign-on if this wasn't them.",
+            case Auth.Oidc.OidcAccounts.LinkAction when IsPrivileged(scan, entry.UserId):
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A sign-in was linked to an admin",
+                    $"A single sign-on account was linked to the admin account {Name(entry.Username ?? "someone")} ({entry.Detail}). It can sign in to it, " +
+                    "and may confirm sensitive actions. If that wasn't them, remove it on the provider's page under Admin > Single sign-on and end their sessions.",
                     entry.Time, "protection-off:oidc-link:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;

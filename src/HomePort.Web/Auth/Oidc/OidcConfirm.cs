@@ -25,11 +25,18 @@ internal static partial class OidcConfirm
     public static string Url(string providerId, string returnUrl) =>
         QueryHelpers.AddQueryString($"oidc/{providerId}/confirm", "rd", returnUrl);
 
-    public static async Task<IResult> StartAsync(HttpContext http, string providerId, string? rd)
+    /// <summary>To confirm linking or unlinking a sign-in (<see cref="SignInProof"/>): any provider that's already linked will do.</summary>
+    public static string SignInsUrl(string providerId, string returnUrl) =>
+        QueryHelpers.AddQueryString(Url(providerId, returnUrl), SignInsParameter, "1");
+
+    public const string SignInsParameter = "signins";
+
+    public static async Task<IResult> StartAsync(HttpContext http, string providerId, string? rd, bool signIns = false)
     {
         var returnUrl = OidcFlow.IsLocalPath(rd) && ReturnUrls.IsPage(http.Request, rd!) ? rd! : (http.Request.PathBase + "/").ToString();
         var caller = CurrentUser.From(http);
-        if (caller.Id is not { } userId || caller.SessionId is not { } sessionId || !await MayUseAsync(http, providerId, userId, sessionId))
+        if (caller.Id is not { } userId || caller.SessionId is not { } sessionId ||
+            await MayUseAsync(http, providerId, caller, userId, sessionId, signIns) is not { } secondStep)
         {
             return Back(returnUrl, "unavailable");
         }
@@ -42,8 +49,8 @@ internal static partial class OidcConfirm
             var discovery = await http.RequestServices.GetRequiredService<OidcHttp>()
                 .GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, http.RequestAborted);
             return Results.Redirect(await OidcFlow.StartAsync(http, preset, provider, returnUrl, linkUserId: null,
-                new OidcStartOptions(Prompt: "login", AcrValues: OidcAssurance.RetryAcr(provider, discovery),
-                    Confirm: SessionConsole.Handle(sessionId), MaxAge: 0)));
+                new OidcStartOptions(Prompt: "login", AcrValues: secondStep ? OidcAssurance.RetryAcr(provider, discovery) : null,
+                    Confirm: SessionConsole.Handle(sessionId), MaxAge: 0, ForSignIns: signIns)));
         }
         catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or UriFormatException or OidcSignInException
             or OidcConfigurationException or TaskCanceledException && !http.RequestAborted.IsCancellationRequested)
@@ -67,7 +74,7 @@ internal static partial class OidcConfirm
             return Results.Redirect(returnUrl);
         }
 
-        if (!await MayUseAsync(http, providerId, userId, sessionId))
+        if (await MayUseAsync(http, providerId, caller, userId, sessionId, pending.ForSignIns) is not { } secondStep)
         {
             return Back(returnUrl, "unavailable");
         }
@@ -90,8 +97,8 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
-        if (!provider.TrustProviderTwoFactor ||
-            !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr))
+        if (secondStep && (!provider.TrustProviderTwoFactor ||
+            !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr)))
         {
             return Back(returnUrl, "mfa");
         }
@@ -120,12 +127,18 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
+        if (pending.ForSignIns && await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) is { } stamp)
+        {
+            SignInProof.Remember(services, sessionId, stamp);
+        }
+
         var confirmedAt = info.AuthTime is { } at && at < now.UtcDateTime ? at : now.UtcDateTime;
         // A session that signed in there now belongs to the provider session just used, so its logout ends this one too.
         var sid = session.Method == info.Method ? info.Sid : null;
+        // Without a second step it only shows who they are, which doesn't confirm a sensitive action.
         await db.Sessions.Where(s => s.Id == sessionId && !s.Revoked).ExecuteUpdateAsync(s => s
-            .SetProperty(x => x.ConfirmedProvider, providerId)
-            .SetProperty(x => x.ConfirmedAt, confirmedAt)
+            .SetProperty(x => x.ConfirmedProvider, x => secondStep ? providerId : x.ConfirmedProvider)
+            .SetProperty(x => x.ConfirmedAt, x => secondStep ? confirmedAt : x.ConfirmedAt)
             .SetProperty(x => x.ProviderSid, x => sid ?? x.ProviderSid), cancellationToken);
         db.AuditLog.Add(new AuditEntry
         {
@@ -140,12 +153,19 @@ internal static partial class OidcConfirm
         return Results.Redirect(returnUrl);
     }
 
-    private static async Task<bool> MayUseAsync(HttpContext http, string providerId, int userId, string sessionId)
+    // Null when this provider can't confirm it; else whether it has to prove a second step.
+    private static async Task<bool?> MayUseAsync(HttpContext http, string providerId, CurrentUser caller, int userId, string sessionId, bool signIns)
     {
         var services = http.RequestServices;
+        if (signIns)
+        {
+            var offer = await SignInProof.OfferAsync(services, caller, http.RequestAborted);
+            return offer.Providers.Any(p => p.Id == providerId) ? offer.SecondStep : null;
+        }
+
         var settings = await StepUp.SettingsAsync(services, http.RequestAborted);
         var (_, canConfirm) = await StepUp.SsoAsync(services, userId, sessionId, settings, http.RequestAborted);
-        return canConfirm.Any(p => p.Id == providerId);
+        return canConfirm.Any(p => p.Id == providerId) ? true : null;
     }
 
     private static IResult Back(string returnUrl, string result) =>

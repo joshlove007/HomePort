@@ -201,8 +201,22 @@ accounts automatically** turned on (below). Otherwise sign in as you do today, t
 Admin → Single sign-on (or on the setup page right after turning it on).
 
 **Anyone can link their own**, with any provider that's on: *Account > Security > Linked sign-ins* shows what's linked,
-with **Link my account** and **Unlink**. Admins and Co-Admins confirm it's them first, as on the admin page. Unlinking is
-refused when it's the person's only way to sign in, and HomePort doesn't link an unlinked sign-in again by itself.
+with **Link my account** and **Unlink**. The buttons on the admin pages lead there too.
+
+- **Everybody confirms it's them first**, since a linked sign-in keeps working after a password change: with their
+  HomePort two-factor code, or their password (HomePort's or the directory's), or a fresh sign-in at a provider that was
+  linked before this session. An Admin or Co-Admin whose single sign-on confirms sensitive actions needs that, with its
+  second step, or a HomePort code; a password alone isn't enough. Someone with none of these (Plex only) signs out and in
+  again and has 10 minutes. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
+- **HomePort asks the provider which account to use** (`prompt=select_account`, else `login`) and then shows the name and
+  address it found. Nothing is linked before **Link this account**. A provider may ignore the prompt and use the account
+  the browser is signed in with; then cancel, sign out there and start again.
+- **The owner gets an email** about each new link, also one HomePort made by itself on a first sign-in, when email is set
+  up. It's in the audit log as `oidc.link`, and for an Admin or Co-Admin it raises a security alert.
+- **Unlinking ends the sessions signed in with it**, this one too if it was. The page says how many before the click. It's
+  refused when it's the person's only way to sign in, and HomePort doesn't link an unlinked sign-in again by itself.
+- **After a password change or reset** linked sign-ins stay. HomePort lists them and says how to remove them: to the
+  person, to an Admin in *Reset password* (with a button that removes them), and in the output of `admin set-password`.
 
 **Linking admins automatically** (`linkAdmins`, any provider, off by default, Admins only). With it on, an Admin or
 Co-Admin's first sign-in with that provider links the account matched like anyone's (a trusted user name, or a verified
@@ -372,7 +386,7 @@ These are recorded in the audit log. All but `oidc.global` also raise a security
 | `oidc.provider` | A provider's settings or client secret were saved. |
 | `oidc.global` | Who may sign in with single sign-on, or which group they get, changed. |
 | `oidc.admin-groups` | Single sign-on may now make people Admins or Co-Admins in a new way. |
-| `oidc.link-start` | Someone started linking a sign-in to their admin account. |
+| `oidc.link` | A sign-in was linked to an account (the alert is only for Admins and Co-Admins). |
 | `user.2fa.on` | An Admin or Co-Admin set up a HomePort code (the alert is only for them). |
 
 Someone who holds an admin session but can't pass the check can no longer point a provider at their own server, link

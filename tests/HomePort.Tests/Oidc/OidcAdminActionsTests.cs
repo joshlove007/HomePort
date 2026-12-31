@@ -86,7 +86,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Null(_test.App.Services.GetRequiredService<EntraCertificate>().Current);
 
         Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.RemoveLinkAsync(scopes, coAdmin, links.Theirs, Ct));
-        Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, coAdmin, links.Own, Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, coAdmin, links.Own, Ct, await _test.StampAsync(coAdmin.Id)));
 
         Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, "new-secret", new Confirmation(null), Ct));
         Assert.Equal(("evil", "new-secret"), await ProviderAsync());
@@ -116,13 +116,13 @@ public sealed class OidcAdminActionsTests : IDisposable
             return (usable.Id, off.Id);
         });
 
-        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
-        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, synology, Ct));
-        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct, await _test.StampAsync(caller.Id)));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, synology, Ct, await _test.StampAsync(caller.Id)));
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct, await _test.StampAsync(caller.Id)));
 
         // A password is another way in; an Admin may also leave someone else without one, like disabling the account.
         await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, LocalPasswords.Hash(alice, "Alice-pass-1")), Ct));
-        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct, await _test.StampAsync(caller.Id)));
         Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
 
         var bob = await _test.AddUserAsync("bob", GroupLevels.User);
@@ -215,7 +215,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         // Held open exclusively, like a Docker secret only root may read: refused safely instead of failing.
         await using var locked = state == "secret file unreadable" ? new FileStream(secretFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
 
-        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct);
+        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct, await _test.StampAsync(caller.Id));
 
         Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
     }
@@ -297,7 +297,7 @@ public sealed class OidcAdminActionsTests : IDisposable
             return keycloak.Id;
         });
 
-        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), link, Ct);
+        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), link, Ct, await _test.StampAsync(alice.Id));
 
         Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
     }
@@ -386,10 +386,10 @@ public sealed class OidcAdminActionsTests : IDisposable
         var caller = await CallerAsync(alice);
 
         // Sign-in refuses Entra until the certificate exists.
-        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct, await _test.StampAsync(caller.Id)));
 
         _test.App.Services.GetRequiredService<EntraCertificate>().Create();
-        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct, await _test.StampAsync(caller.Id)));
     }
 
     [Theory]
@@ -408,7 +408,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(l => l.UserId == alice.Id, Ct));
         if (ownLink)
         {
-            Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), link.Id, Ct));
+            Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), link.Id, Ct, await _test.StampAsync(alice.Id)));
         }
         else
         {

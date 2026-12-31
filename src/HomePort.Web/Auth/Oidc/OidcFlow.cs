@@ -62,6 +62,8 @@ internal static partial class OidcFlow
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
             Confirm = options?.Confirm,
+            ForSignIns = options?.ForSignIns == true,
+            LinkTicket = options?.LinkTicket,
         };
         pending.Save(http);
 
@@ -144,6 +146,14 @@ internal static partial class OidcFlow
             return await OidcConfirm.CompleteAsync(http, providerId, pending);
         }
 
+        // A provider that doesn't know the prompt that lets people choose an account: once more without it.
+        if (firstUse && pending is { LinkTicket: { } retryTicket, Retried: false } && query["error"].ToString() is "invalid_request" or "account_selection_required" &&
+            OidcPresets.Find(providerId) is { } linkPreset)
+        {
+            var linkConfig = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+            return Results.Redirect(await AccountLinkEndpoints.ToProviderAsync(http, linkPreset, linkConfig.GetProvider(providerId), retryTicket, chooseAccount: false));
+        }
+
         if (!string.IsNullOrEmpty(query["error"]))
         {
             // Only show the provider's own words for a sign-in this browser started, so a crafted link can't put
@@ -201,14 +211,7 @@ internal static partial class OidcFlow
 
         if (pending.LinkUserId is { } linkUserId)
         {
-            if (CurrentUser.From(http).Id != linkUserId)
-            {
-                throw new OidcSignInException("Your HomePort session ended before the link was finished. Sign in and try again.");
-            }
-
-            await OidcAccounts.LinkToAsync(db, providerId, name, identity, linkUserId, now, cancellationToken);
-            await AuditAsync(db, now, linkUserId, CurrentUser.From(http).Username, "oidc.link", $"Linked {providerId}", cancellationToken);
-            return Results.Redirect(pending.ReturnUrl ?? "/admin/oidc");
+            return await AccountLinkEndpoints.AnsweredAsync(http, providerId, name, identity, linkUserId, pending.LinkTicket);
         }
 
         // What the provider says about the person's display name, principal name and addresses (the identity mapping).
@@ -234,7 +237,8 @@ internal static partial class OidcFlow
         var accountsLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts));
         var accountIdentity = avatars.Sync ? forAccount with { Picture = null } : forAccount;
         var user = await OidcAccounts.FindOrLinkAsync(
-            db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken);
+            db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken,
+            onLinked: linked => LinkedSignIns.Announce(db, services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), linked, name));
         var stamp = user?.SecurityStamp;
         // A first sign-in makes its account only once it has passed its second step; until then this is what it would make.
         var newAccount = user is null ? await OidcAccounts.NewAccountAsync(db, settings, name, accountIdentity, redeemed.MappedGroup, now, cancellationToken) : null;
@@ -364,7 +368,8 @@ internal static partial class OidcFlow
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut,
             // Only while the provider may still link admins.
-            linkAdminVouched: provider.LinkAdmins ? account.LinkAdminVouched : null);
+            linkAdminVouched: provider.LinkAdmins ? account.LinkAdminVouched : null,
+            onLinked: linked => LinkedSignIns.Announce(db, services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), linked, name));
         // A promotion by the mapping may have replaced the stamp; the rest of this sign-in runs under the new one.
         expectedStamp = stamp;
         // The last-Admin rule may have decided differently by the time the mapping was saved.
@@ -564,7 +569,7 @@ internal static partial class OidcFlow
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
 internal sealed record OidcStartOptions(
     string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
-    string? Confirm = null, int? MaxAge = null)
+    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false, string? LinkTicket = null)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";

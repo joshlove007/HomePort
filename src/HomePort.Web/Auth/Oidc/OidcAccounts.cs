@@ -38,8 +38,8 @@ internal static partial class OidcAccounts
     /// </summary>
     public static Task<User?> FindOrLinkAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
-        DateTime now, ILogger logger, CancellationToken cancellationToken) =>
-        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, linkAdmins, now, logger, cancellationToken), cancellationToken);
+        DateTime now, ILogger logger, CancellationToken cancellationToken, Action<User>? onLinked = null) =>
+        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, linkAdmins, now, logger, onLinked, cancellationToken), cancellationToken);
 
     /// <summary>
     /// The account a first sign-in would make, not saved: its user name, address and group, for the two-factor rules to be
@@ -133,13 +133,40 @@ internal static partial class OidcAccounts
             return user;
         }, cancellationToken);
 
-    /// <summary>Links an identity to a user who is already signed in (how admins turn on SSO for themselves).</summary>
-    public static Task LinkToAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, CancellationToken cancellationToken) =>
+    /// <summary>
+    /// Links an identity to a user who is signed in and asked for it (how admins turn on SSO for themselves). Their session
+    /// must still be there, and the account's security stamp the one they confirmed it was them under.
+    /// </summary>
+    public static Task LinkToAsync(
+        HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, string sessionId, string expectedStamp, DateTime now,
+        CancellationToken cancellationToken, Action<User>? onLinked = null) =>
         InWriteLockAsync(db, async () =>
         {
-            await LinkToLockedAsync(db, providerId, providerName, identity, userId, now, cancellationToken);
+            if (await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp ||
+                !await db.Sessions.AnyAsync(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now, cancellationToken))
+            {
+                throw new OidcSignInException(LinkEnded);
+            }
+
+            await LinkToLockedAsync(db, providerId, providerName, identity, userId, now, onLinked, cancellationToken);
             return true;
         }, cancellationToken);
+
+    public const string LinkAction = "oidc.link";
+
+    public const string LinkEnded = "Your session or your account changed before the link was finished, so nothing was linked. Start again under Account > Security.";
+
+    /// <summary>Why this identity can't be linked to the account, or null: it's another account's, or the account has another one there.</summary>
+    public static async Task<string?> LinkProblemAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, CancellationToken cancellationToken)
+    {
+        var owner = await db.ExternalLogins.Where(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject)
+            .Select(l => (int?)l.UserId).FirstOrDefaultAsync(cancellationToken);
+        return owner is not null
+            ? owner == userId ? null : $"This {providerName} identity is already linked to another HomePort account."
+            : await db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == providerId, cancellationToken) ? OtherIdentity(providerName) : null;
+    }
+
+    private static string OtherIdentity(string providerName) => $"Your account is already linked to a different {providerName} identity. Remove that link first.";
 
     /// <summary>
     /// A re-check of a signed-in session, or a sign-in about to start its session: the identity must still be linked to
@@ -151,7 +178,7 @@ internal static partial class OidcAccounts
     /// </summary>
     public static Task<(int Group, string Stamp)> RefreshAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
-        string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null, bool? linkAdminVouched = null) =>
+        string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null, bool? linkAdminVouched = null, Action<User>? onLinked = null) =>
         InWriteLockAsync(db, async () =>
         {
             // Inside the write lock, so a password reset, "sign out everywhere" or logout committed meanwhile can't be undone by the mapping.
@@ -169,7 +196,7 @@ internal static partial class OidcAccounts
 
             if (linkAdminVouched is { } vouched)
             {
-                await AddAdminLinkAsync(db, providerId, providerName, issuer, subject, userId, vouched, now, cancellationToken);
+                await AddAdminLinkAsync(db, providerId, providerName, issuer, subject, userId, vouched, now, onLinked, cancellationToken);
             }
 
             var link = await db.ExternalLogins.Include(l => l.User)
@@ -218,7 +245,7 @@ internal static partial class OidcAccounts
 
     private static async Task<User?> FindOrLinkLockedAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
-        DateTime now, ILogger logger, CancellationToken cancellationToken)
+        DateTime now, ILogger logger, Action<User>? onLinked, CancellationToken cancellationToken)
     {
         var link = await db.ExternalLogins.Include(l => l.User)
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -281,6 +308,8 @@ internal static partial class OidcAccounts
             }
 
             db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
+            db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = LinkAction, Detail = $"Linked {providerId} automatically" });
+            onLinked?.Invoke(user);
         }
         else if (settings.AutoCreateUsers)
         {
@@ -306,31 +335,27 @@ internal static partial class OidcAccounts
         return user;
     }
 
-    private static async Task LinkToLockedAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, CancellationToken cancellationToken)
+    private static async Task LinkToLockedAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, Action<User>? onLinked, CancellationToken cancellationToken)
     {
         var user = await db.Users.FindAsync([userId], cancellationToken) ?? throw new OidcSignInException(OidcErrors.CannotLink);
         CheckCanSignIn(user);
+        if (await LinkProblemAsync(db, providerId, providerName, identity, userId, cancellationToken) is { } problem)
+        {
+            throw new OidcSignInException(problem);
+        }
 
         var existing = await db.ExternalLogins.FirstOrDefaultAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
         if (existing is not null)
         {
-            if (existing.UserId != userId)
-            {
-                throw new OidcSignInException($"This {providerName} identity is already linked to another HomePort account.");
-            }
-
             existing.IdentifiersVouched = identity.IdentifiersVouched;
             await db.SaveChangesAsync(cancellationToken);
             return;
         }
 
-        if (await db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == providerId, cancellationToken))
-        {
-            throw new OidcSignInException($"Your account is already linked to a different {providerName} identity. Remove that link first.");
-        }
-
         db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = LinkAction, Detail = $"Linked {providerId}" });
+        onLinked?.Invoke(user);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -338,7 +363,7 @@ internal static partial class OidcAccounts
         catch (DbUpdateException)
         {
             // Another link finished first: (user, provider) and the identity are unique.
-            throw new OidcSignInException($"Your account is already linked to a different {providerName} identity. Remove that link first.");
+            throw new OidcSignInException(OtherIdentity(providerName));
         }
     }
 
@@ -437,7 +462,7 @@ internal static partial class OidcAccounts
     // An admin's automatic link (LinkAdmins), made only once the second step passed; the conditions are checked again
     // inside the caller's write lock.
     private static async Task AddAdminLinkAsync(
-        HomePortDb db, string providerId, string providerName, string issuer, string subject, int userId, bool vouched, DateTime now, CancellationToken cancellationToken)
+        HomePortDb db, string providerId, string providerName, string issuer, string subject, int userId, bool vouched, DateTime now, Action<User>? onLinked, CancellationToken cancellationToken)
     {
         if (await db.ExternalLogins.AnyAsync(l => l.Provider == providerId && l.Issuer == issuer && l.Subject == subject, cancellationToken))
         {
@@ -454,7 +479,8 @@ internal static partial class OidcAccounts
 
         db.ExternalLogins.Add(new ExternalLogin { Provider = providerId, Issuer = issuer, Subject = subject, UserId = userId, Linked = now, IdentifiersVouched = vouched });
         user.LastLogin = now;
-        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "oidc.link", Detail = $"Linked {providerId} automatically (admin account)" });
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = LinkAction, Detail = $"Linked {providerId} automatically (admin account)" });
+        onLinked?.Invoke(user);
         await db.SaveChangesAsync(cancellationToken);
     }
 

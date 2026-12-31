@@ -86,6 +86,9 @@ internal sealed class OidcTestApp : IDisposable
         return client;
     }
 
+    /// <summary>The account's security stamp, as when its owner has just confirmed it's them (<see cref="SignInProof"/>).</summary>
+    public Task<string> StampAsync(int? userId) => WithDbAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.SecurityStamp).SingleAsync(Ct));
+
     public string DatabasePath => _root.DatabasePath;
 
     /// <summary>The whole round trip: authorize, the person approves at the provider, the callback.</summary>

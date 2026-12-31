@@ -103,18 +103,7 @@ internal static class StepUp
             return (null, []);
         }
 
-        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
-        var linked = await db.ExternalLogins.AsNoTracking()
-            .Where(l => l.UserId == userId && l.Linked <= session.Created)
-            .Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
-        // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
-        // at a server of their own.
-        var changed = await db.Settings.AsNoTracking().Where(s => s.Updated > session.Created).Select(s => s.Name).ToListAsync(cancellationToken);
-        var providers = OidcPresets.All
-            .Where(p => linked.Contains(p.Id) && config.IsUsable(p.Id) && config.GetProvider(p.Id).TrustProviderTwoFactor &&
-                !changed.Contains(OidcProviderSettings.SectionFor(p.Id)))
-            .Select(p => new StepUpProvider(p.Id, p.NameFor(config.GetProvider(p.Id))))
-            .ToList();
+        var providers = await LinkedSinceAsync(services, userId, session.Created, secondStep: true, cancellationToken);
 
         var window = settings.Window();
         bool Fresh(DateTime at) => window is null || now - at <= window;
@@ -123,5 +112,33 @@ internal static class StepUp
             : null;
         var confirmedWith = session.ConfirmedAt is { } confirmed && Fresh(confirmed) ? session.ConfirmedProvider : null;
         return (providers.Find(p => p.Id == confirmedWith) ?? providers.Find(p => p.Id == signedInWith), providers);
+    }
+
+    /// <summary>
+    /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SsoAsync"/>,
+    /// linked before the session began and not changed since.
+    /// </summary>
+    public static async Task<IReadOnlyList<StepUpProvider>> LinkedProvidersAsync(IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken)
+    {
+        var created = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked).Select(s => (DateTime?)s.Created).FirstOrDefaultAsync(cancellationToken);
+        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep: false, cancellationToken) : [];
+    }
+
+    private static async Task<List<StepUpProvider>> LinkedSinceAsync(
+        IServiceProvider services, int userId, DateTime sessionCreated, bool secondStep, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var linked = await db.ExternalLogins.AsNoTracking()
+            .Where(l => l.UserId == userId && l.Linked <= sessionCreated)
+            .Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
+        // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
+        // at a server of their own.
+        var changed = await db.Settings.AsNoTracking().Where(s => s.Updated > sessionCreated).Select(s => s.Name).ToListAsync(cancellationToken);
+        return [.. OidcPresets.All
+            .Where(p => linked.Contains(p.Id) && config.IsUsable(p.Id) && (!secondStep || config.GetProvider(p.Id).TrustProviderTwoFactor) &&
+                !changed.Contains(OidcProviderSettings.SectionFor(p.Id)))
+            .Select(p => new StepUpProvider(p.Id, p.NameFor(config.GetProvider(p.Id))))];
     }
 }

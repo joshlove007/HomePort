@@ -1,6 +1,5 @@
 @page "/admin/oidc/ship/setup"
 @rendermode InteractiveServer
-@using Microsoft.AspNetCore.WebUtilities
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @inject IServiceScopeFactory Scopes
 @inject OidcHttp Oidc
@@ -139,16 +138,9 @@ else
         @if (!_linked)
         {
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mb-4"
-                       OnClick="@(() => LinkAsync(providerId))">Link my account to SHIP</MudButton>
+                       OnClick="() => AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskLink, providerId)">Link my account to SHIP</MudButton>
         }
     };
-
-    // Straight there when nothing more is needed; otherwise the single sign-on page asks to confirm first.
-    private async Task LinkAsync(string providerId)
-    {
-        var (url, _) = await OidcLinkTickets.StartAsync(Scopes, _caller, providerId, null, "/admin/oidc", CancellationToken.None);
-        Navigation.NavigateTo(url ?? QueryHelpers.AddQueryString("/admin/oidc", "link", providerId), forceLoad: url is not null);
-    }
 
     protected override async Task OnInitializedAsync()
     {

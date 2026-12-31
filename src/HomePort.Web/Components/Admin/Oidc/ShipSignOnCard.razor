@@ -1,5 +1,6 @@
 @* Admin > Single sign-on: SHIP, HomePort's sister product, first and on its own row. Sets it up from SHIP's address
    (ShipSetupPage), or shows the provider that already points at SHIP and offers to link your own account. *@
+@inject NavigationManager Navigation
 <li class="hp-access-provider hp-access-provider-ship">
     <span class="hp-access-tile hp-access-tile-large hp-access-tile-logo" aria-hidden="true">
         <img class="hp-access-logo" src="icons/ship.svg" alt="" width="32" height="32" />
@@ -47,9 +48,9 @@
         }
         else
         {
-            @if (OnLink.HasDelegate)
+            @if (CanLink)
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="@(() => OnLink.InvokeAsync(ProviderId))">Link my account to SHIP</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="() => AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskLink, ProviderId!)">Link my account to SHIP</MudButton>
             }
             <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Href="@($"/admin/oidc/{ProviderId}")" aria-label="Manage SHIP sign-in">Manage</MudButton>
         }
@@ -83,7 +84,7 @@
     [Parameter]
     public bool IsAdmin { get; set; }
 
-    /// <summary>Set when your own account can be linked to SHIP and isn't yet.</summary>
+    /// <summary>Your own account can be linked to SHIP and isn't yet.</summary>
     [Parameter]
-    public EventCallback<string> OnLink { get; set; }
+    public bool CanLink { get; set; }
 }

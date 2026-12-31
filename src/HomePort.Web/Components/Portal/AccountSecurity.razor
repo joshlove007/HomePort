@@ -65,6 +65,19 @@
                 @HomePortHeader.Svg(Icons.Material.Outlined.CheckCircle)
                 <span>Your password is changed. @EndedText</span>
             </p>
+            @if (_stillLinked.Count > 0)
+            {
+                <p class="hp-account-note hp-account-note-warn" id="password-linked">
+                    @HomePortHeader.Svg(Icons.Material.Outlined.Info)
+                    <span>
+                        @LinkedSignIns.Names(_stillLinked) can still sign in to your account. If you changed your password because somebody else had it, unlink what you don't recognise:
+                        @foreach (var link in _stillLinked)
+                        {
+                            <a class="hp-account-link" href="@AccountLinkEndpoints.PageWith(HttpContext.Request.PathBase, AccountLinkEndpoints.AskUnlink, link.Id)">Unlink @link.Name</a>
+                        }
+                    </span>
+                </p>
+            }
         }
 
         @if (_passwordError is not null)
@@ -272,6 +285,7 @@
     private string? _portalChange;
     private string _portalName = PasswordPortalSettings.DefaultName;
     private bool _passwordChanged;
+    private List<LinkedSignIn> _stillLinked = [];
     private FormError? _passwordError;
 
     private User? _user;
@@ -343,6 +357,10 @@
         // Only on the page loaded after a change: any form posted from it (the page's address still has ?password=changed)
         // is a new submission, so a failed second attempt doesn't also say the password was changed.
         _passwordChanged = PasswordResult == "changed" && !HttpMethods.IsPost(HttpContext.Request.Method);
+        if (_passwordChanged && _user is not null)
+        {
+            _stillLinked = await LinkedSignIns.OfAsync(Db, Settings, _user.Id, Aborted);
+        }
     }
 
     // The provider's name when this session's second step was done there (Session.SecondFactor), else null.

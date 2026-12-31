@@ -29,6 +29,12 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>Set to confirm a sensitive action (<c>OidcConfirm</c>) for the session with this handle rather than sign in.</summary>
     public string? Confirm { get; init; }
 
+    /// <summary>With <see cref="Confirm"/>: to link or unlink a sign-in (<see cref="SignInProof"/>), not for a sensitive action.</summary>
+    public bool ForSignIns { get; init; }
+
+    /// <summary>With <see cref="LinkUserId"/>: the ticket the link started with (<see cref="OidcLinkTickets"/>).</summary>
+    public string? LinkTicket { get; init; }
+
     /// <summary>When this attempt began, in milliseconds (<see cref="Created"/> is whole seconds): a logout from then on ends it.</summary>
     public long StartedMs { get; init; }
 

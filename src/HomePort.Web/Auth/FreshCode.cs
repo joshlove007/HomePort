@@ -53,6 +53,12 @@ internal static class FreshCode
             return FreshCodeResult.Ok;
         }
 
+        return await CheckCodeAsync(call, user, code, purpose, cancellationToken);
+    }
+
+    /// <summary>Only the code: single sign-on doesn't count for it, and it's checked also when an Admin turned asking off.</summary>
+    public static async Task<FreshCodeResult> CheckCodeAsync(AdminCall call, User user, string? code, string purpose, CancellationToken cancellationToken)
+    {
         var limits = call.Services.GetRequiredService<RequestLimits>();
         var key = purpose + ":" + user.Id.ToString(CultureInfo.InvariantCulture);
         if (limits.IsLimited(key, Attempts, Window))

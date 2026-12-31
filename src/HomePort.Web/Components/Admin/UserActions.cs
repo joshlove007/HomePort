@@ -81,10 +81,10 @@ internal static class UserMenu
                 new("Make this account local", $"Remove {name}'s directory link and stop directory sign-in for this account? They keep their HomePort password and any single sign-on links. That password may be a copy of their directory password (from a directory sign-in, or imported from Organizr), so set a new one if the directory password shouldn't work here.", "Make local")));
         }
 
-        if (user.CallerIsAdmin && user.HasSsoLinks)
+        if (user.CallerIsAdmin && user.HasSsoLinks && !user.IsSelf)
         {
             items.Add(new(UserAction.RemoveSsoLinks, "Remove single sign-on links…", MudBlazor.Icons.Material.Outlined.LinkOff,
-                new("Remove single sign-on links", $"Remove {name}'s single sign-on links? Signing in with those providers stops working for them, and isn't linked again automatically by their name or email: they or an admin have to link it explicitly.", "Remove")));
+                new("Remove single sign-on links", $"Remove {name}'s single sign-on links? Signing in with those providers stops working for them, sessions they started that way end, and it isn't linked again automatically by their name or email: they or an admin have to link it explicitly.", "Remove")));
         }
 
         if (user.CanManage && !user.IsSelf)
