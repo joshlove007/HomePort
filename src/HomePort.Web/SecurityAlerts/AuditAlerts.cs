@@ -156,6 +156,18 @@ internal static partial class AuditAlerts
                     "change. If this wasn't planned, turn off \"Apply without approval\" or revoke the token on the API tokens page.",
                     entry.Time, "trusted-change:" + entry.Via, entry.Username));
                 break;
+            case "certificate.install":
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "HomePort got a certificate for new names",
+                    $"{CertificateBy(entry)} added a certificate to HomePort, or replaced one with one for other names. Check it on Admin > Gate > " +
+                    "Certificates if this wasn't planned; the audit log has its names and fingerprint.",
+                    entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case "certificate.renew":
+                scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "A HomePort certificate was renewed",
+                    $"{CertificateBy(entry)} replaced one of HomePort's certificates with a new one for the same names. The audit log has its fingerprint.",
+                    entry.Time, "certificate:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
+                break;
             case SecurityAlertsAdmin.SourceOffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
@@ -254,6 +266,10 @@ internal static partial class AuditAlerts
                 break;
         }
     }
+
+    // Only Rigging's token can do this through the API; the token's own name is text someone typed.
+    private static string CertificateBy(AuditEntry entry) =>
+        entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true ? $"Rigging (API token {entry.Via["api:".Length..]})" : By(entry);
 
     /// <summary>How long failed sign-ins count for, as the settings say.</summary>
     public static TimeSpan FailureWindow(SecurityAlertSettings settings) => TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60));
