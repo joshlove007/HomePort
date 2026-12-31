@@ -275,7 +275,7 @@
 /* The list of apps: the sentences about sign-in need room, and a long address can break. */
 @media (min-width: 600px) {
   .hp-gate-table .mud-table-root .mud-table-row .mud-table-cell {
-    padding-inline: 10px;
+    padding-inline: 8px;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Sign-in"] {
@@ -288,6 +288,21 @@
 
   .hp-gate-table code {
     overflow-wrap: anywhere;
+  }
+
+  /* "Problem · unreachable" may take two lines. */
+  .hp-gate-table .hp-status {
+    display: inline;
+    white-space: normal;
+  }
+
+  .hp-gate-table .hp-status::before {
+    display: inline-block;
+    margin-right: 6px;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Who gets in"] .mud-chip {
+    margin-inline: 0;
   }
 }
 
