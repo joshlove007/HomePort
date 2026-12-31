@@ -373,6 +373,18 @@ Advanced) has it: Recommended (the default for every tab), Strict, and Compatibl
 Custom tab (or a changed `portal.sandbox`) can leave it out, and then a gated app can't load: its files are requested
 from an opaque origin, without the HomePort sign-in cookie, and the gate answers 401. See [development.md](development.md#iframe-security) for what each preset allows.
 
+**Signing in with a password** posts a form, and HomePort's `form-action 'self'` also covers every redirect after that
+post. So the sign-in page never redirects straight to the handshake: `/signin/continue` starts it with a navigation of
+its own. It does that only for other hosts and the few HomePort addresses that lead to one (`ReturnUrls.LeavesHomePort`:
+the handshakes, a tab, the starts of single sign-on and of linking Trakt); everything else gets a plain redirect. A return
+address in HomePort's API goes to the home page.
+
+**A docked app's frame** (a gated app paired with the Dock) can't show the sign-in page. The gate sends it to
+`/gate/dock-signin` on HomePort instead, which issues the code itself when the person is signed in to HomePort. It does so
+only for a frame navigation the browser marks as coming from HomePort's own site (`Sec-Fetch-Site`). Anyone else gets a
+page with a sign-in button that opens a new window. A browser that keeps dropping the app's cookie gets a page that says
+so, instead of going round.
+
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.
 

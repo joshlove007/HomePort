@@ -86,12 +86,11 @@ internal static class PlexSso
     }
 
     /// <summary>
-    /// The local path a sign-in may go on to from <see cref="ContinuePath"/>: only a path on HomePort (the sign-in flows
-    /// already checked it), never the continue page itself.
+    /// The local path a sign-in may go on to from <see cref="ContinuePath"/>: only a page on HomePort, never the continue page itself.
     /// </summary>
-    public static string ContinueTarget(string? returnUrl) =>
+    public static string ContinueTarget(HttpRequest request, string? returnUrl) =>
         returnUrl is not null && ReturnUrls.IsLocalPath(returnUrl) && !IsContinuePage(returnUrl)
-            ? returnUrl
+            ? ReturnUrls.PageOrHome(request, returnUrl)
             : "/";
 
     // The sign-in flows decide the redirect after the hooks run, so rewrite it as the response starts. Blazor makes the
