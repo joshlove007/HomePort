@@ -48,6 +48,19 @@
     return text && [...text].length <= limit ? text : null;
   };
 
+  // Apps end their titles with their own name ("Overview \u00b7 Rigging"), and HomePort writes it next to the title already: the
+  // title without it, or null when that's all there was. names: what HomePort calls the app, and what it calls itself.
+  const withoutAppName = (title, names) => {
+    const fold = text => text.toLocaleLowerCase();
+    const own = names.filter(Boolean).map(fold);
+    if (!title || own.includes(fold(title))) {
+      return null;
+    }
+    const end = /^(.*\S)\s+[\u00b7|\u2022\u2013\u2014-]\s+(\S.*)$/u;
+    const parts = end.exec(title);
+    return parts && own.includes(fold(parts[2])) ? withoutAppName(parts[1], names) : title;
+  };
+
   // A path on the app's own origin: the resolved path and query, without the fragment, or null.
   const cleanPath = (path, origin) => {
     if (typeof path !== 'string' || path.length < 1 || path.length > 2048 || path[0] !== '/' || path[1] === '/' || path[1] === '\\') {
@@ -73,7 +86,7 @@
   const tokens = list => (list || '').split(' ').filter(isToken);
   const validSubject = (kind, id) => {
     if (typeof id !== 'string') return false;
-    if (kind === 'user') return GUID.test(id);
+    if (kind === 'user' || kind === 'group') return GUID.test(id);
     if (kind === 'container') return /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id);
     if (kind === 'project') return isToken(id);
     if (kind !== 'hostname' || id.length > 253 || !id.includes('.') || id !== id.toLowerCase() || id.endsWith('.')) return false;
@@ -129,6 +142,8 @@
         // The last sections and badge, for scripts that start after the app sent them (dock-ui.js).
         sections: null,
         badge: null,
+        // What the app calls itself (its hello).
+        name: null,
         search: null,
         noHello: 0,
       };
@@ -205,6 +220,7 @@
       return;
     }
     s.version = Math.max(...common);
+    s.name = cleanText(app.name, 120);
     s.granted = s.allowed.filter(token => offered.includes(token));
     // Every hello may be a new document (it can come before or after its own load), so the tab forgets the last one's
     // page, sections and badge; the app sends them again after each welcome (§7.4, §7.7).
@@ -239,6 +255,9 @@
     emit(pane, 'ready', { granted: [...s.granted] });
   };
 
+  // The kinds only one surface takes (§8.3).
+  const OWN_SURFACE = { user: 'admin.user', group: 'admin.group' };
+
   // A surface's context (§8.1): its name and only a complete subject kind the surface takes. Sent after each
   // welcome and whenever data-dock-subject changes; no answer comes back.
   const sendContext = pane => {
@@ -251,9 +270,9 @@
       return;
     }
     const context = { type: 'dock:context', surface };
-    const kind = pane.dataset.dockSubjectKind || (surface === 'admin.user' ? 'user' : '');
+    const kind = pane.dataset.dockSubjectKind || Object.keys(OWN_SURFACE).find(own => OWN_SURFACE[own] === surface) || '';
     const kinds = tokens(pane.dataset.dockSubjects);
-    if (subject && (kind === 'user' ? surface === 'admin.user' : kinds.includes(kind)) && validSubject(kind, subject)) {
+    if (subject && (Object.hasOwn(OWN_SURFACE, kind) ? surface === OWN_SURFACE[kind] : kinds.includes(kind)) && validSubject(kind, subject)) {
       context.subject = { kind, id: subject };
     }
     post(pane, context);
@@ -280,7 +299,7 @@
       if (path === null || !take(s.locationRate)) {
         return;
       }
-      s.location = { path, title: cleanText(data.title, 120) };
+      s.location = { path, title: withoutAppName(cleanText(data.title, 120), [cleanText(pane.dataset.tab, 120), s.name]) };
       emit(pane, 'location', { ...s.location });
     },
     'dock:sections': (pane, data, s) => {

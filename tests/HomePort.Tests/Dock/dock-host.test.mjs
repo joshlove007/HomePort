@@ -213,6 +213,20 @@ test('nothing but hello counts before the handshake, and ungranted types never c
   same(host.of('location').map(e => e.path), ['/me']);
 });
 
+test('a page title loses the app name it ends with, since HomePort shows that itself', () => {
+  const pane = new FakePane('Servers', APP, 'theme navigate');
+  const host = page(pane);
+  host.receive(hello({ app: { id: 'test.fake.rigging', name: 'Rigging' } }));
+  const titles = ['Overview \u00b7 Rigging', 'Overview - SERVERS', 'Overview | Rigging \u00b7 Servers', 'Rigging', 'Rigging \u00b7 Overview', 'Read-Rigging', 'A \u00b7 B \u00b7 rigging',
+    'Overview \u00b7 Rigging 2', '\u00b7 Rigging', undefined];
+
+  titles.forEach((title, i) => host.receive({ dock: 1, type: 'dock:location', path: `/${i}`, title }));
+
+  same(host.of('location').map(e => e.title), ['Overview', 'Overview', 'Overview', null, 'Rigging \u00b7 Overview', 'Read-Rigging', 'A \u00b7 B', 'Overview \u00b7 Rigging 2',
+    '\u00b7 Rigging', null]);
+  assert.equal(host.dock.state(pane).location.title, null);
+});
+
 test('paths that could leave the app are dropped with their item', () => {
   const pane = new FakePane('SHIP', APP, ALL);
   const host = page(pane);
@@ -591,8 +605,8 @@ test('a surface frame gets its own welcome, only theme and surfaces, then its co
   assert.equal(sent(pane).length, 0);
 });
 
-test('only admin.user gets a subject, and only a well-formed objectGUID', () => {
-  for (const [name, subject, expected] of [['admin.user', GUID, GUID], ['admin.user', 'Not-A-Guid', undefined], ['account.profile', GUID, undefined]]) {
+test('only admin.user and admin.group get a subject, and only a well-formed objectGUID', () => {
+  for (const [name, subject, expected] of [['admin.user', GUID, GUID], ['admin.user', 'Not-A-Guid', undefined], ['admin.group', GUID, GUID], ['admin.group', 'Family', undefined], ['account.profile', GUID, undefined]]) {
     const surface = new FakeSurface(name, 'theme surfaces', subject);
     const host = page(surface);
     host.receive(surfaceHello(), { source: surface.frame.contentWindow });

@@ -22,7 +22,7 @@
     [Parameter, EditorRequired]
     public string Title { get; set; } = string.Empty;
 
-    /// <summary>For <c>admin.user</c> only: the account on screen (<see cref="DockSurfaces.SubjectAsync"/>).</summary>
+    /// <summary>What the page is about, of the kind in <see cref="SubjectKind"/>: for <c>admin.user</c> the account on screen (<see cref="DockSurfaces.SubjectAsync"/>), for <c>admin.group</c> the group.</summary>
     [Parameter]
     public string? Subject { get; set; }
 
