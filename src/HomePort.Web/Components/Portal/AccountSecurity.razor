@@ -164,18 +164,9 @@
         {
             <p class="hp-account-small hp-muted">@_sensitiveActions</p>
         }
-        @if (_confirmFirst is not null)
+        @if (!_hasTwoFactor && _error is null && HttpContext.Request.Query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } result)
         {
-            <p class="hp-account-note hp-account-note-warn" role="alert">
-                @HomePortHeader.Svg(Icons.Material.Outlined.Info)
-                <span>
-                    @if (HttpContext.Request.Query[OidcConfirm.ResultParameter].ToString() is { Length: > 0 } result)
-                    {
-                        <strong>@OidcConfirm.Words(result) </strong>
-                    }
-                    A HomePort code can confirm sensitive admin actions, so confirm it's you before setting one up.
-                    <a class="hp-account-link" href="@OidcConfirm.Url(_confirmFirst.Id, "/account/security?homeport-2fa=1#security-2fa")">Confirm with @_confirmFirst.Name</a></span>
-            </p>
+            <p class="hp-account-note hp-account-note-warn" role="alert">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@OidcConfirm.Words(result)</span></p>
         }
         @if (_recoveryCodes is not null)
         {
@@ -233,8 +224,32 @@
             }
             <form method="post" @formname="totp-start" @onsubmit="StartAsync" class="hp-account-form">
                 <AntiforgeryToken />
+                @if (_proof.SignInAgain)
+                {
+                    <p>Confirm it's you first. Your account has no password to ask for, so sign out, sign in again, and come back here within @(SignInProof.JustNow.TotalMinutes) minutes.</p>
+                }
+                else if (_proof.Confirmed)
+                {
+                    <p>You're confirmed.</p>
+                }
+                else
+                {
+                    <p>Confirm it's you first.</p>
+                }
+                @if (_proof.Password)
+                {
+                    <label for="totp-start-password">Your password</label>
+                    <input id="totp-start-password" name="StartPassword" type="password" autocomplete="current-password" required maxlength="@PasswordSignIn.MaxPasswordLength" @attributes="@FormError.Attributes(_error, "totp-start-password")" />
+                }
                 <div class="hp-account-actions">
-                    <button type="submit" class="hp-account-button hp-account-primary">Set up two-factor sign-in</button>
+                    @if (_proof.Password || _proof.Confirmed)
+                    {
+                        <button type="submit" class="hp-account-button hp-account-primary">Set up two-factor sign-in</button>
+                    }
+                    @foreach (var provider in _proof.Providers)
+                    {
+                        <a class="hp-account-link" href="@OidcConfirm.SignInsUrl(provider.Id, HttpContext.Request.PathBase + OidcConfirm.SignInsPage)">Confirm with @provider.Name</a>
+                    }
                 </div>
             </form>
         }
@@ -262,6 +277,9 @@
 
     [SupplyParameterFromForm(FormName = "totp-confirm")]
     private string? ConfirmCode { get; set; }
+
+    [SupplyParameterFromForm(FormName = "totp-start")]
+    private string? StartPassword { get; set; }
 
     [SupplyParameterFromForm(FormName = "totp-disable")]
     private string? DisableCode { get; set; }
@@ -308,7 +326,7 @@
     private bool _hasTwoFactor;
     private string? _providerTwoStep;
     private string? _sensitiveActions;
-    private StepUpProvider? _confirmFirst;
+    private SignInProofOffer _proof = SignInProofOffer.None;
     private bool _expiredConfirmPosted;
     private string? _enrollSecret;
     private string? _enrollUri;
@@ -319,9 +337,10 @@
 
     private CancellationToken Aborted => HttpContext.RequestAborted;
 
-    // The secret being set up travels in the form, encrypted, bound to this user and short-lived.
+    // The secret being set up travels in the form, encrypted, short-lived, and bound to this account, the session that
+    // confirmed it's them and the security stamp it did that under.
     private ITimeLimitedDataProtector EnrollProtector =>
-        DataProtection.CreateProtector("HomePort.Totp.Enroll").ToTimeLimitedDataProtector();
+        DataProtection.CreateProtector("HomePort.Totp.Enroll.v2").ToTimeLimitedDataProtector();
 
     protected override async Task OnInitializedAsync()
     {
@@ -335,7 +354,12 @@
         // Blazor only runs a form's handler if that form is on the page, so keep showing the set-up form while it's posted.
         if (_user is not null && !_hasTwoFactor && ReadEnrollToken() is { } secret)
         {
-            ShowEnrollment(secret);
+            ShowEnrollment(secret, _user.SecurityStamp);
+        }
+
+        if (_user is not null && !_hasTwoFactor)
+        {
+            _proof = await SignInProof.OfferAsync(HttpContext.RequestServices, CurrentUser.From(HttpContext), Aborted);
         }
 
         _expiredConfirmPosted = EnrollToken is not null && _enrollSecret is null;
@@ -455,20 +479,24 @@
 
     private async Task StartAsync()
     {
-        if (_user is null || !await MaySetUpAsync())
+        if (_user is null || _hasTwoFactor)
         {
             return;
         }
 
-        ShowEnrollment(Totp.NewSecret());
-    }
+        var (stamp, problem) = await SignInProof.CheckAsync(HttpContext, CurrentUser.From(HttpContext), code: null, StartPassword);
+        if (stamp is null)
+        {
+            _error = problem switch
+            {
+                SignInProofProblem.WrongPassword => new FormError("security-error", "That password isn't right. Nothing was changed.", "totp-start-password"),
+                SignInProofProblem.Wait => new FormError("security-error", "Too many wrong tries, or it couldn't be checked right now. Wait a few minutes and try again."),
+                _ => new FormError("security-error", "Confirm it's you before you set up two-factor sign-in.", _proof.Password ? "totp-start-password" : null),
+            };
+            return;
+        }
 
-    // An Admin who could confirm with single sign-on does that first (StepUp.ConfirmBeforeCodeAsync).
-    private async Task<bool> MaySetUpAsync()
-    {
-        var caller = CurrentUser.From(HttpContext);
-        _confirmFirst = await StepUp.ConfirmBeforeCodeAsync(HttpContext.RequestServices, _user!.Id, caller.GroupId, caller.SessionId, Aborted);
-        return _confirmFirst is null;
+        ShowEnrollment(Totp.NewSecret(), stamp);
     }
 
     private async Task ConfirmAsync()
@@ -480,15 +508,10 @@
             return;
         }
 
-        if (!await MaySetUpAsync())
-        {
-            return;
-        }
-
         if (Totp.Match(secret, ConfirmCode, Time.GetUtcNow(), null) is not { } step)
         {
             _error = new FormError("security-error", "That code didn't work. Check the time on your phone and try the next code.", "totp-confirm-code");
-            ShowEnrollment(secret);
+            ShowEnrollment(secret, _user.SecurityStamp);
             return;
         }
 
@@ -501,6 +524,16 @@
             {
                 _hasTwoFactor = true;
                 _error = new FormError("security-error", "Two-factor sign-in is already on.");
+                return;
+            }
+
+            // A new password or a sign-out everywhere since: whoever confirmed it then may not be the one here now.
+            var confirmed = _user.SecurityStamp;
+            await Db.Entry(_user).ReloadAsync(Aborted);
+            if (_user.SecurityStamp != confirmed)
+            {
+                _enrollSecret = null;
+                _error = new FormError("security-error", "Your account changed meanwhile. Please start again.");
                 return;
             }
 
@@ -550,12 +583,15 @@
         _message = "Two-factor sign-in is off.";
     }
 
-    private void ShowEnrollment(string secret)
+    private void ShowEnrollment(string secret, string stamp)
     {
         _enrollSecret = secret;
         _enrollUri = Totp.OtpAuthUri("HomePort", _user!.Username, secret);
-        _enrollToken = EnrollProtector.Protect($"{_user.Id}:{secret}", EnrollLifetime);
+        _enrollToken = EnrollProtector.Protect(string.Join(':', EnrollmentFor(stamp), secret), EnrollLifetime);
     }
+
+    private string EnrollmentFor(string stamp) =>
+        string.Join(':', _user!.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), SessionConsole.Handle(CurrentUser.From(HttpContext).SessionId ?? string.Empty), stamp);
 
     private string? ReadEnrollToken()
     {
@@ -566,8 +602,9 @@
 
         try
         {
-            var parts = EnrollProtector.Unprotect(EnrollToken).Split(':', 2);
-            return parts.Length == 2 && parts[0] == _user!.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) ? parts[1] : null;
+            var token = EnrollProtector.Unprotect(EnrollToken);
+            var end = token.LastIndexOf(':');
+            return end > 0 && token[..end] == EnrollmentFor(_user!.SecurityStamp) ? token[(end + 1)..] : null;
         }
         catch (System.Security.Cryptography.CryptographicException)
         {

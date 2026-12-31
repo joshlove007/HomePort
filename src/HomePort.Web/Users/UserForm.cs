@@ -254,6 +254,13 @@ internal static class UserFormSave
             return new AdminError(StatusCodes.Status404NotFound, "User was not found");
         }
 
+        // Their own takes their current password, which only the account page asks for.
+        if (caller.Id == id && caller.SessionId is not null)
+        {
+            return new AdminError(StatusCodes.Status409Conflict,
+                "Change your own password under Account > Security, with your current one. If you don't know it, ask another Admin or use \"admin set-password\" on the server.");
+        }
+
         if (!UserRules.HasHomePortPassword(user))
         {
             return new AdminError(StatusCodes.Status409Conflict, "This account has no HomePort password to reset");

@@ -296,34 +296,6 @@ public sealed class StepUpGapsTests : IDisposable
     }
 
     [Fact]
-    public async Task An_admin_who_could_confirm_with_single_sign_on_does_so_before_setting_up_a_code()
-    {
-        await _test.ConfigureAsync();
-        var admin = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
-        await _test.WithDbAsync(async db =>
-        {
-            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = admin.Id, Linked = DateTime.UtcNow.AddDays(-1) });
-            return await db.SaveChangesAsync(Ct);
-        });
-        await _test.WithDbAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct));
-        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
-        using var client = _test.Client();
-        using (var signedIn = await _test.SignInAsync(client))
-        {
-            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
-        }
-
-        var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
-        await using var scope = _test.App.Services.CreateAsyncScope();
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, session, Ct));
-
-        _test.Time.Offset = TimeSpan.FromHours(2);
-        Assert.Equal("keycloak", (await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, session, Ct))?.Id);
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.User, session, Ct));
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, null, Ct));
-    }
-
-    [Fact]
     public async Task Removing_your_last_way_to_confirm_needs_that_sign_in_to_count()
     {
         await _test.ConfigureAsync();
