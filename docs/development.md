@@ -2092,6 +2092,9 @@ an old copy) goes in `PendingRestore.ClearedTables`; a new folder of uploads und
   ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
   does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
   never with your own comparison, so the check and the save always agree.
+- `ApplyAsync` takes the spaces and line breaks off the ends of keys, tokens and client secrets, which come along when
+  they're pasted. It goes by the name, so end it in `apiKey`, `token` or `clientSecret`. Passwords stay as typed, since a
+  space can be part of one. Check or compare a typed value after `SecretStore.Cleaned(name, value)`, as it will be stored.
 - A stored credential only stays with the address it was saved for (`Settings/CredentialBindings`): a change to the URL
   (the directory's servers, an OIDC discovery URL or tenant) or weaker TLS needs it typed again or cleared. The config
   API, the importer and the settings pages all apply it; a page compares its form with the stored settings using

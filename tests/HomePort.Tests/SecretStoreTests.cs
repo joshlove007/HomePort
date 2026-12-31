@@ -1,5 +1,8 @@
 using System.Text;
 using HomePort.Data;
+using HomePort.Import;
+using HomePort.Web.Mail;
+using HomePort.Web.SecurityAlerts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -43,6 +46,35 @@ public sealed class SecretStoreTests : IClassFixture<HomePortFactory>
 
         await secrets.ApplyAsync("ldap.bindPassword", "", cancel);
         Assert.Null(await secrets.GetAsync("ldap.bindPassword", cancel));
+    }
+
+    // Spaces come along when a key is pasted; a password may really start or end with one.
+    [Fact]
+    public async Task Keys_and_tokens_are_stored_without_the_spaces_around_them_and_passwords_as_typed()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        var cancel = TestContext.Current.CancellationToken;
+        string[] asTyped =
+        [
+            "ldap.bindPassword", "sso.seerr.fallbackPassword", "homepage.plex.machineId", "homepage.unifi.password", "homepage.qbittorrent.password",
+            "homepage.calendar.ical", "homepage.nzbget.password", "homepage.transmission.password", "homepage.deluge.password", "homepage.rtorrent.password",
+            "homepage.utorrent.password", "homepage.jdownloader.password", "homepage.pihole.token", "homepage.adguard.password", "compat.organizrHash",
+            "signin.registrationPassword", MailSettings.PasswordSecret, SettingsMap.UnmappedSecretName("someApp.token"),
+        ];
+        var names = SettingsMap.Secrets.Select(secret => secret.Name)
+            .Concat([MailSettings.PasswordSecret, SettingsMap.UnmappedSecretName("someApp.token"), SecurityAlertSettings.WebhookSecretName, SecurityAlertSettings.NtfyTokenName,
+                "homepage.homeassistant.token", "homepage.immich.apiKey", "homepage.nextcloud.token"]).ToList();
+
+        Assert.Equal(asTyped.Order(), names.Where(name => SecretStore.Cleaned(name, " a b\n") == " a b\n").Order());
+        Assert.All(names.Except(asTyped), name => Assert.Equal("a b", SecretStore.Cleaned(name, " a b\n")));
+
+        await secrets.ApplyAsync("sso.seerr.apiKey", " synthetic\r\n", cancel);
+        await secrets.ApplyAsync("ldap.bindPassword", " synthetic ", cancel);
+        Assert.Equal(("synthetic", " synthetic "), (await secrets.GetAsync("sso.seerr.apiKey", cancel), await secrets.GetAsync("ldap.bindPassword", cancel)));
+        await secrets.ApplyAsync("sso.seerr.apiKey", " ", cancel);
+        Assert.False(await secrets.ExistsAsync("sso.seerr.apiKey", cancel));
+        await secrets.RemoveAsync("ldap.bindPassword", cancel);
     }
 
     [Fact]
