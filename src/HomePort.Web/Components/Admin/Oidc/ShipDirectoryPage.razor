@@ -155,7 +155,8 @@
                                                         @if (row.NeedsTick && !_stored.On)
                                                         {
                                                             <MudCheckBox T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true"
-                                                                         Label="@($"The account {row.Name} is this person")" />
+                                                                         Label="@(row.IsBlockedNow && !row.IsOldAccount ? $"Let {row.Name} in again" : $"The account {row.Name} is this person")" />
+                                                            <span>@row.Compare </span>
                                                         }
                                                         @if (row.MaybeNotAPerson)
                                                         {
@@ -246,6 +247,7 @@
     // The Admins and Co-Admins matched by user name that somebody looked at, before turning it on.
     private readonly HashSet<int> _ticks = [];
     private bool _turningOn;
+    private int _signedOut;
     private StepUpField? _onField;
     private bool _onReady;
 
@@ -366,6 +368,7 @@
             _ticks.Clear();
             if (_snapshot is not null)
             {
+                _signedOut = await ReadAsync(db => ShipSwitch.CountSignedOutAsync(db, _issuer!, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
                 _local = await ReadAsync(db => ShipDirectoryAdmin.LocalStateAsync(db, new SettingsStore(db, Time), _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
             }
 
@@ -624,12 +627,12 @@
             {
                 @if (!_turningOn)
                 {
-                    <MudText Typo="Typo.body2" Class="mb-3">Everything is ready. Read through the changes below first.</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-3">Everything is ready. Read through the changes below first. @SignedOutText</MudText>
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => _turningOn = true" Disabled="_busy">Turn on</MudButton>
                 }
                 else
                 {
-                    <MudText Typo="Typo.body2" Class="mb-2">@Summary(plan) HomePort makes a backup first, and you can turn this off again.</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-2">@Summary(plan) @SignedOutText HomePort makes a backup first, and you can turn this off again.</MudText>
                     <StepUpField AllowWithoutFactor="true" @ref="_onField" @bind-Ready="_onReady" ConfirmLabel="Yes, follow SHIP" />
                     <div class="d-flex gap-2 mt-3">
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="TurnOnAsync" Disabled="@(_busy || !_onReady)">Turn on now</MudButton>
@@ -652,7 +655,12 @@
 
     private static RenderFragment LinkButton(string text, string href) => @<MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@href">@text</MudButton>;
 
-    private static string Summary(ShipPlan plan)
+    // Whoever is signed in another way than with this SHIP.
+    private string SignedOutText =>
+        (_signedOut > 0 ? $"{Count(_signedOut, "person has", "people have")} to sign in again, with SHIP. " : null) +
+        (_callerIsLocal ? null : "You stay signed in. If you didn't sign in with SHIP, that's for a day at most.");
+
+    private string Summary(ShipPlan plan)
     {
         var parts = new List<string>();
         void Add(int count, string one, string many)
@@ -663,10 +671,10 @@
             }
         }
 
-        Add(plan.Rows.Count(r => r.IsLoss && r.After is null), "account loses access", "accounts lose access");
+        Add(plan.Rows.Count(r => (r.IsLoss && r.After is null) || (r is { IsOldAccount: true, Before: not null } && !_ticks.Contains(r.AccountId!.Value))), "account loses access", "accounts lose access");
         Add(plan.Rows.Count(r => r.IsLoss && r.After is not null), "account gets a lower level", "accounts get a lower level");
         Add(plan.Rows.Count(r => r.Outcome == ShipOutcome.LevelChange && !r.IsLoss), "account gets a higher level", "accounts get a higher level");
-        Add(plan.Rows.Count(r => r.Outcome == ShipOutcome.GetsAccessBack), "account gets access back", "accounts get access back");
+        Add(plan.Rows.Count(r => r.Outcome == ShipOutcome.GetsAccessBack && (!r.NeedsTick || _ticks.Contains(r.AccountId!.Value))), "account gets access back", "accounts get access back");
         Add(plan.Rows.Count(r => r.Outcome == ShipOutcome.NewAccount), "new account is made", "new accounts are made");
         return parts.Count == 0 ? "Nobody's access changes." : string.Join(", ", parts) + ".";
     }
@@ -699,11 +707,12 @@
                     }
                     @if (following.Matches.Count > 0)
                     {
-                        <MudText Typo="Typo.body2" Class="mb-1 mt-2">These accounts have the same user name as somebody in SHIP. Tick the ones that are the same person. If a blocked account was somebody else's, delete it on Admin, Users, and the person in SHIP gets a new one.</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-1 mt-2">These accounts have the same user name as somebody in SHIP. Tick the ones that are the same person. If an old account was somebody else's, delete it on Admin, Users, and the person in SHIP gets a new one.</MudText>
                         @foreach (var row in following.Matches)
                         {
                             <MudCheckBox T="bool" Value="_approved.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_approved, row.AccountId!.Value, on))" Dense="true"
-                                         Label="@($"The account {row.Name} is {row.DisplayName ?? row.ShipName}, and becomes {LevelName(row.After)}")" />
+                                         Label="@($"{row.Name} is the same person, and {(row.After is null ? "has no access in SHIP now" : $"becomes {LevelName(row.After)}")}")" />
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@row.Compare</MudText>
                         }
                     }
                     @if (_approved.Count > 0)
@@ -729,7 +738,7 @@
                         <MudRadio T="bool" Value="true" Dense="true">Put back as before</MudRadio>
                     </MudRadioGroup>
                     <MudText Typo="Typo.body2" Class="mt-2">Old HomePort passwords work again. @(_putBack
-                        ? "Accounts that came from SHIP are disabled, and they work again when you turn this back on. Whoever SHIP disabled stays disabled, unless you tick them."
+                        ? "Accounts that came from SHIP are disabled, and when you turn this back on you choose who gets in again. Whoever SHIP disabled stays disabled, unless you tick them."
                         : "Accounts that came from SHIP have none, so they keep signing in with SHIP. Whoever SHIP disabled stays disabled.")</MudText>
                     @if (_undo is { } undo)
                     {

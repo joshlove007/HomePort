@@ -74,12 +74,14 @@ internal static class ShipDirectoryAdmin
                 u.GroupId,
                 u.Disabled,
                 u.Locked,
+                u.LastLogin,
                 u.IdentifiersTrusted,
                 u.DirectoryObjectId,
                 u.IsLocalAccount,
                 OwnPassword = u.PasswordHash != null && u.PasswordFromDirectory != true,
             })
             .ToListAsync(cancellationToken);
+        var following = (await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
         var followed = await db.ShipAccounts.AsNoTracking().ToDictionaryAsync(a => a.UserId, cancellationToken);
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var jellyfin = await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
@@ -93,7 +95,10 @@ internal static class ShipDirectoryAdmin
                     // Who HomePort followed them as before counts like an earlier sign-in.
                     OldShipIds = followed.GetValueOrDefault(u.Id)?.ShipId is { } known ? [.. ShipIds(links[(u.Id, false)]).Append(known).Distinct()] : ShipIds(links[(u.Id, false)]),
                     FollowedAs = followed.GetValueOrDefault(u.Id)?.ShipId,
+                    WasUnmatched = followed.TryGetValue(u.Id, out var before) && before.ShipId is null,
                     Locked = u.Locked,
+                    LastSignIn = u.LastLogin,
+                    AsksBack = u.Disabled && !following,
                     BlockedByShip = u.Disabled && followed.GetValueOrDefault(u.Id)?.BlockedReason is not null,
                 }),
             ],
