@@ -1031,8 +1031,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
-  unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title (4
-  inline at most, the rest and anything that doesn't fit under More; one Sections menu at 700px and below), the badge on
+  unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
+  (every one that fits, the rest under More; one Sections menu at 700px and below), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
   under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent
