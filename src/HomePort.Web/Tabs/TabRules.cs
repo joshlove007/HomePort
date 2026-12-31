@@ -67,12 +67,19 @@ internal static class TabRules
     /// <summary>At least one address, and each one a browser can open. A HomePort page's address only names the page.</summary>
     public static AdminError? CheckUrls(Tab tab) =>
         string.IsNullOrWhiteSpace(tab.Url) && string.IsNullOrWhiteSpace(tab.LocalUrl) ? AdminError.NotSupplied("Tab url or url_local")
-        : tab.Type == TabType.Internal || (IsAddressOrEmpty(tab.Url) && IsAddressOrEmpty(tab.LocalUrl)) ? null
-        : new AdminError(StatusCodes.Status422UnprocessableEntity, AddressMessage);
+        : tab.Type != TabType.Internal && (UrlProblem(tab.Url) ?? UrlProblem(tab.LocalUrl)) is { } problem ? new AdminError(StatusCodes.Status422UnprocessableEntity, problem)
+        : null;
 
     public const string AddressMessage = "Use a full web address, such as https://plex.example.com, or a path that starts with /";
 
-    internal static bool IsAddressOrEmpty(string? url) => string.IsNullOrWhiteSpace(url) || TabUrls.IsAddress(url);
+    public const string ApiMessage = "That address is part of HomePort's API, not a page. Use the address of a page or an app";
+
+    /// <summary>What's wrong with one address, or null (an empty one is fine here).</summary>
+    internal static string? UrlProblem(string? url) =>
+        string.IsNullOrWhiteSpace(url) ? null
+        : !TabUrls.IsAddress(url) ? AddressMessage
+        : TabUrls.IsApiPath(url) ? ApiMessage
+        : null;
 
     public static AdminError? CheckImage(string? image) =>
         string.IsNullOrWhiteSpace(image) ? AdminError.NotSupplied("Tab image") : null;

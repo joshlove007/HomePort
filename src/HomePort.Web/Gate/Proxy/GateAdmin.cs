@@ -33,6 +33,15 @@ public sealed class GateAppForm
     /// <summary>Path rules as edited; copies, so editing never changes a loaded app.</summary>
     public List<GatePathRule> PathRules { get; set; } = [];
 
+    /// <summary>
+    /// Header rules as edited; copies too. A stored secret's value is <see cref="SecretStore.Masked"/>
+    /// (<see cref="GateHeaderRules.ForForm"/>), which keeps it.
+    /// </summary>
+    public List<GateHeaderRule> HeaderRules { get; set; } = [];
+
+    /// <summary>Secret header values typed in this form, by their rule's new key; set by the check, stored after the save.</summary>
+    internal IReadOnlyDictionary<string, string> NewHeaderSecrets { get; set; } = new Dictionary<string, string>();
+
     /// <summary>The mode or a path rule lets LAN clients in, so the app's own LAN networks matter (the form shows them).</summary>
     public bool NeedsLanNetworks => Mode is GateMode.Lan or GateMode.LanOnly || PathRules.Any(rule => rule.Access == GatePathAccess.LanOnly);
 
@@ -202,7 +211,8 @@ internal static class GateAdmin
         return null;
     }
 
-    public static async Task<AdminError?> SaveAppAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, GateAppForm form)
+    public static async Task<AdminError?> SaveAppAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, GateAppForm form, SecretStore? secrets = null)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -217,6 +227,7 @@ internal static class GateAdmin
 
         var opening = await OpeningAsync(db, app!);
         await db.SaveChangesAsync();
+        await GateHeaderRules.SaveSecretsAsync(secrets, form.NewHeaderSecrets);
         AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
         if (opening is not null)
         {
@@ -364,6 +375,11 @@ internal static class GateAdmin
             changed.Add(nameof(GatedApp.PathRules));
         }
 
+        if (entry.ComplexCollection(a => a.HeaderRules).IsModified)
+        {
+            changed.Add(nameof(GatedApp.HeaderRules));
+        }
+
         return (app, changed, null);
     }
 
@@ -489,6 +505,14 @@ internal static class GateAdmin
             return (null, new AdminError(StatusCodes.Status409Conflict, $"{host} is already gated."));
         }
 
+        var saved = form.Id is { } savedId ? await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == savedId) : null;
+        var moved = saved is not null && GateHeaderRules.Moved(saved.BackendUrl, saved.AcceptAnyCertificate, backend.AbsoluteUri, form.AcceptAnyCertificate);
+        var (headers, newSecrets, badHeader) = GateHeaderRules.Parse(form.HeaderRules, saved?.HeaderRules ?? [], moved);
+        if (badHeader is not null)
+        {
+            return Fail($"Header rule: {badHeader}");
+        }
+
         GatedApp app;
         if (form.Id is { } id)
         {
@@ -507,6 +531,13 @@ internal static class GateAdmin
         {
             app = new GatedApp { Host = host, BackendUrl = backend.AbsoluteUri };
             db.GatedApps.Add(app);
+        }
+
+        form.NewHeaderSecrets = newSecrets;
+        if (!GateHeaderRules.Same(app.HeaderRules, headers))
+        {
+            await GateHeaderRules.DropSecretsAsync(db, app.HeaderRules, headers);
+            app.HeaderRules = headers;
         }
 
         app.Host = host;
@@ -585,6 +616,7 @@ internal static class GateAdmin
             return null;
         }
 
+        await GateHeaderRules.DropSecretsAsync(db, app.HeaderRules, []);
         db.GatedApps.Remove(app);
         await db.GateHandshakeCodes.Where(c => c.AppId == id).ExecuteDeleteAsync();
         // An app made for a tab: the tab opens the app's own address again, in a new window, rather than one that's gone.
@@ -618,6 +650,7 @@ internal static class GateAdmin
         LanCidrs = string.Join(", ", app.LanCidrs),
         PathPrefixes = string.Join(", ", app.PathPrefixes),
         PathRules = [.. app.PathRules.Select(rule => new GatePathRule { Prefix = rule.Prefix, Access = rule.Access, MinGroupId = rule.MinGroupId })],
+        HeaderRules = GateHeaderRules.ForForm(app.HeaderRules),
         PreserveHost = app.PreserveHost,
         PassPortalCookies = app.PassPortalCookies,
         ForwardCookies = app.ForwardCookies,

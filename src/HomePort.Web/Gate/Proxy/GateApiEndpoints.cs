@@ -34,6 +34,9 @@ internal static class GateApiEndpoints
 
     internal sealed record GatePathView(string Prefix, string Access, int? Group);
 
+    /// <summary>A header rule in the import file's words; a stored secret's value is always <c>***Secure***</c>.</summary>
+    internal sealed record GateHeaderView(string On, string Action, string Name, string? Value, bool Secret);
+
     internal sealed record GateHealthView(string Status, int? StatusCode, string? Problem, DateTimeOffset? Checked, bool Served);
 
     /// <summary>
@@ -46,11 +49,15 @@ internal static class GateApiEndpoints
         IReadOnlyList<GatePathView> Paths, bool AcceptAnyCertificate, bool AllowLocalBackend, bool PreserveHost, bool PassPortalCookies,
         bool HostOnlyCookie, string Framing, IReadOnlyList<string> ExtraFrameAncestors, bool FixHttpRedirects, bool IdentityHeaders, bool InjectBar, string BarStyle,
         string ForwardCookies, IReadOnlyList<string> CookieAllowList, int ActivityTimeoutSeconds, int? ConnectTimeoutSeconds,
-        int? MaxRequestBodyMegabytes, bool SameOriginConfirmed, bool Enabled, bool Maintenance, string? MaintenanceMessage, string WhoGetsIn,
+        int? MaxRequestBodyMegabytes, bool SameOriginConfirmed, bool Enabled, bool Maintenance, string? MaintenanceMessage, IReadOnlyList<GateHeaderView> HeaderRules, string WhoGetsIn,
         GateHealthView? Health)
     {
+        /// <summary>The secrets' keys, never shown: a new value gets a new key, so replacing a secret changes the ETag too.</summary>
         [JsonIgnore]
-        public string ETag => ETags.For(this with { Health = null });
+        public string? SecretKeys { get; init; }
+
+        [JsonIgnore]
+        public string ETag => SecretKeys is { Length: > 0 } keys ? ETags.For(new { App = this with { Health = null }, keys }) : ETags.For(this with { Health = null });
     }
 
     internal sealed record GateAppList(IReadOnlyList<GateAppView> Items);
@@ -273,6 +280,21 @@ internal static class GateApiEndpoints
             return new(null, null, Problem("This app follows its tab: change its host and group in the tab editor."));
         }
 
+        if (patch.HeaderRules?.FirstOrDefault(rule => rule.HasPlainSecret) is { } secretRule)
+        {
+            // HighRiskNotes is only set while a plan is made, previewed or applied.
+            if (call.HighRiskNotes is not null)
+            {
+                return new(null, null, Problem($"{secretRule.Name}: {GateImport.NoPlainSecret}"));
+            }
+
+            if (!call.Allows(AgentScopes.SecretsWrite))
+            {
+                return new(null, null, new AdminError(StatusCodes.Status403Forbidden,
+                    "Setting a secret header value needs a token with secrets:write, or an Admin on the gate page.", Code: "auth.scope"));
+            }
+        }
+
         var users = context.Names.Users.Select(pair => (pair.Key, pair.Value)).ToList();
         var form = GateAdmin.ToForm(existing, context.Names.Users.Keys.ToHashSet(), context.Names.Groups.Select(g => g.Id).ToHashSet());
         form.Host = patch.Host ?? form.Host;
@@ -308,8 +330,14 @@ internal static class GateApiEndpoints
             return new(null, null, trusted);
         }
 
+        if (GateImport.ChangesHeaders(changed) && AppRisk(call, pastOwn, HeaderRulesRisk) is { } headers)
+        {
+            return new(null, null, headers);
+        }
+
         var opening = await GateAdmin.OpeningAsync(db, app!);
         await db.SaveChangesAsync(cancellationToken);
+        await GateHeaderRules.SaveSecretsAsync(call.Services.GetRequiredService<SecretStore>(), form.NewHeaderSecrets, cancellationToken);
         AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
         if (opening is not null)
         {
@@ -529,8 +557,12 @@ internal static class GateApiEndpoints
         app.Enabled,
         app.Maintenance,
         app.MaintenanceMessage,
+        [.. GateHeaderRules.ForForm(app.HeaderRules).Select(rule => new GateHeaderView(GateHeaderRules.DirectionName(rule.Direction), GateHeaderRules.ActionName(rule.Action), rule.Name, rule.Value, rule.Secret))],
         GateSummary.For(app, context.GateLan, context.Names).Text,
-        HealthView(app.Id, context.Health, context.Config));
+        HealthView(app.Id, context.Health, context.Config))
+    {
+        SecretKeys = string.Join(',', app.HeaderRules.Select(rule => rule.SecretKey).OfType<string>()),
+    };
 
     private static GateHealthView HealthView(int id, GateHealth health, GateConfig config)
     {
@@ -667,10 +699,12 @@ internal static class GateApiEndpoints
     internal const string IdentityHeadersRisk =
         "Sending the app who's signed in (Remote-User headers), which widens what it trusts: it must be reachable only through HomePort";
 
-    /// <summary>The import's High-risk part, as a token's refusal and a plan's reason say it.</summary>
-    internal const string ImportRisk = "Adding apps, changing who gets in, or sending an app who's signed in";
+    internal const string HeaderRulesRisk = "Changing the headers an app gets or sends (header rules)";
 
-    /// <summary>An import that adds apps, changes who gets into one, turns on an app's identity headers or replaces the gate's LAN networks.</summary>
+    /// <summary>The import's High-risk part, as a token's refusal and a plan's reason say it.</summary>
+    internal const string ImportRisk = "Adding apps, changing who gets in, sending an app who's signed in, or changing header rules";
+
+    /// <summary>An import that adds apps, changes who gets into one, turns on an app's identity headers, changes header rules or replaces the gate's LAN networks.</summary>
     internal static bool IsHighRisk(GateImportPlan? plan) => plan is not null && (plan.LanChange is not null || plan.Changes.Any(change => change.ChangesAccess));
 
     /// <summary>Loads the gate's saved apps and settings into the running gate, then checks the backends again.</summary>

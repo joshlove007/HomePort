@@ -823,6 +823,15 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
   and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only
   `{"state": "up"|"down"|"unknown"}`, never a status code, body or timing, and nothing is audited.
+- **Up/down dots.** A tab with "Show whether it's up or down" on (`Tab.Ping`) whose app the gate checks, proxied or
+  forward-auth, has a dot on its icon in the sidebar, the launcher and the front door's start page (`MenuTab.Health`,
+  `TabLink.razor`). It repeats what `GateHealth`'s last round saw (unknown before the first one, and after a timeout), so
+  a tab the gate doesn't check has no dot and nothing is contacted for it. The tab's address must be the app's, with
+  HomePort's own scheme and port (another port is another service, `PortalMenu.HealthRouteFor`), and the gate must let the
+  person in there (`GateRules.LetsIn`); `Tab.PingUrl` is only kept for the
+  Organizr-compatible routes and the API. Each state has its own shape, and its words follow the name for screen readers.
+  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"unknown"}`, the caller's own tabs only) once a
+  minute while the page is visible; that request never renews the session cookie or counts as "Last active" (`SessionCookie.IsUnattended`). No answer turns the dots to unknown.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
   `portal.js` shows the failure panel straight away instead of loading the app ("<app> can't be shown inside
@@ -1031,8 +1040,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
-  unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title (4
-  inline at most, the rest and anything that doesn't fit under More; one Sections menu at 700px and below), the badge on
+  unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
+  (every one that fits, the rest under More; one Sections menu at 700px and below), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
   under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent
@@ -1831,7 +1840,7 @@ SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`
 `calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
 
 Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
-register in the Trakt app; the settings page shows it). The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+register in the Trakt app; the settings page shows it). The page's Connect button starts it, with a one-time ticket. The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
 `TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
 replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
 

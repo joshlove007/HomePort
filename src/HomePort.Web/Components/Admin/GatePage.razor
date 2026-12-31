@@ -464,7 +464,7 @@
         await RunAsync(async () =>
         {
             var error = await ChangeInScopeAsync((services, caller) =>
-                GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, form), $"Saved {form.Host}");
+                GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, form, services.GetRequiredService<SecretStore>()), $"Saved {form.Host}");
             if (error is null)
             {
                 CloseEditor();

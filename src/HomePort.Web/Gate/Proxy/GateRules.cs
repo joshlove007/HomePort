@@ -34,6 +34,18 @@ internal static class GateRules
         (GroupLevels.Allows(caller.GroupId, access.MinGroupId) ||
          (access.UseAllowLists && (route.AllowedUserIds.Contains(id) || route.AllowedGroupIds.Contains(caller.GroupId))));
 
+    /// <summary>
+    /// Whether the gate would let <paramref name="caller"/> open <paramref name="path"/> (as in the browser's address, the
+    /// prefix included) from where this request comes from: the check of <see cref="GateMiddleware"/>, for HomePort's own pages.
+    /// </summary>
+    public static bool LetsIn(HttpContext http, GateRoute route, Auth.CurrentUser caller, PathString path)
+    {
+        var access = GatePathRules.Access(route, route.AppPath(path));
+        var lan = IsLan(route, http, http.RequestServices.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks());
+        var identity = ForwardAuthIdentity.Guest with { UserId = caller.Id, GroupId = caller.GroupId };
+        return !access.Refuses(lan) && (!access.NeedsSignIn(lan) || IsAllowed(route, identity, access));
+    }
+
     /// <summary>Whether the client is on the app's LAN networks (see <see cref="IsLan"/>).</summary>
     public static bool IsLan(GateRoute route, HttpContext http, IReadOnlyList<IPNetwork> trustedProxies) =>
         IsLan(ClientAddress(http), route.LanNetworks, trustedProxies);
@@ -122,7 +134,8 @@ internal static class GateRules
     /// <summary>
     /// Whether another site's page made this request to <paramref name="host"/>. Browsers say so in <c>Sec-Fetch-Site</c>,
     /// except Chromium on a WebSocket handshake; that always names its page in <c>Origin</c>, which must then be the app's
-    /// own host or one the shared cookie (<paramref name="sharedCookieDomain"/>) reaches. Neither header: not a browser's page.
+    /// own host or one the shared cookie (<paramref name="sharedCookieDomain"/>) reaches, with a scheme that
+    /// fits. Neither header: not a browser's page.
     /// </summary>
     public static bool IsCrossSite(HttpRequest request, string host, string? sharedCookieDomain)
     {
@@ -136,7 +149,7 @@ internal static class GateRules
             return false;
         }
 
-        return !Uri.TryCreate(origin, UriKind.Absolute, out var page) ||
+        return !Uri.TryCreate(origin, UriKind.Absolute, out var page) || Hosting.PageConnectionOrigin.IsHttpPageOnHttps(request, page) ||
             GateSettings.NormalizeHostName(page.IdnHost).Trim('[', ']') is var name &&
             name != GateSettings.NormalizeHostName(host).Trim('[', ']') && !AppAddresses.CookieReaches(sharedCookieDomain, name);
     }

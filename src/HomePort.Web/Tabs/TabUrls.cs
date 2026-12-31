@@ -115,6 +115,10 @@ internal static partial class TabUrls
                (SchemeAndHost().IsMatch(absolute) && Uri.TryCreate(absolute, UriKind.Absolute, out var parsed) && parsed.Host.Length > 0);
     }
 
+    /// <summary>Whether <paramref name="url"/> is a path in HomePort's API. The portal checks full addresses, on the host it's opened on (<see cref="PortalMenu"/>).</summary>
+    public static bool IsApiPath(string url) =>
+        Auth.ReturnUrls.OpensOwnApi(new DefaultHttpContext().Request, null, Variable().Replace(url, "x"));
+
     [GeneratedRegex(@"^https?://[^/?#\s]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SchemeAndHost();
 

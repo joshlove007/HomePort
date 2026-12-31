@@ -393,7 +393,8 @@ internal static class AppAddresses
             }
 
             var app = await db.GatedApps.FindAsync(old.Id);
-            db.GatedApps.Remove(app!);
+            await GateHeaderRules.DropSecretsAsync(db, app!.HeaderRules, []);
+            db.GatedApps.Remove(app);
             await db.GateHandshakeCodes.Where(c => c.AppId == old.Id).ExecuteDeleteAsync();
             if (PointsAt(tab.Url, old))
             {
@@ -506,6 +507,18 @@ internal static class AppAddresses
             row.Mode = appSignsIn ? GateMode.Open : GateMode.Gate;
         }
 
+        // A stored secret only goes where it was saved for (GateHeaderRules.Moved): a new address starts without it.
+        var clearsSecrets = !created && row.HeaderRules.Any(rule => rule.SecretKey is not null) &&
+            GateHeaderRules.Moved(row.BackendUrl, row.AcceptAnyCertificate, plan.Backend!, row.AcceptAnyCertificate);
+        if (clearsSecrets)
+        {
+            await GateHeaderRules.DropSecretsAsync(db, row.HeaderRules, []);
+            var headers = GateHeaderRules.ForForm(row.HeaderRules);
+            headers.Where(rule => rule.Secret).ToList().ForEach(rule => rule.Value = null);
+            row.HeaderRules = headers;
+            notes.Add("Its address changed, so the secret values in its header rules were cleared. Type them again on Admin > Gate.");
+        }
+
         row.BackendUrl = plan.Backend!;
         row.MinGroupId = GroupFor(tab);
         row.AllowLocalBackend |= request.AllowLocalBackend;
@@ -518,6 +531,11 @@ internal static class AppAddresses
         row.SameOriginConfirmed |= row.PathPrefix is not null;
         var changed = created ? null : db.Entry(row).Properties.Where(p => p.IsModified)
             .Select(p => p.Metadata.Name == nameof(GatedApp.Mode) ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})" : p.Metadata.Name).ToList();
+        if (clearsSecrets)
+        {
+            changed!.Add(nameof(GatedApp.HeaderRules));
+        }
+
         tab.Url = plan.Address;
         var opening = await GateAdmin.OpeningAsync(db, row);
         await db.SaveChangesAsync();
@@ -605,6 +623,7 @@ internal static class AppAddresses
 
         foreach (var app in apps)
         {
+            await GateHeaderRules.DropSecretsAsync(db, app.HeaderRules, []);
             db.GatedApps.Remove(app);
             await db.GateHandshakeCodes.Where(c => c.AppId == app.Id).ExecuteDeleteAsync();
             AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(app, tab, ["removed with its tab"]), via);

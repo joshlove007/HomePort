@@ -215,6 +215,51 @@ public sealed class DatabaseTests
     }
 
     [Fact]
+    public async Task Gated_apps_that_existed_before_header_rules_keep_working_with_none()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-header-rules-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using (var db = new HomePortDb(options))
+            {
+                var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+                var all = db.Database.GetMigrations().ToList();
+                var headers = all.FindIndex(m => m.EndsWith("_AddGateHeaderRules", StringComparison.Ordinal));
+                Assert.True(headers > 0, "The header rules migration is missing");
+                await migrator.MigrateAsync(all[headers - 1], cancel);
+
+                var connection = db.Database.GetDbConnection();
+                await connection.OpenAsync(cancel);
+                await InsertAsync(connection, "GatedApps", new() { ["Id"] = 1, ["Host"] = "wiki.example.com", ["BackendUrl"] = "http://192.168.0.24/", ["PathRules"] = """[{"Prefix":"/admin","Access":"Public"}]""",
+                    ["AllowedUserIds"] = "[]", ["AllowedGroupIds"] = "[]", ["LanCidrs"] = "[]", ["PathPrefixes"] = "[]", ["CookieAllowList"] = "[]", ["ExtraFrameAncestors"] = "[]" }, cancel);
+                await connection.CloseAsync();
+                await migrator.MigrateAsync(cancellationToken: cancel);
+            }
+
+            await using (var db = new HomePortDb(options))
+            {
+                var app = await db.GatedApps.SingleAsync(cancel);
+                Assert.Empty(app.HeaderRules);
+                Assert.Equal(("wiki.example.com", "/admin"), (app.Host, Assert.Single(app.PathRules).Prefix));
+
+                app.HeaderRules.Add(new GateHeaderRule { Direction = GateHeaderDirection.Response, Action = GateHeaderAction.Remove, Name = "Server" });
+                await db.SaveChangesAsync(cancel);
+            }
+
+            await using (var db = new HomePortDb(options))
+            {
+                Assert.Equal("Server", Assert.Single((await db.GatedApps.SingleAsync(cancel)).HeaderRules).Name);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task Going_back_before_app_addresses_removes_path_mode_apps_and_gives_their_tabs_the_apps_address()
     {
         var cancel = TestContext.Current.CancellationToken;
