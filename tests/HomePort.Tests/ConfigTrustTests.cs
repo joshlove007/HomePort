@@ -21,7 +21,7 @@ public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<Ho
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private async Task<HttpClient> SignedInAsync(int groupId) => await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("trust"), groupId));
+    private async Task<HttpClient> SignedInAsync(int groupId) => await Confirmed.ClientAsync(_factory, await _factory.AddUserAsync(Unique("trust"), groupId));
 
     private async Task<string?> SecretAsync(string name)
     {

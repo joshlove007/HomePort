@@ -899,9 +899,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   when people sign in with SHIP. `PasswordSignIn.CheckPasswordAsync` treats it as an unknown name; only `LocalSignIn`
   signs it in, with limits of its own. Anything new that disables, demotes, links or matches accounts must leave it
   alone.
-- **Users and groups from SHIP** (`Auth/ShipDirectory`, preview only): `ShipFeed` reads a snapshot,
-  `ShipSnapshotBuilder` refuses anything incomplete, and `ShipPlanner` works out the changes without a database.
-  Nothing there writes an account. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
+- **Users and groups from SHIP** (`Auth/ShipDirectory`): `ShipFeed` reads a snapshot or the changes, `ShipSnapshotBuilder`
+  refuses anything incomplete, and `ShipSync` keeps the copy (`ShipCopy`) up to date every minute. `ShipPlanner` works out
+  what that means without a database. Only `ShipFollower` makes the accounts match, with its limits on losses, and only
+  `ShipSwitch` turns it on and off or approves what waits. What it must remember about an account is in `ShipAccount`;
+  a `BlockedReason` there means that SHIP disabled it, so disabling by hand clears it. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
   never takes the level away. `ShipMode` holds what's different for accounts while HomePort follows SHIP, and the words
   every refusal uses; pages show `Components/Admin/InShip.razor` where something is done in SHIP. `ShipAccountSignIn`
   finds the account at sign-in, by id only. `ShipTies` answers whose account it is and whether they can get in: ask it
@@ -1504,7 +1506,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row); what doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. What doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never

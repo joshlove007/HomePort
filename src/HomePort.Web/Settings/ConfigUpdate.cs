@@ -5,6 +5,8 @@ using HomePort.Data;
 using HomePort.Import;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Compat;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Settings;
@@ -58,6 +60,27 @@ internal static class ConfigUpdate
     public static bool IsCertificateKey(string key) =>
         key.EndsWith("DisableCertCheck", StringComparison.OrdinalIgnoreCase) || key.EndsWith("UseCustomCertificate", StringComparison.OrdinalIgnoreCase);
 
+    // What a person saves without confirming it's them (SignInProof): the homepage's apps, the portal's looks and the
+    // plugins, whose stored credentials are bound to their address anyway (CredentialBindings). Everything else asks,
+    // a new key and one HomePort doesn't know included.
+    private static readonly HashSet<string> OrdinarySections = new(StringComparer.Ordinal)
+    {
+        "portal", "bookmarks", "avatars", "speedtest", "chat", "healthchecks", "shuckstop",
+    };
+
+    private const string HomepageSections = "homepage.";
+
+    /// <summary>Whether an Admin's session confirms it's them before <paramref name="key"/> changes.</summary>
+    public static bool NeedsProof(string key)
+    {
+        var place = SettingsMap.FindSecret(key)?.Name ?? SettingsMap.FindSetting(key)?.Section;
+        return !CoAdminMay(key) && (place is null || !(place.StartsWith(HomepageSections, StringComparison.Ordinal) || OrdinarySections.Contains(place)));
+    }
+
+    /// <summary>What confirms it's them in the body; never a config key.</summary>
+    private const string PasswordField = "current_password";
+    private const string CodeField = "code";
+
     // A config:write API token rotates credentials; it never decides who can sign in, who sees what, where HomePort
     // connects or what it trusts. Everything it may write is listed here (default deny): these secrets (behind
     // CredentialBindings like any other caller, so only for the address already saved), Entra's client secret expiry,
@@ -100,7 +123,7 @@ internal static class ConfigUpdate
     /// <summary>Validates and applies <paramref name="body"/> for <paramref name="caller"/>; null when it was saved.</summary>
     public static async Task<AdminError?> ApplyAsync(HttpContext http, CurrentUser caller, IReadOnlyDictionary<string, JsonNode?> body, CancellationToken cancellationToken)
     {
-        var values = body.Where(entry => !entry.Key.Equals("formKey", StringComparison.OrdinalIgnoreCase)).ToList();
+        var values = body.Where(entry => !entry.Key.Equals("formKey", StringComparison.OrdinalIgnoreCase) && !entry.Key.Equals(PasswordField, StringComparison.OrdinalIgnoreCase) && !entry.Key.Equals(CodeField, StringComparison.OrdinalIgnoreCase)).ToList();
         if (values.Count == 0)
         {
             return new AdminError(StatusCodes.Status409Conflict, "No data submitted");
@@ -133,12 +156,30 @@ internal static class ConfigUpdate
         var services = http.RequestServices;
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
+
+        // Before the write: a directory can be slow to check a password. Whether anything that asks really changes is only
+        // known in there, so a refusal waits until then.
+        (string? Stamp, AdminError? Error) confirmation = default;
+        var person = CompatCaller.IsPerson(http, caller);
+        if (person && values.Any(entry => NeedsProof(entry.Key)))
+        {
+            confirmation = await SignInProof.ForApiAsync(
+                http, caller, Field(body, CodeField), Field(body, PasswordField), "changing sign-in settings", passwordField: PasswordField);
+            db.ChangeTracker.Clear();
+        }
+
         var saved = await AdminWrite.RunAsync(db, async () =>
         {
             var now = time.GetUtcNow().UtcDateTime;
             if (await plan.ApplyAsync(db, services.GetRequiredService<SecretStore>(), now, cancellationToken) is { } error)
             {
                 return error;
+            }
+
+            if (person && plan.Changed.Any(NeedsProof) &&
+                (confirmation.Error ?? await SignInProof.StillAsync(db, caller, confirmation.Stamp, cancellationToken)) is { } unconfirmed)
+            {
+                return unconfirmed;
             }
 
             if (plan.Changed.Count > 0)
@@ -166,6 +207,8 @@ internal static class ConfigUpdate
 
         return saved;
     }
+
+    private static string? Field(IReadOnlyDictionary<string, JsonNode?> body, string name) => body.TryGetValue(name, out var value) ? Text(value) : null;
 
     private static bool IsJellyfinGateKey(string key) =>
         key.Equals("ssoJellyfin", StringComparison.OrdinalIgnoreCase) ||

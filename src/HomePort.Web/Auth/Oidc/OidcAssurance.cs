@@ -113,6 +113,11 @@ internal static class OidcAssurance
         return acr.Length == 0 || (discovery.AcrValuesSupported is { } supported && !supported.Contains(acr, StringComparer.Ordinal)) ? null : acr;
     }
 
+    /// <summary>The refusal when SHIP was asked for a second step and said no, with SHIP's own <paramref name="reason"/> when it gave one.</summary>
+    public static string NoSecondStepInShip(string? reason) =>
+        "HomePort needs a second sign-in step (like an authenticator app) for your account, and SHIP didn't confirm one." +
+        (string.IsNullOrWhiteSpace(reason) ? null : $" SHIP says: \"{reason.Trim()}\"") + " Sign in to SHIP itself, set it up in your account there, then sign in here again.";
+
     /// <summary>The refusal shown when a second step is required and nothing could prove one.</summary>
     public static string RefusalMessage(OidcProviderSettings provider, string providerName, bool followsShip = false) =>
         // While HomePort follows SHIP there's no other way in to set anything up here first.

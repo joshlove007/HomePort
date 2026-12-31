@@ -175,6 +175,31 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal("new299", Assert.Single(ShipPreview.Search(sections[^1].Rows, " NEW299 ")).Name);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_turning_it_on_does_is_said_with_names(bool ticked)
+    {
+        var boss = _ship.Person("boss", email: "boss@example.com");
+        var casey = _ship.Person("casey");
+        var back = _ship.Person("robin");
+        var admins = _ship.Group("Admins", [boss, _ship.Person("yara")]);
+        var family = _ship.Group("Family", [casey, back, _ship.Person("morgan")]);
+
+        var plan = Plan([Link(GroupLevels.Admin, admins), Link(GroupLevels.User, family)],
+            Account(1, "boss", GroupLevels.Admin, boss), Account(2, "gone", GroupLevels.User), Account(3, "casey", GroupLevels.PowerUser, casey), Account(4, "robin", GroupLevels.User, back) with { Disabled = true, AsksBack = true });
+        var changes = ShipPreview.Changes(plan, ticked ? new HashSet<int> { 4 } : []);
+
+        // The new Admin before the others.
+        List<string> expected = ["account loses access: gone", "account gets a lower level: casey", "new account is made: yara, morgan"];
+        if (ticked)
+        {
+            expected.Insert(2, "account gets access back: robin");
+        }
+
+        Assert.Equal(expected, changes.Select(c => $"{c.One}: {string.Join(", ", c.Rows.Select(r => r.Name))}"));
+    }
+
     [Fact]
     public void A_user_name_that_is_too_long_is_a_conflict_and_never_shortened()
     {

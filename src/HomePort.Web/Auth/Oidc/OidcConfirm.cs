@@ -110,6 +110,7 @@ internal static partial class OidcConfirm
         var preset = OidcPresets.Find(providerId)!;
         try
         {
+            await ShipDirectory.ShipMode.UseSecondStepAcrAsync(http.RequestServices.GetRequiredService<HomePortDb>(), providerId, provider, http.RequestAborted);
             var discovery = await http.RequestServices.GetRequiredService<OidcHttp>()
                 .GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, http.RequestAborted);
             return Results.Redirect(await OidcFlow.StartAsync(http, preset, provider, returnUrl, linkUserId: null,
@@ -143,6 +144,13 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "unavailable");
         }
 
+        var db = services.GetRequiredService<HomePortDb>();
+        // SHIP says why: this person has no second step there. Without a reason they just went back.
+        if (secondStep && query["error"] == "access_denied" && !string.IsNullOrWhiteSpace(query["error_description"]) && (await ShipDirectory.ShipMode.ProviderIdsAsync(db, cancellationToken)).Contains(providerId))
+        {
+            return Back(returnUrl, "mfa");
+        }
+
         if (query["error"].ToString().Length > 0 || query["code"].ToString() is not { Length: > 0 } code)
         {
             return Back(returnUrl, "cancelled");
@@ -161,7 +169,7 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
+        await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
         var tokenIssuer = redeemed.Identity.Issuer;
         if (secondStep && (!await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, tokenIssuer, provider, cancellationToken) ||
             !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr)))
