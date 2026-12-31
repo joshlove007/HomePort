@@ -1,0 +1,130 @@
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.SecurityAlerts;
+
+namespace HomePort.Web.Auth;
+
+/// <summary>
+/// What Admin &gt; Sign-in saves for an Admin: how passwords are checked and sessions work, the directory, its CA and the
+/// Organizr API key. The person confirms it's them first (<see cref="Confirmation"/>, <see cref="SignInProof"/>), since all of
+/// it decides who gets in. The sign-in page's wording doesn't ask. Run inside the caller's write transaction.
+/// </summary>
+internal static class SigninSettingsAdmin
+{
+    private const string Purpose = "signin-settings-code";
+
+    public static AdminError AdminsOnly { get; } = new(StatusCodes.Status403Forbidden, "Only admins can do that.");
+
+    /// <summary>Whether <paramref name="form"/> changes more than what the sign-in page says and links to.</summary>
+    /// <param name="bindPassword">As typed: masked keeps the stored one, empty clears it.</param>
+    public static bool NeedsProof(
+        SigninSettings stored, SigninSettings form, LdapSettings storedLdap, LdapSettings ldap, string? bindPassword, bool hasBindPassword)
+    {
+        var wording = Copy(stored);
+        wording.CopyPageTextFrom(form);
+        wording.OrganizrCookieHostOnlySince = form.OrganizrCookieHostOnlySince;
+        // Those two have pages of their own.
+        var directory = Copy(ldap);
+        (directory.Attributes, directory.Groups) = (storedLdap.Attributes, storedLdap.Groups);
+        return !Same(wording, form) || !Same(directory, storedLdap) ||
+            (!SecretStore.KeepsStored(bindPassword) && (hasBindPassword || !string.IsNullOrEmpty(bindPassword)));
+    }
+
+    /// <summary>Saves the page's form. <paramref name="moved"/> hears how many directory accounts went to the new address.</summary>
+    /// <param name="reenter">What to say when the stored lookup password may not go to the new servers.</param>
+    public static async Task<AdminError?> SaveAsync(
+        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken)
+    {
+        if (call.Caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminsOnly;
+        }
+
+        var settings = call.Services.GetRequiredService<SettingsStore>();
+        var secrets = call.Services.GetRequiredService<SecretStore>();
+        var storedLdap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (!await Components.Admin.SigninSettingsPage.MayKeepBindPasswordAsync(settings, secrets, ldap, bindPassword, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, reenter);
+        }
+
+        var stored = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        if (NeedsProof(stored, form, storedLdap, ldap, bindPassword, await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) &&
+            await new Confirmation(code).RequireAsync(call, Purpose, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
+        // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
+        ldap.Attributes = storedLdap.Attributes;
+        ldap.Groups = storedLdap.Groups;
+        // When the Organizr cookie stopped going to other hosts: older copies stay in browsers until their sessions end (DockSites).
+        form.OrganizrCookieHostOnlySince = !form.OrganizrCookieHostOnly ? null
+            : stored is { OrganizrCookieHostOnly: true, OrganizrCookieHostOnlySince: { } since } ? since
+            : call.Time.GetUtcNow().UtcDateTime;
+        await settings.SaveAsync(SigninSettings.Section, form, cancellationToken);
+        // Weaker TLS is audited on its own (no values), for the security alerts.
+        TlsChanges.AuditIfWeakened(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap, ldap);
+        await settings.SaveAsync(LdapSettings.Section, ldap, cancellationToken);
+        await secrets.ApplyAsync(LdapSettings.BindPasswordSecret, bindPassword, cancellationToken);
+        moved(await DirectoryLinks.MoveToIssuerAsync(call.Db, oldIssuer, PasswordSignIn.DirectoryIssuer(ldap), call.Time.GetUtcNow().UtcDateTime, cancellationToken));
+        return null;
+    }
+
+    /// <summary>Makes a new Organizr API key, which <paramref name="made"/> hears; it's shown once. As for an API token, one confirmation makes one key.</summary>
+    public static async Task<AdminError?> NewApiKeyAsync(AdminCall call, string? code, Action<string> made, CancellationToken cancellationToken) =>
+        call.Caller.GroupId != GroupLevels.Admin ? AdminsOnly : await SignInProof.GuardAsync(call, code, Purpose, async () =>
+        {
+            made(await call.Services.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(cancellationToken));
+            AdminAudit.Add(call.Db, call.Caller, call.Time, AuditAlerts.ApiKeyAction, "New API key generated");
+            await call.Db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+
+    /// <summary>
+    /// Stores the CA that directory servers are checked against, or removes it (<paramref name="upload"/> null).
+    /// <paramref name="problem"/> hears why a stored one can't be used yet.
+    /// </summary>
+    public static async Task<AdminError?> SaveCaAsync(AdminCall call, byte[]? upload, string? code, Action<string> problem, CancellationToken cancellationToken)
+    {
+        if (call.Caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminsOnly;
+        }
+
+        if (await new Confirmation(code).RequireAsync(call, Purpose, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        var authority = call.Services.GetRequiredService<LdapCertificateAuthority>();
+        if (upload is null)
+        {
+            authority.Remove();
+        }
+        else
+        {
+            var (saved, error) = await authority.SaveAsync(upload, cancellationToken);
+            if (!saved)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, error!);
+            }
+
+            if (error is not null)
+            {
+                problem(error);
+            }
+        }
+
+        AdminAudit.Add(call.Db, call.Caller, call.Time, "ldap.ca", upload is null ? "LDAP CA certificate removed" : "LDAP CA certificate uploaded");
+        await call.Db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    private static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value))!;
+
+    private static bool Same<T>(T a, T b) => JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b);
+}

@@ -170,7 +170,7 @@ public sealed class PluginSettingsAccessTests : IClassFixture<HomePortFactory>
     [InlineData("CHAT-Auth-include", 999)]
     public async Task The_config_api_refuses_who_may_groups_the_pages_wouldnt_accept(string key, int group)
     {
-        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("grp-admin"), GroupLevels.Admin));
+        using var admin = await Confirmed.ClientAsync(_factory, await _factory.AddUserAsync(CompatCalls.Unique("grp-admin"), GroupLevels.Admin));
 
         var accepted = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [key] = "4" });
         var refused = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [key] = group.ToString(System.Globalization.CultureInfo.InvariantCulture) });

@@ -34,6 +34,12 @@ internal static class CompatCaller
 {
     public const string ApiKeyUsername = "Organizr API";
 
+    /// <summary>
+    /// Whether a person's session makes this call, so it can ask them to confirm it's them. Not with the API key, also
+    /// when a session came along: that's somebody else's say.
+    /// </summary>
+    public static bool IsPerson(HttpContext context, CurrentUser caller) => caller.SessionId is not null && !CompatSession.IsApiKey(context);
+
     public static CurrentUser From(HttpContext context)
     {
         if (ApiTokens.ApiTokenAuth.Covering(context) is { } token)

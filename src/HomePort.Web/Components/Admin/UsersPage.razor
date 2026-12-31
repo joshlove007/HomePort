@@ -634,13 +634,8 @@
             return;
         }
 
-        var parameters = new DialogParameters<ConfirmYouDialog>
-        {
-            { d => d.Message, UserMenu.ResetTwoFactorQuestion(user.Username) },
-            { d => d.Yes, "Reset" },
-            { d => d.Save, async code => await ResetTwoFactorAsync(user, code) is null },
-        };
-        await Dialogs.ShowAsync<ConfirmYouDialog>("Reset two-factor sign-in", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        await ConfirmYouDialog.AskAsync(Dialogs, "Reset two-factor sign-in", UserMenu.ResetTwoFactorQuestion(user.Username), "Reset",
+            async code => await ResetTwoFactorAsync(user, code) is null);
     }
 
     private Task<AdminError?> ResetTwoFactorAsync(User user, string? code) =>
@@ -648,8 +643,21 @@
             UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"Two-factor sign-in turned off for {user.Username}");
 
-    private Task LinkDirectoryAsync(User user) =>
-        ChangeInScopeAsync((services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None),
+    private async Task LinkDirectoryAsync(User user)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
+        {
+            await LinkDirectoryAsync(user, null);
+            return;
+        }
+
+        await ConfirmYouDialog.AskAsync(Dialogs, "Link to directory", UserMenu.LinkDirectoryQuestion(user.Username), "Link",
+            async code => await LinkDirectoryAsync(user, code) is null);
+    }
+
+    private Task<AdminError?> LinkDirectoryAsync(User user, string? code) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+            UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} now signs in through the directory");
 
     private Task MakeLocalAsync(User user) =>
