@@ -209,7 +209,13 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Contains("knows the Local account's password", Assert.Single(await ScanAsync()).Title, StringComparison.Ordinal);
 
         await UseSettingsAsync(s => (s.NewDevice, s.ProtectionOff) = (false, false));
-        await AuditAsync(LocalAccount.DeletedAction, $"User {local.Id} 'alerts-local-account'", local);
+        // The account goes with its entry, as in the app: one still there would rightly count as a new Admin again.
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Users.Remove(await db.Users.SingleAsync(u => u.Id == local.Id, Ct));
+            db.AuditLog.Add(new AuditEntry { Time = Now, Username = "alerts-local-remover", Action = LocalAccount.DeletedAction, Detail = $"User {local.Id} 'alerts-local-account'" });
+            await db.SaveChangesAsync(Ct);
+        });
         var deleted = Assert.Single(await ScanAsync());
         Assert.Equal("The Local account was deleted", deleted.Title);
         Assert.Contains("alerts-local-account", deleted.Text, StringComparison.Ordinal);
@@ -468,8 +474,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await AuditAsync("signin.failed", "ip=203.0.113.21", user);
         var alert = Assert.Single(await ScanAsync());
 
-        var webhook = await NextRequestAsync(r => r.Uri.Host == "hooks.example.test" && r.Text.Contains(alert.Id.ToString(), StringComparison.Ordinal));
-        var ntfy = await NextRequestAsync(r => r.Uri.Host == "ntfy.example.test" && r.Text.Contains("homeport-alerts", StringComparison.Ordinal));
+        // Each channel has its own line, so either can be first.
+        bool IsWebhook(SecurityAlertsFixture.Captured r) => r.Uri.Host == "hooks.example.test" && r.Text.Contains(alert.Id.ToString(), StringComparison.Ordinal);
+        bool IsNtfy(SecurityAlertsFixture.Captured r) => r.Uri.Host == "ntfy.example.test" && r.Text.Contains("homeport-alerts", StringComparison.Ordinal);
+        var one = await NextRequestAsync(r => IsWebhook(r) || IsNtfy(r));
+        var other = await NextRequestAsync(IsWebhook(one) ? IsNtfy : IsWebhook);
+        var (webhook, ntfy) = IsWebhook(one) ? (one, other) : (other, one);
 
         var expected = "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(WebhookSecret), webhook.Body));
         Assert.Equal(expected, webhook.Headers[SecurityAlertPayload.SignatureHeader]);
@@ -1199,15 +1209,19 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public async Task Urgent_alerts_go_before_the_backlog()
     {
-        var sent = await SentInOrderAsync(new ManualTimers { StoppedAt = Now }, sender =>
+        var sent = await SentInOrderAsync(new ManualTimers { StoppedAt = Now }, async sender =>
         {
             for (var i = 0; i < 6; i++)
             {
                 Queue(sender, SecurityEvent.NewDevice, $"Order: ordinary {i}");
             }
 
+            // Nothing is picked before a worker is free, or it would go before what is urgent by then. A sender that picks
+            // early does so within this moment; on one that doesn't, waiting changes nothing.
+            await WaitUntilAsync(() => Task.FromResult(sender.Waiting <= 6));
+            await Task.Delay(200, Ct);
+            Assert.Equal(6, sender.Waiting);
             Queue(sender, SecurityEvent.ProtectionOff, "Order: urgent");
-            return Task.CompletedTask;
         }, count: 7);
 
         Assert.Equal(["urgent", .. Enumerable.Range(0, 6).Select(i => $"ordinary {i}")], sent);
@@ -1267,6 +1281,129 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         Assert.Equal(SecurityAlertSender.PassOver, sent.IndexOf("ordinary"));
         Assert.Equal(Enumerable.Range(0, SecurityAlertSender.PassOver + 3).Select(i => $"urgent {i}"), sent.Where(title => title != "ordinary"));
+    }
+
+    [Fact]
+    public async Task A_mail_server_that_hangs_holds_up_no_webhook()
+    {
+        var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var smtp = new SelfService.FakeSmtpServer { Hang = hang.Task };
+        await UseWebhookAndMailAsync(smtp, "alerts-hung-mail");
+        var clock = new ManualTimers { StoppedAt = Now };
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services, clock, new SecurityAlertRetry([TimeSpan.FromMinutes(1)]));
+        await sender.StartAsync(Ct);
+        try
+        {
+            for (var i = 0; i < SecurityAlertSender.Parallel; i++)
+            {
+                Queue(sender, SecurityEvent.NewDevice, $"Hung mail {i}");
+            }
+
+            await WaitUntilAsync(() => Task.FromResult(smtp.Hung == SecurityAlertSender.Parallel));
+            Queue(sender, SecurityEvent.ProtectionOff, "Hung mail: urgent");
+            await NextRequestAsync(r => r.Text.Contains("Hung mail: urgent", StringComparison.Ordinal));
+
+            // An email that had given up would wait for its retry by now: all of them still hang.
+            Assert.Equal(0, clock.Count);
+            Assert.Empty(smtp.Messages);
+        }
+        finally
+        {
+            hang.TrySetResult();
+            await sender.StopAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task A_webhook_that_hangs_holds_up_no_mail()
+    {
+        await using var smtp = new SelfService.FakeSmtpServer();
+        await UseWebhookAndMailAsync(smtp, "alerts-hung-webhook");
+        var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = new ManualTimers { StoppedAt = Now };
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services, clock, new SecurityAlertRetry([TimeSpan.FromMinutes(1)]));
+        await sender.StartAsync(Ct);
+        try
+        {
+            _fixture.Held.Clear();
+            _fixture.Hold = hang.Task;
+            for (var i = 0; i < SecurityAlertSender.Parallel; i++)
+            {
+                Queue(sender, SecurityEvent.NewDevice, $"Hung webhook {i}");
+            }
+
+            await WaitUntilAsync(() => Task.FromResult(_fixture.Held.Count(body => body.Contains("Hung webhook", StringComparison.Ordinal)) == SecurityAlertSender.Parallel));
+            Queue(sender, SecurityEvent.ProtectionOff, "Hung webhook: urgent");
+            await smtp.WaitForAsync(m => m.Subject.Contains("Hung webhook: urgent", StringComparison.Ordinal));
+
+            Assert.Equal(0, clock.Count);
+        }
+        finally
+        {
+            _fixture.Hold = null;
+            hang.TrySetResult();
+            await sender.StopAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task After_a_restart_each_channel_still_sends_an_alert_once()
+    {
+        var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var smtp = new SelfService.FakeSmtpServer { Hang = hang.Task };
+        await UseWebhookAndMailAsync(smtp, "alerts-line-restart");
+        var alert = new SecurityAlert(SecurityEvent.NewDevice, $"Restart between channels {Guid.NewGuid():N}", "Synthetic", Now, "restart-between-channels");
+        Task<List<SecurityAlertDelivery>> RowsAsync() => ReadDbAsync(db => db.SecurityAlertDeliveries.AsNoTracking().Where(d => d.AlertId == alert.Id).ToListAsync(Ct));
+
+        List<SecurityAlert> pending;
+        using (var first = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services))
+        {
+            await first.StartAsync(Ct);
+            Assert.True(first.TryQueue(alert));
+            // The webhook is done and the email isn't when HomePort stops.
+            await WaitUntilAsync(async () => smtp.Hung == 1 && (await RowsAsync()).Count == 1);
+            pending = first.Pending();
+            await first.StopAsync(Ct);
+        }
+
+        Assert.Equal(alert.Id, Assert.Single(pending).Id);
+        await NextRequestAsync(r => r.Text.Contains(alert.Title, StringComparison.Ordinal));
+        smtp.Hang = null;
+
+        using var second = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        second.Restore(pending, new Dictionary<SecurityEvent, int>());
+        await second.StartAsync(Ct);
+        await second.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+        await second.StopAsync(Ct);
+
+        Assert.Single(smtp.Messages, m => m.Subject == SecurityAlertPayload.EmailSubject(alert));
+        while (_fixture.Requests.Reader.TryRead(out var request))
+        {
+            Assert.DoesNotContain(alert.Title, request.Text, StringComparison.Ordinal);
+        }
+
+        var rows = await RowsAsync();
+        Assert.Equal(["email", "webhook"], rows.Select(d => d.Channel).Order(StringComparer.Ordinal));
+        Assert.All(rows, d => Assert.True(d.Delivered));
+    }
+
+    // Both channels on, with email to one new admin.
+    private async Task UseWebhookAndMailAsync(SelfService.FakeSmtpServer smtp, string admin)
+    {
+        await StoreAsync(HomePort.Web.Mail.MailSettings.Section, new HomePort.Web.Mail.MailSettings
+        {
+            Host = "127.0.0.1",
+            Port = smtp.Port,
+            Security = HomePort.Web.Mail.MailSettings.SecurityNone,
+            FromAddress = "homeport@example.test",
+        });
+        var user = await Factory.AddUserAsync(admin, GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).Email = $"{admin}@example.test";
+            await db.SaveChangesAsync(Ct);
+        });
+        await UseWebhookAsync(s => s.Email = new() { Enabled = true, UserIds = [user.Id] });
     }
 
     private void Queue(SecurityAlertSender sender, SecurityEvent kind, string title) =>

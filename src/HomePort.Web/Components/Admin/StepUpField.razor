@@ -23,7 +23,7 @@
         }
         else if (proof.SignInAgain)
         {
-            <MudAlert Severity="Severity.Warning" Dense="true">@SignInProof.NothingYet</MudAlert>
+            <MudAlert Severity="Severity.Warning" Dense="true">@proof.Missing</MudAlert>
         }
         else
         {

@@ -61,6 +61,16 @@ internal static class UsersCompatEndpoints
     {
         var cancellationToken = http.RequestAborted;
         var body = await CompatBody.ReadAsync(http.Request);
+        // Usually an ordinary group. When Co-Admin is the default one, this makes a Co-Admin.
+        var caller = CompatCaller.From(http);
+        var person = CompatCaller.IsPerson(http, caller);
+        (string? Stamp, AdminError? Error) confirmation = default;
+        if (person && await MakesAdminAsync(db, cancellationToken))
+        {
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
+            db.ChangeTracker.Clear();
+        }
+
         // One write transaction, so two requests for the same name or email can't both pass the uniqueness check.
         var error = await AdminWrite.RunAsync(db, async () =>
         {
@@ -70,9 +80,15 @@ internal static class UsersCompatEndpoints
                 return invalid;
             }
 
-            db.Users.Add(user!);
+            if (user!.GroupId <= GroupLevels.CoAdmin &&
+                (!person ? KeyRefused : confirmation.Error ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, confirmation.Stamp, cancellationToken)) is { } refused)
+            {
+                return refused;
+            }
+
+            db.Users.Add(user);
             await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(db, CompatCaller.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username) + AdminAudit.InGroup(user.GroupId));
+            AdminAudit.Add(db, caller, time, "user.create", AdminAudit.Describe("User", user.Id, user.Username) + AdminAudit.InGroup(user.GroupId));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -118,9 +134,10 @@ internal static class UsersCompatEndpoints
         }
 
         // Another Admin's or Co-Admin's, and making someone one, takes the caller's own (SignInProof).
-        if (caller.SessionId is not null && NeedsProof(caller, target, body))
+        var person = CompatCaller.IsPerson(http, caller);
+        if (person && NeedsProof(caller, target, body))
         {
-            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), "changing who can act as an Admin or Co-Admin", passwordField: "current_password");
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
             db.ChangeTracker.Clear();
         }
 
@@ -136,13 +153,13 @@ internal static class UsersCompatEndpoints
 
             previousImage = user.Image;
             // A token or the API key has nobody to ask.
-            if (caller.SessionId is null && user.GroupId <= GroupLevels.CoAdmin && ChangesCredential(user, body))
+            if (!person && ChangesAdmin(user, body))
             {
-                return new AdminError(StatusCodes.Status403Forbidden, "A token or API key can't change the user name, password or email address of an Admin or Co-Admin. Use Admin > Users.");
+                return KeyRefused;
             }
 
             var changed = new List<string>();
-            var needsProof = caller.SessionId is not null && NeedsProof(caller, user, body);
+            var needsProof = person && NeedsProof(caller, user, body);
             var unconfirmed = caller.Id == id && ChangesCredential(user, body) && user.SecurityStamp != confirmation.Stamp;
             if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(http.RequestServices, db, caller, body, user, changed, cancellationToken)) is { } invalid)
             {
@@ -184,6 +201,23 @@ internal static class UsersCompatEndpoints
         !string.IsNullOrEmpty(body.Text("password")) ||
         (body.Text("username")?.Trim() is { Length: > 0 } username && !UserRules.SameIdentifier(username, user.Username)) ||
         (body.Text("email")?.Trim() is { Length: > 0 } email && !UserRules.SameIdentifier(email, user.Email));
+
+    private const string ProofFor = "changing who can act as an Admin or Co-Admin";
+
+    private static AdminError KeyRefused => new(StatusCodes.Status403Forbidden,
+        "The Organizr API key and /api/v2 tokens can't add, change or delete an Admin or Co-Admin. Use Admin > Users, or the admin API with an admin:high token.");
+
+    private static async Task<bool> MakesAdminAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        await db.Groups.AnyAsync(g => g.IsDefault && g.Id <= GroupLevels.CoAdmin, cancellationToken);
+
+    /// <summary>Whether the body really changes an Admin's or Co-Admin's account, or makes or unmakes one.</summary>
+    private static bool ChangesAdmin(User user, CompatBody body)
+    {
+        var moves = body.TryInt("group_id", out var groupId) && groupId != user.GroupId;
+        return user.GroupId <= GroupLevels.CoAdmin
+            ? moves || ChangesCredential(user, body) || (body.Has("locked") && body.Flag("locked") != user.Locked)
+            : moves && groupId <= GroupLevels.CoAdmin;
+    }
 
     private static bool NeedsProof(CurrentUser caller, User user, CompatBody body) =>
         caller.Id != user.Id &&
@@ -320,6 +354,11 @@ internal static class UsersCompatEndpoints
             if (user is null)
             {
                 return new AdminError(StatusCodes.Status404NotFound, "id not found");
+            }
+
+            if (!CompatCaller.IsPerson(http, caller) && user.GroupId <= GroupLevels.CoAdmin)
+            {
+                return KeyRefused;
             }
 
             if (await UserRules.CheckDeleteAsync(db, caller, user, cancellationToken) is { } refused)

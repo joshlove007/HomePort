@@ -53,7 +53,7 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Config_and_launch_answers_are_never_cached()
     {
-        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var admin = await Confirmed.ClientAsync(_factory, await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         using var guest = _factory.AnonymousClient();
 
         foreach (var (client, path) in new[] { (admin, "/api/v2/config"), (admin, "/api/v2/config/title"), (admin, "/api/v2/config/search/plex"), (guest, "/api/v2/launch"), (guest, "/api/v2/config") })
@@ -141,7 +141,7 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
         var prefix = Unique("B");
         var first = await AddTabAsync(prefix + "-1", GroupLevels.Guest, 10);
         var second = await AddTabAsync(prefix + "-2", GroupLevels.Guest, 20);
-        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var admin = await Confirmed.ClientAsync(_factory, await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         using var guest = _factory.AnonymousClient();
 
         (await PutAsync(admin, "/api/v2/config", new { unsortedTabs = "bottom" })).AssertSuccess("Config items updated");
@@ -185,7 +185,7 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
             await db.SaveChangesAsync(Cancel);
         });
         using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("user"), GroupLevels.User));
-        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var admin = await Confirmed.ClientAsync(_factory, await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
 
         var asUser = (await GetAsync(user, "/api/v2/launch")).Data;
         var asAdmin = (await GetAsync(admin, "/api/v2/launch")).Data;
@@ -243,7 +243,7 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
     public async Task Sso_app_urls_and_token_flags_only_go_to_callers_the_sso_is_on_for()
     {
         using var factory = new HomePortFactory();
-        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var admin = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         using var guest = factory.AnonymousClient();
         (await PutAsync(admin, "/api/v2/config", new
         {

@@ -23,7 +23,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private async Task<HttpClient> SignedInAsync(int groupId) => await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("cfg"), groupId));
+    private async Task<HttpClient> SignedInAsync(int groupId) => await Confirmed.ClientAsync(_factory, await _factory.AddUserAsync(Unique("cfg"), groupId));
 
     private async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> action)
     {
@@ -359,7 +359,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     public async Task A_config_read_and_saved_back_changes_nothing_on_a_fresh_install_or_a_configured_one()
     {
         using var factory = new HomePortFactory();
-        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
 
         await AssertSaveBackChangesNothingAsync(factory, client);
 
@@ -421,7 +421,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     public async Task Unsaved_settings_read_as_what_homeport_runs_with()
     {
         using var factory = new HomePortFactory();
-        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
 
         var config = (await GetAsync(client, "/api/v2/config")).Data;
 
@@ -449,7 +449,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     public async Task Imported_raw_values_saved_back_unchanged_write_nothing()
     {
         using var factory = new HomePortFactory();
-        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         await factory.UpdateAsync(async db =>
         {
             // As the importer keeps them: verbatim, not normalised the way a PUT would.
@@ -485,7 +485,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     public async Task A_default_group_left_unset_stays_distinct_from_an_explicit_group()
     {
         using var factory = new HomePortFactory();
-        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         async Task<int?> StoredAsync()
         {
             await using var scope = factory.Services.CreateAsyncScope();
@@ -516,7 +516,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     public async Task Imported_group_mappings_with_string_ids_saved_back_write_nothing()
     {
         using var factory = new HomePortFactory();
-        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         await factory.UpdateAsync(async db =>
         {
             db.Settings.Add(new SettingsSection { Name = "oidc", Json = """{"enabled":false,"groupMappings":{"family":"4","admins":"0"}}""" });
@@ -536,7 +536,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     public async Task With_two_rows_for_a_widget_the_one_the_homepage_shows_is_read_and_written()
     {
         using var factory = new HomePortFactory();
-        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         HomepageItem stale = new() { Type = "unifi", Enabled = false, RequiredGroupId = GroupLevels.CoAdmin, Order = 50 };
         HomepageItem live = new() { Type = "unifi", Enabled = true, RequiredGroupId = GroupLevels.User, Order = 5 };
         await factory.UpdateAsync(async db =>

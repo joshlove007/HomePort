@@ -7,7 +7,7 @@
     <div class="hp-unsaved" role="region" aria-label="Unsaved changes">
         <span class="hp-unsaved-text" role="status">
             <MudIcon Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-hidden="true" />
-            Unsaved changes
+            @(CanSave ? "Unsaved changes" : Waiting)
         </span>
         <span class="hp-unsaved-actions">
             <MudButton Variant="Variant.Text" OnClick="OnDiscard" Disabled="Busy" Class="hp-unsaved-discard">Discard</MudButton>
@@ -41,6 +41,10 @@
     /// <summary>Whether Save may be used: false while the page waits for something first, such as a confirmation.</summary>
     [Parameter]
     public bool CanSave { get; set; } = true;
+
+    /// <summary>What it says while <see cref="CanSave"/> is false: what to do first.</summary>
+    [Parameter]
+    public string Waiting { get; set; } = "Unsaved changes";
 
     [Parameter]
     public EventCallback OnSave { get; set; }

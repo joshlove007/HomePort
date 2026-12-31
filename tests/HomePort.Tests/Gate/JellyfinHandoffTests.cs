@@ -453,11 +453,7 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
     {
         var config = fixture.Factory.Services.GetRequiredService<GateConfig>();
         var user = await fixture.Factory.AddUserAsync(CompatCalls.Unique("jfadmin"), GroupLevels.Admin);
-        using var admin = fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, BaseAddress = new Uri($"https://{JellyfinHandoffFixture.PortalHost}") });
-        using (var signIn = await admin.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct))
-        {
-            signIn.EnsureSuccessStatusCode();
-        }
+        using var admin = await Confirmed.ClientAsync(fixture.Factory, user, new Uri($"https://{JellyfinHandoffFixture.PortalHost}"));
 
         try
         {

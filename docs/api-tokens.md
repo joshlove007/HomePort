@@ -107,7 +107,7 @@ and a backup restore turns it off again. What it covers and what still needs you
 | `config:write` | `PUT /api/v2/config`, for the keys listed under [What `config:write` may change](#what-configwrite-may-change). Doesn't include reading; add `config:read` when the script reads too. |
 | `homepage:read` | `GET` on the homepage widget routes, `/api/v2/homepage/...`, except the donation routes (they start a payment). |
 | `forward-auth` | The Organizr-compatible forward-auth check, `/api/v2/auth/{group}` and its aliases, passes as an admin. |
-| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. Neither can change an Admin's or Co-Admin's user name, password or email address (403). |
+| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. Neither can add, change or delete an Admin or Co-Admin, or move anyone into or out of those groups (403): use *Admin > Users*, or the [admin API](admin-api.md#adminhigh) with an `admin:high` token. That differs from Organizr on purpose. |
 | `metrics:read` | `GET /metrics`, HomePort's own Prometheus metrics (counts only, see [deploy.md](deploy.md#12-monitoring-and-reminders)). Nothing on `/api/v2` or the admin API, and `admin` doesn't include it. Listed under *HomePort itself* on the token form. |
 
 Where a scope applies, the token is level 0 with no account of its own, like the API key without a session.

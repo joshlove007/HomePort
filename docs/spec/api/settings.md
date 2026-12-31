@@ -42,6 +42,9 @@ All routes here require level **1** (Admin/Co-Admin or API key). None of them is
 * Empty object -> **409** `"No data submitted"`. Success -> **200** `"Config items updated"`.
 * Used by automation (e.g. secret rotation scripts writing `oidcEntraClientSecret` and
   `oidcEntraClientSecretExpires` with the API key) – keep this route and its semantics.
+* HomePort MUST ask a session to confirm it's them when it changes anything but what the portal and the homepage show:
+  the caller's password as `current_password`, or their two-factor code as `code`. Missing or wrong -> **403**, nothing
+  saved. Neither is stored as a config key. The API key and tokens work as before (deliberate divergence, security).
 
 ---
 

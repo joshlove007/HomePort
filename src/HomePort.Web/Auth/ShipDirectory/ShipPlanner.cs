@@ -236,7 +236,11 @@ internal static class ShipPlanner
             IsBlockedNow = account.AsksBack && target is not null,
             Compare = Compare(account, person),
         };
-        row = row with { IsNobodys = !match.ById && account.Disabled && !row.IsOldAccount };
+        row = row with
+        {
+            IsNobodys = !match.ById && account.Disabled && !row.IsOldAccount,
+            OnlyPutBack = account.OnlyPutBack && match.ById && row.IsBlockedNow,
+        };
         var rename = match.NameTaken ?? (account.Username == person.Username ? null : $"The user name becomes \"{person.Username}\". Apps that know people by user name may see a new person.");
         var moved = match.ById && !account.ShipIds.Contains(person.Id) && account.DirectoryId != person.Id && account.FollowedAs != person.Id ? "SHIP's address has changed since they last signed in with it. Their id is the same." : null;
         var noEmail = !string.IsNullOrWhiteSpace(account.Email) && string.IsNullOrWhiteSpace(person.Email)
@@ -249,7 +253,7 @@ internal static class ShipPlanner
         }
         else if (row.IsBlockedNow)
         {
-            note = Join("Blocked in HomePort now. It stays that way unless you tick it.", note);
+            note = Join(row.OnlyPutBack ? "Blocked only by \"Put back as before\". It stays that way unless you tick it." : "Blocked in HomePort now. It stays that way unless you tick it.", note);
         }
 
         if (account.Disabled)

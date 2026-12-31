@@ -63,7 +63,8 @@ commit, so a failed apply leaves the image folders as they were. The report list
   unmapped bag.
 
 Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
-or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in is refused
+or the command, stops at once with "Another import is running". HomePort can't be set to follow SHIP while an import runs, and nothing
+is imported while it does. An import that would leave no Admin who can sign in is refused
 (a dry run lists it as a warning). "Can sign in" follows sign-in's own rules: an enabled, unlocked account in the Admin
 group with an SSO link, or, by the imported LDAP mode, an explicit directory link (below; `both` and `external`) or a password
 HomePort can check (`both` and `internal`; in `external` mode only an explicitly local-only account's password counts). The wizard checks again before every upload and run that

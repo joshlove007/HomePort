@@ -23,6 +23,9 @@ internal sealed record ShipPlanAccount(
     /// <summary>Disabled while HomePort doesn't follow SHIP yet, whatever the reason. Then it only works again if an Admin says so.</summary>
     public bool AsksBack { get; init; }
 
+    /// <summary>SHIP had added it, and nothing but "Put back as before" disabled it.</summary>
+    public bool OnlyPutBack { get; init; }
+
     /// <summary>When somebody last signed in to it.</summary>
     public DateTime? LastSignIn { get; init; }
 
@@ -76,6 +79,9 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
 
     /// <summary>Blocked before HomePort follows SHIP, and SHIP gives them access. Without a tick it stays blocked.</summary>
     public bool IsBlockedNow { get; init; }
+
+    /// <summary>One of <see cref="IsBlockedNow"/> that surely is this person's, and that only "Put back as before" blocked.</summary>
+    public bool OnlyPutBack { get; init; }
 
     /// <summary>One that has to be ticked before the mode starts. The others are fine without: they just stay blocked.</summary>
     public bool MustTick => NeedsTick && !IsOldAccount && !IsBlockedNow;
