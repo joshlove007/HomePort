@@ -52,6 +52,11 @@ internal static class ShipAdmin
             return invalid;
         }
 
+        if (secrets.Files.ProblemWithChange(stored.TokenFile, next.TokenFile) is { } fileProblem)
+        {
+            return Unprocessable(fileProblem);
+        }
+
         if (SecretStore.KeepsStored(typed) && !MayKeepToken(stored, next) && await secrets.ExistsAsync(ShipSettings.TokenSecret, cancellationToken))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
@@ -79,6 +84,11 @@ internal static class ShipAdmin
             if (Validate(next, typed) is { } invalid)
             {
                 return (false, invalid.Message);
+            }
+
+            if (secrets.Files.Problem(next.TokenFile) is { } fileProblem)
+            {
+                return (false, fileProblem);
             }
 
             if (next.Server() is not { } server)
@@ -168,11 +178,10 @@ internal static class ShipAdmin
             return Unprocessable(problem);
         }
 
-        if (settings.TokenFile.Length > MaxTokenFileLength ||
-            (settings.TokenFile.Length > 0 && !(settings.TokenFile.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal) &&
-                Path.IsPathFullyQualified(settings.TokenFile[SecretStore.FileReferencePrefix.Length..]))))
+        // Which file it may be is SecretFileRule's to say.
+        if (settings.TokenFile.Length > MaxTokenFileLength)
         {
-            return Unprocessable($"A token file must look like {SecretStore.FileReferencePrefix}/run/secrets/ship_metrics_token.");
+            return Unprocessable("The token file's path is too long.");
         }
 
         if (!SecretStore.KeepsStored(token) && token.Length > 0 && !ShipClient.IsUsableToken(token))

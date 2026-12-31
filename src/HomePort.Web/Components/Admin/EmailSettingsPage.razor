@@ -71,6 +71,7 @@
                         <MudTextField T="string" Immediate="true" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
                                       HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. Gmail, Fastmail and iCloud Mail need an app password." />
                         <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordFile" Label="Or read the password from a file" Placeholder="file:/run/secrets/smtp_password" Class="mt-4" />
+                        <SecretFileNote Reference="@_settings.PasswordFile" />
                     </MudCardContent>
                 </MudCard>
 
