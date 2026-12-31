@@ -23,7 +23,8 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
 3. **User name and password**, if the server asks for them. For Gmail and Microsoft 365 use an *app password*. The
    password is write-only: the page shows `***Secure***` when one is stored; leave it as it is to keep it, clear it
    to remove it. With Docker secrets, put `file:/run/secrets/<name>` in *Or read the password from a file* instead
-   (the file is read each time and nothing is stored). HomePort never sends a password over an unencrypted
+   (the file is read each time and nothing is stored; only files in `/run/secrets` count, see
+   [deploy.md](deploy.md#6-secrets)). HomePort never sends a password over an unencrypted
    connection, so *None* only works without one. Like every stored credential, the password only goes to the server
    it was saved for: changing the server, port or security, or trusting the uploaded CA, needs it typed again (or
    cleared). A password file has to be cleared and saved, then set again.

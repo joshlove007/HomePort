@@ -180,7 +180,7 @@ public sealed class HomepageShownTests : IDisposable
     [Fact]
     public async Task A_new_key_file_or_custom_ca_counts_as_other_settings()
     {
-        var file = Path.Combine(Path.GetTempPath(), $"homeport-key-{Guid.NewGuid():N}");
+        var file = Path.Combine(_factory.SecretFilesPath, $"homeport-key-{Guid.NewGuid():N}");
         await File.WriteAllTextAsync(file, "synthetic", Ct);
         try
         {

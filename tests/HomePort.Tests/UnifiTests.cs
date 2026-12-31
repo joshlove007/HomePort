@@ -356,7 +356,7 @@ public sealed class UnifiTests
         var admin = await CallerAsync(factory, GroupLevels.Admin);
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var settings = new SettingsStore(db, TimeProvider.System);
-        var secrets = new SecretStore(db, scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, NullLogger<SecretStore>.Instance);
+        var secrets = new SecretStore(db, scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, scope.ServiceProvider.GetRequiredService<SecretFileRule>(), NullLogger<SecretStore>.Instance);
         var noCheck = new UnifiForm("https://unifi.test:8443", "hp-viewer", "first-pass", "default", DisableCertCheck: true, UseCustomCertificate: false);
         Assert.Null(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, noCheck, Cancel));
 
@@ -376,7 +376,7 @@ public sealed class UnifiTests
         var admin = await CallerAsync(factory, GroupLevels.Admin);
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var settings = new SettingsStore(db, TimeProvider.System);
-        var secrets = new SecretStore(db, scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, NullLogger<SecretStore>.Instance);
+        var secrets = new SecretStore(db, scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, scope.ServiceProvider.GetRequiredService<SecretFileRule>(), NullLogger<SecretStore>.Instance);
         await settings.SaveAsync(UnifiSettings.Section, new { refreshMs = 15_000 }, Cancel);
         var form = new UnifiForm(" https://unifi.test:8443 ", "hp-viewer", "first-pass", "default", DisableCertCheck: false, UseCustomCertificate: false);
 

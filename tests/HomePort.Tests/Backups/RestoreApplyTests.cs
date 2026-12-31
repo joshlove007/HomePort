@@ -347,7 +347,7 @@ public sealed class RestoreApplyTests
         {
             var admin = await AdminAsync(before, "moved-admin");
             await AddTokensAsync(before, admin.Id!.Value, "nightly");
-            await before.UpdateAsync(async db => await new SecretStore(db, before.Services.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, NullLogger<SecretStore>.Instance)
+            await before.UpdateAsync(async db => await new SecretStore(db, before.Services.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, before.Services.GetRequiredService<SecretFileRule>(), NullLogger<SecretStore>.Instance)
                 .SetAsync("own.token", "synthetic", Ct));
             archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow);
         }

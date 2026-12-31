@@ -18,7 +18,7 @@ namespace HomePort.Web.Homepage;
 /// a widget while its fingerprint is still the same (<see cref="WidgetHealth"/>). It's keyed with a random key of this
 /// process and stays in memory: never logged, saved or sent anywhere.
 /// </summary>
-internal sealed class WidgetPrints(HomepageWidgets widgets, IServiceScopeFactory scopes, IOptions<IntegrationHttpOptions> http)
+internal sealed class WidgetPrints(HomepageWidgets widgets, IServiceScopeFactory scopes, IOptions<IntegrationHttpOptions> http, SecretFileRule files)
 {
     private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
 
@@ -118,7 +118,7 @@ internal sealed class WidgetPrints(HomepageWidgets widgets, IServiceScopeFactory
                     Add(value?.ToJsonString() ?? "null");
                     if (value is JsonValue text && text.TryGetValue<string>(out var path) && property.EndsWith("File", StringComparison.OrdinalIgnoreCase))
                     {
-                        Add(Written(path.Trim().StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? path.Trim()["file:".Length..] : path.Trim()));
+                        Add(files.LastWritten(path)?.Ticks.ToString(CultureInfo.InvariantCulture) ?? "-");
                     }
 
                     customCa |= property.EndsWith("useCustomCertificate", StringComparison.OrdinalIgnoreCase) && value?.GetValueKind() == JsonValueKind.True;

@@ -16,7 +16,8 @@ public static partial class DatabaseSetup
     private static readonly string[] TemporaryFiles = ["", "-journal", "-wal", "-shm"];
 
     /// <summary>Adds <see cref="HomePortDb"/> (SQLite in <paramref name="dataPath"/>), <see cref="SecretStore"/> and <see cref="SettingsStore"/>.</summary>
-    public static void AddHomePortData(this IHostApplicationBuilder builder, string dataPath)
+    /// <param name="secretFileFolder">Where a setting may read a secret from a file (<see cref="SecretFileRule"/>).</param>
+    public static void AddHomePortData(this IHostApplicationBuilder builder, string dataPath, string? secretFileFolder = null)
     {
         Directory.CreateDirectory(dataPath);
         var connectionString = new SqliteConnectionStringBuilder
@@ -26,6 +27,7 @@ public static partial class DatabaseSetup
         }.ToString();
 
         builder.Services.AddDbContext<HomePortDb>(options => options.UseSqlite(connectionString));
+        builder.Services.AddSingleton(new SecretFileRule(secretFileFolder, dataPath));
         builder.Services.AddScoped<SecretStore>();
         builder.Services.AddScoped<SettingsStore>();
         builder.Services.AddSingleton(TimeProvider.System);
@@ -41,6 +43,11 @@ public static partial class DatabaseSetup
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var time = scope.ServiceProvider.GetRequiredService<TimeProvider>();
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseSetup));
+        if (scope.ServiceProvider.GetRequiredService<SecretFileRule>().FolderProblem is { } folderProblem)
+        {
+            LogSecretFileFolder(logger, folderProblem);
+        }
+
         await MigrateAsync(db, time, logger, cancellationToken);
         await TabSandboxMigration.ApplyAsync(db, time, cancellationToken);
         // Before anything looks for an account by name.
@@ -210,6 +217,9 @@ public static partial class DatabaseSetup
         target.Open();
         source.BackupDatabase(target);
     }
+
+    [LoggerMessage(EventId = 106, Level = LogLevel.Error, Message = "{Problem}")]
+    private static partial void LogSecretFileFolder(ILogger logger, string problem);
 
     [LoggerMessage(EventId = 100, Level = LogLevel.Information, Message = "Backed up the database to {Backup} before applying {Count} migration(s)")]
     private static partial void LogBackedUp(ILogger logger, string backup, int count);
