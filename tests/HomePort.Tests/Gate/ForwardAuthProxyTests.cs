@@ -8,6 +8,8 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.EntityFrameworkCore;
@@ -49,7 +51,12 @@ public sealed class ForwardAuthProxyTests
     {
         await using var backend = await GateBackend.StartAsync();
         var backendUrl = backend.Url.TrimEnd('/') + basePath;
-        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com"), (SharedCookie.Setting, SharedCookie.Domain)] };
+        var check = new SeenCheck();
+        using var factory = new HomePortFactory
+        {
+            Settings = [("HomePort:PublicUrl", "https://portal.example.com"), (SharedCookie.Setting, SharedCookie.Domain)],
+            TestServices = services => services.AddSingleton<IStartupFilter>(check),
+        };
         factory.UseKestrel(0);
         factory.StartServer();
         var homePort = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
@@ -94,17 +101,18 @@ public sealed class ForwardAuthProxyTests
 
         if (basePath.Length > 0)
         {
-            // However it's written, the rest of the app's server stays out of reach. The app itself resolves what it gets.
-            foreach (var above in new[] { "/../admin", "/%2e%2e/admin", "/calendar/../../admin" })
+            // However it's written, the rest of the app's server stays out of reach: it's refused, or the proxy tidied it up
+            // (Traefik does) before both HomePort's check and the app got it.
+            foreach (var above in new[]
+                     {
+                         "/../admin", "/%2e%2e/admin", "/calendar/../../admin", "/..%2Fadmin", "/calendar%2f..%2f..%2fadmin", "/..%5Cadmin", "/..;/admin", "/%2e%2e;a=b/admin",
+                     })
             {
-                (status, _, _) = await running.GetAsync(above, cookies);
-                Assert.True(running.Asked is null || running.Asked.StartsWith(basePath + "/", StringComparison.Ordinal), $"{above}: {status} {running.Asked}");
-            }
-
-            foreach (var above in new[] { "/..%2Fadmin", "/calendar%2f..%2f..%2fadmin", "/..%5Cadmin", "/..;/admin", "/%2e%2e;a=b/admin" })
-            {
-                (status, _, _) = await running.GetAsync(above, cookies);
-                Assert.True(status is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest, $"{above}: {status} {running.Asked}");
+                check.Page = null;
+                (status, location, _) = await running.GetAsync(above, cookies);
+                Assert.True(status is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest ||
+                    (status == HttpStatusCode.OK && running.Target == basePath + check.Page && !GatePaths.MayClimb(running.Target)),
+                    $"{above}: {status} {location}, checked {check.Page}, the app got {running.Target}");
             }
 
             (status, _, _) = await running.GetAsync("/a..b;v=1/c", cookies);
@@ -140,11 +148,34 @@ public sealed class ForwardAuthProxyTests
         return $"{name}={value}";
     }
 
+    /// <summary>Notes which page the proxy named to HomePort's check.</summary>
+    private sealed class SeenCheck : IStartupFilter
+    {
+        public string? Page { get; set; }
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((http, following) =>
+            {
+                if (http.Request.Path == "/auth/check")
+                {
+                    Page = http.Request.Headers["X-Forwarded-Uri"].ToString();
+                }
+
+                return following(http);
+            });
+            next(app);
+        };
+    }
+
     /// <summary>One proxy container with the snippet in the smallest configuration around it.</summary>
     private sealed class RunningProxy(string name, string folder, int port, string certificate) : IAsyncDisposable
     {
         /// <summary>The path and query the app last got.</summary>
         public string? Asked { get; private set; }
+
+        /// <summary>The same, exactly as it arrived.</summary>
+        public string? Target { get; private set; }
 
         public static async Task<RunningProxy> StartAsync(ForwardAuthProxy proxy, string snippet, int backendPort)
         {
@@ -225,6 +256,7 @@ public sealed class ForwardAuthProxyTests
             using var response = await client.SendAsync(request, Cancel);
             var body = await response.Content.ReadAsStringAsync(Cancel);
             Asked = response.StatusCode == HttpStatusCode.OK && JsonElement.Parse(body) is var answer ? answer.GetProperty("path").GetString() + answer.GetProperty("query").GetString() : null;
+            Target = response.StatusCode == HttpStatusCode.OK ? JsonElement.Parse(body).GetProperty("target").GetString() : null;
             var seen = response.StatusCode == HttpStatusCode.OK
                 ? JsonElement.Parse(body).GetProperty("headers").EnumerateObject().ToDictionary(h => h.Name, h => h.Value.GetString() ?? string.Empty)
                 : [];
