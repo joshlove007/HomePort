@@ -65,6 +65,37 @@ internal static partial class AuditAlerts
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
                 break;
+            case Auth.LocalAccount.UsedAction:
+                // Every time: it's for emergencies, so nobody should be surprised to hear about it.
+                scan.Raise(new SecurityAlert(SecurityEvent.NewDevice, "The Local account signed in",
+                    $"{Name(entry.Username)}, HomePort's emergency Admin account, signed in from {AddressWords(IpOf(entry.Detail))}. If that wasn't you, end its " +
+                    "sessions on Admin > Users and set the account up again.",
+                    entry.Time, "local-account:used:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username, IpOf(entry.Detail))
+                { Always = true, Privileged = true });
+                break;
+            case Auth.LocalAccount.WrongCodeAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.FailedSignIns, "Someone knows the Local account's password",
+                    $"The right password for {Name(entry.Username)} was entered from {AddressWords(IpOf(entry.Detail))}, but with a wrong code. If that wasn't you, set the " +
+                    "Local account up again with a new password.",
+                    entry.Time, "local-account:code", entry.Username, IpOf(entry.Detail))
+                { Always = true, Privileged = true });
+                break;
+            case Auth.LocalAccount.RenewedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account was set up again",
+                    $"{By(entry)} gave HomePort's emergency Admin account a new password, authenticator and recovery codes. The old ones stopped working. " +
+                    "If this wasn't planned, set it up again yourself.",
+                    entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Auth.LocalAccount.DeletedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account was deleted",
+                    $"{By(entry)} deleted {Name(DescribedAccount(entry.Detail)?.Name)}, HomePort's emergency Admin account. There's no way in any more when single sign-on doesn't work. " +
+                    "If this wasn't planned, set up a new one on Admin > Single sign-on > Local account.",
+                    entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                // It's an Admin less, as with any other account.
+                AdminChange(scan, entry, notify: false);
+                break;
             case "user.2fa.off":
                 await TwoFactorOffAsync(scan, entry, UserIdIn(entry.Detail) ?? entry.UserId, cancellationToken);
                 break;
@@ -356,7 +387,7 @@ internal static partial class AuditAlerts
     {
         switch (entry.Action)
         {
-            case "user.create" or "user.update" or "invite.redeem" or "user.delete":
+            case "user.create" or "user.update" or "invite.redeem" or "user.delete" or Auth.LocalAccount.DeletedAction:
                 AdminChange(scan, entry, notify: false);
                 break;
             case "gate.proxy":
@@ -479,7 +510,7 @@ internal static partial class AuditAlerts
         // Only HomePort's own text after the name is read, so a name like "bob group 4 to 0" changes nothing.
         int? group = entry.Action switch
         {
-            "user.delete" => int.MaxValue,
+            "user.delete" or Auth.LocalAccount.DeletedAction => int.MaxValue,
             "user.update" when GroupChange().Match(rest) is { Success: true } change => Level(change.Groups[2].Value),
             "user.create" when rest.StartsWith(": Admin", StringComparison.Ordinal) => GroupLevels.Admin,
             "user.create" or "invite.redeem" when CreatedIn().Match(rest) is { Success: true } created => Level(created.Groups[1].Value),

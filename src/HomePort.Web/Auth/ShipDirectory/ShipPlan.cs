@@ -3,7 +3,7 @@ namespace HomePort.Web.Auth.ShipDirectory;
 /// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: who its sign-in links at SHIP's address of today are for.</summary>
 internal sealed record ShipPlanAccount(
     int Id, string Username, string? PrincipalName, string? Email, int GroupId, bool Disabled, bool NameTrusted, bool HasOwnPassword, IReadOnlyList<Guid> ShipIds,
-    IReadOnlyList<string> Tokens)
+    IReadOnlyList<string> Tokens, bool IsLocal = false)
 {
     /// <summary>
     /// The objectGUID a directory (LDAP) sign-in or an import stored. It counts when SHIP lists that person. Otherwise
@@ -44,7 +44,7 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// <summary>An Admin or Co-Admin matched by name only: somebody has to look at it and tick it before the mode starts.</summary>
     public bool NeedsTick => ByName && Before <= HomePort.Data.GroupLevels.CoAdmin && Outcome != ShipOutcome.Conflict;
 
-    /// <summary>They keep the old user name, because somebody else has the new one. It never decides their level.</summary>
+    /// <summary>They keep the old user name, because somebody else has the new one or it's too long. It never decides their level.</summary>
     public bool NameTaken { get; init; }
 
     /// <summary>Tied by id to more than one person or account, so nobody can say who it is. It never keeps access that none of them would have.</summary>

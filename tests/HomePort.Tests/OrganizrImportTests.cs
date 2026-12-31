@@ -727,6 +727,40 @@ public sealed class OrganizrImportTests
         Assert.Null(await SecretAsync(factory, "users.2.totpSecret"));
     }
 
+    [Theory]
+    [InlineData(2, "rescue", null)]
+    [InlineData(500, "alice", null)]
+    [InlineData(500, "rescue", "alice@example.test")]
+    [InlineData(500, "rescue", "alice")]
+    public async Task The_local_account_is_never_taken_over_by_id_name_or_address(int id, string name, string? other)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            var local = new User
+            {
+                Id = id, Username = name, GroupId = GroupLevels.Admin, Created = DateTime.UtcNow, IsLocalAccount = true, DirectorySignInDisabled = true,
+                Email = other?.Contains('@', StringComparison.Ordinal) == true ? other : null, PrincipalName = other?.Contains('@', StringComparison.Ordinal) == false ? other : null,
+            };
+            local.PasswordHash = LocalPasswords.Hash(local, "Own-admin-pass-1");
+            db.Users.Add(local);
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SetSecretAsync(factory, $"users.{id}.totpSecret", "own-totp");
+        var before = await factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Cancel));
+
+        // Again too: by then the import knows whom it brought over.
+        for (var run = 0; run < 2; run++)
+        {
+            await RunAsync(factory, organizr, apply: true);
+            var after = await factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Cancel));
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(before), System.Text.Json.JsonSerializer.Serialize(after));
+            Assert.Equal("own-totp", await SecretAsync(factory, $"users.{id}.totpSecret"));
+            Assert.False(await factory.QueryAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == id, Cancel)));
+        }
+    }
+
     [Fact]
     public async Task A_homeport_admin_with_the_same_name_as_organizrs_keeps_the_account()
     {
