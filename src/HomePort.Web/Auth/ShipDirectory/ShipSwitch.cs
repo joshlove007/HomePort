@@ -28,6 +28,9 @@ internal sealed record ShipStep(ShipStepKind Kind, string Title, string? Todo)
 {
     /// <summary>The people it's about, each with what's wrong and what to do.</summary>
     public IReadOnlyList<string> Who { get; init; } = [];
+
+    /// <summary>A line above <see cref="Who"/>, when the names alone don't say why they're there.</summary>
+    public string? WhoTitle { get; init; }
 }
 
 /// <summary>What the steps are judged on: the page's own state, or the one read again when turning it on.</summary>
@@ -48,9 +51,13 @@ internal static partial class ShipSwitch
 
     public const string LooksDifferent = "Something changed since this preview, so nothing was done. Look at it again: it's up to date now.";
 
+    /// <summary>What a step says while an earlier one has to be done first.</summary>
+    public const string First = "First finish the steps above.";
+
     public static List<ShipStep> Steps(ShipReadiness ready)
     {
-        var plan = ready.Plan;
+        // Without the Admins' group everybody would be somebody to look at, so nothing about people makes sense yet.
+        var plan = ready.Plan?.Levels.Any(l => l.GroupId == GroupLevels.Admin) == true ? ready.Plan : null;
         var admin = plan?.Rows.Any(r => r.IsWorkingAdmin && (!r.NeedsTick || ready.Ticks.Contains(r.AccountId!.Value))) == true;
         var sort = plan?.Rows.Where(r => r.NeedsSorting || r.Outcome == ShipOutcome.CantTell).ToList() ?? [];
         var sorting = sort.Count;
@@ -60,39 +67,39 @@ internal static partial class ShipSwitch
         var locked = plan?.Rows.Where(r => r is { IsAdmin: true, Locked: true }).Select(r => r.Name).ToList() ?? [];
         var leaving = plan?.Rows.Where(r => r.IsLoss && r.Before == GroupLevels.Admin).ToList() ?? [];
         var you = plan?.Rows.FirstOrDefault(r => r.AccountId == ready.CallerId);
-        const string first = "First finish the steps above.";
         return
         [
             new(ShipStepKind.SignIn, "Sign in with SHIP", ready.SetupProblem),
             new(ShipStepKind.Read, "SHIP shares its people with HomePort",
-                ready.SetupProblem is not null && ready.Snapshot is null ? first
+                ready.SetupProblem is not null && ready.Snapshot is null ? First
                 : ready.ReadProblem ?? (ready.Snapshot is null ? "Read SHIP's people and groups."
                     : !ready.Snapshot.HasTotals ? "SHIP needs an update before HomePort can follow it." : null)),
             new(ShipStepKind.Levels, "Choose which group gives which level",
-                plan is null ? first
-                : plan.Levels.All(l => l.GroupId != GroupLevels.Admin) ? "Pick the SHIP group for Admins."
+                ready.Plan is null ? First
+                : plan is null ? "Pick the SHIP group for Admins. HomePort doesn't guess that one."
                 : plan.Levels.Any(l => l.Frozen) ? "A group is missing from SHIP's answer."
                 : !ready.LevelsSaved ? "Save the levels." : null),
             new(ShipStepKind.LocalAccount, "A way in when SHIP is down", ready.HasLocalAccount ? null : "Make the Local account."),
-            new(ShipStepKind.Sort, "Everybody is clear",
-                plan is null ? first : sorting > 0 ? $"{sorting} {(sorting == 1 ? "person needs" : "people need")} sorting out." : null)
+            new(ShipStepKind.Sort, "Everybody matches one account",
+                plan is null ? First : sorting > 0 ? $"{sorting} {(sorting == 1 ? "person needs" : "people need")} sorting out." : null)
             {
                 Who = [.. sort.Select(r => $"{r.Name}: {r.Detail}{(r.Ambiguous ? " Until that's fixed, SHIP signs them in to no account." : null)}")],
             },
             new(ShipStepKind.Ticks, "Admins matched by user name are checked",
-                plan is null ? first : ticks > 0 ? $"Tick {(ticks == 1 ? "the one Admin or Co-Admin" : $"the {ticks} Admins and Co-Admins")} you know to be the same person." : null)
+                plan is null ? First : ticks > 0 ? $"Tick {(ticks == 1 ? "the one Admin or Co-Admin" : $"the {ticks} Admins and Co-Admins")} you know to be the same person." : null)
             {
                 Who = [.. unticked.Select(r => $"{r.Name} is {r.DisplayName ?? r.ShipName} in SHIP")],
             },
-            new(ShipStepKind.Admins, leaving.Count == 0 ? "An Admin gets in with SHIP" : "An Admin gets in with SHIP, and these stop being one",
-                plan is null ? first
+            new(ShipStepKind.Admins, "At least one Admin can sign in with SHIP",
+                plan is null ? First
                 : !admin && locked.Count > 0 ? $"The only Admins SHIP gives can't sign in now: {string.Join(", ", locked.Take(5))} {(locked.Count == 1 ? "is" : "are")} locked in SHIP or in HomePort. Unlock one, then read SHIP again."
                 : !admin ? "Nobody in SHIP would be an Admin. Put somebody in the Admins' group in SHIP, or pick another group." : null)
             {
+                WhoTitle = "These won't be an Admin any more:",
                 Who = [.. leaving.Select(r => $"{r.Name}: {(r.After is null ? "loses access" : "gets a lower level")}{(r.Detail is null ? null : $". {r.Detail}")}")],
             },
             new(ShipStepKind.You, "You stay an Admin",
-                ready.CallerIsLocal ? null : plan is null ? first
+                ready.CallerIsLocal ? null : plan is null ? First
                 : you?.After != GroupLevels.Admin ? "Your own account wouldn't be an Admin any more. Put yourself in the Admins' group in SHIP first." : null),
         ];
     }
@@ -291,7 +298,7 @@ internal static partial class ShipSwitch
             {
                 if (!user.Disabled)
                 {
-                    rows.Add(new ShipUndoRow(user.Id, name, "Added from SHIP, so it's disabled.") { Disables = true });
+                    rows.Add(new ShipUndoRow(user.Id, name, "Came from SHIP, so it gets disabled.") { Disables = true });
                     if (apply)
                     {
                         (user.Disabled, account.BlockedReason) = (true, ShipReasons.TurnedOff);

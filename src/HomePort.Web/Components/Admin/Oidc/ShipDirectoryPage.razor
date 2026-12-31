@@ -7,6 +7,7 @@
 @using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Dock
 @inject ShipSync Sync
+@inject NavigationManager Navigation
 
 <PageTitle>Users and groups from SHIP · Admin · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
@@ -131,12 +132,12 @@
                     }
                     <MudTextField T="string" Value="_search" ValueChanged="Search" Immediate="true" DebounceInterval="250" Clearable="true" Label="Find a person"
                                   Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4 hp-access-search" />
-                    @foreach (var section in _sections)
+                    @foreach (var (at, section) in _sections.Index())
                     {
                         var rows = ShipPreview.Search(section.Rows, _search);
                         var pages = (rows.Count + PageRows - 1) / PageRows;
                         var page = Math.Clamp(_pages.GetValueOrDefault(section.Title, 1), 1, Math.Max(pages, 1));
-                        <MudCard Outlined="true" Class="mb-4" @key="section.Title">
+                        <MudCard Outlined="true" Class="mb-4" @key="section.Title" id="@($"people-{at}")">
                             <MudCardContent>
                                 <MudText Typo="Typo.subtitle1" HtmlTag="h3">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText>
                                 @if (rows.Count > 0)
@@ -247,6 +248,12 @@
     private readonly HashSet<int> _ticks = [];
     private bool _turningOn;
     private StepUpField? _onField;
+
+    // How the caller signed in, null for a password.
+    private sealed record SignedInWith(string Name, bool IsShip);
+
+    private SignedInWith? _signedInWith;
+    private bool _canLink;
     private bool _onReady;
 
     private ShipFollowing? _following;
@@ -366,6 +373,7 @@
             _ticks.Clear();
             if (_snapshot is not null)
             {
+                await LoadMeAsync();
                 _local = await ReadAsync(db => ShipDirectoryAdmin.LocalStateAsync(db, new SettingsStore(db, Time), _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
             }
 
@@ -590,8 +598,24 @@
                             {
                                 <span class="mud-text-secondary">@step.Todo</span>
                             }
-                            @if (step.Who.Count > 0)
+                            @if (step.Kind == ShipStepKind.Ticks && step.Todo != ShipSwitch.First)
                             {
+                                @foreach (var row in ToTick.Take(20))
+                                {
+                                    <MudCheckBox T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true"
+                                                 Label="@($"The account {row.Name} is {row.DisplayName ?? row.ShipName} in SHIP")" />
+                                }
+                                @if (ToTick.Count > 20)
+                                {
+                                    <span>And @(ToTick.Count - 20) more, in the list below.</span>
+                                }
+                            }
+                            else if (step.Who.Count > 0)
+                            {
+                                @if (step.WhoTitle is not null)
+                                {
+                                    <span class="mt-1">@step.WhoTitle</span>
+                                }
                                 <ul class="hp-access-links">
                                     @foreach (var who in step.Who.Take(20))
                                     {
@@ -604,7 +628,7 @@
                                 </ul>
                             }
                         </div>
-                        @if (step.Todo is not null)
+                        @if (step.Todo is not null && step.Todo != ShipSwitch.First)
                         {
                             @StepButton(step.Kind)
                         }
@@ -619,6 +643,19 @@
                     </MudText>
                     <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@(_issuer + "/settings/Dock")" Target="_blank" rel="noopener">Open SHIP's Docking settings</MudButton>
                 </div>
+            }
+            @if (_snapshot is not null)
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-3" Icon="@Icons.Material.Filled.Person">
+                    <strong>For you:</strong> @ForYou
+                    @if (_canLink)
+                    {
+                        <div class="mt-2">
+                            <MudText Typo="Typo.body2" Class="mb-2">You haven't signed in with SHIP yet. Try it once now, and you know that it works.</MudText>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="LinkMeAsync" Disabled="_busy">Link my account to SHIP</MudButton>
+                        </div>
+                    }
+                </MudAlert>
             }
             @if (Steps.TrueForAll(s => s.Todo is null) && _plan is { } plan)
             {
@@ -646,9 +683,70 @@
         ShipStepKind.LocalAccount => LinkButton("Make it", LocalAccountPage.Path),
         ShipStepKind.Read when _setupProblem is null => @<MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="ReadShipAsync" Disabled="_busy">Read SHIP</MudButton>,
         ShipStepKind.Levels when _snapshot is not null => LinkButton("Choose", Path + "#levels"),
-        ShipStepKind.Sort or ShipStepKind.Ticks or ShipStepKind.Admins when _plan is not null => LinkButton("Show", Path + "#people"),
+        ShipStepKind.Sort => ShowButton(r => r.NeedsSorting || r.Outcome == ShipOutcome.CantTell),
+        ShipStepKind.Admins => ShowButton(r => r.IsLoss && r.Before == GroupLevels.Admin),
         _ => null,
     };
+
+    // To the first part of the list that has one of them.
+    private RenderFragment? ShowButton(Func<ShipPlanRow, bool> which) =>
+        _sections.FindIndex(s => s.Rows.Any(which)) is >= 0 and var at ? LinkButton("Show", $"{Path}#people-{at}") : null;
+
+    // Somebody who has to tick a match before it can be turned on. The ticked ones stay, so a tick can be taken back.
+    private List<ShipPlanRow> ToTick => _plan?.Rows.Where(r => r is { NeedsTick: true, IsOldAccount: false }).ToList() ?? [];
+
+    // Whether they stay signed in and how they get back in: they should know before they turn it on.
+    private string ForYou
+    {
+        get
+        {
+            const string stay = "You stay signed in when you turn this on.";
+            const string wayBack = $" If SHIP ever doesn't let you in, use the Local account at {LocalAccount.SignInPath}.";
+            if (_callerIsLocal)
+            {
+                return $"you're signed in with the Local account. {stay} It keeps working the same way, at {LocalAccount.SignInPath}.";
+            }
+
+            var me = _plan?.Rows.FirstOrDefault(r => r.AccountId == Caller.Id && r.ShipId is not null)?.ShipName;
+            var name = me is null ? null : $" as {me}";
+            return _signedInWith switch
+            {
+                null => $"you're signed in with a HomePort password. {stay} After that the password no longer works here: next time, choose \"Sign in with SHIP\" and sign in{name}.{wayBack}",
+                { IsShip: true } => $"you're signed in with SHIP. {stay} Next time you sign in with SHIP as you do now.{wayBack}",
+                { } other => $"you're signed in with {other.Name}. HomePort then only takes SHIP, so the next time it checks with {other.Name} it signs you out. Choose \"Sign in with SHIP\" and sign in{name}.{wayBack}",
+            };
+        }
+    }
+
+    private async Task LinkMeAsync()
+    {
+        if (await ReadAsync(db => ShipMode.ProviderIdAtAsync(db, _issuer!, CancellationToken.None)) is not { } provider)
+        {
+            return;
+        }
+
+        var (url, _) = await OidcLinkTickets.StartAsync(Scopes, Caller, provider, null, Path, CancellationToken.None);
+        // When it has to be confirmed first, the single sign-on page asks.
+        Navigation.NavigateTo(url ?? $"/admin/oidc?link={Uri.EscapeDataString(provider)}", forceLoad: url is not null);
+    }
+
+    private async Task LoadMeAsync()
+    {
+        (_signedInWith, _canLink) = await ReadAsync(async db =>
+        {
+            var method = Caller.SessionId is { } session ? await db.Sessions.Where(s => s.Id == session).Select(s => s.Method).FirstOrDefaultAsync() : null;
+            var ship = _issuer is null ? null : await ShipMode.ProviderIdAtAsync(db, _issuer, CancellationToken.None);
+            SignedInWith? with = null;
+            if (OidcSessionInfo.ProviderOf(method) is { } id)
+            {
+                var config = await OidcConfig.LoadAsync(new SettingsStore(db, Time), CancellationToken.None);
+                with = new(OidcPresets.Find(id)?.NameFor(config.GetProvider(id)) ?? "another provider", id == ship);
+            }
+
+            return (with, ship is not null && _setupProblem is null && !_callerIsLocal && with is not { IsShip: true } &&
+                !await db.ExternalLogins.AnyAsync(l => l.UserId == Caller.Id && l.Issuer == _issuer));
+        });
+    }
 
     private static RenderFragment LinkButton(string text, string href) => @<MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@href">@text</MudButton>;
 
@@ -677,7 +775,7 @@
                 HomePort reads SHIP every minute.
                 @if (Sync.Status.LastGood is { } good)
                 {
-                    <LocalTime Value="good.UtcDateTime" Prefix="Last read " />
+                    <text><LocalTime Value="good.UtcDateTime" Prefix="Last read " />. </text>
                 }
                 When SHIP is down, the <MudLink Href="@LocalAccountPage.Path" Typo="Typo.body2">Local account</MudLink> still gets in.
             </MudText>
@@ -693,7 +791,7 @@
                         @foreach (var row in following.Held)
                         {
                             <MudCheckBox T="bool" Value="_approved.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_approved, row.AccountId!.Value, on))" Dense="true"
-                                         Label="@($"{row.Name}: {LevelName(row.Before)} becomes {LevelName(row.After)}. {row.Detail}{(row.IsShutByShip ? " Already shut out." : null)}")" />
+                                         Label="@HeldText(row)" />
                         }
                         <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => _approved.UnionWith(following.Held.Select(r => r.AccountId!.Value))">Tick all of these</MudButton>
                     }
@@ -737,7 +835,7 @@
                         <ul class="hp-access-links mt-2">
                             @foreach (var row in undo.Where(r => !r.Choice))
                             {
-                                <li><strong>@row.Name</strong>: @row.What@(row.UserId == Caller.Id && row.Disables ? " This is your own account, so you'd be signed out." : null)</li>
+                                <li><span><strong>@row.Name</strong>: @row.What@(row.UserId == Caller.Id && row.Disables ? " This is your own account, so you'd be signed out." : null)</span></li>
                             }
                         </ul>
                         @if (undo.Count == 0)
@@ -815,6 +913,9 @@
     private static string Count(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
 
     private string LevelName(int? level) => level is { } id ? GroupLabels.Name(id, _groups) : "No access";
+
+    private string HeldText(ShipPlanRow row) =>
+        $"{row.Name}: {(row.After is null ? "loses access" : $"becomes {LevelName(row.After)}")} ({LevelName(row.Before)} now). {row.Detail}{(row.IsShutByShip ? " Already shut out." : null)}";
 
     private static IEnumerable<string> Stops(ShipPlan plan, ShipLocalState local)
     {

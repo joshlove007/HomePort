@@ -603,7 +603,7 @@
 
 /* What's left to do before HomePort follows SHIP: a tick, the words, and a button that gets there. */
 .hp-ship-steps { list-style: none; margin: 0 0 16px; padding: 0; }
-.hp-ship-steps li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--mud-palette-lines-default); }
-.hp-ship-steps li:last-child { border-bottom: 0; }
+.hp-ship-steps > li { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--mud-palette-lines-default); }
+.hp-ship-steps > li:last-child { border-bottom: 0; }
 .hp-ship-steps .mud-icon-root, .hp-ship-steps .mud-button-root { flex: none; }
 .hp-ship-step-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }

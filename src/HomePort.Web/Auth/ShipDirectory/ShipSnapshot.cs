@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using HomePort.Web.Auth.Oidc;
 
@@ -71,6 +73,9 @@ internal sealed class ShipSnapshotBuilder
     private string? _cursor;
     private (int People, int Groups)? _totals;
 
+    /// <summary>Whether a page is in.</summary>
+    public bool Started => _cursor is not null;
+
     /// <summary>Adds a page and returns the token of the next one, or null after the last.</summary>
     public string? Add(JsonElement page)
     {
@@ -121,9 +126,9 @@ internal sealed class ShipSnapshotBuilder
         }
 
         // Members are always people in the feed. A group inside a group may be missing: the planner freezes that level.
-        if (_groups.Values.Any(group => group.Members.Any(member => !_people.ContainsKey(member))))
+        if (_groups.Values.FirstOrDefault(group => group.Members.Any(member => !_people.ContainsKey(member))) is { } odd)
         {
-            throw Bad("a group has a member it doesn't list");
+            throw Bad("a group has a member that isn't in the answer", Label("group", odd.Name, odd.Id));
         }
 
         return new ShipSnapshot(_people, _groups) { HasTotals = _totals is not null, Cursor = _cursor };
@@ -156,7 +161,7 @@ internal sealed class ShipSnapshotBuilder
 
         if (_people.ContainsKey(item.Id) || _groups.ContainsKey(item.Id))
         {
-            throw Bad("it lists the same id twice");
+            throw Bad("it lists the same id twice", Label(json));
         }
 
         if (_people.Count + _groups.Count >= MaxItems)
@@ -174,8 +179,25 @@ internal sealed class ShipSnapshotBuilder
         }
     }
 
-    /// <summary>One item of a snapshot or of the changes, checked.</summary>
+    /// <summary>One item of a snapshot or of the changes, checked. What's wrong with it comes with its name.</summary>
     internal static ShipItem Read(JsonElement item)
+    {
+        try
+        {
+            return Checked(item);
+        }
+        catch (ShipFeedException exception) when (exception.Why is not null && Label(item) is not null)
+        {
+            throw Bad(exception.Why, Label(item));
+        }
+        catch (InvalidOperationException)
+        {
+            // Half a character (a lone surrogate).
+            throw Bad("it has text that can't be read", Label(item));
+        }
+    }
+
+    private static ShipItem Checked(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object)
         {
@@ -272,5 +294,92 @@ internal sealed class ShipSnapshotBuilder
     }
 
     internal static ShipFeedException Bad(string why) =>
-        new(ShipFeedFailure.BadAnswer, $"SHIP's answer can't be used: {why}. HomePort threw it away. Update SHIP and HomePort, then try again.");
+        new(ShipFeedFailure.BadAnswer, $"SHIP's answer can't be used: {why}. HomePort threw it away. Update SHIP and HomePort, then try again.") { Why = why };
+
+    private static ShipFeedException Bad(string why, string? label) => label is null ? Bad(why)
+        : new(ShipFeedFailure.BadAnswer, $"SHIP's answer can't be used: {why}. It's about {label}. HomePort threw the answer away, so nobody's access changes. Look at it in SHIP. If nothing is wrong there, update SHIP and HomePort.");
+
+    // Which one an item is, for a message: 'the group "Family" (id)'. Null when it says nothing usable.
+    private static string? Label(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var type = Shown(item, "type");
+        return Label(type, Shown(item, type == "group" ? "name" : "username"), Guid.TryParseExact(Shown(item, "id"), "D", out var id) ? id : null);
+    }
+
+    /// <summary>A person or group in words: its name without anything that could change how the text looks, and its id.</summary>
+    internal static string? Label(string? type, string? name, Guid? id)
+    {
+        var clean = name is null ? string.Empty
+            : string.Concat(name.EnumerateRunes().Where(r => r != Rune.ReplacementChar && Rune.GetUnicodeCategory(r) is not (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)).Take(MaxLabel)).Trim();
+        var kind = type switch { "group" => "the group", "user" => "the person", _ => "the item" };
+        return (clean.Length, id) switch
+        {
+            (0, null) => null,
+            (0, _) => $"{kind} with id {id}",
+            (_, null) => $"{kind} \"{clean}\"",
+            _ => $"{kind} \"{clean}\" ({id})",
+        };
+    }
+
+    /// <summary>The first item of a page that was cut off, or null when what's there doesn't say.</summary>
+    internal static string? LabelOfFirst(ReadOnlySpan<byte> start)
+    {
+        string? type = null, name = null, username = null;
+        Guid? id = null;
+        var reader = new Utf8JsonReader(start, isFinalBlock: false, state: default);
+        try
+        {
+            // {"items":[{ is depth 2 inside, so an item's own fields are at depth 3.
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject && reader.CurrentDepth == 2)
+                {
+                    break;
+                }
+
+                if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 3)
+                {
+                    continue;
+                }
+
+                var field = reader.GetString();
+                if (!reader.Read())
+                {
+                    break;
+                }
+
+                if (reader.TokenType == JsonTokenType.String && field is "type" or "name" or "username" or "id")
+                {
+                    var text = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+                    (type, name, username) = (field == "type" ? text : type, field == "name" ? text : name, field == "username" ? text : username);
+                    id = field == "id" && Guid.TryParseExact(text, "D", out var known) ? known : id;
+                }
+            }
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            // Whatever was read before that is still worth showing.
+        }
+
+        return Label(type, name ?? username, id);
+    }
+
+    private const int MaxLabel = 100;
+
+    private static string? Shown(JsonElement item, string name)
+    {
+        try
+        {
+            return item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 }

@@ -411,6 +411,25 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     [Fact]
+    public async Task Somebody_deleted_in_ship_while_homeport_was_down_is_out_with_the_first_read()
+    {
+        var (_, users) = await FamilyOfAsync(6);
+        using var member = await _test.SignedInClientAsync(users[0].User);
+        Assert.Equal(200, await GateAsync(member, 4));
+        Ship.Items.Remove(Item(users[0].Id));
+        Members(_familyGroup, users.Skip(1).Select(u => u.Id));
+
+        // The first one after a start is always a full one. It doesn't say why, but they're in no group any more.
+        await ReadAsync();
+        Assert.NotEqual(200, await GateAsync(member, 4));
+
+        // The next minute's read is a full one again, and settles it.
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        await ReadAsync();
+        Assert.Equal(ShipReasons.Missing, (await _test.WithDbAsync(db => db.ShipPeople.AsNoTracking().SingleAsync(p => p.Id == users[0].Id, Ct))).RemovedReason);
+    }
+
+    [Fact]
     public async Task Getting_admin_access_back_is_written_down_with_the_level()
     {
         var alex = Ship.Person("alex", email: "alex@example.com");

@@ -215,16 +215,68 @@ one.
 
 ## Users and groups from SHIP
 
-**Admin → Single sign-on → Users and groups from SHIP** (Admins only) shows what would change if HomePort followed the
-people and groups in SHIP. It's a preview for now: it never changes an account, and HomePort can't be switched over yet.
+**Admin → Single sign-on → Users and groups from SHIP** (Admins only) lets SHIP manage people and groups, and HomePort
+follows. It's off until an Admin turns it on, and nothing changes before that. You can turn it off again.
 
-1. Set up SHIP sign-in (above). In SHIP, open **Settings, Apps** and turn on **Directory feed (read-only)** for
-   the HomePort app.
-2. Choose **Read from SHIP**. HomePort uses the same client ID and secret as for sign-in, and keeps the answer only
-   while the page is open.
-3. Choose the SHIP group for each HomePort level. When someone is in several, the best level counts, and groups inside
-   groups count too. Saving keeps only these choices. The page warns when a group holds
+### Turn it on
+
+The page shows what's left to do, with a button for each step:
+
+1. **Sign in with SHIP.** Set up SHIP sign-in (above).
+2. **SHIP shares its people with HomePort.** In SHIP, open **Settings, Apps** and turn on **Directory feed (read-only)**
+   for the HomePort app. HomePort uses the same client ID and secret as for sign-in.
+3. **Choose which group gives which level.** When someone is in several, the best level counts, and groups inside groups
+   count too. HomePort suggests groups with obvious names, but never one for Admins. The page warns when a group holds
    everybody or nearly everybody, as Domain Users does. Never use such a group for Admin or Co-Admin.
+4. **Make the Local account.** It's the way in when SHIP is down: it signs in at `/signin/local` with its own password
+   and a code. SHIP never changes it.
+5. **Sort out who can't be matched,** and tick the Admins and Co-Admins that are only matched by user name.
+6. **At least one Admin can sign in with SHIP.** Somebody who is locked or disabled doesn't count. The page names every
+   Admin who would stop being one.
+
+**For you** on that page says whether you stay signed in and how you sign in next time. If you've never signed in with
+SHIP, **Link my account to SHIP** tries it out first.
+
+Then read through **What would change** and choose **Turn on**. HomePort makes a backup, reads SHIP once more and checks
+everything again. If anything is different from what you saw, or something goes wrong, nothing changes.
+
+### While it's on
+
+HomePort reads SHIP every minute, and again when somebody signs in. New people get an account, and levels, names and
+email addresses follow. People who have no access any more are disabled, never deleted, and their sessions, API tokens
+and open connections stop. HomePort passwords no longer work, except for the Local account.
+
+**When many people lose something,** that looks like a mistake in SHIP, so the changes wait for an Admin, with an alert.
+That happens with more than:
+
+| Within | People who lose access or a level | Or this share of the accounts, if that's more |
+| --- | --- | --- |
+| an hour | 2 | a fifth |
+| a day | 4 | a third |
+| a week | 8 | half |
+
+The last Admin from SHIP never stops being one without an Admin's yes either. Each change waits on its own under
+**Waiting for you** and never holds up later ones. If it was a mistake, put it right in SHIP, and it leaves the list.
+
+- Somebody **disabled or deleted in SHIP** is out at once, also while the change waits.
+- Everybody else who waits keeps what they have. That includes people SHIP **no longer shares** with HomePort, because one
+  wrong choice in SHIP would otherwise shut everybody out. To shut somebody out at once, disable them in SHIP.
+
+**An account you disable by hand** stays disabled, whatever SHIP says. **A blocked account with the same user name as
+somebody in SHIP** may have been somebody else's, so an Admin has to say that it's the same person. Until then it stays
+blocked.
+
+### Turn it off
+
+HomePort manages its own people again, and HomePort passwords work again. Choose what happens to the accounts:
+
+- **Keep everyone as they are now.** Accounts that came from SHIP have no password, so they keep signing in with SHIP.
+- **Put back as before.** Levels, names and accounts go back to what they were, and accounts that came from SHIP are
+  disabled. The page lists all of it first. People SHIP disabled stay disabled unless you tick them.
+
+If you turn it on again, whoever was disabled only by turning it off gets back in when SHIP still gives them access.
+
+### How it works
 
 **Who is who.** An account that has signed in with SHIP, or that came from the same directory, is matched by its id
 there, also when SHIP's address has changed since. Any other account is matched by its user name, if HomePort trusts
@@ -233,15 +285,16 @@ hint. If SHIP gives an old user name to somebody new, the preview shows it as so
 person never gets the old account. If none of the ids HomePort knows is in SHIP's answer, SHIP is probably connected
 to a different directory, and the page says so.
 
-**What following SHIP will mean.** Someone disabled in SHIP loses access; a lockout there only blocks new sign-ins.
-Someone in none of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
+**What SHIP decides.** Someone disabled in SHIP loses access; a lockout there only blocks new sign-ins. Someone in none
+of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
 changes in HomePort too, so apps that know people by user name may see a new person. If somebody else in HomePort
 already has the new name, or it's longer than 100 characters, the old one stays and the preview shows it as something
 to sort out. That only stops the rename: someone who is disabled in SHIP or loses a level still does. The same goes
 for an account that's tied to two people: it never keeps more than the better of the two would have.
 
 **The list** starts with what matters most: people who would lose access or get a lower level, then new Admins and
-Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search finds people by
+Co-Admins, Admins and Co-Admins matched by user name, blocked accounts with the same user name as somebody in SHIP,
+and what needs sorting out. Search finds people by
 their name in HomePort and in SHIP.
 
 **When a group is missing.** If SHIP no longer lists a level's group, or a group that was inside it when you saved the
@@ -258,7 +311,8 @@ keep them out, take them out of the linked groups in SHIP.
 renamed. The page says when SHIP needs an update for that.
 
 **When SHIP can't be read,** can't find one of the groups in its settings for HomePort, or its answer is incomplete,
-HomePort throws the whole answer away and says what to fix. If something changes while HomePort is reading, it reads
+HomePort throws the whole answer away, says what to fix and which person or group it's about, and keeps what it knew.
+Nobody loses access because of it. After 15 minutes there's an alert. If something changes while HomePort is reading, it reads
 again, up to three times.
 
 **What will be different while HomePort follows SHIP** (built, but nothing can turn it on yet):

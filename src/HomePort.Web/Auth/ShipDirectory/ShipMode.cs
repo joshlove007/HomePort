@@ -101,12 +101,16 @@ internal static class ShipMode
     }
 
     /// <summary>Why nobody could sign in with the SHIP at <paramref name="address"/>, or null: single sign-on or its provider is switched off.</summary>
-    public static async Task<string?> SignInProblemAsync(HomePortDb db, string address, CancellationToken cancellationToken)
-    {
-        var config = await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
-        return Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery) && ProvidersAt(config, discovery).Any(config.IsUsable)
+    public static async Task<string?> SignInProblemAsync(HomePortDb db, string address, CancellationToken cancellationToken) =>
+        await ProviderIdAtAsync(db, address, cancellationToken) is not null
             ? null
             : "Sign-in with SHIP is switched off, so only the Local account could get in. Turn it on in the SHIP sign-in settings.";
+
+    /// <summary>The provider people sign in to the SHIP at <paramref name="address"/> with, or null while none is on.</summary>
+    public static async Task<string?> ProviderIdAtAsync(HomePortDb db, string address, CancellationToken cancellationToken)
+    {
+        var config = await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
+        return Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery) ? ProvidersAt(config, discovery).Find(config.IsUsable) : null;
     }
 
     private static List<string> ProvidersAt(OidcConfig config, Uri discovery) =>
