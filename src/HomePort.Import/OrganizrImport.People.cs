@@ -45,8 +45,18 @@ public sealed partial class OrganizrImport
         var rows = run.Snapshot.Read("groups");
         // A group's id is its level, so it can't get another one: one made or renamed in HomePort keeps its name and image.
         // The groups every install starts with take Organizr's until someone changes them.
-        var made = run.Made.Match(MadeGroups, rows, "group_id", groups, groups.GetValueOrDefault, (row, g) => NameIn(row, "group") is { } n && SameName(n, g.Name));
+        var touched = await TouchedInHomePortAsync(run, ["group.create", "group.delete"], cancellationToken);
         var madeLevels = run.Made.Of(MadeGroups);
+        foreach (var level in madeLevels.Keys.ToList())
+        {
+            if (touched.Contains(level) || !groups.TryGetValue(level, out var there) || !run.Made.GroupNames.TryGetValue(level, out var given) || !SameName(there.Name, given))
+            {
+                run.Made.ForgetGroup(level);
+            }
+        }
+
+        var made = run.Made.Match(MadeGroups, rows, "group_id", groups, groups.GetValueOrDefault,
+            (row, g) => !touched.Contains(g.Id) && NameIn(row, "group") is { } n && SameName(n, g.Name));
         var own = groups.Values.Where(g => !made.ContainsKey(g.Id) && !madeLevels.ContainsKey(g.Id) &&
             !HomePortDb.DefaultGroups.Any(d => d.Id == g.Id && d.Name == g.Name && g.Image is null)).ToHashSet();
         count.Kept = own.Count;
@@ -108,6 +118,7 @@ public sealed partial class OrganizrImport
             }
 
             madeLevels[groupId] = groupId;
+            run.Made.GroupNames[groupId] = name;
             group.Name = name;
             group.Image = run.Images.Map(Text(row, "image"), $"group '{name}'");
             if (Flag(row, "default"))
@@ -334,8 +345,8 @@ public sealed partial class OrganizrImport
 
             idsByName[FoldAscii(username)] = userId;
             run.ImportedUserIds.Add(userId);
-            if (run.OwnGroups.TryGetValue(groupId.Value, out var ownGroup) && Int(row, "group_id") == groupId &&
-                (ownGroup.InOrganizr is null || !SameName(ownGroup.Name, ownGroup.InOrganizr)))
+            // Also when Organizr's has the same name; not when they're in it already.
+            if (run.OwnGroups.ContainsKey(groupId.Value) && Int(row, "group_id") == groupId && !(samePerson && user.GroupId == groupId))
             {
                 if (!joining.TryGetValue(groupId.Value, out var names))
                 {

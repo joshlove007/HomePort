@@ -1350,7 +1350,7 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
-    public async Task Nobody_is_said_to_get_a_group_that_is_the_same_in_organizr()
+    public async Task People_who_get_a_homeport_group_of_the_same_name_are_named_too_but_only_when_they_join()
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
@@ -1362,8 +1362,132 @@ public sealed class OrganizrImportTests
         organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
 
         var check = await RunAsync(factory, organizr, apply: false);
+        await RunAsync(factory, organizr, apply: true);
+        var again = await RunAsync(factory, organizr, apply: false);
 
-        Assert.DoesNotContain(check.Warnings, w => w.Message.Contains("can open everything", StringComparison.Ordinal));
+        Assert.StartsWith("1 person from Organizr gets HomePort's group 'family' and can open everything that group can", check.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("can open everything", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Trusted", "api", true)]
+    [InlineData("Family", "api", true)]
+    [InlineData("Trusted", "older version", true)]
+    [InlineData("Family", "older version", true)]
+    [InlineData("Trusted", "older version", false)]
+    [InlineData("Family", "older version", false)]
+    public async Task A_group_made_after_an_imported_one_was_deleted_is_homeports_own(string name, string deletedBy, bool recorded)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("boss", GroupLevels.Admin));
+        if (deletedBy == "api")
+        {
+            using var deleted = await admin.DeleteAsync(new Uri("/api/v2/groups/5", UriKind.Relative), Cancel);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        }
+
+        await factory.UpdateAsync(async db =>
+        {
+            if (deletedBy != "api")
+            {
+                // An older version knew nothing about the record; it did write the audit log.
+                await db.Groups.Where(g => g.Id == 5).ExecuteDeleteAsync(Cancel);
+                db.AuditLog.Add(new AuditEntry { Action = "group.delete", Detail = "Group 5 'Family'", Time = DateTime.UtcNow });
+                db.AuditLog.Add(new AuditEntry { Action = "group.create", Detail = $"Group 5 '{name}'", Time = DateTime.UtcNow });
+            }
+
+            if (!recorded)
+            {
+                await db.Settings.Where(s => s.Name == OrganizrImport.MadeSection).ExecuteDeleteAsync(Cancel);
+            }
+
+            db.Groups.Add(new Group { Id = 5, Name = name, Image = "images/groups/own.png" });
+            db.GatedApps.Add(new GatedApp { Host = "vault.example.test", BackendUrl = "http://192.0.2.1", MinGroupId = GroupLevels.Admin, AllowedGroupIds = [5] });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.Execute("UPDATE users SET group_id = 5 WHERE username = 'alice'");
+
+        var check = await RunAsync(factory, organizr, apply: false);
+        await RunAsync(factory, organizr, apply: true);
+        await RunAsync(factory, organizr, apply: true);
+
+        Assert.StartsWith($"1 person from Organizr gets HomePort's group '{name}' and can open everything that group can", check.Warnings[0].Message, StringComparison.Ordinal);
+        await factory.UpdateAsync(async db =>
+        {
+            var group = await db.Groups.SingleAsync(g => g.Id == 5, Cancel);
+            Assert.Equal((name, "images/groups/own.png"), (group.Name, group.Image));
+        });
+    }
+
+    [Fact]
+    public async Task An_imported_group_renamed_in_homeport_keeps_its_name_and_one_renamed_in_organizr_follows()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        organizr.Execute("""UPDATE groups SET "group" = 'Relatives' WHERE group_id = 5""");
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            var family = await db.Groups.SingleAsync(g => g.Id == 5, Cancel);
+            Assert.Equal("Relatives", family.Name);
+            family.Name = "Close family";
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db => Assert.Equal("Close family", (await db.Groups.SingleAsync(g => g.Id == 5, Cancel)).Name));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_replaced_deleted_imported_rows_is_homeports_own(bool recorded)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Remove(await db.Tabs.SingleAsync(t => t.Name == "Plex", Cancel));
+            db.Bookmarks.Remove(await db.Bookmarks.SingleAsync(Cancel));
+            db.Categories.Remove(await db.Categories.SingleAsync(c => c.CategoryId == 3, Cancel));
+            db.BookmarkCategories.Remove(await db.BookmarkCategories.SingleAsync(c => c.CategoryId == 1, Cancel));
+            await UserRules.DeleteAsync(db, await db.Users.SingleAsync(u => u.Username == "alice", Cancel), Cancel);
+            await db.SaveChangesAsync(Cancel);
+
+            // The same names, and the keys HomePort hands out again.
+            var tab = new Tab { Name = "Plex", Url = "https://own.example.test", CategoryId = 3 };
+            var category = new Category { CategoryId = 3, Name = "Media & Fun", Image = "images/own.png" };
+            var links = new BookmarkCategory { CategoryId = 1, Name = "Links", Order = 7 };
+            var bookmark = new Bookmark { Name = "Docs", Url = "https://own.example.test", CategoryId = 1 };
+            var alice = new User { Username = "alice", GroupId = GroupLevels.PowerUser, Created = DateTime.UtcNow };
+            db.AddRange(tab, category, links, bookmark, alice);
+            await db.SaveChangesAsync(Cancel);
+            db.AuditLog.AddRange(
+                new AuditEntry { Action = "category.create", Detail = $"Category {category.Id} 'Media & Fun'", Time = DateTime.UtcNow },
+                new AuditEntry { Action = "bookmark-category.create", Detail = $"Bookmark category {links.Id} 'Links'", Time = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+            if (!recorded)
+            {
+                await db.Settings.Where(s => s.Name == OrganizrImport.MadeSection).ExecuteDeleteAsync(Cancel);
+            }
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal(["https://own.example.test", "https://plex.example.test"], await db.Tabs.Where(t => t.Name.StartsWith("Plex")).OrderBy(t => t.Url).Select(t => t.Url).ToListAsync(Cancel));
+            Assert.Equal("images/own.png", (await db.Categories.SingleAsync(c => c.Name == "Media & Fun", Cancel)).Image);
+            Assert.Equal(7, (await db.BookmarkCategories.SingleAsync(c => c.Name == "Links", Cancel)).Order);
+            Assert.Equal(2, await db.Bookmarks.CountAsync(Cancel));
+            Assert.Equal(GroupLevels.PowerUser, (await db.Users.SingleAsync(u => u.Username == "alice", Cancel)).GroupId);
+        });
     }
 
     [Fact]

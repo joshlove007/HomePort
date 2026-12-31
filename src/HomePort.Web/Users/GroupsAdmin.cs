@@ -117,7 +117,7 @@ internal static class GroupsAdmin
         db.Groups.Remove(group);
         AdminAudit.Add(call, "group.delete", AdminAudit.Describe("Group", group.Id, group.Name));
         var lastBefore = await AdminAudit.LastIdAsync(db, cancellationToken);
-        await GroupRules.ForgetInAppsAsync(db, call.Time, group.Id, cancellationToken);
+        await GroupRules.ForgetAsync(db, call.Time, group.Id, cancellationToken);
         await Announcements.AnnouncementRules.ForgetGroupAsync(db, call.Caller, call.Time, group.Id, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await AdminAudit.StampViaAsync(call, lastBefore, cancellationToken);

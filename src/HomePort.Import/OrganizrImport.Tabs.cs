@@ -22,8 +22,9 @@ public sealed partial class OrganizrImport
         run.Report.Mappings.Add(new("categories", "Categories (category_id kept unless a HomePort category has it)"));
         var rows = run.Snapshot.Read("categories");
         var categories = await db.Categories.ToListAsync(cancellationToken);
+        var madeHere = await MadeInHomePortAsync(run, "category.create", cancellationToken);
         var made = run.Made.Match(MadeCategories, rows, "category_id", categories.ToDictionary(c => c.Id),
-            id => categories.Find(c => c.CategoryId == id), (row, c) => NameIn(row, "category") is { } n && SameName(n, c.Name));
+            id => categories.Find(c => c.CategoryId == id), (row, c) => !madeHere.Contains(c.Id) && NameIn(row, "category") is { } n && SameName(n, c.Name));
         // One that someone has since handed to a service (Rigging, for example) is that service's.
         var recorded = run.Made.Of(MadeCategories).Values.Concat(made.Values.Select(c => c.Id)).ToHashSet();
         var own = categories.Where(c => !recorded.Contains(c.Id) || c.Owner != ItemOwner.HomePort).ToHashSet();
@@ -115,8 +116,9 @@ public sealed partial class OrganizrImport
         run.Report.Mappings.Add(new("tabs", "Tabs (order, group ranges and types kept, and ids unless HomePort has used them; internal pages mapped to HomePort pages)"));
         var tabs = await db.Tabs.ToDictionaryAsync(t => t.Id, cancellationToken);
         var rows = run.Snapshot.Read("tabs");
+        var madeHere = await MadeInHomePortAsync(run, "tab.create", cancellationToken);
         var made = run.Made.Match(MadeTabs, rows, "id", tabs, tabs.GetValueOrDefault,
-            (row, t) => (NameIn(row, "name") is { } n && SameName(n, t.Name)) || (Text(row, "url") is { } u && u == t.Url));
+            (row, t) => !madeHere.Contains(t.Id) && ((NameIn(row, "name") is { } n && SameName(n, t.Name)) || (Text(row, "url") is { } u && u == t.Url)));
         var madeIds = run.Made.Of(MadeTabs);
         var recorded = madeIds.Values.Concat(made.Values.Select(t => t.Id)).ToHashSet();
         // The gate, Dock or a service has set up its own address on these since.
@@ -279,10 +281,12 @@ public sealed partial class OrganizrImport
         run.Report.Mappings.Add(new("BOOKMARK-categories, BOOKMARK-tabs", "Bookmark categories and Bookmarks (ids kept unless HomePort has used them)"));
         var categories = await db.BookmarkCategories.ToListAsync(cancellationToken);
         var bookmarks = await db.Bookmarks.ToDictionaryAsync(b => b.Id, cancellationToken);
+        var categoriesHere = await MadeInHomePortAsync(run, "bookmark-category.create", cancellationToken);
+        var bookmarksHere = await MadeInHomePortAsync(run, "bookmark.create", cancellationToken);
         var madeCategories = run.Made.Match(MadeBookmarkCategories, categoryRows, "category_id", categories.ToDictionary(c => c.Id),
-            id => categories.Find(c => c.CategoryId == id), (row, c) => NameIn(row, "category") is { } n && SameName(n, c.Name));
+            id => categories.Find(c => c.CategoryId == id), (row, c) => !categoriesHere.Contains(c.Id) && NameIn(row, "category") is { } n && SameName(n, c.Name));
         var madeBookmarks = run.Made.Match(MadeBookmarks, bookmarkRows, "id", bookmarks, bookmarks.GetValueOrDefault,
-            (row, b) => (NameIn(row, "name") is { } n && n == b.Name) || Text(row, "url") == b.Url);
+            (row, b) => !bookmarksHere.Contains(b.Id) && ((NameIn(row, "name") is { } n && n == b.Name) || Text(row, "url") == b.Url));
         var recordedCategories = run.Made.Of(MadeBookmarkCategories).Values.Concat(madeCategories.Values.Select(c => c.Id)).ToHashSet();
         var recordedBookmarks = run.Made.Of(MadeBookmarks).Values.Concat(madeBookmarks.Values.Select(b => b.Id)).ToHashSet();
         var ownCategories = categories.Where(c => !recordedCategories.Contains(c.Id)).ToHashSet();
