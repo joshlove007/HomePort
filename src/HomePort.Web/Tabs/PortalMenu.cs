@@ -277,7 +277,7 @@ internal sealed partial class PortalMenu
         {
             Caller = caller,
             DisplayName = user?.NameToShow ?? caller.Username ?? string.Empty,
-            Avatar = AvatarUrl(user?.Image),
+            Avatar = await AvatarUrlAsync(settingsStore, user?.Image, cancellationToken),
             Settings = settings,
             Docks = docks,
             NoAppSearch = user is not null && (await settingsStore.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(user.Id), cancellationToken)).NoAppSearch,
@@ -396,9 +396,10 @@ internal sealed partial class PortalMenu
     /// The avatar's URL: an absolute or site-relative URL as stored, or a file in the data folder
     /// (<c>images/avatars/&lt;file&gt;</c> or <c>images/tabs/&lt;file&gt;</c>), keeping a <c>?v=</c> cache buster.
     /// </summary>
-    internal static string? AvatarUrl(string? image)
+    /// <param name="gravatar">Whether Gravatar pictures are used (<see cref="Users.Avatars.Gravatar"/>); without, one is null.</param>
+    internal static string? AvatarUrl(string? image, bool gravatar)
     {
-        image = image?.Trim();
+        image = Users.Avatars.Gravatar.Visible(image, gravatar)?.Trim();
         // Synced, uploaded and imported avatars, and avatars that pointed at an uploaded tab image.
         foreach (var (stored, route) in new[] { ("images/avatars/", TabIcons.AvatarPath), ("images/tabs/", TabIcons.UploadPath) })
         {
@@ -422,4 +423,8 @@ internal sealed partial class PortalMenu
             ? image
             : null;
     }
+
+    /// <summary><see cref="AvatarUrl"/> with the switch as it's saved.</summary>
+    internal static async Task<string?> AvatarUrlAsync(SettingsStore settings, string? image, CancellationToken cancellationToken) =>
+        AvatarUrl(await Users.Avatars.Gravatar.VisibleAsync(settings, image, cancellationToken), gravatar: true);
 }

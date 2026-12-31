@@ -81,7 +81,9 @@ else
     </MudStack>
     @if (_entries.Count == 0)
     {
-        <MudPaper Outlined="true" Elevation="0"><EmptyState Icon="@Icons.Material.Outlined.MenuBook" Text="Nothing here yet." /></MudPaper>
+        <MudPaper Outlined="true" Elevation="0"><EmptyState Icon="@Icons.Material.Outlined.MenuBook" Text="@(_severity.Length + _source.Length > 0 ? "Nothing here matches." : _sources.Count > 0 ? "Nothing here yet." : "Nothing here yet. Apps can report here once you've approved them as a source.")">
+            <Action><MudButton Variant="Variant.Outlined" Href="@LogbookSources.SourcesPath">Logbook sources</MudButton></Action>
+        </EmptyState></MudPaper>
     }
     else
     {

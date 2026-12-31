@@ -26,7 +26,7 @@ internal static class GroupsCompatEndpoints
     {
         var groups = (await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(http.RequestAborted)).Select(CompatRows.Group);
         return http.Request.Query.ContainsKey("includeUsers")
-            ? OrganizrResponse.Success(new { groups, users = await UsersCompatEndpoints.UserRowsAsync(db, http.RequestAborted) })
+            ? OrganizrResponse.Success(new { groups, users = await UsersCompatEndpoints.UserRowsAsync(db, http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted) })
             : OrganizrResponse.Success(new { groups });
     }
 

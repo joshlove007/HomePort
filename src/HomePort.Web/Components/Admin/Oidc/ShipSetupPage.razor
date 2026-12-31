@@ -224,6 +224,12 @@ else
         try
         {
             var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => ShipSignIn.After(now, request), CancellationToken.None) is { } question &&
+                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            {
+                return;
+            }
+
             if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);

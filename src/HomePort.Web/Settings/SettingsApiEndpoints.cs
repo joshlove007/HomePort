@@ -110,6 +110,9 @@ internal static partial class SettingsApiEndpoints
         public bool CronEnabled { get; set; }
 
         public string? CronSchedule { get; set; }
+
+        /// <summary>Show people's pictures from gravatar.com. While it's off, nothing goes there.</summary>
+        public bool Gravatar { get; set; }
     }
 
     private const string FrameRefusal =
@@ -431,6 +434,7 @@ internal static partial class SettingsApiEndpoints
             FromDirectory = saved.FromDirectory,
             CronEnabled = saved.CronEnabled,
             CronSchedule = saved.CronSchedule,
+            Gravatar = saved.Gravatar,
         };
     }
 
@@ -442,6 +446,7 @@ internal static partial class SettingsApiEndpoints
             FromDirectory = next.FromDirectory,
             CronEnabled = next.CronEnabled,
             CronSchedule = next.CronSchedule ?? string.Empty,
+            Gravatar = next.Gravatar,
         }, cancellationToken);
 
     private static SettingsStore Store(AdminCall call) => call.Services.GetRequiredService<SettingsStore>();

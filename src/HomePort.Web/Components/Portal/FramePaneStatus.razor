@@ -32,8 +32,8 @@
                 Open in a new window
                 <svg class="hp-newwindow" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Filled.NorthEast)</svg>
             </a>
-            @* Not for an app known not to show here (it refuses framing, or it's http://): trying again can't change that. *@
-            <button type="button" class="hp-button-outlined" data-hp-retry data-hp-reason="down local">Try again</button>
+            @* Loads the app again whatever HomePort remembers about it, like the bar's reload button. Not for an http:// app: trying again can't change that. *@
+            <button type="button" class="hp-button-outlined" data-hp-retry data-hp-reason="down local blocked">Try again</button>
             @if (CanEdit)
             {
                 <a class="hp-button-text" href="@EditHref(Tab)">Edit tab</a>

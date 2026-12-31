@@ -6,6 +6,7 @@ using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Tabs;
+using HomePort.Web.Users.Avatars;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Tests.AdminApi;
@@ -25,6 +26,7 @@ public sealed partial class SettingsApiTests : IAsyncDisposable
     [InlineData("speedtest", """{"menuGroupId":0}""", "menuGroupId", "0", "speedtest.settings")]
     [InlineData("chat", """{"retentionDays":30}""", "retentionDays", "30", "chat.settings")]
     [InlineData("profile-pictures", """{"cronSchedule":"5  4 * * *"}""", "cronSchedule", "5 4 * * *", "config.update")]
+    [InlineData("profile-pictures", """{"gravatar":true}""", "gravatar", "True", "config.update")]
     public async Task A_change_sets_only_the_fields_it_names(string area, string body, string field, string expected, string action)
     {
         var token = await TokenAsync(GroupLevels.Admin, AgentScopes.Read, AgentScopes.ConfigApply);
@@ -46,6 +48,22 @@ public sealed partial class SettingsApiTests : IAsyncDisposable
         using var again = await PatchAsync(area, token, body, newTag);
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         Assert.Single(await _factory.AuditAsync(action));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Changing_the_profile_pictures_leaves_the_Gravatar_switch_alone(bool on)
+    {
+        await SaveRawAsync(AvatarSettings.Section, $$"""{"gravatar":{{(on ? "true" : "false")}}}""");
+        var token = await TokenAsync(GroupLevels.Admin, AgentScopes.Read, AgentScopes.ConfigApply);
+        var (_, etag) = await GetAsync("profile-pictures", token);
+
+        using var response = await PatchAsync("profile-pictures", token, """{"overwrite":true}""", etag);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var saved = await _factory.QueryAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<AvatarSettings>(AvatarSettings.Section, Cancel));
+        Assert.Equal((true, on), (saved.Overwrite, saved.Gravatar));
     }
 
     [Theory]
@@ -401,6 +419,8 @@ public sealed partial class SettingsApiTests : IAsyncDisposable
 
     private Task SaveRawAsync(string section, string json) => _factory.UpdateAsync(async db =>
     {
+        // A new install starts with some of them saved (NewInstallDefaults).
+        await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Cancel);
         db.Settings.Add(new SettingsSection { Name = section, Json = json, Updated = DateTime.UtcNow });
         await db.SaveChangesAsync(Cancel);
     });

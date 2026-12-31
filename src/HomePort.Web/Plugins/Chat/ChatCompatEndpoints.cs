@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Compat;
 using HomePort.Web.Tabs;
+using HomePort.Web.Users.Avatars;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Plugins.Chat;
@@ -50,7 +51,8 @@ internal static class ChatCompatEndpoints
         var messages = await ChatRules.RecentAsync(db, settings, http.RequestAborted);
         var authorIds = messages.Where(m => m.UserId is not null).Select(m => m.UserId!.Value).Distinct().ToList();
         var pictures = await db.Users.AsNoTracking().Where(u => authorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Image, http.RequestAborted);
-        return OrganizrResponse.Success(messages.Select(message => Row(message, message.UserId is { } id ? pictures.GetValueOrDefault(id) : null)).ToList());
+        var gravatar = await Gravatar.IsOnAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
+        return OrganizrResponse.Success(messages.Select(message => Row(message, message.UserId is { } id ? pictures.GetValueOrDefault(id) : null, gravatar)).ToList());
     }
 
     private static async Task<IResult> PostAsync(HttpContext http, HomePortDb db)
@@ -69,14 +71,15 @@ internal static class ChatCompatEndpoints
         }
 
         var picture = caller.Id is { } id ? await db.Users.Where(u => u.Id == id).Select(u => u.Image).FirstOrDefaultAsync(http.RequestAborted) : null;
-        return OrganizrResponse.Success(Row(message!, picture), "Message sent");
+        var gravatar = await Gravatar.IsOnAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
+        return OrganizrResponse.Success(Row(message!, picture, gravatar), "Message sent");
     }
 
-    private static Dictionary<string, object?> Row(ChatMessage message, string? picture) => new()
+    private static Dictionary<string, object?> Row(ChatMessage message, string? picture, bool gravatar) => new()
     {
         ["id"] = message.Id,
         ["username"] = message.Username,
-        ["gravatar"] = PortalMenu.AvatarUrl(picture),
+        ["gravatar"] = PortalMenu.AvatarUrl(picture, gravatar),
         ["uid"] = message.UserId?.ToString(System.Globalization.CultureInfo.InvariantCulture),
         ["date"] = PluginCompat.Date(message.Time),
         ["ip"] = null,

@@ -149,7 +149,7 @@ public sealed class OidcAttributeTests : IDisposable
         using var client = _test.Client();
         using var response = await _test.SignInAsync(client);
 
-        Assert.Contains("principal name or email address of another HomePort account", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("long sign-in name or email address of another HomePort account", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(signIns, _test.SignIns.Count);
         Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == principal, Ct)));
         Assert.Equal(new string('x', 99), OidcAccounts.StoredUsername(new string('x', 99) + "\uD83D\uDE00"));

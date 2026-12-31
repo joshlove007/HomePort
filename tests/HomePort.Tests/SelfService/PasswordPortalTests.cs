@@ -177,6 +177,9 @@ public sealed class PasswordPortalTests : IClassFixture<SigninFixture>
         Assert.Contains($"href=\"{Registration.RegisterPath}\"", homePortForm, StringComparison.Ordinal);
         Assert.DoesNotContain("ship.example.test/register", homePortForm, StringComparison.Ordinal);
         Assert.DoesNotContain("Forgot password?", none, StringComparison.Ordinal);
+        // Without any link, the page says whom to ask.
+        Assert.Contains("Ask your Admin for a new one", none, StringComparison.Ordinal);
+        Assert.DoesNotContain("Ask your Admin", fallback, StringComparison.Ordinal);
         Assert.DoesNotContain("Create account", none, StringComparison.Ordinal);
     }
 

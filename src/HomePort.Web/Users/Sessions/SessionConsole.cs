@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using Microsoft.EntityFrameworkCore;
@@ -85,6 +86,10 @@ internal static class SessionConsole
         db.AccessChanged();
         return ToRow(session, null);
     }
+
+    /// <summary>Whether the user has a session carried over from Organizr that was never ended, even one that ran out.</summary>
+    public static Task<bool> HasImportedAsync(HomePortDb db, int userId, CancellationToken cancellationToken) =>
+        db.Sessions.AnyAsync(s => s.UserId == userId && !s.Revoked && s.Id.StartsWith(OrganizrImport.ImportedSessionPrefix), cancellationToken);
 
     /// <summary>Ends every session of the user but <paramref name="keepSessionId"/> ("sign out all other sessions").</summary>
     public static Task<int> RevokeOthersAsync(HomePortDb db, int userId, string keepSessionId, DateTime now, CancellationToken cancellationToken) =>

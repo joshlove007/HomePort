@@ -329,6 +329,12 @@ else
         _busy = true;
         try
         {
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now with { Global = _settings! }, CancellationToken.None) is { } question &&
+                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            {
+                return;
+            }
+
             if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, confirmation, CancellationToken.None)) is { } refused)
             {
                 // Keep what was typed: a wrong code or a change made elsewhere shouldn't cost the edits. Compare with the

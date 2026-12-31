@@ -55,8 +55,11 @@ internal static class CompatRows
         @default = Bit(group.IsDefault),
     };
 
-    /// <summary><c>group</c> is derived from the current group, so it's never stale after a rename.</summary>
-    public static object User(User user, string? groupName) => new
+    /// <summary>
+    /// <c>group</c> is derived from the current group, so it's never stale after a rename. A Gravatar picture is null
+    /// while <paramref name="gravatar"/> (<see cref="Users.Avatars.Gravatar"/>) is off.
+    /// </summary>
+    public static object User(User user, string? groupName, bool gravatar) => new
     {
         id = user.Id,
         username = Escape(user.Username),
@@ -64,7 +67,7 @@ internal static class CompatRows
         group = groupName is null ? null : Escape(groupName),
         group_id = user.GroupId,
         locked = Bit(user.Locked),
-        image = Escape(user.Image),
+        image = Escape(Users.Avatars.Gravatar.Visible(user.Image, gravatar)),
         register_date = user.Created.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
         auth_service = "internal",
     };
