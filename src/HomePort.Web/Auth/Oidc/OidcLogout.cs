@@ -62,7 +62,8 @@ internal static partial class OidcLogout
     public static async Task<ProviderSignOut?> PrepareSignOutAsync(HttpContext http)
     {
         var caller = CurrentUser.From(http);
-        if (caller.SessionId is not { } sessionId)
+        // Also from behind the lock screen.
+        if ((caller.SessionId ?? ScreenLock.LockedSessionId(http)) is not { } sessionId)
         {
             return null;
         }
@@ -86,6 +87,32 @@ internal static partial class OidcLogout
         var isShip = await ShipSignIn.IsShipAsync(services, preset, cancellationToken);
         return provider.SignsOutAtProvider(isShip) ? new ProviderSignOut(sessionId, row!.UserId, caller.Username, preset, provider, row.IdTokenHint, isShip) : null;
     }
+
+    /// <summary>
+    /// For HomePort's sign-out, before the session ends: whether it began some other way (a password, the Local account)
+    /// while people can also sign in with SHIP. SHIP may be open in a tab then, and HomePort has nothing to end that
+    /// with, so the sign-in page says so. Not where an Admin turned signing out at SHIP off.
+    /// </summary>
+    public static async Task<bool> ShipMayStayAsync(HttpContext http)
+    {
+        var services = http.RequestServices;
+        var cancellationToken = http.RequestAborted;
+        var store = services.GetRequiredService<SettingsStore>();
+        var db = services.GetRequiredService<HomePortDb>();
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        if (!config.UsableProviders().Any() || ShipSignIn.Find(config, await ShipSignIn.AddressesAsync(db, store, cancellationToken)) is not { } ship ||
+            !config.IsUsable(ship.Id) || !config.GetProvider(ship.Id).SignsOutAtProvider(isShip: true))
+        {
+            return false;
+        }
+
+        var sessionId = CurrentUser.From(http).SessionId ?? ScreenLock.LockedSessionId(http);
+        var method = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.Method).FirstOrDefaultAsync(cancellationToken);
+        return OidcSessionInfo.ProviderOf(method) != ship.Id;
+    }
+
+    /// <summary>Where a sign-out lands when they may still be signed in to SHIP.</summary>
+    public static string StillAtShipUrl(HttpContext http) => $"{http.Request.PathBase}{AuthSetup.SignInPath}?ended={StillAtShip}";
 
     /// <summary>
     /// The provider's sign-out address and name for <paramref name="signOut"/>, or null when the provider has none usable.

@@ -116,24 +116,54 @@ public sealed partial class ShipSignOutTests : IDisposable
     }
 
     [Theory]
-    [InlineData("signed out")]
-    [InlineData("ended by an admin")]
-    [InlineData("timed out")]
-    [InlineData("from before the update")]
-    public async Task The_next_sign_in_with_ship_shows_who_is_signing_in(string ended)
+    [InlineData("signed out", "select_account")]
+    [InlineData("ended by an admin", "select_account")]
+    [InlineData("ended, and its cookie gone too", "select_account")]
+    [InlineData("from before the update", "select_account")]
+    [InlineData("locked", "select_account")]
+    [InlineData("timed out", null)]
+    [InlineData("timed out, then signed out on a page left open", "select_account")]
+    [InlineData("timed out, then the bar's sign-out link", "select_account")]
+    public async Task The_next_sign_in_with_ship_shows_who_is_signing_in_unless_the_session_only_timed_out(string ended, string? prompt)
     {
         using var client = await SignedInAsync();
+        using var open = await FormAsync(client);
         switch (ended)
         {
             case "signed out":
                 (await SignOutAsync(client)).Dispose();
                 break;
+            case "locked":
+                await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ScreenLocked, true), Ct));
+                break;
             case "timed out":
                 _test.Time.Offset = TimeSpan.FromDays(30);
+                break;
+            case "timed out, then signed out on a page left open":
+                _test.Time.Offset = TimeSpan.FromDays(30);
+                using (var late = await client.PostAsync(new Uri("/signout", UriKind.Relative), open, Ct))
+                {
+                    Assert.Equal(StillAtShip, late.Headers.Location!.OriginalString);
+                }
+
+                break;
+            case "timed out, then the bar's sign-out link":
+                _test.Time.Offset = TimeSpan.FromDays(30);
+                using (var link = await client.GetAsync(new Uri("/signout", UriKind.Relative), Ct))
+                {
+                    Assert.EndsWith(StillAtShip, link.Headers.Location!.OriginalString, StringComparison.Ordinal);
+                }
+
                 break;
             default:
                 await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
                 break;
+        }
+
+        if (ended == "ended, and its cookie gone too")
+        {
+            Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
+            return;
         }
 
         // The page that finds the session gone, as in a second tab.
@@ -145,7 +175,22 @@ public sealed partial class ShipSignOutTests : IDisposable
 
         var again = await OidcTestApp.StartAsync(client, "ship");
 
-        Assert.Equal("select_account", Prompt(again));
+        Assert.Equal(prompt, Prompt(again));
+    }
+
+    [Theory]
+    [InlineData(false, StillAtShip, "select_account")]
+    // An Admin turned signing out at SHIP off: no note, and SHIP still shows who's signing in.
+    [InlineData(true, "/", "select_account")]
+    public async Task Signing_out_of_a_password_session_says_ship_may_be_open_too(bool chosenOff, string landsOn, string prompt)
+    {
+        await _test.ConfigureAsync("ship", provider: p => p.SignOutChosen = chosenOff);
+        using var client = await _test.SignedInClientAsync(await _test.AddUserAsync("root", HomePort.Data.GroupLevels.Admin));
+
+        using var response = await SignOutAsync(client);
+
+        Assert.Equal(landsOn, response.Headers.Location!.OriginalString);
+        Assert.Equal(prompt, Prompt(await OidcTestApp.StartAsync(client, "ship")));
     }
 
     [Fact]
@@ -165,6 +210,7 @@ public sealed partial class ShipSignOutTests : IDisposable
     public async Task An_older_ship_asks_for_the_password_instead_and_only_once(string error)
     {
         using var client = await SignedInAsync();
+        (await SignOutAsync(client)).Dispose();
 
         using var retried = await AnswerAsync(client, await OidcTestApp.StartAsync(client, "ship"), error);
         Assert.Equal(HttpStatusCode.Redirect, retried.StatusCode);
@@ -219,9 +265,14 @@ public sealed partial class ShipSignOutTests : IDisposable
 
     private static async Task<HttpResponseMessage> SignOutAsync(HttpClient client)
     {
-        var home = await client.GetStringAsync(new Uri("/signout", UriKind.Relative), Ct);
-        var token = WebUtility.HtmlDecode(TokenInput().Match(home).Groups["value"].Value);
-        return await client.PostAsync(new Uri("/signout", UriKind.Relative), new FormUrlEncodedContent([new("__RequestVerificationToken", token)]), Ct);
+        using var form = await FormAsync(client);
+        return await client.PostAsync(new Uri("/signout", UriKind.Relative), form, Ct);
+    }
+
+    private static async Task<FormUrlEncodedContent> FormAsync(HttpClient client)
+    {
+        var page = await client.GetStringAsync(new Uri("/signout", UriKind.Relative), Ct);
+        return new FormUrlEncodedContent([new("__RequestVerificationToken", WebUtility.HtmlDecode(TokenInput().Match(page).Groups["value"].Value))]);
     }
 
     private static async Task<Uri> SentToAsync(HttpClient client)

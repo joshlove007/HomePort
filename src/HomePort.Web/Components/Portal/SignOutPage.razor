@@ -22,12 +22,12 @@
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         // Already signed out (another tab, an expired session): straight to the sign-in page.
         if (!CurrentUser.From(HttpContext).IsSignedIn)
         {
-            Navigation.NavigateTo(AuthSetup.SignInPath);
+            Navigation.NavigateTo(await SignOutEndpoints.AlreadyOutAsync(HttpContext));
         }
     }
 }

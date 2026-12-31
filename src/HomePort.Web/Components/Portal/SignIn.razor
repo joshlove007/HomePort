@@ -55,10 +55,8 @@ else
 
     @if (_shipAddress is not null)
     {
-        <p class="hp-signin-intro" role="status">
-            You're signed out of HomePort, but you may still be signed in to SHIP in this browser.
-            <a href="@_shipAddress">Open SHIP</a> to sign out there too.
-        </p>
+        <p class="hp-signin-intro" role="status">You're signed out of HomePort, but you may still be signed in to SHIP in this browser.</p>
+        <p class="hp-signin-links"><a href="@_shipAddress">Open SHIP to sign out there too</a></p>
     }
 
     @if (_pendingKey is not null)

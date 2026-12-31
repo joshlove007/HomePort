@@ -1,47 +1,52 @@
+using System.Security.Cryptography;
 using HomePort.Data;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
-/// Whether "Sign in with SHIP" asks SHIP to show who's signing in. A browser that has had a single sign-on session keeps
-/// a cookie, so the next sign-in there never goes through on its own, however that session ended: signed out here, ended
-/// from another device, timed out, or signed out while SHIP couldn't be reached.
+/// Whether "Sign in with SHIP" asks SHIP to show who's signing in: after the last session in this browser was signed out,
+/// ended from elsewhere (an Admin, "sign out everywhere", SHIP) or locked, whether or not SHIP could be reached then.
+/// Not after a session that only timed out.
 /// </summary>
 internal static class OidcChooser
 {
-    /// <summary>Only sent to the sign-in addresses. It says nothing about who.</summary>
+    /// <summary>
+    /// Holds which single sign-on session was last here (encrypted), so how it ended can be looked up later, or
+    /// <see cref="Ask"/>. Only sent to the sign-in addresses.
+    /// </summary>
     public const string Cookie = "homeport_sso_choose";
+
+    private const string Ask = "1";
 
     // The longest a browser keeps a cookie.
     private static readonly TimeSpan Lifetime = TimeSpan.FromDays(400);
 
-    public static void Remember(HttpContext http) => FlowCookies.Append(http, Cookie, "1", new CookieOptions
-    {
-        Path = OidcPending.CookiePath, HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true, MaxAge = Lifetime,
-    });
+    /// <summary>A single sign-on session started here.</summary>
+    public static void Started(HttpContext http, string sessionId) => Set(http, Protector(http).Protect(sessionId));
 
-    /// <summary>As <see cref="Remember"/>, when session <paramref name="sessionId"/> began with single sign-on. An app's own address never gets the cookie.</summary>
-    public static async Task RememberIfOidcAsync(HttpContext http, string? sessionId)
-    {
-        if (sessionId is null || http.Response.HasStarted ||
-            !Uri.TryCreate(OidcFlow.BaseUrl(http), UriKind.Absolute, out var home) || !string.Equals(home.IdnHost, http.Request.Host.Host, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
+    /// <summary>Somebody signed out here, or their session turned out to be ended.</summary>
+    public static void Ended(HttpContext http) => Set(http, Ask);
 
-        var method = await http.RequestServices.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
-            .Where(s => s.Id == sessionId).Select(s => s.Method).FirstOrDefaultAsync(http.RequestAborted);
-        if (OidcSessionInfo.ProviderOf(method) is not null)
+    /// <summary>
+    /// For a session this browser still has and that isn't usable: <see cref="Ended"/> unless it only timed out. An app's
+    /// own address never gets the cookie.
+    /// </summary>
+    public static async Task RefusedAsync(HttpContext http, string? sessionId)
+    {
+        if (sessionId is not null && !http.Response.HasStarted &&
+            Uri.TryCreate(OidcFlow.BaseUrl(http), UriKind.Absolute, out var home) && string.Equals(home.IdnHost, http.Request.Host.Host, StringComparison.OrdinalIgnoreCase) &&
+            await WasEndedAsync(http, sessionId))
         {
-            Remember(http);
+            Ended(http);
         }
     }
 
-    /// <summary>What a plain sign-in at this provider asks for besides, or null: only SHIP, in a browser with the cookie.</summary>
+    /// <summary>What a plain sign-in at this provider asks for besides, or null: only SHIP.</summary>
     public static async Task<OidcStartOptions?> OptionsAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider)
     {
-        if (FlowCookies.Read(http, Cookie) is null || !await ShipSignIn.IsShipAsync(http.RequestServices, preset, http.RequestAborted))
+        if (!await ShouldAskAsync(http) || !await ShipSignIn.IsShipAsync(http.RequestServices, preset, http.RequestAborted))
         {
             return null;
         }
@@ -52,4 +57,44 @@ internal static class OidcChooser
 
     /// <summary>For a SHIP that has no such page yet: it asks for the password, which shows who's signing in too.</summary>
     public static OidcStartOptions? Instead(OidcDiscovery discovery) => discovery.SupportsPrompt("login") ? new OidcStartOptions(Prompt: "login") : null;
+
+    private static async Task<bool> ShouldAskAsync(HttpContext http)
+    {
+        if (ScreenLock.LockedSessionId(http) is not null)
+        {
+            return true;
+        }
+
+        if (FlowCookies.Read(http, Cookie) is not { Length: > 0 } value)
+        {
+            return false;
+        }
+
+        if (value == Ask)
+        {
+            return true;
+        }
+
+        try
+        {
+            return await WasEndedAsync(http, Protector(http).Unprotect(value));
+        }
+        catch (CryptographicException)
+        {
+            return true;
+        }
+    }
+
+    // A timed-out session isn't marked in any way: its row just has a time that has passed.
+    private static async Task<bool> WasEndedAsync(HttpContext http, string sessionId) =>
+        !await http.RequestServices.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .AnyAsync(s => s.Id == sessionId && !s.Revoked && !s.ScreenLocked && !s.User!.Locked && !s.User.Disabled, http.RequestAborted);
+
+    private static void Set(HttpContext http, string value) => FlowCookies.Append(http, Cookie, value, new CookieOptions
+    {
+        Path = OidcPending.CookiePath, HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true, MaxAge = Lifetime,
+    });
+
+    private static IDataProtector Protector(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Oidc.LastSession");
 }

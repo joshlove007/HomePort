@@ -25,11 +25,12 @@ internal static class OidcSetup
 
         var hooks = builder.SignInHooks();
         hooks.AddButtons(ButtonsAsync);
-        hooks.OnSigningOut(async (http, _, _) =>
+        hooks.OnSigningOut((http, _, _) =>
         {
             StayOnSignInPage(http);
-            // For a session from before the cookie was set at sign-in.
-            await OidcChooser.RememberIfOidcAsync(http, CurrentUser.From(http).SessionId ?? ScreenLock.LockedSessionId(http));
+            // However they signed in: somebody may be signed in to SHIP in this browser all the same.
+            OidcChooser.Ended(http);
+            return Task.CompletedTask;
         });
     }
 

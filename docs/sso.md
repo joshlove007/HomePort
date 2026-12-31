@@ -785,10 +785,13 @@ way whether somebody chose it or not, so turn it off once more if you want it of
   HomePort and up to date registers both addresses by itself.
 - A session from before this has no ID token to send. An up-to-date SHIP then asks "Sign out of SHIP?"; with an older one
   the sign-in page shows the note above. Signing in once more fixes it.
-- A browser that has been signed in with single sign-on keeps a cookie, `homeport_sso_choose`, that says only that. The
-  next **Sign in with SHIP** there asks SHIP to show who's signing in (`prompt=select_account`), however the last session
-  ended: signed out, ended from another device, timed out, or while SHIP couldn't be reached. An older SHIP without that
-  page asks for the password instead. This also adds that one page when the sign-in page goes on to SHIP by itself.
+- Somebody who signed in to HomePort with a password or the Local account may have SHIP open too. HomePort has nothing to
+  end that with, so after signing out the sign-in page shows the same note.
+- After a sign-out, however they had signed in, the next **Sign in with SHIP** in that browser asks SHIP to show who's
+  signing in (`prompt=select_account`), also when SHIP couldn't be reached while signing out. The same goes after an
+  Admin ended the session, after "sign out everywhere" and behind the lock screen, but not after a session that only timed
+  out. An older SHIP without that page asks for the password instead. The browser keeps a cookie for this,
+  `homeport_sso_choose`: which session was last here, encrypted, sent only to the sign-in addresses.
 - The Organizr-compatible logout API and a sign-out inside a frame only end HomePort's session.
 
 ### Re-checking sign-ins

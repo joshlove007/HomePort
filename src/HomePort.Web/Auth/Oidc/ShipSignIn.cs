@@ -98,12 +98,12 @@ internal static class ShipSignIn
         return Find(await OidcConfig.LoadAsync(store, cancellationToken), await AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken)) == preset;
     }
 
-    /// <summary>SHIP's address as sign-in uses it, or null when SHIP sign-in isn't set up.</summary>
+    /// <summary>SHIP's address as sign-in uses it, or null when nobody can sign in with SHIP.</summary>
     public static async Task<string?> SignInAddressAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var store = services.GetRequiredService<SettingsStore>();
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
-        return Find(config, await AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken)) is { } ship &&
+        return Find(config, await AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken)) is { } ship && config.IsUsable(ship.Id) &&
                ship.DiscoveryUrlFor(config.GetProvider(ship.Id)) is { } discovery
             ? Origin(discovery)
             : null;
