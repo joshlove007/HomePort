@@ -46,6 +46,9 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
   `"Email was set not supplied"`, `"Email is not a valid email"` (with `data: {"email": "..."}`),
   `"Username: X or Email: Y is already taken"` (case-insensitive match on either column against
   either value), `"String is over limit of: N"` (username 50, email 50, password 200).
+* A new `username`, here and in `PUT`, MUST be 2 to 50 letters (a to z), digits, dots, dashes or underscores, starting with
+  a letter or digit, and not `guest`; else **422** (deliberate divergence: apps behind the gate reject other names). A name
+  an account already has stays valid.
 * Effects: new row with default group, bcrypt password, Gravatar URL for the email
   (`https://www.gravatar.com/avatar/<md5(lowercase trimmed email)>?s=100&d=mm`), `register_date` now (UTC).
   While Gravatar is off (*Admin > Profiles*, new installs), the URL is still stored but every answer leaves it out: `image`

@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Plugins.Invites;
 
 namespace HomePort.Web.SelfService;
 
@@ -10,13 +11,14 @@ namespace HomePort.Web.SelfService;
 internal sealed record SignInLink(string Href, string Text, bool External, bool ResetsPassword = false);
 
 /// <summary>
-/// The sign-in page's "Forgot password?", "Forgot username?" and "Create account" links, in that order. Forgot password
+/// The sign-in page's "Forgot password?", "Forgot username?", "Create account" and "Have an invite code?" links, in that order. Forgot password
 /// goes to HomePort's own reset page when password reset by email is available (that page offers the external reset
 /// link to directory accounts), else to the external link (<c>loginResetUrl</c>, or the password portal's "Forgot
 /// password?" page when that's empty) if there is one. Forgot username shows only when <c>loginForgotUsernameUrl</c>
 /// is set. Create account goes to the external link (<c>loginRegisterUrl</c>) when one is set, as it replaces the
 /// built-in one, else to HomePort's registration page when registration is open, else to the password portal's
-/// "Create account" page if it has one. The texts (<c>loginResetText</c>, <c>loginForgotUsernameText</c>,
+/// "Create account" page if it has one. The invite link shows whenever invites can be used, whether or not there are any,
+/// so it says nothing about who was invited. The texts (<c>loginResetText</c>, <c>loginForgotUsernameText</c>,
 /// <c>loginRegisterText</c>) label them.
 /// </summary>
 internal static class SelfServiceLinks
@@ -37,7 +39,8 @@ internal static class SelfServiceLinks
             : (await Registration.StateAsync(services, cancellationToken)).Open ? new SignInLink(Registration.RegisterPath, registerText, false)
             : portal.RegisterLink is { } portalRegister ? new SignInLink(portalRegister, registerText, true)
             : null;
-        return [.. new[] { reset, username, register }.OfType<SignInLink>().Select(link => link with { Href = docks.Outside(link.Href) })];
+        var invite = await InviteRules.IsOfferedAsync(services, cancellationToken) ? new SignInLink(InviteRules.RedeemPath, "Have an invite code?", false) : null;
+        return [.. new[] { reset, username, register, invite }.OfType<SignInLink>().Select(link => link with { Href = docks.Outside(link.Href) })];
     }
 
     private static string? SafeLink(string? url) =>

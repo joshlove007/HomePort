@@ -36,19 +36,19 @@
             <p class="hp-signin-hint" id="invite-code-hint">Like ABCD-EFGH-JKLM. Dashes and spaces don't matter.</p>
             <label for="invite-username">User name</label>
             <input id="invite-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false"
-                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+"
+                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="@UserRules.UsernameHtmlPattern"
                    @attributes="@FormError.Attributes(_error, "invite-username", hint: "invite-username-hint", first: !string.IsNullOrEmpty(Code))" />
-            <p class="hp-signin-hint" id="invite-username-hint">Letters, digits, dots, dashes and underscores.</p>
-            <label for="invite-email">Email</label>
-            <input id="invite-email" name="Email" type="email" value="@Email" autocomplete="email" spellcheck="false" required maxlength="@UserRules.EmailLimit"
+            <p class="hp-signin-hint" id="invite-username-hint">@UserRules.UsernameHint</p>
+            <label for="invite-email">Email (optional)</label>
+            <input id="invite-email" name="Email" type="email" value="@Email" autocomplete="email" spellcheck="false" maxlength="@UserRules.EmailLimit"
                    @attributes="@FormError.Attributes(_error, "invite-email", hint: "invite-email-hint")" />
-            <p class="hp-signin-hint" id="invite-email-hint">If the invite was emailed to you, your account gets that address.</p>
+            <p class="hp-signin-hint" id="invite-email-hint">For a forgotten password and security notices. If the invite was made for an address, your account gets that one.</p>
             <label for="invite-password">Password</label>
             <input id="invite-password" name="Password" type="password" autocomplete="new-password" required
                    minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" @attributes="@FormError.Attributes(_error, "invite-password", hint: "invite-password-hint")" />
             <p class="hp-signin-hint" id="invite-password-hint">At least @PasswordDialog.MinimumLength characters.</p>
             <label for="invite-confirm">Password again</label>
-            <input id="invite-confirm" name="Confirm" type="password" autocomplete="new-password" required
+            <input id="invite-confirm" data-hp-match="invite-password" name="Confirm" type="password" autocomplete="new-password" required
                    minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" />
             <button type="submit" class="hp-button">Create account</button>
         </form>
@@ -123,7 +123,7 @@
         RedeemResult.InvalidCode => "That invite code isn't valid. It may have expired or been used already.",
         RedeemResult.BadUsername => "Choose a user name of 2 to 50 letters, digits, dots, dashes or underscores, starting with a letter or digit.",
         RedeemResult.UsernameTaken => "That user name is taken. Choose another one.",
-        RedeemResult.BadEmail => "Enter a valid email address.",
+        RedeemResult.BadEmail => "Enter a valid email address, or leave it empty.",
         RedeemResult.EmailTaken => "That email address already has an account. Sign in, or use \"Forgot password?\" there.",
         RedeemResult.TooShort => $"Choose a password of at least {PasswordDialog.MinimumLength} characters.",
         RedeemResult.TooLong => $"That password is too long (at most {UserRules.PasswordLimit} characters).",

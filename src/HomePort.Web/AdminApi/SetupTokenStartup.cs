@@ -60,7 +60,7 @@ internal sealed class SetupOptions
 /// file; when one does, makes sure no old file is left.
 /// </summary>
 internal sealed partial class SetupTokenStartup(
-    IServiceScopeFactory scopes, SetupToken token, SetupOptions setup, HomePortOptions options, ILogger<SetupTokenStartup> logger) : IHostedService
+    IServiceScopeFactory scopes, SetupToken token, SetupOptions setup, HomePortOptions options, HostCommands commands, ILogger<SetupTokenStartup> logger) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -97,11 +97,11 @@ internal sealed partial class SetupTokenStartup(
         var where = inFile ? $"It's also in {path}. " : string.Empty;
         if (setup.TokenInLog)
         {
-            LogToken(logger, until, issued, where);
+            LogToken(logger, until, issued, where, commands.CreateAdmin);
         }
         else
         {
-            LogTokenHidden(logger, until, where);
+            LogTokenHidden(logger, until, where, commands.CreateAdmin);
         }
     }
 
@@ -122,13 +122,13 @@ internal sealed partial class SetupTokenStartup(
 
     [LoggerMessage(EventId = 2500, Level = LogLevel.Warning,
         Message = "HomePort has no Admin yet. Setup token (single use, valid until {Until} UTC): {Token} {Where}Use it with POST /api/admin/v1/setup " +
-                  "(see docs/admin-api.md), or run: docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>")]
-    private static partial void LogToken(ILogger logger, string until, string token, string where);
+                  "(see docs/admin-api.md), or run: {Command}")]
+    private static partial void LogToken(ILogger logger, string until, string token, string where, string command);
 
     [LoggerMessage(EventId = 2501, Level = LogLevel.Warning,
         Message = "HomePort has no Admin yet. A setup token (single use, valid until {Until} UTC) was made but not printed (HomePort__Setup__TokenInLog=false). {Where}" +
-                  "Or run: docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>")]
-    private static partial void LogTokenHidden(ILogger logger, string until, string where);
+                  "Or run: {Command}")]
+    private static partial void LogTokenHidden(ILogger logger, string until, string where, string command);
 
     [LoggerMessage(EventId = 2502, Level = LogLevel.Warning, Message = "Couldn't write the setup-token file ({Error}); the token is only in this log")]
     private static partial void LogFileFailed(ILogger logger, string error);

@@ -512,6 +512,12 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
   the next render (`AdminPage.OnAfterRenderAsync`; a page overriding it calls the base).
+- **Values to paste somewhere else** get a copy button: `<CopyField>` for a read-only field, `<CopyButton For="id">` next
+  to text (`Components/Admin/`), and on static pages a `<button data-hp-copy="id" hidden>` with a `data-hp-copy-label`
+  span. `wwwroot/js/copy.js` does the copying in the click itself, also over plain http, where browsers have no clipboard
+  API. What's copied is always on the page.
+- **Commands for the server** come from `HostCommands` (`Hosting/`), which knows whether HomePort runs in a container and
+  the container's id. Use its `ForStrangers` on a page anybody can open.
 - **Loading bars** (`MudProgressLinear`) are called "Loading" for screen readers without the page saying so
   (`MudInputDefaults.cs`); give one an `aria-label` when it stands for something else ("Working").
 - **Destructive actions** look the same everywhere: a grey outline icon (`Class="hp-danger-icon"` on a

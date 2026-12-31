@@ -6,8 +6,6 @@
 @using HomePort.Web.Admin
 @using HomePort.Web.AdminApi
 @using HomePort.Web.ApiTokens
-@using Microsoft.JSInterop
-@inject IJSRuntime JS
 @inject NavigationManager Navigation
 
 <PageTitle>API tokens · Admin · HomePort</PageTitle>
@@ -68,9 +66,9 @@
             <MudText Class="mud-text-secondary mb-3">
                 Copy it now. This is the only time HomePort shows it; it keeps only a fingerprint, so it can't show it again.
             </MudText>
-            <code class="hp-token-value mb-3" aria-label="New API token">@created.Token</code>
+            <code class="hp-token-value mb-3" id="hp-token-value" aria-label="New API token">@created.Token</code>
             <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="CopyAsync" id="hp-token-copy">Copy token</MudButton>
+                <CopyButton For="hp-token-value" Label="Copy token" Id="hp-token-copy" />
                 <MudSpacer />
                 <MudButton Variant="Variant.Text" OnClick="Done">Done</MudButton>
             </MudStack>
@@ -411,24 +409,6 @@
             // A code and a tick each work once.
             _confirmReady = false;
             _attempt++;
-        }
-    }
-
-    private async Task CopyAsync()
-    {
-        if (_created is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _created.Token);
-            Snackbar.Add("Token copied", Severity.Normal);
-        }
-        catch (JSException)
-        {
-            Snackbar.Add("Couldn't copy. Select the token and copy it yourself", Severity.Warning);
         }
     }
 

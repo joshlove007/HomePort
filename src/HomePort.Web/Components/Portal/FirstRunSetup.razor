@@ -4,6 +4,8 @@
 @inject SetupToken Token
 @inject SetupOptions Setup
 @inject HomePort.Web.Hosting.HomePortOptions Options
+@inject HomePort.Web.Hosting.HostCommands Commands
+@inject IWebHostEnvironment WebHost
 @inject PasswordSignIn PasswordSignIn
 @inject SignInThrottle Throttle
 @inject TimeProvider Time
@@ -34,33 +36,51 @@
             its local address (for example <code>http://192.168.1.10:8080</code>) and come back to this page, or make the
             Admin on the server:
         </p>
-        @CopyLine("firstrun-cli", CreateAdminCommand)
+        @CreateAdminLine("firstrun-cli")
     }
     else if (_minutesLeft is null && !_posting)
     {
         <p class="hp-signin-hint">
             The setup token ran out: it works for @((int)AdminApi.SetupToken.Lifetime.TotalMinutes) minutes after HomePort starts.
-            Restart HomePort for a new one:
+            @(Host.Restart is null ? "Stop HomePort and start it again for a new one." : "Restart HomePort for a new one:")
         </p>
-        @CopyLine("firstrun-restart", "docker restart homeport")
+        @if (Host.Restart is { } restart)
+        {
+            @CopyLine("firstrun-restart", restart)
+        }
         <p class="hp-signin-hint">Or make the Admin on the server instead:</p>
-        @CopyLine("firstrun-cli", CreateAdminCommand)
+        @CreateAdminLine("firstrun-cli")
     }
     else
     {
         <ol class="hp-firstrun-steps">
             <li>
                 <h2>Find the setup token</h2>
-                @if (Setup.TokenInLog)
+                @if (_tokenFile is { } file)
                 {
-                    <p class="hp-signin-hint">On the computer running HomePort, run:</p>
-                    @CopyLine("firstrun-log", LogCommand)
+                    @if (Host.InContainer)
+                    {
+                        <p class="hp-signin-hint">On the computer running HomePort, run:</p>
+                        @CopyLine("firstrun-show", Host.Admin("setup-token"))
+                        @NameHint
+                    }
+                    else
+                    {
+                        <p class="hp-signin-hint">On the computer running HomePort, open this file:</p>
+                        @CopyLine("firstrun-file", file)
+                    }
+                }
+                else if (Setup.TokenInLog && Host.Log is { } log)
+                {
+                    <p class="hp-signin-hint">On the computer running HomePort, run this and look for "Setup token":</p>
+                    @CopyLine("firstrun-log", log)
+                    @NameHint
                 }
                 <p class="hp-signin-hint">
                     It starts with <code>hps_</code>, works once, and runs out in @MinutesText.
-                    @if (Setup.TokenFile)
+                    @if (Setup.TokenInLog && (_tokenFile is not null || Host.Log is null))
                     {
-                        <text>It's @(Setup.TokenInLog ? "also " : string.Empty)in the file <code>@SetupOptions.TokenPath(Options)</code>.</text>
+                        <text>It's @(_tokenFile is null ? string.Empty : "also ")in HomePort's log@(Host.InContainer ? string.Empty : ", or the window HomePort runs in").</text>
                     }
                 </p>
             </li>
@@ -69,9 +89,11 @@
                 <form method="post" @formname="setup" @onsubmit="CreateAsync" class="hp-signin-form">
                     <AntiforgeryToken />
                     <label for="firstrun-token">Setup token</label>
-                    <input id="firstrun-token" name="SetupToken" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="hps_…" @attributes="@FormError.Attributes(_error, "firstrun-token", first: _error is not null)" />
+                    <input id="firstrun-token" name="SetupToken" value="@_keptToken" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="hps_…" @attributes="@FormError.Attributes(_error, "firstrun-token", first: _error is not null)" />
                     <label for="firstrun-username">User name</label>
-                    <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="@HomePort.Web.Users.UserRules.UsernameLimit" @attributes="@FormError.Attributes(_error, "firstrun-username")" />
+                    <input id="firstrun-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="2" maxlength="@HomePort.Web.Users.UserRules.UsernameLimit"
+                           pattern="@HomePort.Web.Users.UserRules.UsernameHtmlPattern" @attributes="@FormError.Attributes(_error, "firstrun-username", hint: "firstrun-username-hint")" />
+                    <p id="firstrun-username-hint" class="hp-signin-hint">@HomePort.Web.Users.UserRules.UsernameHint</p>
                     <label for="firstrun-email">Email (optional)</label>
                     <input id="firstrun-email" name="Email" type="email" value="@Email" autocomplete="email" maxlength="@HomePort.Web.Users.UserRules.EmailLimit" @attributes="@FormError.Attributes(_error, "firstrun-email")" />
                     <label for="firstrun-password">Password</label>
@@ -83,7 +105,7 @@
                     </div>
                     <p id="firstrun-password-hint" class="hp-signin-hint">At least @PasswordDialog.MinimumLength characters.</p>
                     <label for="firstrun-confirm">Type the password again</label>
-                    <input id="firstrun-confirm" name="Confirm" type="password" autocomplete="new-password" required />
+                    <input id="firstrun-confirm" data-hp-match="firstrun-password" name="Confirm" type="password" autocomplete="new-password" required />
                     @* Rigging's install wizard asks the same (the setup call's portalMode); Admin › Portal settings changes it later. *@
                     <fieldset class="hp-firstrun-mode">
                         <legend>How will you use HomePort?</legend>
@@ -108,7 +130,7 @@
         <ul>
             <li>
                 <strong>On the server:</strong>
-                @CopyLine("firstrun-cli-more", CreateAdminCommand)
+                @CreateAdminLine("firstrun-cli-more")
             </li>
             <li>
                 <strong>Moving from Organizr?</strong> Import it first, before you make any Admin: the import brings its
@@ -124,8 +146,6 @@
 
 @code {
     private const string ErrorId = "firstrun-error";
-    private const string LogCommand = "docker logs homeport 2>&1 | grep \"Setup token\"";
-    private const string CreateAdminCommand = "docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user>";
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -149,7 +169,17 @@
     [SupplyParameterFromForm(FormName = "setup")]
     private string? Mode { get; set; }
 
+    // The setup token as it was typed, so a mistake in another field doesn't send anyone back to the server for it. Only
+    // ever in the answer to the form it was typed in, never after it was refused (then it's the thing to replace).
+    private string? _keptToken;
+
+    // Where the setup token is, when there's such a file.
+    private string? _tokenFile;
+
     private bool _addressAccepted;
+
+    // This server's container id and folders are only for people who may set it up.
+    private HomePort.Web.Hosting.HostCommands Host => _addressAccepted ? Commands : Commands.ForStrangers;
 
     // Blazor only runs a form's handler if that form is on the page, so a post always renders it first (the token may
     // have run out, or the address changed, since the page was loaded); the handler's checks decide.
@@ -163,6 +193,7 @@
     protected override void OnInitialized()
     {
         _posting = HttpMethods.IsPost(HttpContext.Request.Method);
+        HttpContext.Response.Headers.CacheControl = "no-store";
         Refresh();
     }
 
@@ -170,12 +201,14 @@
     {
         _addressAccepted = Setup.Accepts(ClientAddress.Verified(HttpContext));
         var left = Token.Expires is { } expires ? expires - Time.GetUtcNow().UtcDateTime : TimeSpan.Zero;
+        _tokenFile = Setup.TokenFile && _addressAccepted && File.Exists(SetupOptions.TokenPath(Options)) ? SetupOptions.TokenPath(Options) : null;
         _minutesLeft = left > TimeSpan.Zero ? Math.Max(1, (int)Math.Ceiling(left.TotalMinutes)) : null;
     }
 
     private async Task CreateAsync()
     {
         var aborted = HttpContext.RequestAborted;
+        _keptToken = _addressAccepted ? SetupToken?.Trim() : null;
         var ip = PasswordSignIn.ClientIp(HttpContext);
         // Per address: a wrong token from one device never locks out another.
         var account = "setup:" + ip;
@@ -198,6 +231,7 @@
         {
             if (error.Code == SetupEndpoints.TokenRefused)
             {
+                _keptToken = null;
                 Throttle.RecordFailure(ip, account, await PasswordSignIn.GetSettingsAsync(aborted));
             }
 
@@ -224,7 +258,7 @@
     // The API's words are for agents; these are for the person at the form.
     private static string Message(HomePort.Web.Admin.AdminError error) => error.Code switch
     {
-        SetupEndpoints.TokenRefused => "That setup token didn't work. Copy it again from the log: it starts with hps_ and works only once.",
+        SetupEndpoints.TokenRefused => "That setup token didn't work. Copy it again: it starts with hps_ and works only once.",
         "setup.address" => "For safety, HomePort can only be set up from the computer it runs on or from your home network.",
         "setup.closed" => "Setup is closed: HomePort already has an Admin, or the setup token ran out. Reload this page.",
         "setup.invalid-password" when error.Message.Contains("HTTPS", StringComparison.Ordinal) =>
@@ -247,8 +281,24 @@
 
     private static string Docs(string file) => $"{AdminOverview.RepositoryUrl}/blob/main/docs/{file}";
 
+    private RenderFragment NameHint => @<text>
+        @if (Host.NeedsName)
+        {
+            <p class="hp-signin-hint">Put the name of HomePort's container in place of <code>@HomePort.Web.Hosting.HostCommands.AnyContainer</code>. <code>docker ps</code> shows it.</p>
+        }
+    </text>;
+
+    private RenderFragment CreateAdminLine(string id) => @<text>
+        @CopyLine(id, Host.CreateAdmin)
+        @NameHint
+        @if (!Host.InContainer && _addressAccepted)
+        {
+            <p class="hp-signin-hint">Run it in the folder <code>@WebHost.ContentRootPath</code>, with the settings HomePort itself runs with (<code>HomePort__DataPath</code>, if you set it).</p>
+        }
+    </text>;
+
     private static RenderFragment CopyLine(string id, string command) => @<div class="hp-firstrun-command">
         <code id="@id">@command</code>
-        <button type="button" class="hp-signin-secondary" data-hp-copy="@id" aria-describedby="@id" aria-live="polite" hidden>Copy</button>
+        <button type="button" class="hp-signin-secondary" data-hp-copy="@id" aria-describedby="@id" hidden><span data-hp-copy-label>Copy</span></button>
     </div>;
 }

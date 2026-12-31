@@ -19,6 +19,7 @@
                           AutoFocus="IsNew" />
             <MudTextField @bind-Value="_form.Username" Label="User name" Required="@(!IsManaged(IdentityField.Username))" MaxLength="UserRules.UsernameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
                           ReadOnly="@IsManaged(IdentityField.Username)" HelperText="@Help(IdentityField.Username, "What people sign in with, and what other apps see")"
+                          Validation="@((Func<string?, string?>)UsernameProblem)"
                           Adornment="@LockAdornment(IdentityField.Username)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Username)" />
             <MudTextField @bind-Value="_form.PrincipalName" Label="Long sign-in name" MaxLength="IdentityValues.PrincipalNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
                           ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, LevelFromShip ? "Optional, for example name@example.com. Not for signing in here: they use SHIP" : "Optional, for example name@example.com")"
@@ -143,6 +144,10 @@
 
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
+
+    // A name an account already has is fine, whatever it is; only a new one follows the rule (UserRules.IsAllowedUsername).
+    private string? UsernameProblem(string? username) =>
+        string.IsNullOrWhiteSpace(username) ? null : UserRules.UsernameProblem(username.Trim(), IsNew ? null : Form.Username);
 
     protected override void OnInitialized()
     {
