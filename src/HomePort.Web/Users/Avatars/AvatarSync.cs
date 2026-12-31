@@ -6,8 +6,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users.Avatars;
 
-/// <summary>How a directory photo refresh went: pictures changed, and whether it stopped early (a failed lookup bind, changed settings).</summary>
-internal sealed record DirectoryPhotoRefresh(int Updated, bool Stopped);
+/// <summary>How a directory photo refresh went: pictures changed, and whether it stopped early (a failed lookup bind, changed settings), or why nothing was looked up at all (<paramref name="NotRun"/>, a sentence).</summary>
+internal sealed record DirectoryPhotoRefresh(int Updated, bool Stopped, string? NotRun = null);
 
 internal enum AvatarOutcome
 {
@@ -102,9 +102,14 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var store = services.GetRequiredService<SettingsStore>();
         var settings = await store.GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (!settings.Sync || !ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn))
+        if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn))
         {
-            return new DirectoryPhotoRefresh(0, Stopped: false);
+            return new DirectoryPhotoRefresh(0, Stopped: false, "No photos were checked: HomePort has no directory to read them from. Set one up on Admin > Sign-in first.");
+        }
+
+        if (!settings.Sync)
+        {
+            return new DirectoryPhotoRefresh(0, Stopped: false, "No photos were checked: copying profile pictures is off. Turn on \"Copy profile pictures when people sign in\" and save first.");
         }
 
         var db = services.GetRequiredService<HomePortDb>();
@@ -242,10 +247,10 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
             photo = await http.GetGraphPhotoAsync(accessToken, cancellationToken);
         }
 
-        if (photo is null && !string.IsNullOrWhiteSpace(picture))
+        if (photo is null && Gravatar.Visible(picture, settings.Gravatar) is { } address && !string.IsNullOrWhiteSpace(address))
         {
             var providerHost = await ProviderHostAsync(services.GetRequiredService<SettingsStore>(), signIn.Method[OidcMethodPrefix.Length..], cancellationToken);
-            photo = await http.DownloadPictureAsync(picture, providerHost, cancellationToken);
+            photo = await http.DownloadPictureAsync(address, providerHost, cancellationToken);
         }
 
         if (photo is null && settings.FromDirectory)

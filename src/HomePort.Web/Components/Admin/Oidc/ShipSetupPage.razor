@@ -5,6 +5,7 @@
 @inject OidcHttp Oidc
 @inject HomePortOptions Options
 @inject ISnackbar Snackbar
+@inject IDialogService Dialogs
 @inject NavigationManager Navigation
 
 <PageTitle>Sign in with SHIP · Admin · HomePort</PageTitle>
@@ -225,9 +226,15 @@ else
         _busy = true;
         try
         {
+            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => ShipSignIn.After(now, request), CancellationToken.None) is { } question &&
+                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            {
+                return;
+            }
+
             var code = _field is null ? null : await _field.TakeCodeAsync();
-            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, code);
-            if (await ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None) is { } refused)
+            if (await ShipSignIn.SaveAsync(Scopes, _caller, request with { Code = code }, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 return;

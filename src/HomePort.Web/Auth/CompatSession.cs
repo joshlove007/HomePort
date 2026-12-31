@@ -114,7 +114,7 @@ internal static class CompatSession
             user.Id,
             user.Username,
             user.Email,
-            user.Image,
+            await Users.Avatars.Gravatar.VisibleAsync(http.RequestServices.GetRequiredService<SettingsStore>(), user.Image, cancellationToken),
             groupName ?? string.Empty,
             user.GroupId,
             session.Id,

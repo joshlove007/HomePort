@@ -291,6 +291,105 @@ public sealed partial class EdgeTests : IAsyncLifetime
         Assert.Equal((HttpStatusCode.TemporaryRedirect, $"https://{name}/x"), await PlainAsync(name, "/x"));
     }
 
+    private const int Reset = 3;
+    private const int GoAway = 7;
+
+    [Fact]
+    public async Task An_unreadable_host_name_is_answered_and_the_connection_goes_on()
+    {
+        await AddCertificateAsync("wildcard", "*.example.com");
+        await StartAsync();
+        string[] hosts = [Portal, "xn--a.example.com", "xn--.example.com:443", Portal];
+        int[] expected = [200, 400, 400, 200];
+
+        // HttpClient opens a connection for each name, so by hand: what's noted about one request mustn't stay for the next.
+        using (var http1 = await ConnectAsync(SslApplicationProtocol.Http11))
+        {
+            using var reader = new StreamReader(http1, Encoding.ASCII);
+            foreach (var (host, status) in hosts.Zip(expected))
+            {
+                await http1.WriteAsync(Encoding.ASCII.GetBytes($"HEAD /healthz HTTP/1.1\r\nHost: {host}\r\n\r\n"), Ct);
+                Assert.StartsWith($"HTTP/1.1 {status} ", await reader.ReadLineAsync(Ct), StringComparison.Ordinal);
+                while (await reader.ReadLineAsync(Ct) is { Length: > 0 })
+                {
+                }
+            }
+        }
+
+        byte stream = 1;
+        var http2 = await ConnectAsync(SslApplicationProtocol.Http2);
+        foreach (var (host, status) in hosts.Zip(expected))
+        {
+            Assert.Equal((host, status), (host, await AskAsync(Text(0x01, host))));
+        }
+
+        // Other things that aren't a proper name. Kestrel resets some of these itself (a negative
+        // number here), and the whole connection for two :authority. A Host beside :authority doesn't count.
+        var broken = Text(0x01, "xn--a.example.com");
+        foreach (var (other, statuses) in new (byte[] Host, int[] Statuses)[]
+        {
+            ([], [404]), (Text(0x01, ""), [404]), (AsHost(broken), [400]), (Text(0x01, "xn--" + new string('a', 90)), [400]), ([.. Text(0x01, Portal), .. AsHost(broken)], [200]),
+            ([.. Text(0x01, Portal), .. Text(0x01, Portal)], [400, -Reset, -GoAway]), ([.. AsHost(Text(0x01, Portal)), .. AsHost(Text(0x01, Portal))], [400, -Reset]),
+            (Text(0x01, "a b"), [400, -Reset]), (Text(0x01, "[::1"), [400, -Reset]), (Text(0x01, "a:b:c"), [400, -Reset]), (Text(0x01, "%zz"), [400, -Reset]), (Text(0x01, "a:99999999"), [400, 404]),
+        })
+        {
+            await http2.DisposeAsync();
+            (http2, stream) = (await ConnectAsync(SslApplicationProtocol.Http2), 1);
+            Assert.Contains(await AskAsync(other), statuses);
+        }
+
+        await http2.DisposeAsync();
+
+        // The same value as a Host header, number 38 in the static table.
+        static byte[] AsHost(byte[] authority) => [0x0F, 38 - 15, .. authority[1..]];
+
+        // A name from the static table and a plain text value.
+        static byte[] Text(byte name, string value) => [name, (byte)value.Length, .. Encoding.ASCII.GetBytes(value)];
+
+        async Task<int> AskAsync(byte[] host)
+        {
+            // HEADERS: GET, https and the path, then the host.
+            byte[] headers = [0x82, 0x87, .. Text(0x04, "/signin"), .. host];
+            await http2.WriteAsync((byte[])[0, 0, (byte)headers.Length, 1, 5, 0, 0, 0, stream, .. headers], Ct);
+            var status = await StatusAsync(http2, stream);
+            stream += 2;
+            return status;
+        }
+
+        async Task<SslStream> ConnectAsync(SslApplicationProtocol protocol)
+        {
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            await socket.ConnectAsync(IPAddress.Loopback, _https, Ct);
+            var tls = new SslStream(new NetworkStream(socket, ownsSocket: true), false, (_, certificate, _, _) => certificate is not null);
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = Portal, ApplicationProtocols = [protocol] }, Ct);
+            if (protocol == SslApplicationProtocol.Http2)
+            {
+                // The greeting, and SETTINGS without any.
+                await tls.WriteAsync((byte[])[.. "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8, 0, 0, 0, 4, 0, 0, 0, 0, 0], Ct);
+            }
+
+            return tls;
+        }
+
+        // The status is first in the answer's HEADERS, and 200 and 400 are in the static table.
+        static async Task<int> StatusAsync(SslStream connection, byte stream)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            limit.CancelAfter(Guard);
+            var frame = new byte[9];
+            while (true)
+            {
+                await connection.ReadExactlyAsync(frame, limit.Token);
+                var payload = new byte[(frame[0] << 16) | (frame[1] << 8) | frame[2]];
+                await connection.ReadExactlyAsync(payload, limit.Token);
+                if (frame[3] == GoAway || (frame[8] == stream && frame[3] is 1 or Reset))
+                {
+                    return frame[3] == 1 ? payload[0] switch { 0x88 => 200, 0x8C => 400, 0x8D => 404, var other => other } : -frame[3];
+                }
+            }
+        }
+    }
+
     [Fact]
     public async Task A_renewed_certificate_is_used_without_a_restart()
     {

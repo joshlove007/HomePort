@@ -79,7 +79,7 @@ else
                     {
                         <MudText Typo="Typo.body2" Class="mb-2">
                             Uses the claims from your own latest sign-in with @card.Title (HomePort keeps them in memory for a day,
-                            for admins only). At sign-in, principal names and addresses are only taken when the provider vouches
+                            for admins only). At sign-in, long sign-in names and addresses are only taken when the provider vouches
                             for them@(card.Defaults.CanUseGraph ? ", and Graph's otherMails aren't part of the preview" : string.Empty).
                         </MudText>
                         <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewClaims(card))" Disabled="_busy">Preview with my last sign-in</MudButton>
