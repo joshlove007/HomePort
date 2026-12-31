@@ -1,5 +1,6 @@
 @* Add or edit something that has a name, an icon and a "default" flag: categories and groups. The name says it's
    missing only once it's been left or the form was sent. *@
+@implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="4">
@@ -70,6 +71,8 @@
     private bool _nameLeft;
     private bool _nameEdited;
     private bool _submitted;
+
+    public bool HasUnsavedEdits => (_name, _image, _isDefault) != (Name, Image, IsDefault);
 
     private string? NameError => (_nameLeft || _submitted) && string.IsNullOrWhiteSpace(_name) ? "Give it a name" : null;
 

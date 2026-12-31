@@ -349,6 +349,13 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void A_refused_directory_test_says_which_name_the_directory_was_given()
+    {
+        Assert.Contains("\"casey\", just as typed", SigninSettingsPage.NameHint(new LdapSettings(), "casey"), StringComparison.Ordinal);
+        Assert.Contains("\"casey@example.com\". If that isn't", SigninSettingsPage.NameHint(new LdapSettings { UserSuffix = "@example.com" }, "casey"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_lockout_is_shown_in_minutes_and_stored_in_milliseconds()
     {
         await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(SigninSettings.Section, new SigninSettings { LockoutMs = 120_000 }, Ct));

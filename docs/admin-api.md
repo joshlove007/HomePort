@@ -402,7 +402,7 @@ The settings of some admin pages, one area each. A change is checked, saved and 
 | `/settings/bookmarks` | Co-Admins | `enabled`, `header` (empty for "Bookmarks", at most 100 characters), `showHeader` |
 | `/settings/speedtest` | Co-Admins | `enabled`, `menuGroupId` (the lowest group that may run it) |
 | `/settings/chat` | Co-Admins; `groupId` Admins only | `enabled`, `groupId` (the lowest group that may chat, signed in only), `messageLoadLimit` (1 to 500), `retentionDays` (0 to 3650, 0 keeps messages) |
-| `/settings/profile-pictures` | Admins | `sync`, `overwrite`, `fromDirectory`, `cronEnabled`, `cronSchedule` (five fields, the server's time) |
+| `/settings/profile-pictures` | Admins | `sync`, `overwrite`, `fromDirectory`, `cronEnabled`, `cronSchedule` (five fields, the server's time), `gravatar` (show pictures from gravatar.com) |
 | `/settings/mail` | Admins, who alone read it too | `host`, `port`, `security` (`starttls`, `tls`, `none`), `username`, `passwordFile` (`file:/run/secrets/name`), `fromAddress`, `fromName`, `useCustomCertificate`, `portalUrl`; read-only `passwordSet`; write-only `password` |
 | `/settings/security-alerts` | Admins, who alone read it too | what to alert about: `newAdmin`, `failedSignIns` (`failedSignInCount` in `failedSignInMinutes`), `newDevice`, `protectionOff`, `importRun`, `backupRestore`, `agentPlan`, `trustedChange`, `certificate`, `appPublic`, `credentialDue`, `alertsFromRigging`, `alertsFromShip`; `emailEnabled`, `emailUserIds` (Admins); `webhookEnabled`, `webhookAllowLan`; `ntfyEnabled`, `ntfyServer`, `ntfyAllowLan`; read-only `webhookHost`, `webhookUrlSet`, `webhookSecretSet`, `ntfyTopicSet`, `ntfyTokenSet`; write-only `webhookUrl`, `webhookSecret`, `ntfyTopic`, `ntfyToken` |
 | `/settings/backups` | Admins, who alone read it too | `schedule` (`off`, `daily`, `weekly`), `keepLast` (0 to 1000, 0 keeps them all) |
@@ -476,7 +476,7 @@ The built-in gate's apps, health, settings and import; details and examples in
 | `DELETE /gate/apps/{id}` | `gate:write` (Admins) | Delete an app, as the gate page does: one made for a tab gives that tab its own address back, opening in a new window. Takes `If-Match`. `204`. A token limited to an owner deletes only that owner's apps (and the tab must be its too). Path-mode apps are the tab editor's. |
 | `GET /gate/health` | `gate:read` (Admins) | Each app's backend: `up`, `down` or `unknown`, and the status code. |
 | `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
-| `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks (only your own networks: see [LAN networks](gate.md#lan-networks)). Takes `If-Match`. |
+| `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks (only your own networks: see [LAN networks](gate.md#lan-networks)). A signed-in person sends `currentPassword` or `code` along to add one. Takes `If-Match`. |
 | `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps, access changes, `identityHeaders` turned on or changed `headerRules` needs `admin:high`. |
 
 ## Tabs, categories and groups

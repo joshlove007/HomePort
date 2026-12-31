@@ -13,7 +13,7 @@
      @ondragenter="() => SetDragging(true)" @ondragleave="() => SetDragging(false)" @ondrop="() => SetDragging(false)">
     @if (Interactive)
     {
-        <InputFile id="@Id" class="hp-dropzone-input" accept="@Accept" disabled="@Disabled" aria-describedby="@Described" OnChange="ChangedAsync" />
+        <InputFile id="@Id" class="hp-dropzone-input" accept="@Accept" multiple="@Multiple" disabled="@Disabled" aria-describedby="@Described" OnChange="ChangedAsync" />
     }
     else
     {
@@ -78,6 +78,13 @@
     public EventCallback<InputFileChangeEventArgs> OnChange { get; set; }
 
     /// <summary>
+    /// Interactive mode: takes several files at once. <see cref="OnChange"/> gets them all, and the page checks their sizes
+    /// and says what it holds.
+    /// </summary>
+    [Parameter]
+    public bool Multiple { get; set; }
+
+    /// <summary>
     /// Interactive mode: called instead of <see cref="OnChange"/> when the chosen file is over <see cref="MaxBytes"/>, with
     /// the problem in words, so the page can drop the file it held before.
     /// </summary>
@@ -115,6 +122,16 @@
     internal async Task ChangedAsync(InputFileChangeEventArgs e)
     {
         _dragging = false;
+        if (Multiple)
+        {
+            if (e.FileCount > 0)
+            {
+                await OnChange.InvokeAsync(e);
+            }
+
+            return;
+        }
+
         _chosen = (e.File.Name, e.File.Size);
         _problem = Problem(e.File.Name, e.File.ContentType, e.File.Size);
         if (MaxBytes > 0 && e.File.Size > MaxBytes)

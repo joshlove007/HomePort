@@ -4,6 +4,7 @@
 @using HomePort.Web.Users.Identity
 @inject IServiceScopeFactory Scopes
 
+@implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
@@ -21,12 +22,12 @@
                           ReadOnly="@IsManaged(IdentityField.Username)" HelperText="@Help(IdentityField.Username, "What people sign in with, and what other apps see")"
                           Validation="@((Func<string?, string?>)UsernameProblem)"
                           Adornment="@LockAdornment(IdentityField.Username)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Username)" />
-            <MudTextField @bind-Value="_form.PrincipalName" Label="Principal name" MaxLength="IdentityValues.PrincipalNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
-                          ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, LevelFromShip ? "Optional long name, for example name@example.com. Not for signing in: they use SHIP" : "Optional long sign-in name, for example name@example.com")"
+            <MudTextField @bind-Value="_form.PrincipalName" Label="Long sign-in name" MaxLength="IdentityValues.PrincipalNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, LevelFromShip ? "Optional, for example name@example.com. Not for signing in here: they use SHIP" : "Optional, for example name@example.com")"
                           Adornment="@LockAdornment(IdentityField.PrincipalName)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.PrincipalName)" />
             @SkippedNotes(IdentityField.PrincipalName)
             <MudTextField @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" MaxLength="UserRules.EmailLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
-                          ReadOnly="@IsManaged(IdentityField.Email)" HelperText="@Help(IdentityField.Email, IsNew ? "New accounts get their Gravatar picture from it" : "The primary address")"
+                          ReadOnly="@IsManaged(IdentityField.Email)" HelperText="@Help(IdentityField.Email, IsNew && Gravatar ? "New accounts get their Gravatar picture from it" : "The primary address")"
                           Adornment="@LockAdornment(IdentityField.Email)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Email)" />
             @SkippedNotes(IdentityField.Email)
             <MudTextField @bind-Value="_form.OtherEmails" Label="Other email addresses" Lines="2" Sizing="InputSizing.Auto" MaxLines="6" Variant="Variant.Outlined" Margin="Margin.Dense"
@@ -56,7 +57,7 @@
             @if (!IsNew)
             {
                 <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (can't sign in until an admin unlocks it)" Color="Color.Warning" Disabled="IsSelf" />
-                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(BlockedReason is null ? "Disabled (can't sign in at all)" : $"Disabled. {Auth.ShipDirectory.ShipMode.Describe(BlockedReason)}")" Color="Color.Error" Disabled="@(IsSelf || (BlockedReason is not null && Form.Disabled))" />
+                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(BlockedReason is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {Auth.ShipDirectory.ShipMode.Describe(BlockedReason)}")" Color="Color.Error" Disabled="@(IsSelf || (BlockedReason is not null && Form.Disabled))" />
             }
             @if (_surface is { } surface && _subject is not null)
             {
@@ -89,6 +90,10 @@
 
     [Parameter]
     public bool IsNew { get; set; }
+
+    /// <summary>Gravatar pictures are used, so a new account's email address gives it one.</summary>
+    [Parameter]
+    public bool Gravatar { get; set; }
 
     /// <summary>Editing your own account: group, lock and disable are off limits.</summary>
     [Parameter]
@@ -148,6 +153,10 @@
     // The account as it was opened, for NeedsProof.
     private User _before = new() { Username = string.Empty };
 
+    private readonly FormSnapshot _opened = new(emptyIsNull: true);
+
+    public bool HasUnsavedEdits => _opened.IsDirty(_form);
+
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
 
@@ -169,6 +178,7 @@
             Disabled = Form.Disabled,
         };
         _before = new User { Username = Form.Username, Email = Form.Email, PrincipalName = Form.PrincipalName, OtherEmails = Form.OtherEmails, GroupId = Form.GroupId };
+        _opened.Take(_form);
         _managedLabels = [.. Managed.Values.Distinct()];
     }
 

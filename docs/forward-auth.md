@@ -84,6 +84,14 @@ On `200` the response carries `Remote-User` (the short user name), `Remote-Email
 is percent-encoded, so the return URL survives with its query string. A `403` has neither: the person is signed in,
 sending them to the sign-in page wouldn't help. The install API key and [API tokens](api-tokens.md) grant nothing here.
 
+**Admin > Access > Forward auth writes these for you**: under *Configuration for your proxy* pick nginx, Nginx Proxy Manager,
+Traefik or Caddy and an app, and copy the result. An app on Admin > Gate goes by [its own rules](#one-apps-rules)
+(`app=` with its host), any other by the group you pick. It has no secrets in it, and the page says what's still missing
+for that app, such as the shared cookie or a protected host. The examples below explain each part.
+
+An app whose address has a path, such as `http://192.168.1.20:8080/books`, gets it in front of every page's own path, as the
+gate does it. HomePort checks the path the browser asked for, without `/books`.
+
 ### nginx
 
 nginx's `auth_request` treats a redirect from the check as an error, so HomePort answers `401` and nginx redirects with
@@ -131,7 +139,7 @@ server {
 ```
 
 Apps behind the proxy trust `Remote-User`, `Remote-Email`, `Remote-Groups` and `Remote-Name`, so every example sets or removes all four
-on every request: otherwise a browser could send them itself, for example on a page that allows guests (`group=999`),
+on every request (nginx drops the spellings some apps read as the same, `Remote_User` and `Remote.User`, by itself): otherwise a browser could send them itself, for example on a page that allows guests (`group=999`),
 where HomePort answers without them.
 
 Set `X-Forwarded-For` to `$remote_addr` (not `$proxy_add_x_forwarded_for`) so the browser can't add addresses of its
@@ -156,6 +164,15 @@ http:
           Remote-Email: ""
           Remote-Groups: ""
           Remote-Name: ""
+          # Some apps read these as the same names.
+          Remote_User: ""
+          Remote_Email: ""
+          Remote_Groups: ""
+          Remote_Name: ""
+          Remote.User: ""
+          Remote.Email: ""
+          Remote.Groups: ""
+          Remote.Name: ""
   routers:
     sonarr:
       rule: "Host(`sonarr.example.com`)"
@@ -176,6 +193,15 @@ sonarr.example.com {
         request_header -Remote-Email
         request_header -Remote-Groups
         request_header -Remote-Name
+        # Some apps read these as the same names.
+        request_header -Remote_User
+        request_header -Remote_Email
+        request_header -Remote_Groups
+        request_header -Remote_Name
+        request_header -Remote.User
+        request_header -Remote.Email
+        request_header -Remote.Groups
+        request_header -Remote.Name
         forward_auth homeport:8080 {
             uri /auth/check?group=4&redirect=1
             # Call HomePort by its own name: Caddy otherwise passes the app's Host on, which the built-in gate would

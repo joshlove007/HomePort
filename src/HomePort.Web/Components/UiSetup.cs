@@ -33,6 +33,8 @@ internal static class UiSetup
             mud.SnackbarConfiguration.MaxDisplayedSnackbars = 3;
             mud.SnackbarConfiguration.ShowCloseIcon = true;
         });
+        // Asks before an editor dialog throws away edits.
+        builder.Services.AddScoped<MudBlazor.IDialogService, Admin.UnsavedDialogs>();
         // Outlined, dense inputs on every admin form (see MudInputDefaults).
         builder.Services.AddScoped<Microsoft.AspNetCore.Components.IComponentActivator, MudInputDefaults>();
         builder.Services.AddScoped<Admin.AdminChanges>();

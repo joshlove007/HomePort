@@ -24,16 +24,17 @@ internal static class UsersCompatEndpoints
         return api;
     }
 
-    internal static async Task<List<object>> UserRowsAsync(HomePortDb db, CancellationToken cancellationToken)
+    internal static async Task<List<object>> UserRowsAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
     {
+        var gravatar = await Gravatar.IsOnAsync(settings, cancellationToken);
         var names = await db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken);
         var users = await db.Users.AsNoTracking().OrderBy(u => u.Id).ToListAsync(cancellationToken);
-        return [.. users.Select(u => CompatRows.User(u, names.GetValueOrDefault(u.GroupId)))];
+        return [.. users.Select(u => CompatRows.User(u, names.GetValueOrDefault(u.GroupId), gravatar))];
     }
 
     private static async Task<IResult> ListAsync(HttpContext http, HomePortDb db)
     {
-        var users = await UserRowsAsync(db, http.RequestAborted);
+        var users = await UserRowsAsync(db, http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
         // A bare array, as real Organizr answers (the spec's {"users": [...]} only holds with includeGroups).
         if (!http.Request.Query.ContainsKey("includeGroups"))
         {
@@ -54,7 +55,8 @@ internal static class UsersCompatEndpoints
         }
 
         var groupName = await db.Groups.Where(g => g.Id == user.GroupId).Select(g => g.Name).FirstOrDefaultAsync(http.RequestAborted);
-        return OrganizrResponse.Success(CompatRows.User(user, groupName));
+        var gravatar = await Gravatar.IsOnAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
+        return OrganizrResponse.Success(CompatRows.User(user, groupName, gravatar));
     }
 
     private static async Task<IResult> CreateAsync(HttpContext http, HomePortDb db, TimeProvider time)

@@ -4,6 +4,7 @@ using HomePort.Web.Certificates;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 
 namespace HomePort.Web.Https;
 
@@ -28,6 +29,7 @@ internal static class HttpsSetup
         builder.Services.AddSingleton<EdgeListeners>();
         builder.Services.AddSingleton<ITriedSetting>(services => services.GetRequiredService<EdgeListeners>());
         builder.Services.AddHostedService(services => services.GetRequiredService<EdgeListeners>());
+        builder.Services.Configure<SocketTransportOptions>(sockets => sockets.CreateBoundListenSocket = LowPorts.Listen);
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             var services = kestrel.ApplicationServices;
