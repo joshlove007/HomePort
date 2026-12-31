@@ -148,13 +148,13 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "failed");
         }
 
-        if (!provider.TrustProviderTwoFactor ||
+        var db = services.GetRequiredService<HomePortDb>();
+        if (!await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, redeemed.Identity.Issuer, provider, cancellationToken) ||
             !OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr))
         {
             return Back(returnUrl, "mfa");
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
         var session = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.Created, s.Method }).FirstAsync(cancellationToken);
         var (issuer, subject) = (redeemed.Identity.Issuer, redeemed.Identity.Subject);
         if (!await db.ExternalLogins.AnyAsync(

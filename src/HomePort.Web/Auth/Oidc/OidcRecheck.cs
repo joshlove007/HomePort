@@ -192,15 +192,13 @@ internal static partial class OidcRecheck
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         // As at sign-in: while HomePort follows SHIP, only that SHIP's answer counts, and its second step does.
-        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) &&
+            !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
         {
-            if (!await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
-            {
-                return await EndAsync(http, providerId, sessionId, userId, OnlyShip, returnUrl);
-            }
-
-            provider.TrustProviderTwoFactor = true;
+            return await EndAsync(http, providerId, sessionId, userId, OnlyShip, returnUrl);
         }
+
+        provider.TrustProviderTwoFactor = await ShipDirectory.ShipMode.SecondStepCountsAsync(db, providerId, redeemed.Identity.Issuer, provider, cancellationToken);
 
         // The group the person ends up in may now need a second step this session never had (say, newly mapped to
         // Admins): unless this answer proves one, they sign in again, where the rule applies.

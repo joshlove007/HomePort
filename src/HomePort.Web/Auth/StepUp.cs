@@ -107,15 +107,23 @@ internal static class StepUp
         // While HomePort follows SHIP, only that SHIP's second step counts, and it does without being asked for.
         var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
         var address = await ShipDirectory.ShipMode.AddressAsync(db, cancellationToken);
-        var ship = await ShipDirectory.ShipMode.ProviderIdsAsync(db, cancellationToken);
         var linked = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == userId && l.Linked <= session.Created && (!following || l.Issuer == address))
             .Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
         // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
         // at a server of their own.
         var changed = await db.Settings.AsNoTracking().Where(s => s.Updated > session.Created).Select(s => s.Name).ToListAsync(cancellationToken);
+        var counting = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in linked)
+        {
+            if (await ShipDirectory.ShipMode.SecondStepCountsAsync(db, id, address, config.GetProvider(id), cancellationToken))
+            {
+                counting.Add(id);
+            }
+        }
+
         var providers = OidcPresets.All
-            .Where(p => linked.Contains(p.Id) && config.IsUsable(p.Id) && (following ? ship.Contains(p.Id) : config.GetProvider(p.Id).TrustProviderTwoFactor) &&
+            .Where(p => counting.Contains(p.Id) && config.IsUsable(p.Id) &&
                 !changed.Contains(OidcProviderSettings.SectionFor(p.Id)))
             .Select(p => new StepUpProvider(p.Id, p.NameFor(config.GetProvider(p.Id))))
             .ToList();
