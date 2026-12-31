@@ -507,7 +507,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first. A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after

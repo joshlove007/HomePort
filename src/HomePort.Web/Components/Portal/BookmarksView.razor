@@ -5,19 +5,20 @@
     @if (!_enabled)
     {
         <div class="hp-card">
-            <h2>Bookmarks</h2>
+            <h1>Bookmarks</h1>
             <p class="hp-muted">Bookmarks are switched off.</p>
         </div>
     }
     else if (_sections.Count == 0)
     {
         <div class="hp-card">
-            <h2>Bookmarks</h2>
+            <h1>Bookmarks</h1>
             <p class="hp-muted">No bookmarks to show yet.</p>
         </div>
     }
     else
     {
+        <h1 class="hp-visually-hidden">Bookmarks</h1>
         <BookmarkList Sections="_sections" />
     }
 </section>

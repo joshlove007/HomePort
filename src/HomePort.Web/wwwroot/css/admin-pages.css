@@ -629,6 +629,35 @@
   border-radius: 8px;
 }
 
+/* An error is about the form in front, whose buttons are at the bottom too: it goes to the top instead. Over the header for a
+   dialog or the gate's panel, under it for a page with unsaved changes. A success stays at the bottom: the form closes. */
+body:has(.hp-unsaved) .mud-snackbar-location-bottom-center:has(.mud-snackbar:not(.mud-alert-filled-success)) {
+  top: var(--hp-header-height, 64px);
+  bottom: auto;
+}
+
+body:has(.mud-dialog, .hp-gate-drawer) .mud-snackbar-location-bottom-center:has(.mud-snackbar:not(.mud-alert-filled-success)) {
+  top: -8px;
+  bottom: auto;
+}
+
+/* Keyboard focus: the ring the menu, links and lists have, on MudBlazor's own controls, which only get a 6% tint. In
+   the page, dialogs and menus alike. Rows and tabs that fill a clipped box have it inside. */
+.mud-button-root:focus-visible,
+.mud-chip:focus-visible,
+.mud-chip-close-button:focus-visible,
+.mud-link:focus-visible,
+:is(.mud-checkbox, .mud-radio) .mud-button-root:has(input:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+.mud-switch-base:has(input:focus-visible),
+:is(.mud-list-item, .mud-menu-item, .mud-tab, .mud-expand-panel-header, .mud-picker-year, .mud-picker-calendar-day):focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: -2px;
+}
+
 /* Links inside running text are always underlined: blue on grey text is under 3:1, so colour alone can't tell them
    apart (WCAG 1.4.1). Buttons rendered as links keep their own look. */
 .mud-typography a:not(.mud-button-root),

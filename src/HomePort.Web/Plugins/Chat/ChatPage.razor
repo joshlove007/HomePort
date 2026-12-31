@@ -10,7 +10,7 @@
 <PageTitle>Chat · HomePort</PageTitle>
 <link rel="stylesheet" href="@Assets["css/chat.css"]" />
 <section class="hp-card hp-internal-page hp-chat" aria-labelledby="hp-chat-title">
-    <h2 id="hp-chat-title">Chat</h2>
+    <h1 id="hp-chat-title">Chat</h1>
     @if (_access == ChatAccessResult.Allowed)
     {
         <div class="hp-chat-body" data-chat data-api="@ChatEndpoints.BasePath" data-me="@_me" data-can-delete="@(_canDelete ? "true" : null)" data-limit="@_limit">

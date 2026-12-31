@@ -375,7 +375,7 @@
             // The bar a new app starts with is the gate's default style; an existing app keeps its own (TabDialog loads it).
             _defaultsLoaded = true;
             var gate = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section);
-            State.Request.Bar ??= gate.BarStyle == Data.GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
+            State.Request.Bar ??= State.DefaultBar = gate.BarStyle == Data.GateBarStyle.TopBar ? GateBarChoice.TopBar : GateBarChoice.Pill;
         }
 
         var shown = _plan.Wanted ? _plan : _offer;
