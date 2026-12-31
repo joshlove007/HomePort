@@ -169,6 +169,19 @@ public sealed class ShipWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Open_ship_tells_a_docked_ship_it_is_outside_its_tab()
+    {
+        // The link's address may be another page, and another address than the one HomePort reads from.
+        await SetUpAsync(Settings(s => { s.ShowLink = true; s.LinkUrl = "https://ship.example.test/people"; }));
+        await _app.SaveAsync(Web.Dock.DockApps.Section, new Web.Dock.DockApps { Apps = { [1] = new() { Origin = "https://ship.example.test" } } });
+        using var admin = await _app.UserAsync(GroupLevels.Admin);
+
+        var (_, data, _) = await CardAsync(admin);
+
+        Assert.Equal("https://ship.example.test/people?dock_standalone=1", data.GetProperty("link").GetString());
+    }
+
+    [Fact]
     public async Task The_card_shows_the_broker_sessions_and_todays_counts_with_the_token_kept_on_the_server()
     {
         await SetUpAsync(Settings(s => { s.ShowLink = true; s.LinkUrl = "https://ship.example.test/"; }));

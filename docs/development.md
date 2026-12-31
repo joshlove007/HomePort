@@ -925,7 +925,7 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 
 ### Docked apps
 
-HomePort is a Dock host: wire version 1, document revision 1.2.1 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md) (the spec;
+HomePort is a Dock host: wire version 1, document revision 1.2.1 of [the Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), and part of 1.3.0 (see [docking.md](docking.md); the spec;
 the admin guide is [docking.md](docking.md)). Everything is in `Dock/`, plus `Components/Admin/DockSection.razor` (the
 tab editor's part) and `DockReturnPage.razor` (`/admin/dock/return`). In the tab editor, `DockSection` (`Detect`) looks
 for a manifest once the address has settled for 600 ms (an Admin only; each look counts against the frame check's
@@ -1002,7 +1002,20 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
   new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"), which for a
   docked pane sits under the frame, never over it, since an app may refuse clicks on anything covered. After a hello,
-  the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored.
+  the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored: apart from the
+  loading cover, nothing of HomePort's goes over a frame that has said hello (§12.1).
+- **Outside the tab** (§9.1). Every link that opens a docked app outside its frame adds `dock_standalone=1`
+  (`DockRules.Standalone`, `HomePortDock.standalone`), so an app that sends direct visits back to its tab leaves that one
+  alone: the header's and the pane's Open in a new window, the same in Admin > Tabs and the tab editor, the sign-in
+  link for account status, and the gate's "can't keep you signed in" page. Links an admin typed in or that point at an app some other way go through `DockApps.Outside`,
+  which adds it when the address is on a docked app's origin (and under its base path, when its manifest was found under
+  one, so another app on that host is left alone): new-window tabs (in the HomePort bar's launcher
+  too), bookmarks, the SHIP and Monitorr cards, "Opens at" in the
+  tab editor, a logbook entry's "In the app", and the sign-in, password and account links, in emails too. A new link
+  needs it too. The other homepage cards link to apps that don't speak Dock and don't use it, and neither do links written
+  inside an announcement or custom HTML: those are the author's text. The frame never gets it, nor does the pairing page.
+- **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
+  people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
   three HomePort has a place for; pairing asks for the ticked ones (`surfaces=`), grants what comes back, and runs the
   framing check on each one's page, leaving out any that fail (`DockApp.Surfaces`). `DockSurfaces.FindAsync` finds

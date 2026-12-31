@@ -663,3 +663,17 @@ test('a theme change follows the event, not a page attribute that hasn\'t caught
 
   assert.equal(sent(surface).at(-1).message.mode, 'light');
 });
+
+test('an address opened outside the tab says so once, as DockRules.Standalone does', () => {
+  const { dock } = page();
+  for (const [url, expected] of [
+    ['https://ship.example.test/', 'https://ship.example.test/?dock_standalone=1'],
+    ['https://ship.example.test/people?q=ann', 'https://ship.example.test/people?q=ann&dock_standalone=1'],
+    ['https://ship.example.test/people?#top', 'https://ship.example.test/people?&dock_standalone=1#top'],
+    ['https://ship.example.test/#a?b', 'https://ship.example.test/?dock_standalone=1#a?b'],
+    ['https://ship.example.test/?dock_standalone=1', 'https://ship.example.test/?dock_standalone=1'],
+    ['https://ship.example.test/?q=dock_standalone=1', 'https://ship.example.test/?q=dock_standalone=1&dock_standalone=1'],
+  ]) {
+    assert.equal(dock.standalone(url), expected);
+  }
+});
