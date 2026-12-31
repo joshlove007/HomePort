@@ -173,6 +173,11 @@ internal static partial class SetupEndpoints
             var (user, refused) = await UserRules.CreateAsync(db, admin.Username, password, admin.Email, emailRequired: false, time, cancellationToken);
             if (refused is not null)
             {
+                if (refused.Code == UserRules.UsernameRefused)
+                {
+                    return Invalid("username", refused.Message + ".");
+                }
+
                 // UserRules' messages can quote what was sent; the API never echoes it.
                 return refused.Message.Contains("already taken", StringComparison.Ordinal)
                     ? new AdminError(StatusCodes.Status409Conflict, "That user name or email is already used by another account.", Code: "setup.name-taken")

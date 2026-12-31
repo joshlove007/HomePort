@@ -68,8 +68,18 @@ else
             }
             <MudCheckBox T="bool" @bind-Value="_groupsScope" Label="Get people's groups from SHIP, for group mappings" Dense="true" Class="mt-2" />
             <ol class="mt-2">
-                <li>In SHIP, open <strong>Settings, Apps (sign in with SHIP)</strong>. If the sign-in provider is off, set <strong>Issuer</strong> to <code>@(ShipSignIn.Origin(_address) ?? "SHIP's address")</code>.</li>
-                <li>Add an app with client ID <code>@ShipSignIn.SuggestedClientId</code>, name <code>HomePort</code> and this redirect URI: <code>@RedirectUri</code></li>
+                <li>In SHIP, open <strong>Settings, Apps (sign in with SHIP)</strong>. If the sign-in provider is off, set <strong>Issuer</strong> to
+                    @if (ShipSignIn.Origin(_address) is { } issuer)
+                    {
+                        <code id="ship-issuer" class="hp-copy-value">@issuer</code><CopyButton For="ship-issuer" What="the issuer" />
+                    }
+                    else
+                    {
+                        <text>SHIP's address.</text>
+                    }
+                </li>
+                <li>Add an app with client ID <code id="ship-client-id">@ShipSignIn.SuggestedClientId</code><CopyButton For="ship-client-id" What="the client ID" />, name <code>HomePort</code> and
+                    this redirect URI: <code id="ship-redirect-uri" class="hp-copy-value">@RedirectUri</code><CopyButton For="ship-redirect-uri" What="the redirect URI" /></li>
                 <li>Under <strong>Who may sign in</strong>, name your groups (or <code>everyone</code>).</li>
                 <li>Under <strong>Scopes</strong>, allow <code>@(_groupsScope ? "openid, profile, email, groups" : "openid, profile, email")</code>.</li>
                 @if (_groupsScope)

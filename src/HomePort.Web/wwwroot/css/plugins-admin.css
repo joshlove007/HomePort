@@ -46,6 +46,11 @@
   user-select: all;
 }
 
+.hp-invite-link {
+  display: block;
+  user-select: all;
+}
+
 .hp-plugin-message {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

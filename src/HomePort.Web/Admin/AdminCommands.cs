@@ -259,6 +259,11 @@ internal static class AdminCommands
             return await RefuseAsync(services, command, output, Taken(username, email));
         }
 
+        if (UserRules.UsernameProblem(username, null) is { } unusable)
+        {
+            return await RefuseAsync(services, command, output, unusable + ".");
+        }
+
         var password = await input.ReadLineAsync();
         Outcome? outcome = null;
         await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>

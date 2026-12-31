@@ -41,8 +41,8 @@
                     Create an app at <MudLink Href="https://trakt.tv/oauth/applications/new" Target="_blank" rel="noopener noreferrer">trakt.tv/oauth/applications</MudLink>
                     with this redirect URI, then copy its client id and secret here.
                 </MudText>
-                <MudTextField T="string" Immediate="true" Value="_redirectUri" Label="Redirect URI" ReadOnly="true" Class="mt-2"
-                              HelperText="Set HomePort's public URL (HomePort__PublicUrl) if Trakt should send people back to another address." />
+                <CopyField Id="trakt-redirect-uri" Value="@_redirectUri" Label="Redirect URI" What="the redirect URI" Variant="Variant.Text" Margin="Margin.None" Class="mt-2"
+                           HelperText="Set HomePort's public URL (HomePort__PublicUrl) if Trakt should send people back to another address." />
                 @if (!_isAdmin)
                 {
                     <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">@TraktAdmin.OnlyAdmins</MudAlert>

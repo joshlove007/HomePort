@@ -355,7 +355,9 @@ public sealed class SetupTokenTests
         using var made = await SetupFormAsync(client, ip, token, Password, Password);
 
         Assert.Contains("Finish setting up HomePort", card, StringComparison.Ordinal);
-        Assert.Contains("docker logs homeport 2&gt;&amp;1 | grep &quot;Setup token&quot;", card, StringComparison.Ordinal);
+        // Not in a container: the file to open, and no docker commands that can't work here.
+        Assert.Contains(Path.Combine(factory.DataPath, "setup-token"), WebUtility.HtmlDecode(card), StringComparison.Ordinal);
+        Assert.DoesNotContain("docker", card, StringComparison.Ordinal);
         Assert.DoesNotContain(token, card, StringComparison.Ordinal);
         var wrongPage = await wrong.Content.ReadAsStringAsync(Cancel);
         var mismatchPage = await mismatch.Content.ReadAsStringAsync(Cancel);
@@ -364,6 +366,12 @@ public sealed class SetupTokenTests
         Assert.Contains("The two passwords don&#x27;t match", mismatchPage, StringComparison.Ordinal);
         Assert.Matches("<input id=\"firstrun-password\"[^>]* aria-describedby=\"firstrun-error firstrun-password-hint\" aria-invalid=\"true\" autofocus", mismatchPage);
         Assert.DoesNotContain("autofocus", card, StringComparison.Ordinal);
+        // A mistake elsewhere keeps the token that was typed, in an answer nothing stores. A refused one has to be replaced.
+        Assert.Matches($"<input id=\"firstrun-token\"[^>]* value=\"{token}\"", mismatchPage);
+        Assert.True(mismatch.Headers.CacheControl?.NoStore);
+        Assert.DoesNotContain(Password, mismatchPage, StringComparison.Ordinal);
+        Assert.DoesNotMatch("<input id=\"firstrun-token\"[^>]* value=\"hps_", wrongPage);
+        Assert.DoesNotContain(factory.Logs.Entries, e => !e.Message.StartsWith("HomePort has no Admin yet", StringComparison.Ordinal) && e.Message.Contains(token, StringComparison.Ordinal));
         Assert.False(nobodyYet);
         // The new Admin is signed in and lands on the Overview.
         Assert.Equal(HttpStatusCode.Redirect, made.StatusCode);
@@ -397,6 +405,10 @@ public sealed class SetupTokenTests
         Assert.Contains("only be set up from the computer it runs on", html, StringComparison.Ordinal);
         Assert.Contains("admin create-admin", html, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"SetupToken\"", html, StringComparison.Ordinal);
+        // Nothing about this server's folders, and never a token sent from there.
+        Assert.DoesNotContain(factory.DataPath, WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+        Assert.DoesNotContain(AppContext.BaseDirectory, WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+        Assert.DoesNotContain(token, await posted.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         Assert.NotEqual(HttpStatusCode.Redirect, posted.StatusCode);
         Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
     }
@@ -420,8 +432,42 @@ public sealed class SetupTokenTests
 
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
         Assert.Contains("Setup is closed", answer, StringComparison.Ordinal);
-        Assert.Contains("docker restart homeport", answer, StringComparison.Ordinal);
+        Assert.Contains("Stop HomePort and start it again", answer, StringComparison.Ordinal);
         Assert.False(await factory.QueryAsync(db => db.Users.AnyAsync(Cancel)));
+    }
+
+    [Theory]
+    [InlineData("0123456789ab", "0123456789ab")]
+    [InlineData("nas", "<container>")]
+    public async Task In_a_container_the_first_run_card_gives_commands_for_that_container(string hostName, string container)
+    {
+        using var factory = new HomePortFactory
+        {
+            Settings = [SetupOn],
+            TestServices = services => services.AddSingleton(new HostCommands(inContainer: true, hostName, "/app/HomePort.Web.dll")),
+        };
+        await TokenFileAsync(factory);
+        using var client = factory.AnonymousClient();
+
+        var near = await CardAsync("192.168.1.23");
+        var far = await CardAsync("8.8.8.8");
+        factory.Services.GetRequiredService<SetupToken>().Close();
+        var ranOut = await CardAsync("192.168.1.23");
+
+        Assert.Contains($">docker exec {container} dotnet HomePort.Web.dll admin setup-token<", near, StringComparison.Ordinal);
+        Assert.Contains($">docker exec -it {container} dotnet HomePort.Web.dll admin create-admin <user><", near, StringComparison.Ordinal);
+        Assert.Equal(container == HostCommands.AnyContainer, near.Contains(">docker ps<", StringComparison.Ordinal));
+        Assert.Contains($">docker restart {container}<", ranOut, StringComparison.Ordinal);
+        Assert.Contains(">docker exec -it <container> dotnet HomePort.Web.dll admin create-admin <user><", far, StringComparison.Ordinal);
+        Assert.Contains(factory.Logs.Entries, e => e.Message.StartsWith("HomePort has no Admin yet", StringComparison.Ordinal) && e.Message.Contains($"docker exec -it {container} dotnet", StringComparison.Ordinal));
+
+        async Task<string> CardAsync(string ip)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            using var page = await client.SendAsync(request, Cancel);
+            return WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync(Cancel));
+        }
     }
 
     [Fact]
@@ -471,6 +517,7 @@ public sealed class SetupTokenTests
     [InlineData("kid", "alex@example.test", "firstrun-username")]
     [InlineData(" ", "alex@example.test", "firstrun-username")]
     [InlineData("jo\u0007sh", "alex@example.test", "firstrun-username")]
+    [InlineData("al ex!", "alex@example.test", "firstrun-username")]
     [InlineData("alex", "jo\u0007sh@example.test", "firstrun-email")]
     public async Task The_first_run_card_marks_the_user_name_or_the_email_whichever_was_refused(string username, string email, string field)
     {
@@ -486,7 +533,8 @@ public sealed class SetupTokenTests
         using var response = await SetupFormAsync(client, "192.168.1.20", token, Password, Password, username: username, email: email);
         var page = await response.Content.ReadAsStringAsync(Cancel);
 
-        Assert.Matches($"<input id=\"{field}\"[^>]* aria-describedby=\"firstrun-error\" aria-invalid=\"true\" autofocus", page);
+        var hint = field == "firstrun-username" ? " firstrun-username-hint" : string.Empty;
+        Assert.Matches($"<input id=\"{field}\"[^>]* aria-describedby=\"firstrun-error{hint}\" aria-invalid=\"true\" autofocus", page);
         Assert.Equal(1, Regex.Count(page, "aria-invalid"));
         Assert.Equal(1, Regex.Count(page, " autofocus"));
     }
@@ -545,7 +593,7 @@ public sealed class SetupTokenTests
         var options = factory.Services.GetRequiredService<HomePortOptions>();
 
         await new SetupTokenStartup(factory.Services.GetRequiredService<IServiceScopeFactory>(), token, new SetupOptions(), options,
-            NullLogger<SetupTokenStartup>.Instance).StartAsync(Cancel);
+            HostCommands.Current, NullLogger<SetupTokenStartup>.Instance).StartAsync(Cancel);
 
         Assert.Null(token.Expires);
         Assert.False(File.Exists(Path.Combine(factory.DataPath, "setup-token")));

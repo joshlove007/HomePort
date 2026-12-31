@@ -80,7 +80,7 @@ else if (_provider is not null)
                           Placeholder="@(_preset.DiscoveryUrlFor(new OidcProviderSettings { TenantId = _provider.TenantId }) ?? "https://idp.example.com/.well-known/openid-configuration")"
                           HelperText="@DiscoveryHelp" />
             <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
-            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Value="@RedirectUri" Label="Redirect URI to register at the provider" ReadOnly="true" Class="mt-4" />
+            <CopyField Id="oidc-redirect-uri" Value="@RedirectUri" Label="Redirect URI to register at the provider" What="the redirect URI" Class="mt-4" />
 
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
                 @if (_preset.IsEntra)

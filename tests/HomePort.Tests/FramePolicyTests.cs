@@ -201,8 +201,8 @@ public sealed class FramePolicyTests
         var before = new PortalSettings { FrameSources = "any", FrameSourcesList = "https://a.test" };
 
         Assert.Equal("frameSources (any -> tabs), frameSourcesList (2 site(s))",
-            PortalSettingsPage.FrameSourcesAudit(before, "tabs", ["https://a.test", "https://b.test"]));
-        Assert.Equal("frameSources", PortalSettingsPage.FrameSourcesAudit(before, "any", ["https://a.test"]));
+            PortalSettingsAdmin.FrameSourcesAudit(before, "tabs", ["https://a.test", "https://b.test"]));
+        Assert.Equal("frameSources", PortalSettingsAdmin.FrameSourcesAudit(before, "any", ["https://a.test"]));
     }
 }
 
@@ -443,6 +443,6 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
     [InlineData("tabs", "https://a.example.com", "tabs", "https://a.example.com https://b.example.com", true)]
     [InlineData("tabs", "", "any", "", true)]
     public void Only_another_site_in_the_portals_frames_asks(string before, string sites, string after, string newSites, bool asks) =>
-        Assert.Equal(asks, HomePort.Web.Components.Admin.PortalSettingsPage.AllowsMoreFrames(
+        Assert.Equal(asks, PortalSettingsAdmin.AllowsMoreFrames(
             new PortalSettings { FrameSources = before, FrameSourcesList = sites }, new PortalSettings { FrameSources = after, FrameSourcesList = newSites }));
 }

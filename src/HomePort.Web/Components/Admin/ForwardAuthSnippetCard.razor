@@ -5,7 +5,6 @@
 @using Microsoft.EntityFrameworkCore
 @inject HomePort.Web.Hosting.HomePortOptions Options
 @inject GateConfig Config
-@inject IJSRuntime Script
 
 @* The proxy configuration for one app, made from the settings (ForwardAuthSnippet). Changes and saves nothing. *@
 <MudCard Outlined="true">
@@ -59,7 +58,7 @@
         @if (Snippet is { Text: { } text })
         {
             <pre id="hp-proxy-snippet" class="hp-proxy-snippet mt-4" tabindex="0" role="region" aria-label="The configuration"><code>@text</code></pre>
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="() => CopyAsync(text)">Copy</MudButton>
+            <CopyButton For="hp-proxy-snippet" Label="Copy" />
             @if (_proxy == ForwardAuthProxy.NginxProxyManager)
             {
                 <MudText Class="mt-3">
@@ -140,20 +139,6 @@
         {
             yield return "HomePort only trusts a proxy on the same machine. If yours runs elsewhere or in a container, add its address on Address and network" +
                 (App is null ? "." : ", or nobody gets in.");
-        }
-    }
-
-    private async Task CopyAsync(string text)
-    {
-        try
-        {
-            await Script.InvokeVoidAsync("navigator.clipboard.writeText", text);
-            Snackbar.Add("Copied", Severity.Success);
-        }
-        catch (JSException)
-        {
-            // Browsers only offer the clipboard over https.
-            Snackbar.Add("The browser didn't allow copying: select the text and press Ctrl+C.", Severity.Warning);
         }
     }
 }

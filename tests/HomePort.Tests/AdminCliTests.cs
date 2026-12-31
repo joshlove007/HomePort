@@ -366,6 +366,7 @@ public sealed class AdminCliTests : IDisposable
     [InlineData("new-name", null, "short\n")]
     [InlineData("new-name", null, "")]
     [InlineData("new-name", "not an email", "Good-pass-word-1\n")]
+    [InlineData("new name!", null, "Good-pass-word-1\n")]
     public async Task Create_admin_refuses_taken_names_and_bad_input_and_creates_nothing(string username, string? email, string input)
     {
         await _factory.UpdateAsync(async db =>

@@ -29,7 +29,7 @@ public sealed partial class AdminConfirmListTests
         // Where what people type and send goes.
         "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr", "PAGE /admin/email", "PAGE /admin/forward-auth",
         "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
-        "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PUT /api/admin/v1/gate/settings", "PAGE /admin/tabs", "PAGE /admin/portal",
+        "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PUT /api/admin/v1/gate/settings", "PAGE /admin/tabs", "PAGE /admin/portal", "PATCH /api/admin/v1/settings/portal",
         "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates", "PAGE /admin/homepage", "POST /api/v2/certificate/custom",
         // Everything at once, or what's written down about it.
         "PAGE /admin/import", "PAGE /admin/backups", "PAGE /admin/plans/{Id}", "PAGE /admin/audit", "PAGE /admin/security-alerts",
@@ -62,6 +62,7 @@ public sealed partial class AdminConfirmListTests
         "PUT /api/admin/v1/homepage/order", "PUT /api/admin/v1/homepage/widgets/{type}", "PUT /api/admin/v1/portal/mode",
         "PAGE /admin/avatars", "PAGE /admin/youtube", "PAGE /admin/logbook/sources/{Id:int}", "PAGE /admin/sso/plex",
         "PAGE /admin/plugins/bookmarks", "PAGE /admin/plugins/chat", "PAGE /admin/plugins/healthchecks", "PAGE /admin/plugins/invites", "PAGE /admin/plugins/shuckstop", "PAGE /admin/plugins/speedtest",
+        "PATCH /api/admin/v1/settings/bookmarks", "PATCH /api/admin/v1/settings/chat", "PATCH /api/admin/v1/settings/profile-pictures", "PATCH /api/admin/v1/settings/speedtest",
         "POST /api/v2/plugins/bookmark/categories", "PUT /api/v2/plugins/bookmark/categories", "PUT /api/v2/plugins/bookmark/categories/{id:int}", "DELETE /api/v2/plugins/bookmark/categories/{id:int}",
         "POST /api/v2/plugins/bookmark/tabs", "PUT /api/v2/plugins/bookmark/tabs", "PUT /api/v2/plugins/bookmark/tabs/{id:int}", "DELETE /api/v2/plugins/bookmark/tabs/{id:int}",
         "POST /api/v2/image", "DELETE /api/v2/image/{image}", "POST /api/v2/news/{id}", "POST /api/v2/backup", "PUT /api/v2/database/journal/{option}",
