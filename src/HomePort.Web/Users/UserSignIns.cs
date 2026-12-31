@@ -37,6 +37,11 @@ internal static class UserSignIns
             return new AdminError(StatusCodes.Status409Conflict, LocalAccount.KeepsTwoFactor);
         }
 
+        if (TwoFactorReset.IsOwn(caller, userId))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, TwoFactorReset.OwnNeedsCode);
+        }
+
         return await TwoFactorReset.ResetAsync(db, services.GetRequiredService<SecretStore>(), services.GetRequiredService<TimeProvider>(), userId, caller, cancellationToken)
             ? null
             : NotFound;

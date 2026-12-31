@@ -291,6 +291,11 @@ internal static class UsersApiEndpoints
             return ApiBody.Invalid($"Use a password of at least {Components.Admin.PasswordDialog.MinimumLength} characters.");
         }
 
+        if (await TokenRefusalAsync(call, id, cancellationToken) is { } refused)
+        {
+            return refused.ToProblem();
+        }
+
         var error = await AdminWrite.RunAsync(call.Db, () =>
             StampedAsync(call, () => UserFormSave.SetPasswordAsync(call.Db, call.Caller, id, password, call.Time, cancellationToken), cancellationToken), cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
@@ -319,10 +324,27 @@ internal static class UsersApiEndpoints
             return notAllowed.ToProblem();
         }
 
+        if (await TokenRefusalAsync(call, id, cancellationToken) is { } refused)
+        {
+            return refused.ToProblem();
+        }
+
         var error = await AdminWrite.RunAsync(call.Db, () =>
             StampedAsync(call, () => UserSignIns.ResetTwoFactorAsync(call.Services, call.Caller, id, cancellationToken), cancellationToken), cancellationToken);
         return error?.ToProblem() ?? TypedResults.NoContent();
     }
+
+    /// <summary>
+    /// A token never sets the password or resets the two-factor sign-in of the person it belongs to, or of an Admin or
+    /// Co-Admin: whoever holds it could sign in as them.
+    /// </summary>
+    private static async Task<AdminError?> TokenRefusalAsync(AdminCall call, int id, CancellationToken cancellationToken) =>
+        call.IsToken && (call.Caller.Id == id || await call.Db.Users.AnyAsync(u => u.Id == id && u.GroupId <= GroupLevels.CoAdmin, cancellationToken))
+            ? new AdminError(
+                StatusCodes.Status403Forbidden,
+                "A token can't set the password or reset the two-factor sign-in of its own owner, or of an Admin or Co-Admin. They do it under Account > Security, an Admin on the Users page, or use the admin command on the server.",
+                Code: "auth.not-for-tokens")
+            : null;
 
     /// <summary>A person making someone an Admin or Co-Admin through the API: they confirm on the Users page instead.</summary>
     private static async Task<AdminError?> SessionPromotionAsync(AdminCall call, int fromGroupId, int groupId, CancellationToken cancellationToken) =>

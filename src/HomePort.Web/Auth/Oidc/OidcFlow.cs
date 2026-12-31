@@ -59,7 +59,7 @@ internal static partial class OidcFlow
         }
 
         var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
-            http.RequestServices.GetRequiredService<OidcSlots>().Next(http), confirm: options?.Confirm is not null) with
+            http.RequestServices.GetRequiredService<OidcSlots>().Next(http), confirm: options?.Confirm is not null, forSignIns: options?.ForSignIns == true) with
         {
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
@@ -149,7 +149,7 @@ internal static partial class OidcFlow
         // One whose cookie is gone (answered already, or too many started since): back to where confirming ends, to try again.
         if (pending is null && OidcPending.IsConfirmation(state) && CurrentUser.From(http).SessionId is not null)
         {
-            return OidcConfirm.Lost(http, providerId);
+            return OidcConfirm.Lost(http, providerId, OidcPending.IsForSignIns(state));
         }
 
         if (!string.IsNullOrEmpty(query["error"]))
@@ -592,7 +592,7 @@ internal static partial class OidcFlow
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
 internal sealed record OidcStartOptions(
     string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
-    string? Confirm = null, int? MaxAge = null)
+    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";
