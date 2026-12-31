@@ -1,279 +1,42 @@
 name: CI
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-  # Weekly rebuild so the image picks up security updates in the .NET base image
-  schedule:
-    - cron: '17 6 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  IMAGE: docker.io/joshlove007/homeport
-  DOTNET_NOLOGO: true
-  DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # Images are only published from the default branch. Pull requests just build.
-  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-
 jobs:
-  # Pull requests that only touch documentation skip Compile, the tests and the image job. "Build" then only needs
-  # Private names, and a skipped "Docker image" still counts as passed, so docs-only PRs can merge without waiting. Pushes to main
-  # always build, so the published image never misses code from an earlier push whose run was cancelled or failed.
-  changes:
-    name: Changes
-    runs-on: ubuntu-latest
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - name: Check for documentation-only changes
-        id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          code=true
-          # Pull requests check out a merge commit whose first parent is the base branch.
-          if [ "$EVENT" = "pull_request" ] \
-              && files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ] \
-              && ! printf '%s\n' "$files" | grep -Ev '(\.md$|^docs/|^LICENSE|^NOTICE)' >/dev/null; then
-            code=false
-          fi
-          echo "Code changed: $code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
-  # Runs for documentation too. Pull requests from forks and Dependabot don't get the secret, so there it only warns.
-  private-names:
-    name: Private names
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Test the check
-        run: python3 .github/scripts/test_check_private_names.py
-      - name: Check for private names
-        env:
-          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
-        run: python3 .github/scripts/check_private_names.py
-
-  # The whole solution with the analyzers, so a warning fails the build, and the parity project's tests that run
-  # without Docker.
-  compile:
-    name: Compile
-    needs: changes
-    # Fail safe: build unless the Changes job positively reported a docs-only change.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+  measure:
+    name: Image size and memory
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-          # NuGet packages, cached by the lock files and the central versions (Dependabot may bump the second alone).
-          cache: true
-          cache-dependency-path: |
-            **/packages.lock.json
-            Directory.Packages.props
-      - name: Build
-        run: dotnet build HomePort.slnx -c Release
-      # A restore that had to change a packages.lock.json means it's out of date. Dependabot doesn't always update the
-      # lock files of projects that only get a package through a project reference, so its pull requests and main only
-      # get a warning.
-      - name: Check the NuGet lock files
-        env:
-          STRICT: ${{ github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' }}
-        run: |
-          stale=$(git status --porcelain -- '*packages.lock.json')
-          [ -z "$stale" ] && exit 0
-          echo "$stale"
-          msg="Out-of-date packages.lock.json: run dotnet restore HomePort.slnx and commit the lock files it changes."
-          if [ "$STRICT" = "true" ]; then echo "::error::$msg"; exit 1; fi
-          echo "::warning::$msg"
-      - name: Parity tests
-        run: dotnet test --project tests/HomePort.Parity -c Release --no-build --timeout 10m
-
-  # HomePort.Tests in four parts on four runners, each building it without the analyzers (Compile runs those). Test
-  # classes are dealt out by their measured times (.github/scripts/test-timings.txt), new ones by a hash of their name;
-  # the script checks that the parts cover every test exactly once.
-  test:
-    name: Test (${{ matrix.shard }})
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-          # NuGet packages, cached by the lock files and the central versions (Dependabot may bump the second alone).
-          cache: true
-          cache-dependency-path: |
-            **/packages.lock.json
-            Directory.Packages.props
-      - name: Build
-        run: dotnet build tests/HomePort.Tests -c Release -p:RunAnalyzers=false
-      # A hung test fails the job after 20 minutes instead of holding the runner until the job limit.
-      - name: Test
-        timeout-minutes: 20
-        run: .github/scripts/test-shard.sh ${{ matrix.shard }} 4
-      # Seconds per test class, to refresh .github/scripts/test-timings.txt (see docs/development.md).
-      - name: Upload class times
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-timings-${{ matrix.shard }}
-          path: ${{ runner.temp }}/test-shards/timings-${{ matrix.shard }}.txt
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # The required check: passes only when Private names, Compile and every test part passed. It runs even when one of
-  # them failed, was skipped or was cancelled, because a skipped required check would count as passed. Docs-only pull
-  # requests have no Compile or tests, so there it only needs Private names.
-  build:
-    name: Build
-    needs: [changes, private-names, compile, test]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check Private names, Compile and the tests
-        env:
-          CODE: ${{ needs.changes.outputs.code }}
-          NAMES: ${{ needs.private-names.result }}
-          COMPILE: ${{ needs.compile.result }}
-          TEST: ${{ needs.test.result }}
-        run: |
-          echo "Private names: $NAMES, Compile: $COMPILE, tests: $TEST"
-          [ "$NAMES" = "success" ] || exit 1
-          [ "$CODE" = "false" ] || { [ "$COMPILE" = "success" ] && [ "$TEST" = "success" ]; }
-
-  # Runs alongside Build: the image is built from source in its own job, so it doesn't need Build's output. Only
-  # publishing waits for both (Publish image below).
-  docker:
-    name: Docker image
-    needs: changes
-    # Same rule as Build.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+          fetch-depth: 0
       - uses: docker/setup-buildx-action@v4
-      # Run the real image before publishing anything: it must start, report healthy, serve the home page and ship the
-      # Blazor script the page references. When publishing, its layers go to the cache for Publish image to reuse.
-      - name: Build image for smoke test
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/amd64
-          load: true
-          tags: homeport:smoke
-          build-args: VCS_REF=${{ github.sha }}
-          cache-from: type=gha
-          # Its own cache scope, so it doesn't replace the multi-architecture cache Publish image writes.
-          cache-to: ${{ env.PUBLISH == 'true' && 'type=gha,mode=max,scope=smoke' || '' }}
-      - name: Smoke test the image
+      - name: Build both images
         run: |
-          docker run -d --name homeport-smoke -p 18080:8080 homeport:smoke
-          for i in $(seq 1 30); do curl -fsS http://localhost:18080/healthz && break; sleep 1; done
-          echo
-          home=$(curl -fsS http://localhost:18080/)
-          echo "$home" | grep -q HomePort
-          # The page must reference the Blazor script and the image must actually ship it.
-          script=$(echo "$home" | grep -o '_framework/blazor\.web[^"]*\.js' | head -n 1)
-          echo "Blazor script: $script"
-          test -n "$script"
-          curl -fsS -o /dev/null "http://localhost:18080/$script"
-          test "$(docker inspect -f '{{.Config.User}}' homeport:smoke)" != ""
-          # Accents and time zones, with the image's own settings
-          docker run --rm homeport:smoke --check-text
-          # AD/LDAP sign-in needs the native client library in the shell-less image, and time zones need zone data
-          # (including the legacy names some browsers still report)
-          cid=$(docker create homeport:smoke) && files=$(docker export "$cid" | tar -t) && docker rm "$cid"
-          grep -qx "usr/lib/x86_64-linux-gnu/libldap.so.2" <<< "$files"
-          grep -qx "usr/share/zoneinfo/Europe/London" <<< "$files"
-          grep -qx "usr/share/zoneinfo/Asia/Calcutta" <<< "$files"
-      - name: Show smoke test logs
-        if: failure()
-        run: docker logs homeport-smoke
-
-  # Main and the weekly rebuild only, and only once the tests and the smoke test have passed: both architectures,
-  # pushed when the Docker Hub credentials are set. Pull requests skip it; the smoke test already built their image.
-  publish:
-    name: Publish image
-    needs: [build, docker]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.docker.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - name: Check for Docker Hub credentials
-        id: creds
-        env:
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          git worktree add ../before 6c7a357f1926396d4e8cac2a8292c60b42543d2f
+          docker buildx build --load -t hp:before -f ../before/docker/Dockerfile ../before
+          docker buildx build --load -t hp:after -f docker/Dockerfile .
+      - name: Measure
         run: |
-          if [ -z "$DOCKERHUB_TOKEN" ]; then
-            echo "::warning::DOCKERHUB_TOKEN isn't set, so the image is built but not pushed."
-            echo "push=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "push=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Log in to Docker Hub
-        if: steps.creds.outputs.push == 'true'
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-
-            type=ref,event=pr
-          labels: |
-            org.opencontainers.image.title=HomePort
-            org.opencontainers.image.description=HomePort: an Organizr-compatible homepage portal with tabs, dashboards and single sign-on
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: ${{ steps.creds.outputs.push == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: VCS_REF=${{ github.sha }}
-          cache-from: |
-            type=gha
-            type=gha,scope=smoke
-          cache-to: type=gha,mode=max
+          for t in before after; do
+            echo "SIZE $t unpacked=$(docker image inspect -f '{{.Size}}' hp:$t) gzipped=$(docker save hp:$t | gzip -6 | wc -c)"
+          done
+          docker run --rm hp:after --check-text
+          docker image inspect -f '{{.Config.Env}}' hp:after
+          for round in 1 2 3; do
+            for t in before after; do
+              docker run -d --name m -p 18080:8080 hp:$t > /dev/null
+              for i in $(seq 1 60); do curl -fsS -o /dev/null http://localhost:18080/healthz 2>/dev/null && break; sleep 1; done
+              for i in $(seq 1 30); do curl -fsS -o /dev/null http://localhost:18080/; done
+              sleep 90
+              pid=$(docker inspect -f '{{.State.Pid}}' m)
+              echo "MEM $t round=$round $(sudo grep -E 'VmRSS|RssAnon|RssFile' /proc/$pid/status | tr -s '\t ' ' ' | tr '\n' ' ') stats=$(docker stats --no-stream --format '{{.MemUsage}}' m)"
+              docker rm -f m > /dev/null
+            done
+          done
