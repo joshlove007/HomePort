@@ -195,7 +195,8 @@ HomePort's http port stays open for a proxy or tunnel that uses it, as before.
 - Moving HomePort to a name without a valid certificate gives a warning first. Its public address has to stay an `https://` one;
   turn HTTPS off before you change that.
 - The page says in red when no Admin is known who can still sign in at the server's own address, for example because that address
-  changed, or their account did.
+  changed, or their account did. HomePort remembers the last such sign-in outside the audit log, so one that's only long ago is
+  no warning. The page shows when it was.
 
 **Going back** to testing or off works the same way: it undoes itself unless you confirm, and the confirmation has to come in
 another way than over HomePort's own HTTPS. The page names the address to open. So your old proxy has to work first, and the

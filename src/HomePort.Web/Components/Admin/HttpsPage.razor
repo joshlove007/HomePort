@@ -67,11 +67,11 @@
                         }
                     </MudAlert>
                 }
-                @if (_lost is not null)
+                @if (_home?.Lost is { } lost)
                 {
                     <MudAlert Severity="Severity.Error" id="hp-https-lost">
                         <strong>There's no way in left at home for when the name or its certificate breaks.</strong> HomePort knows of no Admin who can sign in at this
-                        server's own address now. @_lost
+                        server's own address now. @lost
                     </MudAlert>
                 }
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-https-state">
@@ -184,6 +184,12 @@
                     {
                         <MudTextField T="string" @bind-Value="_localAddress" Immediate="true" Label="This server's address at home" Placeholder="@(SuggestedAddress ?? "192.168.1.10")" Class="mt-3" Disabled="Locked"
                                       HelperText="Where you can still sign in from home when the public name or its certificate doesn't work. HomePort can't find this out from inside a container." />
+                    }
+                    @if (_home?.Proven is { } proven)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3" id="hp-https-proven">
+                            An Admin last signed in at this server's own address <LocalTime Value="proven" />. That's the way in when the name or its certificate breaks.
+                        </MudText>
                     }
                     @if (_saved.State != HttpsState.Off && _saved.LocalUrl is { } local)
                     {
@@ -368,7 +374,7 @@
     private bool? _hasTunnel;
     private string? _tunnels;
     private string? _routerAccepted;
-    private string? _lost;
+    private HomeWayIn? _home;
     private HttpsState _state;
     private int _port;
     private int _redirectPort;
@@ -470,18 +476,18 @@
         var saved = _saved!;
         if (saved.State == HttpsState.Off)
         {
-            (_steps, _lost) = ([], null);
+            (_steps, _home) = ([], null);
             return;
         }
 
         await using var scope = Scopes.CreateAsyncScope();
         if (saved.State == HttpsState.On)
         {
-            (_steps, _lost) = ([], await HttpsReadiness.LostWayInAsync(scope.ServiceProvider, saved, CancellationToken.None));
+            (_steps, _home) = ([], await HttpsReadiness.WayInAsync(scope.ServiceProvider, saved, CancellationToken.None));
             return;
         }
 
-        (_steps, _lost) = (await HttpsReadiness.ReadAsync(scope.ServiceProvider, saved, OverIt, CancellationToken.None), null);
+        (_steps, _home) = (await HttpsReadiness.ReadAsync(scope.ServiceProvider, saved, OverIt, CancellationToken.None), null);
     }
 
     // Only shown as an example: the Admin decides.

@@ -39,6 +39,8 @@ public sealed partial class EdgeTests : IAsyncLifetime
     // Only turns a hang into a failure.
     private static readonly TimeSpan Guard = TimeSpan.FromMinutes(1);
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> GivenOut = new();
+
     private readonly MadeCertificates _made = new();
     private readonly HomePortFactory _factory;
     private readonly int _https = FreePort();
@@ -967,11 +969,29 @@ public sealed partial class EdgeTests : IAsyncLifetime
         }
     }
 
+    // Below the numbers the system gives out itself, to HomePort's own http port 0 as well as to any outgoing connection, so
+    // nothing takes it in the meantime. Never the same one twice in a run.
     private static int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        while (true)
+        {
+            var port = Random.Shared.Next(20_000, 30_000);
+            if (!GivenOut.TryAdd(port, true))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Any, port) { ExclusiveAddressUse = true };
+                listener.Start();
+                return port;
+            }
+            catch (SocketException)
+            {
+                // Something else has it, or Windows keeps it for itself.
+            }
+        }
     }
 
     private async Task<HttpsSettings> SavedAsync() =>

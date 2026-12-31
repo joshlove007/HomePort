@@ -389,6 +389,16 @@ internal sealed partial class PasswordSignIn(
         Audit(user, method == LocalAccount.Method ? LocalAccount.UsedAction : "signin.ok", $"method={method} ip={ClientIp(http)}{Https.EdgeRequests.LocalNote(http)}", session.Id);
         await db.SaveChangesAsync(cancellationToken);
         throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
+        try
+        {
+            await Https.HomeSignInProofs.NoteAsync(http, user, method, cancellationToken);
+        }
+        catch (Exception exception) when (exception is Microsoft.Data.Sqlite.SqliteException or DbUpdateException or System.Text.Json.JsonException)
+        {
+            // Nobody is kept out over it, least of all here.
+            LogHomeSignInNotKept(logger, exception);
+        }
+
         await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);
         LogSignedIn(logger, user.Id, method);
         return true;
@@ -856,4 +866,7 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 774, Level = LogLevel.Information, Message = "Directory sign-in refused for user {UserId}: no directory group mapping matches")]
     private static partial void LogDeniedByGroups(ILogger logger, int? userId);
+
+    [LoggerMessage(EventId = 775, Level = LogLevel.Warning, Message = "Couldn't remember this sign-in at the server's own address")]
+    private static partial void LogHomeSignInNotKept(ILogger logger, Exception exception);
 }

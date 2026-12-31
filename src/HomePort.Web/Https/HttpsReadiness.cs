@@ -15,7 +15,11 @@ namespace HomePort.Web.Https;
 internal sealed record HttpsStep(bool Done, string Title, string Help, bool Required = true);
 
 /// <summary>An Admin who signed in at the server's own address, and from where.</summary>
-internal sealed record HomeSignIn(string Username, IPAddress From);
+internal sealed record HomeSignIn(string Username, IPAddress From, DateTime Time);
+
+/// <param name="Lost">Why nobody is known to get in without the name any more; null when somebody is.</param>
+/// <param name="Proven">When somebody last did.</param>
+internal sealed record HomeWayIn(string? Lost, DateTime? Proven);
 
 /// <summary>
 /// What has to work before HomePort's own https becomes the way in (docs/https.md, "Turning it on"). Everything here is checked by
@@ -54,9 +58,10 @@ internal static class HttpsReadiness
 
     /// <summary>
     /// The sign-ins that show that an Admin gets in at home without the name, with <paramref name="settings"/>: with what only
-    /// HomePort needs, at the server's address, and from an address that still counts as at home.
+    /// HomePort needs, at the server's address, and from an address that still counts as at home. Newest first, from
+    /// <see cref="HomeSignInProofs"/> and what the audit log still has.
     /// </summary>
-    /// <param name="within">Null for all that the audit log still has.</param>
+    /// <param name="within">Null for however long ago.</param>
     public static async Task<IReadOnlyList<HomeSignIn>> HomeSignInsAsync(IServiceProvider services, HttpsSettings settings, TimeSpan? within, CancellationToken cancellationToken)
     {
         if (settings.Local is not { } local)
@@ -71,22 +76,26 @@ internal static class HttpsReadiness
         var entries = await db.AuditLog.AsNoTracking()
             .Where(entry => entry.Time >= since && entry.UserId != null && entry.Detail != null && entry.Detail.EndsWith(note) &&
                 ((entry.Action == "signin.ok" && entry.Detail.StartsWith(password)) || entry.Action == LocalAccount.UsedAction))
-            .Select(entry => new { UserId = entry.UserId!.Value, Detail = entry.Detail! }).Distinct().ToListAsync(cancellationToken);
+            .GroupBy(entry => new { UserId = entry.UserId!.Value, Detail = entry.Detail! })
+            .Select(same => new { same.Key.UserId, same.Key.Detail, Time = same.Max(entry => entry.Time) }).ToListAsync(cancellationToken);
+        var kept = (await services.GetRequiredService<SettingsStore>().GetAsync<HomeSignInProofs>(HomeSignInProofs.Section, cancellationToken)).Latest
+            .Where(proof => proof.Time >= since && proof.At == HostNetworks.Plain(local).ToString())
+            .Select(proof => (proof.UserId, From: IPAddress.TryParse(proof.From, out var address) ? address : null, proof.Time));
         var (networks, proxies) = (services.GetRequiredService<HostNetworks>(), services.GetRequiredService<HomePortOptions>().Address.Networks);
-        var found = entries.Select(entry => (entry.UserId, From: From(entry.Detail)))
+        var found = entries.Select(entry => (entry.UserId, From: From(entry.Detail), entry.Time)).Concat(kept)
             .Where(entry => entry.From is { } from && SetupOptions.IsLocal(from) && networks.Client(from, settings, proxies).Client is not null)
-            .Distinct().ToLookup(entry => entry.UserId, entry => entry.From!);
+            .ToLookup(entry => entry.UserId, entry => (From: entry.From!, entry.Time));
         var ids = found.Select(user => user.Key).ToList();
         var counted = new List<HomeSignIn>();
         foreach (var admin in await db.Users.AsNoTracking().Where(user => ids.Contains(user.Id) && user.GroupId == GroupLevels.Admin).ToListAsync(cancellationToken))
         {
             if (await SignInMethods.NeedsOnlyHomePortAsync(services, admin, cancellationToken))
             {
-                counted.AddRange(found[admin.Id].Select(from => new HomeSignIn(admin.Username, from)));
+                counted.AddRange(found[admin.Id].GroupBy(one => one.From).Select(same => new HomeSignIn(admin.Username, same.Key, same.Max(one => one.Time))));
             }
         }
 
-        return counted;
+        return [.. counted.OrderByDescending(signIn => signIn.Time)];
     }
 
     // "method=local ip=192.168.1.50 at=192.168.1.10"
@@ -95,11 +104,12 @@ internal static class HttpsReadiness
             ? HostNetworks.Plain(address) : null;
 
     /// <summary>
-    /// While https is on: why nobody is known to get in without the name any more, or null when somebody is. However long ago they
-    /// signed in, but the address, their account and what counts as at home can have changed since.
+    /// While https is on: whether somebody is known to get in without the name. However long ago they signed in, but the address,
+    /// their account and what counts as at home can have changed since.
     /// </summary>
-    public static async Task<string?> LostWayInAsync(IServiceProvider services, HttpsSettings settings, CancellationToken cancellationToken) =>
-        settings.State == HttpsState.On && await HomeSignInAsync(services, settings, null, cancellationToken) is { Done: false } step ? step.Help : null;
+    public static async Task<HomeWayIn> WayInAsync(IServiceProvider services, HttpsSettings settings, CancellationToken cancellationToken) =>
+        await HomeSignInsAsync(services, settings, null, cancellationToken) is [var last, ..] ? new(null, last.Time)
+        : new((await HomeSignInAsync(services, settings, null, cancellationToken)).Help, null);
 
     private static async Task<HttpsStep> HomeSignInAsync(IServiceProvider services, HttpsSettings settings, TimeSpan? within, CancellationToken cancellationToken)
     {

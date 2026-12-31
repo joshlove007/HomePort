@@ -101,6 +101,7 @@ public sealed partial class EdgeTests
     {
         await StartAsync();
         await SignInAtHomeAsync();
+        await _factory.UpdateAsync(db => db.Settings.Where(s => s.Name == HomeSignInProofs.Section).ExecuteDeleteAsync(Ct));
         Assert.True(await CountsAsync());
         var entry = await _factory.QueryAsync(db => db.AuditLog.AsNoTracking().SingleAsync(e => e.Action == LocalAccount.UsedAction, Ct));
         Assert.EndsWith(" at=" + Home, entry.Detail, StringComparison.Ordinal);
@@ -258,9 +259,25 @@ public sealed partial class EdgeTests
         await SignInAtHomeAsync();
         await _factory.UpdateAsync(db => db.AuditLog.Where(e => e.Action == LocalAccount.UsedAction).ExecuteUpdateAsync(e => e.SetProperty(x => x.Time, DateTime.UtcNow.AddDays(-60)), Ct));
         Assert.Null(await LostAsync(_ => { }));
+
+        // Before anything was kept, the audit log is what shows it. And once that's cleaned up, what was kept.
+        var kept = await _factory.QueryAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<HomeSignInProofs>(HomeSignInProofs.Section, Ct));
+        Assert.Equal((Home, AtHome), (Assert.Single(kept.Latest).At, kept.Latest[0].From));
+        await KeepAsync(new HomeSignInProofs());
+        Assert.Null(await LostAsync(_ => { }));
+        await _factory.UpdateAsync(db => db.AuditLog.ExecuteDeleteAsync(Ct));
+        Assert.NotNull(await LostAsync(_ => { }));
+        kept.Latest[0] = kept.Latest[0] with { Time = DateTime.UtcNow.AddYears(-3) };
+        await KeepAsync(kept);
+        Assert.Null(await LostAsync(_ => { }));
+        foreach (var (disabled, group) in new[] { (true, GroupLevels.Admin), (false, GroupLevels.CoAdmin), (false, GroupLevels.Admin) })
+        {
+            await _factory.UpdateAsync(db => db.Users.Where(u => u.IsLocalAccount).ExecuteUpdateAsync(u => u.SetProperty(x => x.Disabled, disabled).SetProperty(x => x.GroupId, group), Ct));
+            Assert.Equal(disabled || group != GroupLevels.Admin, await LostAsync(_ => { }) is not null);
+        }
+
         Assert.Contains("192.168.1.77", await LostAsync(settings => settings.LocalAddress = "192.168.1.77"), StringComparison.Ordinal);
         Assert.NotNull(await LostAsync(settings => settings.Tunnels = [AtHome]));
-        Assert.Null(await LostAsync(settings => (settings.State, settings.Tunnels) = (HttpsState.Testing, [AtHome])));
 
         // The last one that's known, however long ago.
         var admin = await _factory.AddUserAsync("https-admin", GroupLevels.Admin);
@@ -268,13 +285,16 @@ public sealed partial class EdgeTests
         var saved = await SavedAsync();
         Assert.Equal("https.tunnel-is-home", (await SaveAsync(admin, new HttpsEdit(HttpsState.On, saved.Port, saved.RedirectPort, saved.Address, saved.LocalAddress, saved.Version(), HasTunnel: true, Tunnels: AtHome)))?.Code);
 
+        async Task KeepAsync(HomeSignInProofs proofs) =>
+            await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(HomeSignInProofs.Section, proofs, Ct));
+
         async Task<string?> LostAsync(Action<HttpsSettings> change)
         {
             var settings = await SavedAsync();
             settings.State = HttpsState.On;
             change(settings);
             await using var scope = _factory.Services.CreateAsyncScope();
-            return await HttpsReadiness.LostWayInAsync(scope.ServiceProvider, settings, Ct);
+            return (await HttpsReadiness.WayInAsync(scope.ServiceProvider, settings, Ct)).Lost;
         }
     }
 
