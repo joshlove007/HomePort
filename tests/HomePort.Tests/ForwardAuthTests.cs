@@ -736,6 +736,21 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.All(seen, lastSeen => Assert.True(lastSeen > stale.AddMinutes(5)));
     }
 
+    [Theory]
+    [InlineData("/", true)]
+    [InlineData(Web.Tabs.TabsEndpoints.HealthPath, false)]
+    public async Task Asking_about_the_up_down_dots_isnt_activity(string path, bool counts)
+    {
+        var (user, cookie, stale) = await StaleSessionAsync("dots-touch");
+
+        using (await SendAsync(path, cookie))
+        {
+        }
+
+        await Touches.FlushAsync(Cancel);
+        Assert.Equal(counts, await LastSeenAsync(user) > stale);
+    }
+
     private SessionTouches Touches => Factory.Services.GetRequiredService<SessionTouches>();
 
     private async Task<(User User, string Cookie, DateTime Stale)> StaleSessionAsync(string prefix)

@@ -46,6 +46,9 @@ internal sealed class GateImportApp
     /// <summary>0 means no limit.</summary>
     public int? MaxRequestBodyMegabytes { get; set; }
 
+    /// <summary>Headers to add, set or remove, in order; <c>[]</c> clears them. Any change is High risk.</summary>
+    public List<GateImportHeader>? HeaderRules { get; set; }
+
     /// <summary>
     /// The owner's own id for the app (a Rigging app id); <c>""</c> clears it. Only a token limited to one owner sets it
     /// (<see cref="AdminCall.MaySetOwnerRef"/>); not part of an import file people write. <c>null</c> clears it too, so
@@ -72,6 +75,7 @@ internal sealed class GateImportApp
             ("identityHeaders", IdentityHeaders is not null),
             ("cookieAllowList", CookieAllowList is not null), ("activityTimeoutSeconds", ActivityTimeoutSeconds is not null),
             ("connectTimeoutSeconds", ConnectTimeoutSeconds is not null), ("maxRequestBodyMegabytes", MaxRequestBodyMegabytes is not null),
+            ("headerRules", HeaderRules is not null),
         ];
         return fields.Where(field => field.Set).Select(field => field.Name);
     }
@@ -84,6 +88,22 @@ internal sealed class GateImportPath
     public JsonElement? Group { get; set; }
 }
 
+/// <summary>
+/// A header rule as a file or the API writes it: <c>{ "on": "response", "action": "set", "name": "Referrer-Policy", "value": "same-origin" }</c>.
+/// A secret's value reads back as <c>***Secure***</c>; only <c>PATCH /gate/apps/{id}</c> takes a new one.
+/// </summary>
+internal sealed class GateImportHeader
+{
+    public string? On { get; set; }
+    public string? Action { get; set; }
+    public string? Name { get; set; }
+    public string? Value { get; set; }
+    public bool Secret { get; set; }
+
+    /// <summary>It carries a secret's own text, which only a direct change may: files get shared, and plans are kept and shown.</summary>
+    internal bool HasPlainSecret => Secret && !SecretStore.KeepsStored(Value) && Value.Trim(' ').Length > 0;
+}
+
 internal sealed class GateImportFile
 {
     public string? Format { get; set; }
@@ -92,7 +112,7 @@ internal sealed class GateImportFile
 }
 
 /// <summary>What an import does (or did) to one app: <c>Add</c>, <c>Update</c> or <c>No change</c>.</summary>
-/// <param name="ChangesAccess">The change is High risk: it decides who gets in (a new app, or an update to its mode, groups, allow lists, LAN networks or path rules) or turns identity headers on.</param>
+/// <param name="ChangesAccess">The change is High risk: it decides who gets in (a new app, or an update to its mode, groups, allow lists, LAN networks or path rules), turns identity headers on or changes its header rules.</param>
 public sealed record GateImportChange(string Host, string Action, string Details, bool ChangesAccess = false);
 
 /// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
@@ -269,6 +289,7 @@ internal static class GateImport
                 problems.Add("a new app needs an upstream, such as http://192.168.1.10:8989.");
             }
 
+            problems.AddRange((item.HeaderRules ?? []).Where(rule => rule.HasPlainSecret).Select(rule => $"{rule.Name}: {NoPlainSecret}"));
             ApplyFields(item, form, [.. users.Select(u => (u.Id, u.Username))], [.. groups.Select(g => (g.Id, g.Name))], problems);
             if (problems.Count > 0)
             {
@@ -307,7 +328,7 @@ internal static class GateImport
             changes.Add(changed is null
                 ? new GateImportChange(host, "Add", Summary(app, gateNames, gateLan), ChangesAccess: true)
                 : new GateImportChange(host, "Update", Changes(changed, app, gateNames, gateLan),
-                    ChangesAccess: TouchesAccess(changed, app) || TurnsOnIdentityHeaders(changed, app)));
+                    ChangesAccess: TouchesAccess(changed, app) || TurnsOnIdentityHeaders(changed, app) || ChangesHeaders(changed)));
         }
 
         if (errors.Count > 0)
@@ -500,6 +521,35 @@ internal static class GateImport
             form.AllowedGroupIds = ids;
         }
 
+        if (item.HeaderRules is { } headers)
+        {
+            form.HeaderRules = [];
+            foreach (var header in headers)
+            {
+                var (direction, action) = (GateHeaderRules.ParseDirection(header.On), GateHeaderRules.ParseAction(header.Action));
+                if (direction is null)
+                {
+                    problems.Add($"header rule {header.Name}: on \"{header.On}\" isn't request or response.");
+                }
+
+                if (action is null)
+                {
+                    problems.Add($"header rule {header.Name}: action \"{header.Action}\" isn't set, add or remove.");
+                }
+
+                if (action == GateHeaderAction.Remove && (header.Value is not null || header.Secret))
+                {
+                    problems.Add($"header rule {header.Name}: remove takes no value.");
+                }
+
+                form.HeaderRules.Add(new GateHeaderRule
+                {
+                    Direction = direction ?? GateHeaderDirection.Request, Action = action ?? GateHeaderAction.Set, Name = header.Name ?? string.Empty,
+                    Value = header.Value, Secret = header.Secret,
+                });
+            }
+        }
+
         form.LanCidrs = item.LanNetworks is { } networks ? string.Join(", ", networks) : form.LanCidrs;
         form.PathPrefixes = item.SignInPaths is { } prefixes ? string.Join(", ", prefixes) : form.PathPrefixes;
         if (item.Paths is { } paths)
@@ -636,10 +686,11 @@ internal static class GateImport
                 (_, { } n, _, _) => $"signInPaths[{n}]",
                 (_, _, { } n, _) => $"allowUsers[{n}]",
                 (_, _, _, { } n) => $"paths[{n}]",
-                _ => (FirstNull(item.ExtraFrameAncestors), FirstNull(item.CookieAllowList)) switch
+                _ => (FirstNull(item.ExtraFrameAncestors), FirstNull(item.CookieAllowList), FirstNull(item.HeaderRules)) switch
                 {
-                    ({ } n, _) => $"extraFrameAncestors[{n}]",
-                    (_, { } n) => $"cookieAllowList[{n}]",
+                    ({ } n, _, _) => $"extraFrameAncestors[{n}]",
+                    (_, { } n, _) => $"cookieAllowList[{n}]",
+                    (_, _, { } n) => $"headerRules[{n}]",
                     _ => null,
                 },
             };
@@ -740,6 +791,16 @@ internal static class GateImport
     internal static bool TurnsOnIdentityHeaders(IEnumerable<string> changed, GatedApp app) =>
         app.SendIdentityHeaders && changed.Any(field => field.Split(' ')[0] == nameof(GatedApp.SendIdentityHeaders));
 
+    /// <summary>
+    /// The change touches header rules: High risk either way, since a header to the app can be what it trusts (an API key,
+    /// say) and one to the browser can be what protects it.
+    /// </summary>
+    internal static bool ChangesHeaders(IEnumerable<string> changed) => changed.Contains(nameof(GatedApp.HeaderRules));
+
+    /// <summary>Why a file or a plan can't carry a secret's text.</summary>
+    internal const string NoPlainSecret =
+        "leave the secret's value out. Files get shared and plans are kept and shown, so type it on Admin > Gate or send it with PATCH /gate/apps/{id}.";
+
     // The fields that change who gets in; an update that touches any of them says who gets in now.
     private static readonly HashSet<string> AccessFields =
     [
@@ -763,6 +824,7 @@ internal static class GateImport
             nameof(GatedApp.LanCidrs) => $"LAN networks: {(app.LanCidrs.Count == 0 ? "the gate's" : string.Join(", ", app.LanCidrs))}",
             nameof(GatedApp.PathPrefixes) => $"sign-in paths: {(app.PathPrefixes.Count == 0 ? "none" : string.Join(", ", app.PathPrefixes))}",
             nameof(GatedApp.PathRules) => app.PathRules.Count == 0 ? "no path rules" : HumanText.Count(app.PathRules.Count, "path rule"),
+            nameof(GatedApp.HeaderRules) => app.HeaderRules.Count == 0 ? "no header rules" : $"header rules: {string.Join("; ", app.HeaderRules.Select(GateHeaderRules.Describe))}",
             nameof(GatedApp.PreserveHost) => app.PreserveHost ? "sends the public host name" : "sends the backend's host name",
             nameof(GatedApp.AcceptAnyCertificate) => app.AcceptAnyCertificate ? "accepts any certificate" : "checks the certificate",
             nameof(GatedApp.AllowLocalBackend) => app.AllowLocalBackend ? "local backend allowed" : "no local backend",

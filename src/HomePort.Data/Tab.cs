@@ -90,9 +90,10 @@ public sealed class Tab
     /// </summary>
     public bool Splash { get; set; }
 
-    /// <summary>Show up/down status using <see cref="PingUrl"/>.</summary>
+    /// <summary>Show an up/down dot in the menu, from the gate's own check of the app. A tab the gate doesn't check shows none.</summary>
     public bool Ping { get; set; }
 
+    /// <summary>Organizr's address to check. Kept for the compat routes, the API and the importer; nothing contacts it.</summary>
     [MaxLength(2000)]
     public string? PingUrl { get; set; }
 

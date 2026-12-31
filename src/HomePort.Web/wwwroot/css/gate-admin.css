@@ -197,6 +197,51 @@
   margin-top: 4px;
 }
 
+/* Header rules: like the path rules, with one more choice. */
+.hp-gate-header-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas: "on action remove" "name name name" "value value value";
+  gap: 4px 12px;
+  align-items: start;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-gate-header-on {
+  grid-area: on;
+}
+
+.hp-gate-header-action {
+  grid-area: action;
+}
+
+.hp-gate-header-name {
+  grid-area: name;
+}
+
+.hp-gate-header-value {
+  grid-area: value;
+}
+
+.hp-gate-header-remove {
+  grid-area: remove;
+  display: flex;
+  margin-top: 4px;
+}
+
+/* On a phone "To the app" and "To the browser" would both be cut to "To the...". */
+@media (max-width: 480px) {
+  .hp-gate-header-rule {
+    grid-template-areas: "on on remove" "action action action" "name name name" "value value value";
+  }
+}
+
+.hp-gate-trial-headers {
+  overflow-wrap: anywhere;
+}
+
 @keyframes hp-gate-drawer-in {
   from {
     transform: translateX(24px);
