@@ -12,6 +12,10 @@ extra; Organizr has nothing like it.
 | **Encrypted export** | One `.hpbackup` file: the database, the uploaded tab images, profile pictures and sign-in background (`images/`), the uploaded CA certificates (`certs/`), a manifest and, if you ask for it, the key ring. All of it encrypted with your passphrase. | Downloaded by your browser; never kept on the server |
 | **Key ring** | The ASP.NET Core Data Protection keys that decrypt the stored secrets and sign-in cookies, and the Entra sign-in certificate protected with them. | `<data>/keys/` (mode 700) |
 
+The private keys of the certificates on the [Certificates](certificates.md) page (`<data>/tls/`) are in none of these, on
+purpose. A restore on this server leaves them where they are, so they keep working; on a new server the page asks for
+each certificate again.
+
 ### Why the key ring matters
 
 Stored secrets are encrypted with the key ring, which is kept outside the database on purpose: a stolen database or
