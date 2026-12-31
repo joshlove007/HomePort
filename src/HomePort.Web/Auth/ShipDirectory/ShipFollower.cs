@@ -147,7 +147,7 @@ internal static class ShipFollower
         {
             if (row.Outcome == ShipOutcome.NewAccount)
             {
-                return await UserIdentity.TakenByAsync(db, copy.People[row.ShipId!.Value].Username, 0, cancellationToken) is null;
+                return await AccountLookup.TakenByAsync(db, copy.People[row.ShipId!.Value].Username, 0, cancellationToken) is null;
             }
 
             if (row.AccountId is not { } id || !users.TryGetValue(id, out var user))
@@ -333,7 +333,7 @@ internal static class ShipFollower
     private static async Task<(Names Names, List<string> Changed)> NewNamesAsync(HomePortDb db, int userId, Names has, Names ship, bool nameTaken, CancellationToken cancellationToken)
     {
         var (names, changed) = (has, new List<string>());
-        if (!nameTaken && has.Username != ship.Username && ship.Username.Length <= IdentityValues.UsernameLimit && await UserIdentity.TakenByAsync(db, ship.Username, userId, cancellationToken) is null)
+        if (!nameTaken && has.Username != ship.Username && ship.Username.Length <= IdentityValues.UsernameLimit && await AccountLookup.TakenByAsync(db, ship.Username, userId, cancellationToken) is null)
         {
             names = names with { Username = ship.Username };
             changed.Add("username");
@@ -360,7 +360,7 @@ internal static class ShipFollower
     private static async Task AddAsync(HomePortDb db, ShipPlanRow row, ShipPersonRow person, DateTime now, CancellationToken cancellationToken)
     {
         // The plan checked it against the accounts. Somebody added a moment ago in this same run may have it now.
-        if (await UserIdentity.TakenByAsync(db, person.Username, 0, cancellationToken) is not null)
+        if (await AccountLookup.TakenByAsync(db, person.Username, 0, cancellationToken) is not null)
         {
             return;
         }
@@ -394,7 +394,7 @@ internal static class ShipFollower
     }
 
     private static async Task<bool> IsUsableAsync(HomePortDb db, string email, int userId, CancellationToken cancellationToken) =>
-        email.Length <= 254 && UserRules.IsValidEmail(email) && !User.IsReservedEmail(email) && await UserIdentity.TakenByAsync(db, email, userId, cancellationToken) is null;
+        email.Length <= 254 && UserRules.IsValidEmail(email) && !User.IsReservedEmail(email) && await AccountLookup.TakenByAsync(db, email, userId, cancellationToken) is null;
 
     // One entry, and so one alert, for the ones that weren't waiting yet.
     private static async Task NoteWaitingAsync(HomePortDb db, SettingsStore store, ShipFollowing following, DateTime now, CancellationToken cancellationToken)

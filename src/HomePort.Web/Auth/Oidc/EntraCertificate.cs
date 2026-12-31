@@ -16,12 +16,12 @@ namespace HomePort.Web.Auth.Oidc;
 /// </summary>
 internal sealed class EntraCertificate(HomePortOptions options, IDataProtectionProvider protection, TimeProvider time)
 {
-    public const string FileName = "oidc-entra-client.pfx.protected";
+    public static readonly string FileName = IdentityProtectionNames.HomePort.EntraCertificateFileName;
 
     private static readonly TimeSpan ValidFor = TimeSpan.FromDays(730);
 
     /// <summary>The Data Protection purpose of the certificate file (a restore re-protects it with it).</summary>
-    public const string Purpose = "HomePort.Oidc.EntraCertificate";
+    public static readonly string Purpose = IdentityProtectionNames.HomePort.EntraCertificatePurpose;
 
     private readonly IDataProtector _protector = protection.CreateProtector(Purpose);
     private readonly Lock _lock = new();

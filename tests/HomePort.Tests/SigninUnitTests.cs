@@ -295,7 +295,7 @@ public sealed class SigninUnitTests
     [Fact]
     public void Imported_bcrypt_hashes_verify_and_ask_for_a_rehash()
     {
-        var user = new HomePort.Data.User { Username = "imported" };
+        var user = new OwnWaters.Identity.User { Username = "imported" };
         user.PasswordHash = "$2y$" + BCrypt.Net.BCrypt.HashPassword("Imported-pass-9", 4)[4..];
 
         Assert.True(LocalPasswords.Verify(user, "Imported-pass-9", out var rehash));

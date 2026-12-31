@@ -14,7 +14,7 @@ namespace HomePort.Web.Auth;
 internal sealed class LdapSettings
 {
     public const string Section = "ldap";
-    public const string BindPasswordSecret = "ldap.bindPassword";
+    public static readonly string BindPasswordSecret = IdentityProtectionNames.HomePort.LdapBindPasswordSecret;
 
     public const string Internal = "internal";
     public const string Both = "both";

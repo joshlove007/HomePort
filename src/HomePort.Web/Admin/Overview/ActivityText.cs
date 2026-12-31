@@ -270,7 +270,7 @@ internal static partial class ActivityText
             // UserFormSave and the users API write "...; in group 4", invites "... in group 4; ip=...".
             if (detail is null || CreatedIn().Match(detail) is not { Success: true } created ||
                 !int.TryParse(created.Groups[1].ValueSpan, System.Globalization.NumberStyles.None, CultureInfo.InvariantCulture, out var group) ||
-                group <= HomePort.Data.GroupLevels.CoAdmin)
+                group <= OwnWaters.Identity.GroupLevels.CoAdmin)
             {
                 return true;
             }

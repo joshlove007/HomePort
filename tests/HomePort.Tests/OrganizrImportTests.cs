@@ -1881,7 +1881,7 @@ public sealed class OrganizrImportTests
 
         await RunAsync(factory, organizr, apply: true);
 
-        var set = Assert.Single(await factory.QueryAsync(db => HomePort.Web.Users.Identity.UserIdentity.WrittenDifferentlyAsync(db, Cancel)));
+        var set = Assert.Single(await factory.QueryAsync(db => AccountLookup.WrittenDifferentlyAsync(db, Cancel)));
         Assert.Equal(["one", "two"], set.Select(user => user.Username));
     }
 

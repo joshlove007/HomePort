@@ -11,7 +11,7 @@ internal sealed record PasswordExpiryNotice(DateTime Expires, int Days, bool Exp
 /// <summary>
 /// The "your password expires soon" heads-up for Active Directory accounts. A directory sign-in reads
 /// <see cref="Attribute"/> as the person while it's bound anyway (<see cref="Auth.LdapDirectory.SignInAsync"/>) and the
-/// session keeps the answer (<see cref="Data.Session.PasswordExpires"/>): nothing else asks the directory afterwards.
+/// session keeps the answer (<see cref="Session.PasswordExpires"/>): nothing else asks the directory afterwards.
 /// Other directories have no such attribute, so they never get the banner.
 /// </summary>
 internal static class PasswordExpiry

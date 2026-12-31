@@ -131,7 +131,7 @@ internal sealed class LocalSignIn(HomePortDb db, PasswordSignIn signIn, LocalSig
 
         var fits = username is { Length: > 0 and <= PasswordSignIn.MaxNameLength } && password is { Length: > 0 and <= PasswordSignIn.MaxPasswordLength };
         var account = fits ? await LocalAccount.FindAsync(db, cancellationToken) : null;
-        var user = account is not null && UserIdentity.Key(account.Username) == UserIdentity.Key(username!) ? account : null;
+        var user = account is not null && AccountLookup.Key(account.Username) == AccountLookup.Key(username!) ? account : null;
         if (user is null)
         {
             // As long as a real check takes, so the answer doesn't tell whether there's a Local account by this name.

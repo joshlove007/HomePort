@@ -12,10 +12,10 @@ namespace HomePort.Data;
 /// database in <c>&lt;data path&gt;/keys</c>. A copy of the database alone can't reveal them.
 /// Values are never logged and never returned by any API; only the code that uses a secret reads it.
 /// </summary>
-public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider protection, TimeProvider time, SecretFileRule files, ILogger<SecretStore> logger)
+public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider protection, TimeProvider time, SecretFileRule files, ILogger<SecretStore> logger) : IIdentitySecretStore
 {
     /// <summary>Prefix of a setting value that points at a file (for example a Docker secret) instead of a stored secret.</summary>
-    public const string FileReferencePrefix = "file:";
+    public const string FileReferencePrefix = IdentitySecrets.FileReferencePrefix;
 
     /// <summary>Which files such a value may name.</summary>
     public SecretFileRule Files { get; } = files;
@@ -24,7 +24,7 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     /// What the UI and API show instead of a stored secret. Sent back unchanged, it means "keep the stored value"
     /// (docs/spec/api/settings.md), so reading settings and saving them again never wipes a working credential.
     /// </summary>
-    public const string Masked = "***Secure***";
+    public const string Masked = IdentitySecrets.Masked;
 
     /// <summary>The Data Protection purpose of stored secrets (a restore re-protects them with it).</summary>
     public const string Purpose = "HomePort.Secrets";
@@ -102,13 +102,10 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     /// Whether a submitted value is <see cref="Masked"/>, whitespace around it ignored (a pasted or padded mask is still
     /// the mask). Every "keep the stored secret" decision uses this, so it always agrees with <see cref="ApplyAsync"/>.
     /// </summary>
-    public static bool IsMasked(string? submitted) => submitted is not null && submitted.Trim() == Masked;
+    public static bool IsMasked(string? submitted) => IdentitySecrets.IsMasked(submitted);
 
     /// <summary>Whether a submitted value leaves the stored secret as it is: null or <see cref="IsMasked"/>.</summary>
-    public static bool KeepsStored([NotNullWhen(false)] string? submitted) => submitted is null || IsMasked(submitted);
-
-    // Keys and tokens an app or provider made, by how their names end (docs/development.md "Secrets").
-    private static readonly string[] MadeSecrets = ["apiKey", "ApiKey", "token", "Token", "clientSecret", "webhookSecret", ".secretKey", ".publicKey"];
+    public static bool KeepsStored([NotNullWhen(false)] string? submitted) => IdentitySecrets.KeepsStored(submitted);
 
     // Pi-hole 5 has a token here, Pi-hole 6 a password.
     private const string MayBePassword = "homepage.pihole.token";
@@ -119,8 +116,7 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     /// </summary>
     [return: NotNullIfNotNull(nameof(submitted))]
     public static string? Cleaned(string name, string? submitted) =>
-        name != MayBePassword && !name.StartsWith("unmapped.", StringComparison.Ordinal) &&
-        Array.Exists(MadeSecrets, end => name.EndsWith(end, StringComparison.Ordinal)) ? submitted?.Trim() : submitted;
+        name == MayBePassword ? submitted : IdentitySecrets.Cleaned(name, submitted);
 
     /// <summary>
     /// Applies a value submitted from a form or the API: null or <see cref="Masked"/> (<see cref="IsMasked"/>) leaves the

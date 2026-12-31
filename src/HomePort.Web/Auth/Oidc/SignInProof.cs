@@ -71,7 +71,7 @@ internal enum SignInProofProblem
 /// </summary>
 internal static class SignInProof
 {
-    public const string CodePurpose = "link-code";
+    public static readonly string CodePurpose = IdentityProtectionNames.HomePort.LinkCodePurpose;
 
     /// <summary>The wrong-code limit for what <see cref="AdminCall.ConfirmAsync"/> asks for.</summary>
     public const string SettingsPurpose = "settings-code";

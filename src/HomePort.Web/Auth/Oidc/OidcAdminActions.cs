@@ -33,7 +33,7 @@ internal static class OidcAdminActions
     public const string AdminGroupsAction = "oidc.admin-groups";
 
     /// <summary>The wrong-code limit for confirming these changes.</summary>
-    public const string ConfirmPurpose = "sso-settings-code";
+    public static readonly string ConfirmPurpose = IdentityProtectionNames.HomePort.SsoSettingsCodePurpose;
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
     public const string ConfirmFirst = "Unlink your own sign-ins under Account > Security. It asks you to confirm it's you first.";
     public const string LastSignInMethod = "That's your last way to sign in. " + AnotherWayFirst;

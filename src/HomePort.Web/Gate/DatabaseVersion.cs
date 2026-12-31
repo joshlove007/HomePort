@@ -8,7 +8,7 @@ namespace HomePort.Web.Gate;
 /// SQLite's <c>PRAGMA data_version</c>, read on a connection of its own that never writes: it changes whenever any other
 /// connection commits to the database, in this process or another one (the admin and import commands), and reading it
 /// touches no table. Forward auth reads it on every decision, so it only reads the shared access stamp
-/// (<see cref="AccessGeneration.SharedSection"/>) again after something was written.
+/// (<see cref="SharedAccessStamp.SharedSection"/>) again after something was written.
 /// </summary>
 /// <remarks>
 /// <c>data_version</c> only means something on the connection that read it: a new connection (after

@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Accounts, groups, sessions and sign-in, shared by the OwnWaters apps (docs/development.md, "Shared library"). -->
+    <ProjectReference Include="..\..\external\OwnWaters\src\OwnWaters.Identity\OwnWaters.Identity.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="HomePort.Import" />
     <InternalsVisibleTo Include="HomePort.Tests" />
   </ItemGroup>

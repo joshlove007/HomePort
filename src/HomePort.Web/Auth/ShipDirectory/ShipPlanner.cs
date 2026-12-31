@@ -29,7 +29,7 @@ internal static class ShipPlanner
 
         levels.Reverse();
         var directory = new Accounts(accounts, snapshot);
-        var sameName = snapshot.People.Values.Where(p => !p.Removed).GroupBy(p => UserIdentity.Key(p.Username)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        var sameName = snapshot.People.Values.Where(p => !p.Removed).GroupBy(p => AccountLookup.Key(p.Username)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
 
         var rows = new List<ShipPlanRow>();
         var handled = new HashSet<int>();
@@ -42,7 +42,7 @@ internal static class ShipPlanner
             }
 
             var target = Target(person);
-            var nameUsedTwice = sameName.Contains(UserIdentity.Key(person.Username));
+            var nameUsedTwice = sameName.Contains(AccountLookup.Key(person.Username));
             var match = directory.Match(person, nameUsedTwice);
             if (match is { ById: true, Problem: { } unclear })
             {
@@ -358,9 +358,9 @@ internal static class ShipPlanner
             _byShipId = accounts.Where(a => !a.IsLocal).SelectMany(a => AllIds(a).Select(id => (id, a))).ToLookup(x => x.id, x => x.a);
             UnknownIds = _byShipId.Any(known => snapshot.People.ContainsKey(known.Key)) ? 0 : accounts.Count(a => !a.Disabled && AllIds(a).Any());
             _byAnyName = accounts
-                .SelectMany(a => new[] { a.Username, a.PrincipalName, a.Email }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => UserIdentity.Key(n!)).Distinct().Select(key => (key, a)))
+                .SelectMany(a => new[] { a.Username, a.PrincipalName, a.Email }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => AccountLookup.Key(n!)).Distinct().Select(key => (key, a)))
                 .ToLookup(x => x.key, x => x.a, StringComparer.Ordinal);
-            _byEmail = accounts.Where(a => !string.IsNullOrWhiteSpace(a.Email)).ToLookup(a => UserIdentity.Key(a.Email!), StringComparer.Ordinal);
+            _byEmail = accounts.Where(a => !string.IsNullOrWhiteSpace(a.Email)).ToLookup(a => AccountLookup.Key(a.Email!), StringComparer.Ordinal);
         }
 
         public int UnknownIds { get; }
@@ -384,11 +384,11 @@ internal static class ShipPlanner
             account.ShipIds.Concat(account.OldShipIds).Concat(account.DirectoryId is { } id ? [id] : []).Distinct();
 
         public IReadOnlyList<ShipPlanAccount> SameEmail(ShipPerson person) =>
-            string.IsNullOrWhiteSpace(person.Email) ? [] : [.. _byEmail[UserIdentity.Key(person.Email)].Take(3)];
+            string.IsNullOrWhiteSpace(person.Email) ? [] : [.. _byEmail[AccountLookup.Key(person.Email)].Take(3)];
 
         public ShipMatch Match(ShipPerson person, bool nameUsedTwice)
         {
-            var key = UserIdentity.Key(person.Username);
+            var key = AccountLookup.Key(person.Username);
             var known = _byShipId[person.Id].ToList();
             if (known.Count > 1)
             {
@@ -403,7 +403,7 @@ internal static class ShipPlanner
                     : HasUnlistedLink(account)
                     ? new(known, true, $"\"{account.Username}\" is \"{person.Username}\" by one id, but it also signs in as somebody SHIP doesn't list. Unlink SHIP from it and let them sign in again.")
                     : person.Username.Length > IdentityValues.UsernameLimit ? new(known, true, NameTaken: $"{TooLong} They keep the old one until then.")
-                    : UserIdentity.Key(account.Username) != key && (nameUsedTwice || _byAnyName[key].Any(a => a.Id != account.Id))
+                    : AccountLookup.Key(account.Username) != key && (nameUsedTwice || _byAnyName[key].Any(a => a.Id != account.Id))
                         ? new(known, true, NameTaken: $"Their new user name \"{person.Username}\" already belongs to somebody else in HomePort, so they keep the old one. Change one of the two.")
                         : new(known, true);
             }
@@ -421,7 +421,7 @@ internal static class ShipPlanner
                 return new([], false, nameUsedTwice ? "Two people in SHIP have this user name." : null);
             }
 
-            var same = named.FirstOrDefault(a => UserIdentity.Key(a.Username) == key);
+            var same = named.FirstOrDefault(a => AccountLookup.Key(a.Username) == key);
             var problem =
                 nameUsedTwice ? "Two people in SHIP have this user name."
                 : named.Any(a => a.IsLocal) ? "This is the name of HomePort's Local account, which nobody in SHIP may take. Rename one of the two."

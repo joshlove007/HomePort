@@ -60,7 +60,7 @@ internal static partial class OidcAccounts
 
         // Nor may a new account's name be another account's principal name or address: typed at the password sign-in,
         // it would then find the wrong account.
-        if (await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null)
+        if (await AccountLookup.TakenByAsync(db, username, 0, cancellationToken) is not null)
         {
             throw new OidcSignInException(
                 $"Your {providerName} username is already the long sign-in name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
@@ -69,7 +69,7 @@ internal static partial class OidcAccounts
         // Only an address the provider vouches for, and only one no other account has as a name or address: an
         // unverified claim must never take someone else's address (and with it their password sign-in by address).
         var email = identity.TrustedEmail?.Trim() is { Length: > 0 and <= 254 } trusted && !User.IsReservedEmail(trusted) &&
-                    await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, trusted, 0, cancellationToken) is null
+                    await AccountLookup.TakenByAsync(db, trusted, 0, cancellationToken) is null
             ? trusted
             : null;
         return new User

@@ -58,14 +58,14 @@ public sealed partial class OrganizrImport
         var made = run.Made.Match(MadeGroups, rows, "group_id", groups, groups.GetValueOrDefault,
             (row, g) => !touched.Contains(g.Id) && NameIn(row, "group") is { } n && SameName(n, g.Name));
         var own = groups.Values.Where(g => !made.ContainsKey(g.Id) && !madeLevels.ContainsKey(g.Id) &&
-            !HomePortDb.DefaultGroups.Any(d => d.Id == g.Id && d.Name == g.Name && g.Image is null)).ToHashSet();
+            !OwnWatersIdentityModel.CreateDefaultGroups().Any(d => d.Id == g.Id && d.Name == g.Name && g.Image is null)).ToHashSet();
         count.Kept = own.Count;
         foreach (var group in own)
         {
             run.OwnGroups[group.Id] = (group.Name, null);
         }
 
-        var ownDefault = groups.Values.FirstOrDefault(g => g.IsDefault && !HomePortDb.DefaultGroups.Any(d => d.IsDefault && d.Id == g.Id) &&
+        var ownDefault = groups.Values.FirstOrDefault(g => g.IsDefault && !OwnWatersIdentityModel.CreateDefaultGroups().Any(d => d.IsDefault && d.Id == g.Id) &&
             run.Made.Of(MadeDefaultGroup).GetValueOrDefault(0, -1) != g.Id);
         var keptNames = new List<string>();
         foreach (var row in rows)

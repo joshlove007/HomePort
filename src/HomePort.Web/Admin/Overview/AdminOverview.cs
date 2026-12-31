@@ -157,7 +157,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             health.Add(new("Database", HumanText.Size(DatabaseBytes(databasePath)), HealthLevel.Neutral,
                 backup is { } copied ? $"Last automatic copy {HumanText.Ago(copied, now)}" : "No automatic copy yet"));
             // Only on the page: the API and diagnostics answers, which get pasted elsewhere, don't name people here.
-            if (withActivity && await UserIdentity.WrittenDifferentlyAsync(db, cancellationToken) is { Count: > 0 } alike)
+            if (withActivity && await AccountLookup.WrittenDifferentlyAsync(db, cancellationToken) is { Count: > 0 } alike)
             {
                 health.Add(AlikeRow(alike));
             }

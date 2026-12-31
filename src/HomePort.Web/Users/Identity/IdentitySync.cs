@@ -66,7 +66,7 @@ internal static partial class IdentitySync
 
             if (Mine(IdentityField.PrincipalName) && values.PrincipalName is { } principal && !string.Equals(principal.Value, user.PrincipalName, StringComparison.Ordinal))
             {
-                if (principal.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
+                if (principal.Value is { } value && await AccountLookup.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
                 {
                     changes.Collision(IdentityField.PrincipalName, value, other, KeptOld);
                 }
@@ -79,7 +79,7 @@ internal static partial class IdentitySync
 
             if (Mine(IdentityField.Email) && values.Email is { } email && !string.Equals(email.Value, user.Email, StringComparison.Ordinal))
             {
-                if (email.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
+                if (email.Value is { } value && await AccountLookup.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
                 {
                     changes.Collision(IdentityField.Email, value, other, KeptOld);
                 }

@@ -42,7 +42,7 @@ internal static partial class BackupArchive
     public const int MaxEntries = 20_000;
     public const long MaxExtractedBytes = 2L * 1024 * 1024 * 1024;
     public const int MaxManifestBytes = 4 * 1024 * 1024;
-    private const string CertificatePath = "keys/" + Auth.Oidc.EntraCertificate.FileName;
+    private static readonly string CertificatePath = "keys/" + Auth.Oidc.EntraCertificate.FileName;
 
     /// <summary>Folders under the data folder whose files an export carries (top level only).</summary>
     public static readonly string[] FileFolders = ["images/tabs", "images/avatars", "images/signin", "certs"];

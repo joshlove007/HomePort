@@ -131,5 +131,5 @@ internal sealed record OidcSessionInfo(
     internal static string? LegacySid(string? sid) => Cut(sid) is { } cut && cut != StoredSid(sid) ? cut : null;
 
     private static IDataProtector Protector(IServiceProvider services) =>
-        services.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Oidc.IdTokenHint");
+        services.GetRequiredService<IDataProtectionProvider>().CreateProtector(IdentityProtectionNames.HomePort.IdTokenHintPurpose);
 }
