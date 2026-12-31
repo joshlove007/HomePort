@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -10,7 +11,8 @@ namespace HomePort.Web.Auth;
 /// one by accident. Counted: a single sign-on link sign-in would accept right now (see <see cref="SsoLinkWorksAsync"/>); a
 /// directory link in the configured directory under the account's own user name (Admins and Co-Admins only as directory
 /// accounts, auth-and-sso.md §9 item 11); a local password, unless the directory is the only thing checked (<c>external</c>).
-/// The last two only while the account's two-factor sign-in, if on, can still be completed.
+/// The last two only while the account's two-factor sign-in, if on, can still be completed. While HomePort follows SHIP
+/// only SHIP counts, for whoever <see cref="ShipTies"/> says the account belongs to, and the Local account's password.
 /// </summary>
 internal static class SignInMethods
 {
@@ -20,11 +22,24 @@ internal static class SignInMethods
     /// <paramref name="files"/> holds; never goes to the network or reads a file, so it may run inside a write transaction.
     /// Call <see cref="PrepareAsync"/> first.
     /// </summary>
+    public static Task<bool> HasAnyAsync(
+        IServiceProvider services, User user, IReadOnlyCollection<int> withoutLinkIds, SecretFiles files, CancellationToken cancellationToken) =>
+        HasAnyAsync(services, user, withoutLinkIds, withoutDirectoryId: false, files, cancellationToken);
+
+    /// <summary>The same, and with <paramref name="withoutDirectoryId"/> also without the id that ties the account to the directory.</summary>
     public static async Task<bool> HasAnyAsync(
-        IServiceProvider services, User user, IReadOnlyCollection<int> withoutLinkIds, SecretFiles files, CancellationToken cancellationToken)
+        IServiceProvider services, User user, IReadOnlyCollection<int> withoutLinkIds, bool withoutDirectoryId, SecretFiles files, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var settings = services.GetRequiredService<SettingsStore>();
+        if (await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return user.IsLocalAccount
+                ? !string.IsNullOrEmpty(user.PasswordHash) && await TwoFactorUsableAsync(services.GetRequiredService<SecretStore>(), user, cancellationToken)
+                : (await ShipTies.LoadAsync(db, cancellationToken)).Without(user.Id, withoutLinkIds, withoutDirectoryId).CanSignIn(user.Id) &&
+                  await ShipWorksAsync(services, db, files, cancellationToken);
+        }
+
         var links = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == user.Id && !withoutLinkIds.Contains(l.Id))
             .ToListAsync(cancellationToken);
@@ -51,6 +66,24 @@ internal static class SignInMethods
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
         var viaPassword = !string.IsNullOrEmpty(user.PasswordHash) && (ldap.Mode != LdapSettings.External || user.DirectorySignInDisabled);
         return (viaDirectory || viaPassword) && await TwoFactorUsableAsync(secrets, user, cancellationToken);
+    }
+
+    // SHIP sign-in is set up for the SHIP that HomePort follows, by the same rules as any link. Its own second step counts,
+    // and whether somebody has one there is for SHIP to say.
+    private static async Task<bool> ShipWorksAsync(IServiceProvider services, HomePortDb db, SecretFiles files, CancellationToken cancellationToken)
+    {
+        var oidc = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var address = await ShipMode.AddressAsync(db, cancellationToken);
+        foreach (var provider in await ShipMode.ProviderIdsAsync(db, cancellationToken))
+        {
+            var link = new ExternalLogin { Provider = provider, Issuer = address!, Subject = string.Empty };
+            if (await SsoLinkWorksAsync(oidc, services.GetService<IMemoryCache>(), services.GetService<EntraCertificate>(), services.GetRequiredService<SecretStore>(), files, link, cancellationToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

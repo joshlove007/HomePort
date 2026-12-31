@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Hosting;
 using HomePort.Web.Users.Avatars;
 using HomePort.Web.Users.Identity;
@@ -57,7 +58,8 @@ internal static partial class OidcFlow
             throw new InvalidOperationException($"Discovery document missing: {missing}");
         }
 
-        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId) with
+        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
+            http.RequestServices.GetRequiredService<OidcSlots>().Next(http), confirm: options?.Confirm is not null) with
         {
             Retried = options?.Retried == true,
             Recheck = options?.Recheck,
@@ -89,6 +91,11 @@ internal static partial class OidcFlow
         if (options?.MaxAge is { } maxAge)
         {
             parameters["max_age"] = maxAge.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (discovery.ClaimsParameterSupported == true)
+            {
+                // Asked for, not required: a provider may leave auth_time out, and the sign-in still works.
+                parameters["claims"] = """{"id_token":{"auth_time":null}}""";
+            }
         }
 
         if (options?.IdTokenHint is { } idTokenHint)
@@ -118,9 +125,9 @@ internal static partial class OidcFlow
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
         var query = http.Request.Query;
-        // Single use: whatever happens next, this attempt's state is gone.
-        var pending = OidcPending.Take(http);
         string code = query["code"].ToString(), state = query["state"].ToString();
+        // Single use: whatever happens next, this attempt's state is gone.
+        var pending = OidcPending.Take(http, state);
         var stateMatches = pending?.Matches(providerId, state) == true;
         // An expired cookie is refused on its own, so only fresh ones need recording as used.
         var expired = stateMatches && pending!.IsExpired(Now(http));
@@ -134,9 +141,15 @@ internal static partial class OidcFlow
         }
 
         // Confirming a sensitive action: errors included, it goes back to the page and never signs anyone in.
-        if (firstUse && pending!.Confirm is not null)
+        if (stateMatches && pending!.Confirm is not null)
         {
-            return await OidcConfirm.CompleteAsync(http, providerId, pending);
+            return firstUse ? await OidcConfirm.CompleteAsync(http, providerId, pending) : OidcConfirm.Unfinished(http, pending, expired);
+        }
+
+        // One whose cookie is gone (answered already, or too many started since): back to where confirming ends, to try again.
+        if (pending is null && OidcPending.IsConfirmation(state) && CurrentUser.From(http).SessionId is not null)
+        {
+            return OidcConfirm.Lost(http, providerId);
         }
 
         if (!string.IsNullOrEmpty(query["error"]))
@@ -201,6 +214,11 @@ internal static partial class OidcFlow
                 throw new OidcSignInException("Your HomePort session ended before the link was finished. Sign in and try again.");
             }
 
+            if (await ShipMode.IsOnAsync(db, cancellationToken))
+            {
+                await ShipAccountSignIn.CheckLinkAsync(db, providerId, identity, linkUserId, cancellationToken);
+            }
+
             await OidcAccounts.LinkToAsync(db, providerId, name, identity, linkUserId, now, cancellationToken);
             await AuditAsync(db, now, linkUserId, CurrentUser.From(http).Username, "oidc.link", $"Linked {providerId}", cancellationToken);
             return Results.Redirect(pending.ReturnUrl ?? "/admin/oidc");
@@ -228,7 +246,12 @@ internal static partial class OidcFlow
         var updateGroups = provider.ShouldUpdateGroups(settings);
         var accountsLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts));
         var accountIdentity = avatars.Sync ? forAccount with { Picture = null } : forAccount;
-        var user = await OidcAccounts.FindOrLinkAsync(
+        // While HomePort follows SHIP, SHIP's directory says who has an account, their names and their level, not this token.
+        var following = await ShipMode.IsOnAsync(db, cancellationToken);
+        updateGroups &= !following;
+        var user = following
+            ? await ShipAccountSignIn.FindAsync(services, db, providerId, identity, now, cancellationToken)
+            : await OidcAccounts.FindOrLinkAsync(
             db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken);
         var stamp = user?.SecurityStamp;
         // A first sign-in makes its account only once it has passed its second step; until then this is what it would make.
@@ -237,7 +260,7 @@ internal static partial class OidcFlow
             ? newAccount!.GroupId
             : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
-            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), attributes);
+            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
         // An account found but not linked yet is an admin the provider may link, once the second step passes.
         var linkingAdmin = user is not null && !await db.ExternalLogins.AnyAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -272,7 +295,8 @@ internal static partial class OidcFlow
         }
 
         // Only names the provider vouches for, for SSO into apps that match people by name (Jellyfin Quick Connect).
-        if (identity.TrustedUsername is { } trustedUsername)
+        // Following SHIP, somebody may have to keep another name here: the new one is still somebody else's.
+        if (identity.TrustedUsername is { } trustedUsername && (!following || Users.UserRules.SameIdentifier(user!.Username, trustedUsername)))
         {
             providerTokens["trustedUsername"] = trustedUsername;
         }
@@ -284,6 +308,8 @@ internal static partial class OidcFlow
 
         // The second step, judged on the group the person landed in after group mapping.
         var proved = OidcAssurance.ProvesSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr);
+        // Only SHIP signs people in then, so its word is enough and HomePort's own code isn't asked as well.
+        provider.TrustProviderTwoFactor |= proved && await ShipMode.SecondStepCountsAsync(db, providerId, identity.Issuer, provider, cancellationToken);
         var retryAcr = OidcAssurance.RetryAcr(provider, redeemed.Discovery);
         // Linking an admin always asks for their HomePort code when they have one, unless the provider proved a second step.
         var needsCodeAnswer = !(provider.TrustProviderTwoFactor && proved) &&
@@ -355,6 +381,12 @@ internal static partial class OidcFlow
         var provider = config.GetProvider(info.ProviderId);
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
+        // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
+        if (!await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken))
+        {
+            throw new OidcSignInException(EndedWhileFinishing);
+        }
+
         var (group, stamp) = await OidcAccounts.RefreshAsync(
             db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut,

@@ -60,7 +60,7 @@ public sealed class ShipGroupRow
 
     public DateTime? MissingSince { get; set; }
 
-    /// <summary>What SHIP said about it (<see cref="ShipReasons"/>). Only words for the alert: it never takes a level away.</summary>
+    /// <summary>What SHIP said about it (<see cref="ShipReasons"/>). A group inside another that SHIP says is gone was taken out, once its parent no longer names it.</summary>
     [MaxLength(ShipReasons.Limit)]
     public string? RemovedReason { get; set; }
 }

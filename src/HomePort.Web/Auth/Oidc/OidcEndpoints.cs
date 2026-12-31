@@ -58,6 +58,7 @@ internal static partial class OidcEndpoints
 
         app.MapGet(OidcConfirm.Path, (HttpContext http, string provider, string? rd) => OidcConfirm.StartAsync(http, provider.ToLowerInvariant(), rd))
             .RequireGroup(GroupLevels.AnySignedIn);
+        app.MapGet(OidcConfirm.DonePath, (HttpContext http, string? confirm, string? page, string? provider) => OidcConfirm.DonePage(http, confirm, page, provider));
 
         app.MapOidcLogoutEndpoints();
         return app;

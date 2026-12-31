@@ -1,0 +1,17 @@
+@* Says that something is done in SHIP while HomePort follows it, with the way there (ShipMode.AddressAsync). Shows nothing otherwise. *@
+@if (Address is not null)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4">
+        @ChildContent
+        <MudLink Href="@Address" Target="_blank" rel="noopener">Open SHIP</MudLink>
+    </MudAlert>
+}
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public string? Address { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

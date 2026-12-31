@@ -33,6 +33,10 @@ sessions for a few seconds, hears about a command's changes on its next check.
 | `reset-https` | Turns [HomePort's own HTTPS](https.md#changing-it-safely) off and opens its http port on every address again, and drops a change to those settings that waits to be confirmed. Use it when they lock you out. The port numbers stay. A running HomePort notices within a few seconds. |
 | `approve-plan <id> [--for <user>] [--code <code>]` | Shows a pending plan and asks `y/N`; requires an interactive terminal (`docker exec -it`). High-risk plans also need an Admin's current two-factor code (unless [asking for a second factor](sso.md#confirming-sensitive-actions) is off; single sign-on doesn't count here); omit `--code` to type it at the prompt. The plan maker is used when they have two-factor sign-in; if several other Admins have it, use `--for` to choose. No approval occurs without confirmation. |
 
+While HomePort follows [SHIP](sso.md#users-and-groups-from-ship), people only sign in there, and the commands say so: `list-admins`
+and `unlink` count SHIP as the way in, `link-oidc` refuses a second account for one person, `create-admin`, `link-ldap`
+and `make-local` are refused, and a password set with `set-password` waits until that's off. `local-account` still works.
+
 `<user>` is the HomePort user name (letters compare without regard to case). Commands the output suggests quote it for a POSIX shell when it needs that, so they can be pasted as they are; for a name with control characters (possible in imported accounts) no command is printed: an Admin can reset its password or two-factor sign-in from the Users page instead. The exit code is 0 when the command did
 what it says, 1 when it was refused or failed (the reason is printed, nothing is changed), 2 for a usage error.
 
