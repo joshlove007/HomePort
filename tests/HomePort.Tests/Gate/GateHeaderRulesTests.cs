@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
@@ -176,17 +177,20 @@ public sealed class GateHeaderRulesTests(GateEdgeFixture fixture) : IClassFixtur
             Rule(ToApp, GateHeaderAction.Set, "Remote-User", "admin"),
             Rule(ToApp, GateHeaderAction.Set, "Cookie", "a=b"),
             Rule(ToApp, GateHeaderAction.Set, "X-Fine", "bad\r\nRemote-User: admin"),
+            Rule(ToApp, GateHeaderAction.Set, "X-Empty"),
+            Rule(ToBrowser, GateHeaderAction.Set, "Referrer-Policy", "bad\r\nX-Other: 1"),
             Rule(ToBrowser, GateHeaderAction.Set, "Set-Cookie", "homeport_session=x"),
             Rule(ToBrowser, GateHeaderAction.Set, "Cache-Control", "public"),
             Rule(ToApp, GateHeaderAction.Set, "X-Kept", "yes"));
 
-        using var response = await SendAsync(host, "/no-store");
+        using var response = await SendAsync(host, "/no-store", ("X-Fine", "browser"), ("X-Empty", "browser"));
         var echo = await EchoAsync(response);
 
         Assert.Equal("yes", Header(echo, "x-kept"));
         Assert.Null(Header(echo, "remote-user"));
         Assert.Null(Header(echo, "cookie"));
         Assert.Null(Header(echo, "x-fine"));
+        Assert.Null(Header(echo, "x-empty"));
         Assert.False(response.Headers.Contains("Set-Cookie"));
         Assert.True(response.Headers.CacheControl!.NoStore);
     }
@@ -242,6 +246,47 @@ public sealed class GateHeaderRulesTests(GateEdgeFixture fixture) : IClassFixtur
         Assert.NotNull(await SecretAsync(key));
         Assert.Null(await RunAsync((services, caller) => GateAdmin.DeleteAppAsync(services.GetRequiredService<HomePortDb>(), caller, TimeProvider.System, saved.Id)));
         Assert.Null(await SecretAsync(key));
+    }
+
+    [Theory]
+    [InlineData(GateHeaderAction.Set, false)]
+    [InlineData(GateHeaderAction.Add, false)]
+    [InlineData(GateHeaderAction.Set, true)]
+    [InlineData(GateHeaderAction.Add, true)]
+    public async Task A_secrets_header_only_ever_comes_from_its_rule(GateHeaderAction action, bool lostKeys)
+    {
+        var host = await AddAppAsync();
+        var form = await FormAsync(host);
+        form.HeaderRules = [new() { Action = action, Name = "X-Api-Key", Secret = true, Value = lostKeys ? "typed" : null }];
+        Assert.Null(await SaveAsync(form));
+        if (lostKeys)
+        {
+            using (var before = await SendAsync(host, "/", ("x-api-key", "browser")))
+            {
+                Assert.Equal("typed", Header(await EchoAsync(before), "x-api-key"));
+            }
+
+            // As after a restore without the key ring: the row is there, but can't be decrypted.
+            var name = "gate.header." + Assert.Single((await AppAsync(host)).HeaderRules).SecretKey;
+            await Factory.UpdateAsync(db => db.Secrets.Where(s => s.Name == name).ExecuteUpdateAsync(s => s.SetProperty(x => x.ProtectedValue, "unreadable"), Cancel));
+            await ReloadAsync();
+        }
+
+        using var response = await SendAsync(host, "/", ("x-api-key", "browser"));
+
+        Assert.Null(Header(await EchoAsync(response), "x-api-key"));
+        var app = await AppAsync(host);
+        var shown = await FormAsync(host);
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var readable = await GateHeaderRules.ReadSecretsAsync(scope.ServiceProvider.GetRequiredService<SecretStore>(), [app], Cancel);
+            GateHeaderRules.ShowUnreadable(shown.HeaderRules, app.HeaderRules, readable.Keys.ToHashSet());
+        }
+
+        Assert.True(GateHeaderRulesEditor.NeedsValue(Assert.Single(shown.HeaderRules)));
+        // Saved without typing it again, the stored one stays, in case the key ring comes back.
+        Assert.Null(await SaveAsync(shown));
+        Assert.Equal(app.HeaderRules[0].SecretKey, Assert.Single((await AppAsync(host)).HeaderRules).SecretKey);
     }
 
     [Fact]

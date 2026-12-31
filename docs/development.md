@@ -1052,9 +1052,19 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
   focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.
+- **Section icons** (`DockIcons`, protocol 1.3 §8.2, §11.2, H19): a section's `icon` in the manifest is copied by the
+  server when an admin docks the app, uses a new manifest, or checks for updates with the same one, and only when
+  `sections` is granted. SVG or PNG by media type, at most 256 KiB, no redirects, 5 s for all of them; an SVG with a
+  script, an event handler, `foreignObject`, a DTD or a link to anything outside itself is refused. Copies are
+  `images/tabs/dock-<hash>.svg|png`, listed by section id in the tab's `tabs.dock` entry, and reach the page as
+  `data-dock-icons` unless the `portal` section's `sectionIcons` is off. The script shows them with `<img>` and never
+  uses an icon from a live message. An icon that's missing or refused leaves the section as it was. An SVG that should
+  read in both themes can use `prefers-color-scheme`, or an admin can turn on Icon backgrounds.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
-  (every one that fits, the rest under More; one Sections menu at 700px and below), the badge on
+  (every one that fits, the rest under More, which is marked when the open section is there; when they don't all fit
+  with their icons, the icons in the bar go first, and stay in the menu; at 700px and below one menu, whose button is
+  the app's name), the badge on
   the tab's `a[data-hp-tab]` links and a dot on the Apps button (`password-expiry` waits while
   `PasswordExpiryBanner` shows), and the Ctrl+K rows: matching sections at once, then results after a 200 ms pause
   under "<tab> · <Kind>" (`hp:palettequery`, `hp:paletterows`, `hp:paletteclose` from `palette.js`; nothing is sent

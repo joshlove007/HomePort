@@ -39,13 +39,37 @@
   };
   const sectionsOf = pane => live.get(pane) || { items: manifestSections(pane), current: null };
 
-  // --- Sections, after the open tab's name: every one that fits, the rest under More (on phones, all under the menu) ---
+  // HomePort's own copies of the section icons, by section id (Home.razor). An icon in the app's live list is never
+  // used (the Dock spec, H19); dock-host.js drops it.
+  const iconOf = (pane, id) => {
+    try {
+      const icons = JSON.parse(pane.dataset.dockIcons || '{}');
+      return Object.hasOwn(icons, id) && /^\/images\/tabs\/[\w.-]+$/.test(icons[id]) ? icons[id] : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // --- Sections, after the open tab's name: every one that fits, the rest under More (on phones, all under its name) ----
   const link = (pane, item, current, className) => {
     const a = document.createElement('a');
     a.className = className;
     a.href = tabHref(pane, item.path);
     a.dataset.hpDockPath = item.path;
-    a.textContent = item.label;
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    const icon = iconOf(pane, item.id);
+    if (icon) {
+      const tile = document.createElement('span');
+      tile.className = 'hp-dock-section-icon';
+      const image = document.createElement('img');
+      image.alt = '';
+      image.addEventListener('error', () => tile.remove());
+      image.src = icon;
+      tile.append(image);
+      a.append(tile);
+    }
+    a.append(label);
     if (item.id === current) {
       a.setAttribute('aria-current', 'page');
     }
@@ -98,7 +122,12 @@
     wide.textContent = 'More';
     const narrow = document.createElement('span');
     narrow.className = 'hp-dock-summary-narrow';
-    narrow.textContent = 'Sections';
+    const name = document.createElement('span');
+    name.textContent = pane.dataset.tab;
+    const what = document.createElement('span');
+    what.className = 'hp-visually-hidden';
+    what.textContent = ' sections';
+    narrow.append(name, what);
     summary.append(wide, narrow);
     const panel = document.createElement('div');
     panel.className = 'hp-usermenu-panel hp-dock-menu';
@@ -106,9 +135,13 @@
     more.append(summary, panel);
     nav.append(more);
     fit();
+    sizes?.disconnect();
+    nav.querySelectorAll('.hp-dock-link').forEach(a => sizes?.observe(a));
   };
 
-  // Inline links that don't fit beside the header's buttons move under More, last first.
+  // When the inline links don't fit beside the header's buttons, their icons go first, all at once: an icon never costs a
+  // section its place. Then links move under More, last first, and More is marked when the open section is there. It
+  // always starts from every link shown with its icon, so measuring again changes nothing until a width has.
   const fit = () => {
     if (!nav || nav.hidden) {
       return;
@@ -117,17 +150,34 @@
     const inline = [...nav.querySelectorAll('.hp-dock-link')];
     const listed = [...nav.querySelectorAll('.hp-dock-menu-link')];
     const more = nav.querySelector('.hp-dock-more');
+    const summary = nav.querySelector('.hp-dock-summary');
+    const focused = nav.contains(document.activeElement) ? document.activeElement : null;
+    summary?.removeAttribute('aria-current');
     inline.forEach((a, i) => {
       a.classList.remove('hp-dock-overflow');
       listed[i]?.classList.remove('hp-dock-shown');
     });
     more?.classList.add('hp-dock-more-narrow');
+    strip?.classList.remove('hp-dock-plain');
+    if (strip && strip.scrollWidth > strip.clientWidth) {
+      strip.classList.add('hp-dock-plain');
+    }
     for (let i = inline.length - 1; i >= 0 && strip && strip.scrollWidth > strip.clientWidth; i--) {
       inline[i].classList.add('hp-dock-overflow');
       listed[i]?.classList.add('hp-dock-shown');
       more?.classList.remove('hp-dock-more-narrow');
+      if (inline[i].hasAttribute('aria-current')) {
+        summary?.setAttribute('aria-current', 'true');
+      }
+    }
+    // The keyboard's place moves with a link that went under More, and back out when More goes away.
+    if (focused && focused.getClientRects().length === 0) {
+      (summary?.getClientRects().length ? summary : inline.at(-1))?.focus();
     }
   };
+  // Another text size, or an icon that didn't load, changes the links without resizing the window. In a frame of its own,
+  // because it may hide or show the links being watched.
+  const sizes = window.ResizeObserver ? new window.ResizeObserver(() => window.requestAnimationFrame(fit)) : null;
   window.addEventListener('resize', fit);
   // The web font is wider or narrower than the fallback the links were first measured in.
   document.fonts?.ready.then(fit);
