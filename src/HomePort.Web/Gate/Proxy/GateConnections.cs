@@ -10,7 +10,8 @@ namespace HomePort.Web.Gate.Proxy;
 /// <summary>
 /// The requests the gate is passing on right now. New requests are checked when they arrive; this closes the ones already
 /// open that their person couldn't open any more (docs/gate.md "When access ends"): signed out, screen locked, a session or account
-/// ended, a stricter rule, the app off or in maintenance. It looks again within <see cref="Tick"/> of a change HomePort
+/// ended, a stricter rule, the app off or in maintenance, or an app that was told who someone is and isn't right any
+/// more. It looks again within <see cref="Tick"/> of a change HomePort
 /// knows about, and every <see cref="Interval"/> for the rest (a session that expired, a change by the admin command).
 /// One query reads every session behind them, however many connections each has.
 /// </summary>
@@ -30,31 +31,46 @@ internal sealed partial class GateConnections(
 
     private readonly ConcurrentDictionary<GateConnection, bool> _open = new();
     private bool _unreadable;
+    private volatile bool _again;
 
     public int Count => _open.Count;
 
-    /// <summary>Follows a request the gate let through, until the result is disposed.</summary>
-    public GateConnection Open(HttpContext http, GateRoute route, ForwardAuthIdentity caller)
+    /// <summary>What the access decisions made from here on go by; taken before the first of a request's.</summary>
+    public GateMoment Now => new(AccessGeneration.Current, config.CurrentRules);
+
+    /// <summary>
+    /// Follows a request the gate let through, until the result is disposed. <paramref name="told"/>: the app was told who
+    /// <paramref name="caller"/> is. <paramref name="decided"/>: <see cref="Now"/> from before the request was decided.
+    /// </summary>
+    public GateConnection Open(HttpContext http, GateRoute route, ForwardAuthIdentity caller, bool told, GateMoment decided)
     {
-        var connection = new GateConnection(http, route, caller.SessionId, time.GetUtcNow(), closed => _open.TryRemove(closed, out _));
+        var connection = new GateConnection(http, route, caller, told, time.GetUtcNow(), closed => _open.TryRemove(closed, out _));
         _open[connection] = true;
+        // Something changed since it was decided, and the look for that may be over. A change after this line is looked
+        // at with this connection in the list.
+        if (decided != Now)
+        {
+            _again = true;
+        }
+
         return connection;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(Tick, time);
-        (long Access, object? Rules) seen = (-1, null);
+        GateMoment? seen = null;
         var due = DateTimeOffset.MinValue;
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             // Taken before looking, so a change made meanwhile is looked at on the next tick.
-            var current = (AccessGeneration.Current, config.CurrentRules);
-            if (_open.IsEmpty || (current == seen && time.GetUtcNow() < due))
+            var current = Now;
+            if (_open.IsEmpty || (current == seen && !_again && time.GetUtcNow() < due))
             {
                 continue;
             }
 
+            _again = false;
             try
             {
                 due = time.GetUtcNow() + await CheckAsync(stoppingToken);
@@ -112,7 +128,7 @@ internal sealed partial class GateConnections(
     /// The active sessions behind <paramref name="connections"/>, or null when they can't be read. Then whoever is signed
     /// in keeps what's open, until a later look works: a database that's busy or broken must not cut everyone off.
     /// </summary>
-    private async Task<IReadOnlyDictionary<string, Sessions.ActiveSession>?> ReadSessionsAsync(IReadOnlyList<GateConnection> connections, CancellationToken cancellationToken)
+    private async Task<IReadOnlyDictionary<string, ForwardAuthIdentity>?> ReadSessionsAsync(IReadOnlyList<GateConnection> connections, CancellationToken cancellationToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(ReadTimeout);
@@ -140,10 +156,11 @@ internal sealed partial class GateConnections(
 
     /// <summary>
     /// Why the gate wouldn't let this request in now, or null when it would, with the same rules as
-    /// <see cref="GateMiddleware.DecideAsync"/>. Someone who needed no sign-in is judged by the rules alone.
+    /// <see cref="GateMiddleware.DecideAsync"/>. Someone who needed no sign-in is judged by the rules alone, unless the app
+    /// was told who they are: to the app it's their connection, so it lasts as long as that's true and they're allowed.
     /// </summary>
     private static GateEnd? End(
-        GateConnection connection, GateRoute? route, IReadOnlyList<IPNetwork> trusted, IReadOnlyDictionary<string, Sessions.ActiveSession>? sessions)
+        GateConnection connection, GateRoute? route, IReadOnlyList<IPNetwork> trusted, IReadOnlyDictionary<string, ForwardAuthIdentity>? sessions)
     {
         if (route is null || route.Host != connection.Route.Host || route.PathPrefix != connection.Route.PathPrefix || route.Maintenance)
         {
@@ -157,7 +174,8 @@ internal sealed partial class GateConnections(
             return GateEnd.NoAccess;
         }
 
-        if (!access.NeedsSignIn(lan))
+        var needsSignIn = access.NeedsSignIn(lan);
+        if (!needsSignIn && !connection.Told)
         {
             return null;
         }
@@ -167,10 +185,20 @@ internal sealed partial class GateConnections(
             return GateEnd.NoAccess;
         }
 
-        return sessions is null || (sessions.TryGetValue(sessionId, out var active) &&
-                                    GateRules.IsAllowed(route, new ForwardAuthIdentity(active.UserId, active.Username, null, active.GroupId, null), access))
-            ? null
-            : GateEnd.NoAccess;
+        if (sessions is null)
+        {
+            return null;
+        }
+
+        // Without a sign-in needed, being allowed only counts for someone who was when it opened: the gate names nobody
+        // else in its headers, and an app in open mode is for everyone.
+        var mustBeAllowed = needsSignIn || (connection.WasAllowed && route.Mode != GateMode.Open);
+        if (!sessions.TryGetValue(sessionId, out var active) || (mustBeAllowed && !GateRules.IsAllowed(route, active, access)))
+        {
+            return GateEnd.NoAccess;
+        }
+
+        return connection.Told && !connection.StillTrue(active) ? GateEnd.AccountChanged : null;
     }
 
     [LoggerMessage(EventId = 927, Level = LogLevel.Information, Message = "Closed {Count} open connections to {App}: {Why}")]
@@ -184,11 +212,17 @@ internal sealed partial class GateConnections(
     private static partial void LogFailed(ILogger logger, string error);
 }
 
+/// <summary>The state of accounts and sessions (<see cref="AccessGeneration"/>) and the gate's rules (<see cref="GateConfig.CurrentRules"/>) at one time.</summary>
+internal sealed record GateMoment(long Access, object Rules);
+
 /// <summary>Why the gate closes an open connection.</summary>
 internal enum GateEnd
 {
     /// <summary>Signed out, or no longer allowed.</summary>
     NoAccess,
+
+    /// <summary>The app was told a user name, email address or group that isn't the person's any more.</summary>
+    AccountChanged,
 
     /// <summary>The app was turned off, removed or moved, or is in maintenance.</summary>
     AppUnavailable,
@@ -206,14 +240,16 @@ internal sealed class GateConnection : IDisposable
     private readonly Lock _lock = new();
     private readonly HttpContext _http;
     private readonly Action<GateConnection> _done;
+    private readonly ForwardAuthIdentity _caller;
     private GateSocketStream? _socket;
     private bool _closing;
     private bool _finished;
 
-    public GateConnection(HttpContext http, GateRoute route, string? sessionId, DateTimeOffset opened, Action<GateConnection> done)
+    public GateConnection(HttpContext http, GateRoute route, ForwardAuthIdentity caller, bool told, DateTimeOffset opened, Action<GateConnection> done)
     {
-        (_http, _done, Route, SessionId, Opened) = (http, done, route, sessionId, opened);
+        (_http, _done, _caller, Route, Told, Opened) = (http, done, caller, route, told, opened);
         (Path, Client) = (http.Request.Path, GateRules.ClientAddress(http));
+        WasAllowed = told && GateRules.IsAllowed(route, caller, GatePathRules.Access(route, route.AppPath(Path)));
         GateSocketStream.Follow(http, socket =>
         {
             lock (_lock)
@@ -232,7 +268,13 @@ internal sealed class GateConnection : IDisposable
     public IPAddress? Client { get; }
 
     /// <summary>The HomePort session behind it, or null for someone who isn't signed in.</summary>
-    public string? SessionId { get; }
+    public string? SessionId => _caller.SessionId;
+
+    /// <summary>The app was told who the person is.</summary>
+    public bool Told { get; }
+
+    /// <summary>For someone the app was told about: they were allowed when it opened, whether or not a sign-in was needed.</summary>
+    public bool WasAllowed { get; }
 
     public DateTimeOffset Opened { get; }
 
@@ -246,6 +288,13 @@ internal sealed class GateConnection : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Whether what the app was told still is right for <paramref name="now"/>. The display name doesn't count: it's only
+    /// for showing, and people change it themselves in the middle of an upload.
+    /// </summary>
+    public bool StillTrue(ForwardAuthIdentity now) =>
+        (now.Username, now.Email, now.GroupId, now.GroupName) == (_caller.Username, _caller.Email, _caller.GroupId, _caller.GroupName);
 
     /// <summary>Ends it: a WebSocket with a close code, anything else by cutting the connection. False when it's over or ending already.</summary>
     public bool Close(GateEnd why)
@@ -277,9 +326,12 @@ internal sealed class GateConnection : IDisposable
         using var limit = new CancellationTokenSource(Goodbye);
         try
         {
-            var (code, reason) = why == GateEnd.AppUnavailable
-                ? (WebSocketCloseStatus.EndpointUnavailable, "The app is off or in maintenance")
-                : (WebSocketCloseStatus.PolicyViolation, "Signed out or no longer allowed");
+            var (code, reason) = why switch
+            {
+                GateEnd.AppUnavailable => (WebSocketCloseStatus.EndpointUnavailable, "The app is off or in maintenance"),
+                GateEnd.AccountChanged => (WebSocketCloseStatus.PolicyViolation, "The account changed; connect again"),
+                _ => (WebSocketCloseStatus.PolicyViolation, "Signed out or no longer allowed"),
+            };
             await socket.CloseAsync(code, reason, limit.Token);
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)

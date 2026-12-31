@@ -129,20 +129,24 @@ internal static class Sessions
     internal static async Task<ActiveSession?> FindActiveAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken) =>
         (await ReadAsync(db, sessionId, now, cancellationToken)).Active;
 
-    /// <summary>The active ones of <paramref name="sessionIds"/> by id, by the same rules, a few hundred per query.</summary>
-    internal static async Task<IReadOnlyDictionary<string, ActiveSession>> FindActiveAsync(
+    /// <summary>Who is behind the active ones of <paramref name="sessionIds"/>, by id and by the same rules, a few hundred per query.</summary>
+    internal static async Task<IReadOnlyDictionary<string, Gate.ForwardAuthIdentity>> FindActiveAsync(
         HomePortDb db, IReadOnlyCollection<string> sessionIds, DateTime now, CancellationToken cancellationToken)
     {
-        var active = new Dictionary<string, ActiveSession>(StringComparer.Ordinal);
+        var active = new Dictionary<string, Gate.ForwardAuthIdentity>(StringComparer.Ordinal);
         foreach (var ids in sessionIds.Chunk(500))
         {
             var rows = await db.Sessions.AsNoTracking()
                 .Where(s => ids.Contains(s.Id) && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
-                .Select(s => new { s.Id, s.UserId, s.User!.Username, s.User.GroupId, s.LastSeen, s.Expires })
+                .Select(s => new
+                {
+                    s.Id, s.UserId, s.User!.Username, s.User.Email, s.User.GroupId,
+                    GroupName = db.Groups.Where(g => g.Id == s.User.GroupId).Select(g => g.Name).FirstOrDefault(),
+                })
                 .ToListAsync(cancellationToken);
             foreach (var row in rows)
             {
-                active[row.Id] = new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
+                active[row.Id] = new Gate.ForwardAuthIdentity(row.UserId, row.Username, row.Email, row.GroupId, row.GroupName) { SessionId = row.Id };
             }
         }
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Users;
@@ -185,6 +186,114 @@ public sealed partial class GateStreamingTests
         }
     }
 
+    [Theory]
+    [InlineData(GateMode.Lan, "headers")]
+    [InlineData(GateMode.Paths, "headers")]
+    [InlineData(GateMode.Lan, "token")]
+    [InlineData(GateMode.Paths, "token")]
+    public async Task Someone_the_app_was_told_about_goes_when_they_lose_access_even_where_no_sign_in_is_needed(GateMode mode, string how)
+    {
+        var host = await AddAppAsync(app =>
+        {
+            (app.Mode, app.LanCidrs) = (mode, ["192.168.1.0/24"]);
+            app.PathRules = mode == GateMode.Paths ? [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }] : [];
+            (app.SendIdentityHeaders, app.PassPortalCookies) = (how == "headers", how == "token");
+        });
+        var untold = await AddAppAsync(app => (app.Mode, app.LanCidrs, app.SendIdentityHeaders) = (GateMode.Lan, ["192.168.1.0/24"], false));
+        var (user, session) = await SignInAsync();
+        var cookie = how == "token" ? $"{session}; {CompatKeys.CookiePrefix}x=theirs" : session;
+        using var named = await ConnectAsync(host, $"/ws?id={NewId()}", cookie, client: Lan);
+        using var guest = await ConnectAsync(host, $"/ws?id={NewId()}", cookie: null, client: Lan);
+        using var nobodyKnows = await ConnectAsync(untold, $"/ws?id={NewId()}", cookie, client: Lan);
+
+        await ChangeUserAsync(user, u => u.Disabled = true);
+
+        var goodbye = await named.ReceiveAsync(new byte[100], Cancel).AsTask(Guard);
+        Assert.Equal((WebSocketMessageType.Close, WebSocketCloseStatus.PolicyViolation), (goodbye.MessageType, named.CloseStatus));
+        await EchoesAsync(guest);
+        await EchoesAsync(nobodyKnows);
+    }
+
+    [Theory]
+    [InlineData("user name", GateMode.Gate)]
+    [InlineData("user name", GateMode.Lan)]
+    [InlineData("email", GateMode.Gate)]
+    [InlineData("group", GateMode.Gate)]
+    [InlineData("group", GateMode.Lan)]
+    [InlineData("display name", GateMode.Gate)]
+    public async Task A_connection_ends_when_who_the_app_was_told_is_no_longer_true(string change, GateMode mode)
+    {
+        Action<GatedApp> settings = app => (app.Mode, app.LanCidrs) = (mode, ["192.168.1.0/24"]);
+        var host = await AddAppAsync(settings);
+        var untold = await AddAppAsync(settings + (app => app.SendIdentityHeaders = false));
+        var (user, cookie) = await SignInAsync();
+        using var named = await ConnectAsync(host, $"/ws?id={NewId()}", cookie, client: Lan);
+        using var unnamed = await ConnectAsync(untold, $"/ws?id={NewId()}", cookie, client: Lan);
+
+        await ChangeUserAsync(user, u => _ = change switch
+        {
+            "user name" => u.Username = "renamed-" + NewId(),
+            "email" => u.Email = NewId() + "@example.com",
+            "display name" => u.DisplayName = "Someone " + NewId(),
+            // Still allowed: the app takes users and up.
+            _ => (u.GroupId = GroupLevels.PowerUser).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        });
+        await Connections.CheckAsync(Cancel);
+
+        await EchoesAsync(unnamed);
+        if (change == "display name")
+        {
+            await EchoesAsync(named);
+            return;
+        }
+
+        var goodbye = await named.ReceiveAsync(new byte[100], Cancel).AsTask(Guard);
+        Assert.Equal((WebSocketMessageType.Close, "The account changed; connect again"), (goodbye.MessageType, named.CloseStatusDescription));
+        using var again = await ConnectAsync(host, $"/ws?id={NewId()}", cookie, client: Lan);
+        await Connections.CheckAsync(Cancel);
+        await EchoesAsync(again);
+    }
+
+    [Theory]
+    [InlineData("session")]
+    [InlineData("rules")]
+    public async Task A_connection_decided_before_a_change_but_followed_after_the_look_is_looked_at_again(string change)
+    {
+        var host = await AddAppAsync();
+        var gate = fixture.Factory.Services.GetRequiredService<GateConfig>();
+        var route = gate.Match(new HostString(host))!;
+        var other = gate.Match(new HostString(await AddAppAsync(app => app.Mode = GateMode.Open)))!;
+        var (user, _) = await SignInAsync();
+        var session = await fixture.Factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Cancel));
+        var caller = new ForwardAuthIdentity(user.Id, user.Username, null, user.GroupId, null) { SessionId = session };
+        var time = new ManualClock(DateTimeOffset.UtcNow);
+        await using var scope = fixture.Factory.Services.CreateAsyncScope();
+        using var connections = ActivatorUtilities.CreateInstance<GateConnections>(scope.ServiceProvider, time);
+        var life = new Life();
+        var http = new DefaultHttpContext();
+        http.Features.Set<IHttpRequestLifetimeFeature>(life);
+        // Someone else's, so there's something to look at.
+        using var others = connections.Open(new DefaultHttpContext(), other, ForwardAuthIdentity.Guest, told: false, connections.Now);
+        await connections.StartAsync(Cancel);
+        var decided = connections.Now;
+        await (change == "session"
+            ? fixture.Factory.UpdateAsync(db => UserRules.RevokeSessionsAsync(db, user.Id, DateTime.UtcNow, Cancel))
+            : ChangeAppAsync(host, app => app.Enabled = false));
+        // The look for that change is over before the request is followed.
+        await Task.Delay(3 * GateConnections.Tick, Cancel);
+
+        using var late = connections.Open(http, route, caller, told: false, decided);
+        // Older than a request gets to finish, and well before the regular look.
+        time.Advance(GateConnections.Grace + TimeSpan.FromSeconds(1));
+        for (var i = 0; i < 50 && !life.Aborted; i++)
+        {
+            await Task.Delay(100, Cancel);
+        }
+
+        Assert.True(life.Aborted);
+        await connections.StopAsync(Cancel);
+    }
+
     [Fact]
     public async Task When_the_sessions_cant_be_read_people_keep_what_is_open_and_rules_still_apply()
     {
@@ -231,7 +340,7 @@ public sealed partial class GateStreamingTests
             var http = new DefaultHttpContext();
             http.Features.Set<IHttpRequestLifetimeFeature>(life);
             var user = i % 2 == 0 ? stays : leaves;
-            return (Life: life, Leaves: user == leaves, Open: connections.Open(http, route, new ForwardAuthIdentity(user.Id, user.Username, null, user.GroupId, null) { SessionId = sessions[user.Id] }));
+            return (Life: life, Leaves: user == leaves, Open: connections.Open(http, route, new ForwardAuthIdentity(user.Id, user.Username, null, user.GroupId, null) { SessionId = sessions[user.Id] }, told: false, connections.Now));
         }).ToList();
         await fixture.Factory.UpdateAsync(db => UserRules.RevokeSessionsAsync(db, leaves.Id, DateTime.UtcNow, Cancel));
 
@@ -315,6 +424,13 @@ public sealed partial class GateStreamingTests
         });
         await fixture.Factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
     }
+
+    private async Task ChangeUserAsync(User user, Action<User> change) =>
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            change(await db.Users.SingleAsync(u => u.Id == user.Id, Cancel));
+            await db.SaveChangesAsync(Cancel);
+        });
 
     private async Task DeleteAppAsync(string host)
     {

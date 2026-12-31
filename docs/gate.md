@@ -984,8 +984,16 @@ stricter access mode, allow list or path rule, and an app that was turned off, r
 - **How soon.** Changes made in HomePort: within a few seconds. A session that runs out, or a change made with the
   admin command: within about 30 seconds.
 - **Only what's affected.** Signing out on one device ends that session's connections, not those on other devices.
-  Connections that needed no sign-in (open apps, LAN clients) stay, unless the rule that let them in changed.
-- **What the app's page sees.** A WebSocket gets a close code: `1008` when the person signed out or lost access, `1001`
+  Connections that needed no sign-in (open apps, LAN clients) stay, unless the rule that let them in changed or the
+  app was told who the person is.
+- **When the app was told who it is,** by the `Remote-*` headers or the Organizr-compatible cookie, the connection is that
+  person's, also on the LAN and on open paths where no sign-in is needed. It ends when they sign out or lose access. It
+  also ends when their user name, email address or group changes (or the group is renamed), because the app was told the
+  old one. The page connects again and the app hears the new one. A new display name doesn't end anything. Guests stay,
+  and so does everyone in open mode, where the gate tells the app nothing.
+- **An app's own sign-in is the app's,** one that HomePort's single sign-on got (Jellyfin, Plex) included. The gate only
+  follows HomePort's.
+- **What the app's page sees.** A WebSocket gets a close code: `1008` when the person signed out or lost access or their account changed, `1001`
   when the app is off or in maintenance. If the browser doesn't answer, the connection is cut after 5 seconds. Anything
   else is cut off, so a download shows as failed, never as complete. Ordinary requests less than 5 seconds old get
   to finish first. A reconnect is checked like any new request.
