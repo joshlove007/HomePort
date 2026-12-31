@@ -164,17 +164,24 @@ public sealed class CertificateReaderTests : IDisposable
     public async Task One_upload_is_read_at_a_time()
     {
         var hold = new TaskCompletionSource();
+        var reads = 0;
         using var uploads = new CertificateUploads
         {
             Reader = (_, _, _, _) =>
             {
-                hold.Task.Wait(TestContext.Current.CancellationToken);
+                // Only the first waits, so a second one that wrongly gets in fails the test instead of hanging it.
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    hold.Task.Wait(TestContext.Current.CancellationToken);
+                }
+
                 return (null, "read");
             },
         };
         var first = uploads.ReadAsync([], null, null, DateTime.UtcNow);
-        Assert.Equal(CertificateUploads.Busy, (await uploads.ReadAsync([], null, null, DateTime.UtcNow)).Problem);
+        var second = await uploads.ReadAsync([], null, null, DateTime.UtcNow);
         hold.SetResult();
+        Assert.Equal(CertificateUploads.Busy, second.Problem);
         Assert.Equal("read", (await first).Problem);
         Assert.Equal("read", (await uploads.ReadAsync([], null, null, DateTime.UtcNow)).Problem);
     }
