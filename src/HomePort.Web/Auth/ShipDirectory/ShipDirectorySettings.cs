@@ -1,12 +1,14 @@
 namespace HomePort.Web.Auth.ShipDirectory;
 
 /// <summary>
-/// Which SHIP group stands for which HomePort level (<c>/admin/oidc/ship/people</c>). So far this only feeds the preview:
-/// nothing signs anyone in, or changes an account, because of it.
+/// Which SHIP group stands for which HomePort level (<c>/admin/oidc/ship/people</c>), and whether HomePort follows SHIP.
 /// </summary>
 internal sealed class ShipDirectorySettings
 {
     public const string Section = "shipDirectory";
+
+    /// <summary>Whether HomePort follows SHIP's people and groups. Off unless an Admin turned it on.</summary>
+    public bool On { get; set; }
 
     /// <summary>The SHIP the links were made with. Group ids mean nothing on another one.</summary>
     public string? Issuer { get; set; }
@@ -31,6 +33,46 @@ internal sealed class ShipLevelLink
     /// </summary>
     public List<ShipNestedGroup> Nested { get; set; } = [];
 }
+
+/// <summary>How far the copy of SHIP's feed is. Saved together with the copy, so a restored backup never has one without the other.</summary>
+internal sealed class ShipDirectoryState
+{
+    public const string Section = "shipDirectoryState";
+
+    /// <summary>The SHIP the copy came from. A cursor means nothing on another one.</summary>
+    public string? Issuer { get; set; }
+
+    public string? Cursor { get; set; }
+
+    /// <summary>When the cursor was saved. It's only saved with a change or once an hour, because SHIP takes a cursor for a day.</summary>
+    public DateTime? CursorAt { get; set; }
+
+    /// <summary>When everybody was last read, not only what changed.</summary>
+    public DateTime? SnapshotAt { get; set; }
+
+    /// <summary>
+    /// Losses that wait for an Admin because too many came at once. Each keeps waiting until it's approved or SHIP takes it
+    /// back, so approving some never lets the rest through by itself.
+    /// </summary>
+    public List<ShipHeldLoss> Held { get; set; } = [];
+
+    /// <summary>The accounts an Admin was told about because somebody in SHIP has the same user name.</summary>
+    public List<int> Matches { get; set; } = [];
+
+    /// <summary>The levels an Admin has already been told about, because a group is missing from SHIP's answer.</summary>
+    public List<ShipFrozenLevel> Frozen { get; set; } = [];
+}
+
+/// <summary>A HomePort level and the groups SHIP no longer lists that gave it.</summary>
+internal sealed class ShipFrozenLevel
+{
+    public int GroupId { get; set; }
+
+    public List<Guid> Missing { get; set; } = [];
+}
+
+/// <summary>An account that would lose access (<see cref="After"/> is null) or a better level.</summary>
+internal sealed record ShipHeldLoss(int UserId, int? After);
 
 internal sealed class ShipNestedGroup
 {

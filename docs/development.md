@@ -892,10 +892,19 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   with native radio buttons; its `MoreChoices` slot is where other features add answers such as Docked), which also says
   whether the address's host is a gated app with the HomePort bar on, and in which style (`GateConfig.Routes`,
   `GateRoute.InjectBar`, `GateRoute.BarStyle`).
+- **The Local account** (`Auth/LocalAccount.cs`, `Auth/LocalSignIn.cs`, `User.IsLocalAccount`): the emergency Admin for
+  when people sign in with SHIP. `PasswordSignIn.CheckPasswordAsync` treats it as an unknown name; only `LocalSignIn`
+  signs it in, with limits of its own. Anything new that disables, demotes, links or matches accounts must leave it
+  alone.
 - **Users and groups from SHIP** (`Auth/ShipDirectory`, preview only): `ShipFeed` reads a snapshot,
   `ShipSnapshotBuilder` refuses anything incomplete, and `ShipPlanner` works out the changes without a database.
   Nothing there writes an account. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
-  never takes the level away. `tests/HomePort.Tests/Oidc/FakeShipFeed.cs` is a made-up SHIP for tests.
+  never takes the level away. `ShipMode` holds what's different for accounts while HomePort follows SHIP, and the words
+  every refusal uses; pages show `Components/Admin/InShip.razor` where something is done in SHIP. `ShipAccountSignIn`
+  finds the account at sign-in, by id only. `ShipTies` answers whose account it is and whether they can get in: ask it
+  instead of working that out again. Whether a token is from SHIP is `ShipMode.IsShipAsync`, by the saved issuer and never
+  by the provider's id. Anything new that adds accounts, changes a name, level or password, or starts
+  a session must ask `ShipMode` first. `tests/HomePort.Tests/Oidc/FakeShipFeed.cs` is a made-up SHIP for tests.
 - **Links to apps** (tabs, app cards, the SHIP widget, the password portal's links) use `rel="noopener"` without
   `noreferrer`, so the app sees HomePort's origin (only that, by `Referrer-Policy`) and can tell the click came from it.
   Links to outside content (bookmarks, announcement text, RSS entries) keep `noreferrer`.
@@ -1314,7 +1323,9 @@ publish):
   upstream help content, Organizr's own pages and settings forms, mailing users) answer **501** with a "not supported
   in HomePort" message after the spec's level check, and never fetch or run anything.
 - Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
-  reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
+  reuse HomePort's own rules. **2FA**: `POST /2fa/google` first wants the person to confirm it's them
+  (`Auth/Oidc/SignInProof.cs`, as on the account page): `current_password` in the body, or what its 403 says to do. The
+  set-up then only works for that session and security stamp. It's kept for 15 minutes in the secret
   `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code
   against it, `PUT /2fa` turns 2FA on only after a checked code (or with `code` in its body) and answers the recovery
   codes once, `DELETE /2fa` needs a current or recovery code in its JSON body, counts towards the sign-in lockout, and checks

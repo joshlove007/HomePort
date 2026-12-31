@@ -238,9 +238,14 @@ internal static class UsersCompatEndpoints
         if (body.Has("password"))
         {
             var password = body.Text("password");
-            if (UserRules.CheckPassword(password) is { } error)
+            if ((user.IsLocalAccount ? LocalAccount.OnItsPage : UserRules.CheckPassword(password)) is { } error)
             {
                 return error;
+            }
+
+            if (await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken))
+            {
+                return Auth.ShipDirectory.ShipMode.PasswordInShip;
             }
 
             user.PasswordHash = UserRules.HashPassword(user, password!);

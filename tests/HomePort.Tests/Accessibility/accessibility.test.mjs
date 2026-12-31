@@ -227,3 +227,28 @@ test('a tab without the dot shows one only while its app is off, also when a che
   await check(null);
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
 });
+
+test('confirming in a new tab: a double click opens one, and a form only hears its own bad news', async () => {
+  const channels = [];
+  globalThis.BroadcastChannel = class { constructor() { channels.push(this); } close() {} };
+  globalThis.document = Object.assign(new Element(), { removeEventListener() {} });
+  const { listen } = await import('data:text/javascript,' + encodeURIComponent(source('confirm.js')));
+  const form = page => {
+    const heard = [];
+    const root = Object.assign(new Element(), { removeEventListener() {} });
+    listen(root, page, { invokeMethodAsync: async (_, result) => { heard.push(result); } });
+    const link = { closest: () => link };
+    const click = detail => { const event = { target: link, detail }; root.dispatch('click', event); return event.prevented === true; };
+    return { heard, click };
+  };
+  const first = form('aa');
+  const second = form('bb');
+  const say = data => channels.forEach(channel => channel.onmessage({ data }));
+  say({ result: 'failed', page: '' });
+  assert.deepEqual([first.heard, second.heard], [[null], [null]]);
+  assert.deepEqual([first.click(1), first.click(2), first.click(1)], [false, true, true]);
+  say({ result: 'failed', page: '' });
+  say({ result: 'mfa', page: 'bb' });
+  say({ result: 'ok', page: 'bb' });
+  assert.deepEqual([first.heard, second.heard], [[null, 'failed', null, 'ok'], [null, null, 'mfa', 'ok']]);
+});

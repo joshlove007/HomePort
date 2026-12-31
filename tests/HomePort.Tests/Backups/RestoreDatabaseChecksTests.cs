@@ -61,6 +61,116 @@ public sealed class RestoreDatabaseChecksTests
         Assert.Equal(2L, Scalar(path, "SELECT COUNT(*) FROM ApiTokens WHERE TrustedSince IS NULL"));
     }
 
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("INSERT INTO Users VALUES (1, '2027-01-01 00:00:00');", 0)]
+    [InlineData("INSERT INTO Users VALUES (1, '2026-12-01 00:00:00');", 1)]
+    [InlineData("INSERT INTO AuditLog VALUES ('apitoken.clear');", 1)]
+    [InlineData("INSERT INTO ApiTokens VALUES (1, 'another', 'read', NULL, '2027-06-01 00:00:00', NULL);", 1)]
+    [InlineData("", 0, "somebody else's key")]
+    [InlineData("", 1, "the archive's key")]
+    [InlineData("", 1, "a key of its secrets")]
+    [InlineData("", 0, "a backup of nothing")]
+    [InlineData("", 1, "a backup with the account")]
+    [InlineData("", 1, "a damaged backup")]
+    [InlineData("", 1, "a replaced database")]
+    [InlineData(null, 0)]
+    [InlineData(null, 1, "the archive's key")]
+    [InlineData(null, 1, "a backup with the account")]
+    public void Only_a_new_server_takes_the_archives_tokens_as_they_were(string? current, int revoked, string? found = null)
+    {
+        const string Schema = """
+            CREATE TABLE ApiTokens (Id INTEGER, TokenHash TEXT, Scopes TEXT, AllowedNetworks TEXT, Expires TEXT, Revoked TEXT);
+            CREATE TABLE Users (Id INTEGER, Created TEXT);
+            CREATE TABLE AuditLog (Action TEXT);
+            """;
+        const string Account = "INSERT INTO Users VALUES (1, '2026-12-01 00:00:00');";
+        using var archive = new TempDirectory();
+        using var server = new TempDirectory();
+        var (archived, secrets) = (Guid.NewGuid(), Guid.NewGuid());
+        var secret = System.Buffers.Text.Base64Url.EncodeToString([9, 240, 201, 240, .. secrets.ToByteArray(), .. new byte[40]]);
+        var restored = Database(archive, Schema + Account + $"""
+            INSERT INTO ApiTokens VALUES (1, 'hash', 'read', NULL, '2027-06-01 00:00:00', NULL);
+            CREATE TABLE Secrets (Name TEXT, ProtectedValue TEXT); INSERT INTO Secrets VALUES ('a', '{secret}'), ('b', 'not one');
+            """);
+        var archiveKeys = Directory.CreateDirectory(Path.Combine(archive.Path, "files", "keys")).FullName;
+        File.WriteAllText(Path.Combine(archiveKeys, $"key-{archived:D}.xml"), "<key/>");
+        var keys = Directory.CreateDirectory(Path.Combine(server.Path, "keys")).FullName;
+        var backup = Path.Combine(Directory.CreateDirectory(Path.Combine(server.Path, DatabaseSetup.BackupFolderName)).FullName, "homeport-20261201000000.db");
+        var previous = Path.Combine(Directory.CreateDirectory(Path.Combine(server.Path, BackupFolders.PreviousFolderName, "20261201000000")).FullName, DatabaseSetup.DatabaseFileName);
+        switch (found)
+        {
+            case "somebody else's key":
+                File.WriteAllText(Path.Combine(keys, $"key-{Guid.NewGuid():D}.xml"), "<key/>");
+                break;
+            case "the archive's key":
+                File.WriteAllText(Path.Combine(keys, $"key-{archived:D}.xml"), "<key/>");
+                break;
+            case "a key of its secrets":
+                File.WriteAllText(Path.Combine(keys, $"key-{secrets:D}.xml"), "<key/>");
+                break;
+            case "a damaged backup":
+                File.WriteAllText(backup, "not a database, though it's long enough to be taken for one");
+                break;
+            case not null:
+                using (var other = new TempDirectory())
+                {
+                    File.Copy(Database(other, Schema + (found == "a backup of nothing" ? "" : Account)), found == "a replaced database" ? previous : backup);
+                }
+
+                break;
+        }
+
+        var plan = RestoredTokens.Plan.Make(restored, current is null ? null : Database(server, Schema + current), server.Path, archiveKeys);
+        plan.Apply(restored, DateTime.UtcNow);
+
+        Assert.Equal(revoked, plan.Revoked.Count);
+        Assert.Equal((long)revoked, Scalar(restored, "SELECT COUNT(*) FROM ApiTokens WHERE Revoked IS NOT NULL"));
+    }
+
+    [Fact]
+    public void A_database_whose_damage_hides_what_it_had_is_no_new_server()
+    {
+        const string Schema = """
+            CREATE TABLE ApiTokens (Id INTEGER, TokenHash TEXT, Scopes TEXT, Expires TEXT, Revoked TEXT);
+            CREATE TABLE AuditLog (Action TEXT, Detail TEXT); CREATE INDEX Actions ON AuditLog (Action);
+            """;
+        using var archive = new TempDirectory();
+        using var server = new TempDirectory();
+        var restored = Database(archive, Schema + "INSERT INTO ApiTokens VALUES (1, 'hash', 'read', '2027-06-01 00:00:00', NULL);");
+        var current = Database(server, Schema);
+        Assert.Empty(RestoredTokens.Plan.Make(restored, current, server.Path, archive.Path).Revoked);
+
+        // Everything it's asked still answers: the search for audit entries only needs the index.
+        RestoreApplyTests.Damage(current, "AuditLog");
+        var plan = RestoredTokens.Plan.Make(restored, current, server.Path, archive.Path);
+
+        Assert.Single(plan.Revoked);
+        Assert.StartsWith("This server's database was damaged", plan.Warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_archive_from_before_tokens_had_networks_cant_lift_a_limit()
+    {
+        using var archive = new TempDirectory();
+        using var server = new TempDirectory();
+        var restored = Database(archive, """
+            CREATE TABLE apitokens (Id INTEGER, TokenHash TEXT, Scopes TEXT, Expires TEXT, Revoked TEXT);
+            INSERT INTO apitokens VALUES (1, 'limited', 'read', '2027-06-01 00:00:00', NULL), (2, 'free', 'read', '2027-06-01 00:00:00', NULL);
+            """);
+        var current = Database(server, """
+            CREATE TABLE ApiTokens (Id INTEGER, TokenHash TEXT, Scopes TEXT, AllowedNetworks TEXT, Expires TEXT, Revoked TEXT, UserId INTEGER);
+            INSERT INTO ApiTokens VALUES (1, 'limited', 'read', '192.168.1.0/24', '2027-06-01 00:00:00', NULL, 1), (2, 'free', 'read', NULL, '2027-06-01 00:00:00', NULL, 1);
+            CREATE TABLE Users (Id INTEGER, GroupId INTEGER); INSERT INTO Users VALUES (1, 0);
+            """);
+
+        var plan = RestoredTokens.Plan.Make(restored, current, server.Path, archive.Path);
+        plan.Apply(restored, DateTime.UtcNow);
+
+        Assert.Single(plan.Revoked);
+        Assert.Equal(1L, Scalar(restored, "SELECT COUNT(*) FROM ApiTokens WHERE TokenHash = 'limited' AND Revoked IS NOT NULL"));
+    }
+
     [Fact]
     public void Tokens_that_never_expire_get_an_end_date_after_a_restore()
     {

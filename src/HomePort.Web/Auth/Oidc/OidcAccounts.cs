@@ -182,7 +182,8 @@ internal static partial class OidcAccounts
             // The sign-in may already track this account from before the lock; what counts is the row as it is now.
             await db.Entry(user).ReloadAsync(cancellationToken);
             CheckCanSignIn(user);
-            if (updateGroups && mappedGroup is { } group)
+            // While HomePort follows SHIP, only the level links decide.
+            if (updateGroups && mappedGroup is { } group && !await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
             {
                 await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken, liveSessionId);
                 await db.SaveChangesAsync(cancellationToken);
@@ -197,7 +198,7 @@ internal static partial class OidcAccounts
     /// </summary>
     public static async Task<int> GroupAfterMappingAsync(HomePortDb db, OidcSettings settings, User user, int? mappedGroup, bool updateGroups, CancellationToken cancellationToken)
     {
-        if (!updateGroups || mappedGroup is not { } mapped)
+        if (!updateGroups || mappedGroup is not { } mapped || await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
         {
             return user.GroupId;
         }
@@ -310,6 +311,10 @@ internal static partial class OidcAccounts
     {
         var user = await db.Users.FindAsync([userId], cancellationToken) ?? throw new OidcSignInException(OidcErrors.CannotLink);
         CheckCanSignIn(user);
+        if (user.IsLocalAccount)
+        {
+            throw new OidcSignInException(LocalAccount.NoOtherSignIn);
+        }
 
         var existing = await db.ExternalLogins.FirstOrDefaultAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);

@@ -93,6 +93,7 @@ internal static class SessionDisplay
     {
         null or "" => null,
         Auth.PasswordSignIn.LocalMethod => "Password",
+        Auth.LocalAccount.Method => "Local account",
         Auth.PasswordSignIn.LdapMethod => "Directory password",
         _ when method.StartsWith("oidc:", StringComparison.Ordinal) => $"Single sign-on ({method["oidc:".Length..]})",
         _ => method,

@@ -118,6 +118,11 @@ internal static class InviteRules
             return (null, AdminError.NotAuthorized);
         }
 
+        if (await Auth.ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return (null, Auth.ShipDirectory.ShipMode.AddInShip);
+        }
+
         var name = request.Name?.Trim();
         if (name is { Length: > NameLimit })
         {
@@ -262,6 +267,7 @@ internal static class InviteRules
     {
         var store = services.GetRequiredService<SettingsStore>();
         return (await ReadSettingsAsync(store, cancellationToken)).Enabled &&
+               !await Auth.ShipDirectory.ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken) &&
                (await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Mode != LdapSettings.External;
     }
 

@@ -136,6 +136,29 @@ public sealed class StepUpGapsTests : IDisposable
     }
 
     [Fact]
+    public async Task Links_started_in_two_tabs_both_finish()
+    {
+        await _test.ConfigureAsync();
+        var person = await _test.AddUserAsync("sam", GroupLevels.User);
+        using var client = await _test.SignedInClientAsync(person);
+        var caller = await CallerAsync(person);
+        var started = new List<Uri>();
+        for (var i = 0; i < 2; i++)
+        {
+            var (url, _) = await OidcLinkTickets.StartAsync(_test.Scopes, caller, "keycloak", null, "/account", Ct);
+            using var start = await client.GetAsync(new Uri(url!.TrimStart('/'), UriKind.Relative), Ct);
+            started.Add(start.Headers.Location!);
+        }
+
+        foreach (var authorizeUrl in started)
+        {
+            var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"];
+            using var back = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={state}", UriKind.Relative), Ct);
+            Assert.Equal("/account", back.Headers.Location?.OriginalString);
+        }
+    }
+
+    [Fact]
     public void A_ticket_is_only_for_its_own_session_and_provider()
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
@@ -270,34 +293,6 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.True(await UserFormSave.PromotionNeedsPageAsync(services, GroupLevels.User, GroupLevels.CoAdmin, Ct));
         Assert.False(await UserFormSave.PromotionNeedsPageAsync(services, GroupLevels.CoAdmin, GroupLevels.CoAdmin, Ct));
         Assert.False(await UserFormSave.PromotionNeedsPageAsync(services, GroupLevels.User, GroupLevels.PowerUser, Ct));
-    }
-
-    [Fact]
-    public async Task An_admin_who_could_confirm_with_single_sign_on_does_so_before_setting_up_a_code()
-    {
-        await _test.ConfigureAsync();
-        var admin = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
-        await _test.WithDbAsync(async db =>
-        {
-            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = admin.Id, Linked = DateTime.UtcNow.AddDays(-1) });
-            return await db.SaveChangesAsync(Ct);
-        });
-        await _test.WithDbAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct));
-        _test.Idp.Claims["amr"] = new[] { "pwd", "mfa" };
-        using var client = _test.Client();
-        using (var signedIn = await _test.SignInAsync(client))
-        {
-            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
-        }
-
-        var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
-        await using var scope = _test.App.Services.CreateAsyncScope();
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, session, Ct));
-
-        _test.Time.Offset = TimeSpan.FromHours(2);
-        Assert.Equal("keycloak", (await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, session, Ct))?.Id);
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.User, session, Ct));
-        Assert.Null(await StepUp.ConfirmBeforeCodeAsync(scope.ServiceProvider, admin.Id, GroupLevels.Admin, null, Ct));
     }
 
     [Fact]

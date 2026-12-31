@@ -188,6 +188,48 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
     }
 
     [Theory]
+    [InlineData("revoked", "auth.token-revoked")]
+    [InlineData("expired", "auth.token-expired")]
+    [InlineData("revoked and expired", "auth.token-revoked")]
+    [InlineData("expired, disabled admin", "auth.token-expired")]
+    [InlineData("disabled admin", "auth.token-refused")]
+    [InlineData("other network", "auth.token-refused")]
+    [InlineData("cleared", "auth.token-refused")]
+    [InlineData("revoked, throttled address", "auth.token-refused")]
+    public async Task A_refused_token_says_whether_it_was_revoked_or_expired(string how, string code)
+    {
+        var (token, id, owner) = await AgentAsync(AgentScopes.Read);
+        await _factory.UpdateAsync(async db =>
+        {
+            var row = await db.ApiTokens.SingleAsync(t => t.Id == id, Cancel);
+            row.Revoked = how.StartsWith("revoked", StringComparison.Ordinal) ? DateTime.UtcNow : null;
+            row.Expires = how.Contains("expired", StringComparison.Ordinal) ? DateTime.UtcNow.AddMinutes(-1) : row.Expires;
+            row.AllowedNetworks = how == "other network" ? "192.0.2.0/24" : null;
+            (await db.Users.SingleAsync(u => u.Id == owner.Id, Cancel)).Disabled = how.Contains("disabled", StringComparison.Ordinal);
+            if (how == "cleared")
+            {
+                db.ApiTokens.Remove(row);
+            }
+
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var client = _factory.AnonymousClient();
+        var address = $"198.19.{id % 250}.7";
+        if (how.EndsWith("throttled address", StringComparison.Ordinal))
+        {
+            for (var i = 0; i < ApiTokenAuth.FailureLimit; i++)
+            {
+                using var wrong = await client.SendAsync(Request(HttpMethod.Get, "/api/admin/v1/overview", "hp_" + new string('x', 43), address), Cancel);
+            }
+        }
+
+        using var response = await client.SendAsync(Request(HttpMethod.Get, "/api/admin/v1/overview", token, address), Cancel);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(code, (await ProblemAsync(response)).GetProperty("code").GetString());
+    }
+
+    [Theory]
     [InlineData(GroupLevels.Admin, "/api/admin/v1/diagnostics", HttpStatusCode.OK)]
     [InlineData(GroupLevels.CoAdmin, "/api/admin/v1/overview", HttpStatusCode.OK)]
     [InlineData(GroupLevels.CoAdmin, "/openapi/v1.json", HttpStatusCode.OK)]
@@ -469,7 +511,7 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
             var from = $"198.18.{i + 1}.{id % 200 + 1}";
             using var response = await client.SendAsync(Request(HttpMethod.Get, "/api/admin/v1/overview", token, from), Cancel);
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-            Assert.Equal("auth.token-refused", (await ProblemAsync(response)).GetProperty("code").GetString());
+            Assert.Equal("auth.token-revoked", (await ProblemAsync(response)).GetProperty("code").GetString());
         }
 
         var entries = (await _factory.AuditAsync("api.refused")).Concat(await _factory.AuditAsync("apitoken.refused"))

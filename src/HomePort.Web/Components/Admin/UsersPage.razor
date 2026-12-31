@@ -5,6 +5,7 @@
 @inherits AdminPage
 @using HomePort.Web.Admin
 @using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Auth.ShipDirectory
 @using HomePort.Web.Components.Admin.Oidc
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Identity
@@ -20,9 +21,24 @@
 <BrowserZone>
 <AdminPageShell Title="Users" Wide="true" Description="Everyone who can sign in to HomePort, their group and how they sign in.">
 <Actions>
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
+    @if (!_following)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
+    }
 </Actions>
 <ChildContent>
+
+<InShip Address="@_shipAddress">
+    People, their names and their level come from SHIP. Add or change them there.
+    @if (CallerIsAdmin)
+    {
+        <MudLink Href="@ShipMode.PagePath">Settings</MudLink><text> · </text>
+    }
+</InShip>
+@if (_shipProblem is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-4">@_shipProblem</MudAlert>
+}
 
 <div class="hp-access-filters">
     <MudTextField T="string" @bind-Value="_search" Placeholder="Search by name or email" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
@@ -77,13 +93,17 @@
                         {
                             <span class="hp-access-pill">You</span>
                         }
+                        @if (context.User.IsLocalAccount)
+                        {
+                            <span class="hp-access-pill" title="Emergency Admin account, signs in only at @LocalAccount.SignInPath">Local account</span>
+                        }
                         @if (context.User.Locked)
                         {
                             <span class="hp-access-pill hp-access-pill-warn">Locked</span>
                         }
                         @if (context.User.Disabled)
                         {
-                            <span class="hp-access-pill hp-access-pill-error">Disabled</span>
+                            <span class="hp-access-pill hp-access-pill-error">@(_blocked.TryGetValue(context.User.Id, out var reason) ? ShipMode.Describe(reason) : "Disabled")</span>
                         }
                     </div>
                     @* The user name under the display name: what people sign in with and other apps see. *@
@@ -116,9 +136,9 @@
                 {
                     <span class="hp-access-pill hp-access-method"><MudIcon Icon="@Icons.Material.Outlined.Shield" Size="Size.Small" aria-hidden="true" />Two-factor</span>
                 }
-                @if (context.Methods.Count == 0)
+                @if (context.Methods.Count == 0 && !(_following && context.User.Disabled))
                 {
-                    <span class="hp-access-pill hp-access-pill-warn">No way to sign in yet</span>
+                    <span class="hp-access-pill hp-access-pill-warn">@(_following ? "Can't sign in with SHIP" : "No way to sign in yet")</span>
                 }
             </div>
         </MudTd>
@@ -188,6 +208,12 @@
     private HashSet<int> _twoFactor = [];
     private bool _directoryReady;
 
+    // While HomePort follows SHIP: the accounts SHIP gives no access, and why.
+    private bool _following;
+    private string? _shipProblem;
+    private string? _shipAddress;
+    private Dictionary<int, string> _blocked = [];
+
     // A docked app granted status, and whether HomePort's directory ids are objectGUIDs (Active Directory) it can ask about.
     private DockStatusSource? _status;
     private bool _objectGuids;
@@ -232,6 +258,15 @@
             return (await DockStatus.FindAsync(db, store, Caller.GroupId, new Uri(Navigation.BaseUri), CancellationToken.None, scope.ServiceProvider), ldap.DirectoryType == "activeDirectory");
         });
 
+        _following = await ReadAsync(db => ShipMode.IsOnAsync(db, CancellationToken.None));
+        _shipAddress = await ReadAsync(db => ShipMode.AddressAsync(db, CancellationToken.None));
+        _shipProblem = await ReadAsync(db => ShipMode.AddressProblemAsync(db, CancellationToken.None));
+        var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None)) : null;
+        // Nobody gets in with SHIP while the page says why not.
+        var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
+        _blocked = _following
+            ? await ReadAsync(db => db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).ToDictionaryAsync(a => a.UserId, a => a.BlockedReason!))
+            : [];
         _groups = loaded.Groups;
         _twoFactor = loaded.TwoFactor;
         _directoryReady = loaded.Directory?.UsedForSignIn == true;
@@ -249,18 +284,22 @@
                 // Stricter than editing: a co-admin can't sign out admins, co-admins or themselves here (see SessionConsole.CheckCanRevoke).
                 CanSignOut: SessionConsole.CheckCanRevoke(Caller, user) is null,
                 CallerIsAdmin,
-                HasPassword: UserRules.HasHomePortPassword(user),
-                HasTwoFactor: _twoFactor.Contains(user.Id),
-                CanLinkDirectory: _directoryReady && !directoryLinked,
-                CanMakeLocal: user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider),
-                HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)));
+                 HasPassword: UserRules.HasHomePortPassword(user) && !user.IsLocalAccount && !_following,
+                HasTwoFactor: _twoFactor.Contains(user.Id) && !user.IsLocalAccount,
+                CanLinkDirectory: _directoryReady && !_following && !directoryLinked && !user.IsLocalAccount,
+                CanMakeLocal: !_following && (user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider)),
+                HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)),
+                FollowsShip: _following && !user.IsLocalAccount);
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
             {
                 lastActive = login;
             }
 
-            return new UserRow(user, GroupName(user.GroupId), UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames, loaded.DirectoryOnly), lastActive, facts, UserMenu.For(facts));
+            var methods = ties is null
+                ? UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames, loaded.DirectoryOnly)
+                : UserSignInMethods.Following(user, ties.CanSignIn(user.Id), ship);
+            return new UserRow(user, GroupName(user.GroupId), methods, lastActive, facts, UserMenu.For(facts));
         })];
     }
 
@@ -348,6 +387,8 @@
             { d => d.CallerIsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Groups, _groups },
             { d => d.Managed, managed },
+            { d => d.LevelFromShip, _following && user is { IsLocalAccount: false } },
+            { d => d.BlockedReason, user is null ? null : _blocked.GetValueOrDefault(user.Id) },
             { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };

@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231071923_AddGatedAppShowOnStartPage";
+    public override string LastMigrationId => "20261231083316_AddShipDirectory";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1420,6 +1420,139 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.ToTable("Settings");
             });
 
+        modelBuilder.Entity("HomePort.Data.ShipAccount", b =>
+            {
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("Added")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
+                b.Property<bool?>("BeforeDisabled")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("BeforeDisplayName")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("BeforeEmail")
+                    .HasMaxLength(254)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("BeforeGroupId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("BeforeUsername")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("BlockedReason")
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("LastLossAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid?>("ShipId")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("UserId");
+
+                b.HasIndex("ShipId")
+                    .IsUnique();
+
+                b.ToTable("ShipAccounts");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ShipGroupMember", b =>
+            {
+                b.Property<Guid>("GroupId")
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("MemberId")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("IsGroup")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
+                b.HasKey("GroupId", "MemberId");
+
+                b.ToTable("ShipGroupMembers");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ShipGroupRow", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Hidden")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
+                b.Property<DateTime?>("MissingSince")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Name")
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RemovedReason")
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.ToTable("ShipGroups");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ShipPersonRow", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("ChangedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DisplayName")
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Email")
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Enabled")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
+                b.Property<bool>("Locked")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
+                b.Property<DateTime?>("MissingSince")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RemovedReason")
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Username")
+                    .IsRequired()
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.ToTable("ShipPeople");
+            });
+
         modelBuilder.Entity("HomePort.Data.SpeedtestResult", b =>
             {
                 b.Property<long>("Id")
@@ -1636,6 +1769,11 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(1000)
                     .HasColumnType("TEXT");
 
+                b.Property<bool>("IsLocalAccount")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false);
+
                 b.Property<DateTime?>("LastLogin")
                     .HasColumnType("TEXT");
 
@@ -1787,6 +1925,15 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ShipAccount", b =>
+            {
+                b.HasOne("HomePort.Data.User", null)
+                    .WithOne()
+                    .HasForeignKey("HomePort.Data.ShipAccount", "UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("HomePort.Data.SyncSkip", b =>

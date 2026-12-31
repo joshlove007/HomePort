@@ -57,6 +57,10 @@ internal static partial class AuditText
     {
         ["signin.ok"] = "Signed in",
         ["signin.failed"] = "Sign-in failed",
+        [Auth.LocalAccount.UsedAction] = "Signed in with the Local account",
+        [Auth.LocalAccount.WrongCodeAction] = "Right Local account password, wrong code",
+        [Auth.LocalAccount.DeletedAction] = "Deleted the Local account",
+        [Auth.LocalAccount.RenewedAction] = "Set up the Local account again",
         ["signin.blocked"] = "Sign-in locked out after failures",
         ["signin.oidc"] = "Signed in with single sign-on",
         ["signin.recovery-code"] = "Signed in with a recovery code",
@@ -92,6 +96,14 @@ internal static partial class AuditText
         ["oidc.link-admins"] = "Let single sign-on link admin accounts",
         ["oidc.provider"] = "Changed a single sign-on provider",
         ["oidc.global"] = "Changed who may sign in with single sign-on",
+        ["oidc.ship-read-failed"] = "Couldn't read people and groups from SHIP",
+        ["oidc.ship-read-works"] = "Could read people and groups from SHIP again",
+        ["oidc.ship-on"] = "Turned on users and groups from SHIP",
+        ["oidc.ship-off"] = "Turned off users and groups from SHIP",
+        ["oidc.ship-held"] = "Changes from SHIP are waiting for an Admin",
+        ["oidc.ship-match"] = "An Admin has to say whose account this is in SHIP",
+        ["oidc.ship-approved"] = "Approved changes from SHIP",
+        ["oidc.ship-frozen"] = "A group is missing from SHIP's answer",
         ["oidc.ship-levels"] = "Changed which SHIP groups give a level",
         ["oidc.admin-groups"] = "Let single sign-on make Admins or Co-Admins",
         ["oidc.link-start"] = "Confirmed linking a single sign-on account to an admin",
@@ -422,6 +434,7 @@ internal static partial class AuditText
     private static string Method(string method) => method switch
     {
         Auth.PasswordSignIn.LocalMethod => "Password",
+        Auth.LocalAccount.Method => "Local account",
         Auth.PasswordSignIn.LdapMethod => "Directory password",
         _ when method.StartsWith("oidc:", StringComparison.Ordinal) => $"{ProviderName(method["oidc:".Length..])}",
         _ => Capitalise(method),

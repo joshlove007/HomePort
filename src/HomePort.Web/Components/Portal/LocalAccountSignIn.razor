@@ -1,0 +1,64 @@
+@page "/signin/local"
+@layout SignInLayout
+@inject LocalSignIn SignIn
+@inject NavigationManager Navigation
+
+@* The Local account's own door (LocalAccount). Always the same page and the same answer, so it doesn't tell whether
+   there's such an account. *@
+<PageTitle>Local account · HomePort</PageTitle>
+<section class="hp-card hp-signin">
+    <h1>Local account</h1>
+    <p class="hp-signin-intro">For the emergency Admin account only, when signing in the usual way doesn't work. Every sign-in here sends a security alert.</p>
+
+    @if (_error is not null)
+    {
+        <p class="hp-signin-error" role="alert" id="@_error.Id">@_error.Message</p>
+    }
+
+    <form method="post" @formname="signin-local" @onsubmit="SignInAsync" class="hp-signin-form">
+        <AntiforgeryToken />
+        <label for="local-username">User name</label>
+        <input id="local-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false"
+               maxlength="@PasswordSignIn.MaxNameLength" required @attributes="@FormError.Attributes(_error, "local-username", first: true)" />
+        <label for="local-password">Password</label>
+        <input id="local-password" name="Password" type="password" autocomplete="current-password" maxlength="@PasswordSignIn.MaxPasswordLength" required />
+        <label for="local-code">Code from your authenticator app</label>
+        <input id="local-code" class="hp-signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="local-code-hint" required />
+        <p id="local-code-hint" class="hp-signin-hint">Lost your phone? Enter one of your recovery codes instead.</p>
+        <button type="submit" class="hp-button">Sign in</button>
+    </form>
+
+    <p class="hp-signin-links"><a href="@AuthSetup.SignInPath">Back to sign in</a></p>
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "signin-local")]
+    private string? Username { get; set; }
+
+    [SupplyParameterFromForm(FormName = "signin-local")]
+    private string? Password { get; set; }
+
+    [SupplyParameterFromForm(FormName = "signin-local")]
+    private string? Code { get; set; }
+
+    private FormError? _error;
+
+    private async Task SignInAsync()
+    {
+        switch (await SignIn.SignInAsync(HttpContext, Username, Password, Code, HttpContext.RequestAborted))
+        {
+            case SignInStatus.Success:
+                Navigation.NavigateTo("/");
+                break;
+            case SignInStatus.LockedOut:
+                _error = new FormError("local-error", "Too many attempts from your address. Wait 15 minutes, or try from another network.", "local-username");
+                break;
+            default:
+                _error = new FormError("local-error", "That didn't work. Check the user name, the password and the code.", "local-username");
+                break;
+        }
+    }
+}

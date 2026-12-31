@@ -270,22 +270,22 @@ public sealed class AddressCookieTests
         Assert.Equal(Plain, SignInLinks.PortalBase(old));
         Assert.Equal(Plain + "/", OidcFlow.BaseUrl(old));
         Assert.Equal(GateHandshake.HostCookie, GateHandshake.CookieName(Request("http", "app.example.test"), GateHandshake.HostCookie));
-        FlowCookies.Append(old, OidcPending.Cookie, "a", new CookieOptions());
-        Assert.StartsWith(OidcPending.Cookie + "=a", old.Response.Headers.SetCookie.ToString(), StringComparison.Ordinal);
+        FlowCookies.Append(old, OidcPending.CookiePrefix, "a", new CookieOptions());
+        Assert.StartsWith(OidcPending.CookiePrefix + "=a", old.Response.Headers.SetCookie.ToString(), StringComparison.Ordinal);
 
         var tried = Request("https", Host);
         Assert.Equal(Secure, SignInLinks.PortalBase(tried));
         Assert.Equal(Secure + "/", OidcFlow.BaseUrl(tried));
         Assert.Equal("__Host-" + GateHandshake.HostCookie, GateHandshake.CookieName(Request("https", "app.example.test"), GateHandshake.HostCookie));
-        FlowCookies.Append(tried, OidcPending.Cookie, "b", new CookieOptions());
+        FlowCookies.Append(tried, OidcPending.CookiePrefix, "b", new CookieOptions());
         var name = tried.Response.Headers.SetCookie.ToString().Split('=')[0];
-        Assert.NotEqual(OidcPending.Cookie, name);
+        Assert.NotEqual(OidcPending.CookiePrefix, name);
 
         // Confirmed halfway through a sign-in: the callback still finds what it started with.
         options.Apply(Snapshot(null));
         var back = Request("https", Host);
         back.Request.Headers.Cookie = name + "=b";
-        Assert.Equal("b", FlowCookies.Read(back, OidcPending.Cookie));
+        Assert.Equal("b", FlowCookies.Read(back, OidcPending.CookiePrefix));
         Assert.Equal(Secure, SignInLinks.PortalBase(Request("http", Host + ":8080")));
 
         // Two addresses with the same scheme are told apart by the whole origin.
