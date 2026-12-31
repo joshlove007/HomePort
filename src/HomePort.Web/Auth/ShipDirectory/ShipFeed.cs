@@ -125,6 +125,12 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
             LogFailed(logger, ShipFeedFailure.BadAnswer);
             throw ShipSnapshotBuilder.Bad("a page is too large");
         }
+        catch (InvalidOperationException)
+        {
+            // Text with half a character in it (a lone surrogate), in any field of any answer.
+            LogFailed(logger, ShipFeedFailure.BadAnswer);
+            throw ShipSnapshotBuilder.Bad("it has text that can't be read");
+        }
         catch (Exception exception) when (exception is HttpRequestException || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             LogUnreachable(logger, exception);

@@ -226,20 +226,26 @@ people and groups in SHIP. It's a preview for now: it never changes an account, 
    groups count too. Saving keeps only these choices.
 
 **Who is who.** An account that has signed in with SHIP, or that came from the same directory, is matched by its id
-there. Any other account is matched by its user name, if HomePort trusts that name. Admins and Co-Admins matched that
-way are marked, so you can check them. A matching email address is only a hint. If SHIP gives an old user name to
-somebody new, the preview shows it as something to sort out, and the new person never gets the old account.
+there, also when SHIP's address has changed since. Any other account is matched by its user name, if HomePort trusts
+that name. Admins and Co-Admins matched that way are marked, so you can check them. A matching email address is only a
+hint. If SHIP gives an old user name to somebody new, the preview shows it as something to sort out, and the new
+person never gets the old account. If none of the ids HomePort knows is in SHIP's answer, SHIP is probably connected
+to a different directory, and the page says so.
 
 **What following SHIP will mean.** Someone disabled in SHIP loses access; a lockout there only blocks new sign-ins.
 Someone in none of the linked groups gets no access, shown as **Not in a linked group**. A user name changed in SHIP
 changes in HomePort too, so apps that know people by user name may see a new person. If somebody else in HomePort
 already has the new name, or it's longer than 100 characters, the old one stays and the preview shows it as something
-to sort out.
+to sort out. That only stops the rename: someone who is disabled in SHIP or loses a level still does.
+
+**The list** starts with what matters most: people who would lose access or get a lower level, then new Admins and
+Co-Admins, Admins and Co-Admins matched by user name, and what needs sorting out. Search by name to find someone.
 
 **When a group is missing.** If SHIP no longer lists a level's group, or a group that was inside it when you saved the
-levels, the page says so. People who could lose a level because of that are shown under **Can't tell yet** and keep it.
-Fix the group in SHIP, or tick that you took it out on purpose and save. HomePort only knows about groups that were
-inside when you last saved.
+levels, the page says so. People who could lose a level because of that are shown under **Can't tell yet** and keep
+it. Fix the group in SHIP, or tick that you took it out on purpose and save. The tick only covers the groups it names:
+if another one goes missing before you save, you have to look again. HomePort only knows about groups that were inside
+when you last saved.
 
 **Service accounts.** If SHIP lets everyone use HomePort, that includes service accounts (older SHIPs also send Windows'
 own Administrator and Guest). Anyone new without an email address is listed first and marked, so you can spot them. To
@@ -250,7 +256,7 @@ HomePort throws the whole answer away and says what to fix. If something changes
 again, up to three times.
 
 The page also lists what would stop working, such as signing in with a HomePort password and API tokens whose owner
-would no longer be an Admin.
+would no longer be an Admin. Saving the levels writes each level and its group, before and after, to the audit log.
 
 ### The Local account
 

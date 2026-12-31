@@ -268,7 +268,7 @@ internal static class AdminCommands
         AdminError? error = null;
         await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
         {
-            (codes, error) = await LocalAccount.SaveAsync(AdminCall.ForCommandLine(scope), command.User, password, secret, null, null, CancellationToken.None);
+            (codes, error) = await LocalAccount.SaveAsync(AdminCall.ForCommandLine(scope), command.User, password!, secret, null, null, CancellationToken.None);
             return error;
         }, CancellationToken.None));
         if (error is not null)

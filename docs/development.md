@@ -823,6 +823,15 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
   and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only
   `{"state": "up"|"down"|"unknown"}`, never a status code, body or timing, and nothing is audited.
+- **Up/down dots.** A tab with "Show whether it's up or down" on (`Tab.Ping`) whose app the gate checks, proxied or
+  forward-auth, has a dot on its icon in the sidebar, the launcher and the front door's start page (`MenuTab.Health`,
+  `TabLink.razor`). It repeats what `GateHealth`'s last round saw (unknown before the first one, and after a timeout), so
+  a tab the gate doesn't check has no dot and nothing is contacted for it. The tab's address must be the app's, with
+  HomePort's own scheme and port (another port is another service, `PortalMenu.HealthRouteFor`), and the gate must let the
+  person in there (`GateRules.LetsIn`); `Tab.PingUrl` is only kept for the
+  Organizr-compatible routes and the API. Each state has its own shape, and its words follow the name for screen readers.
+  `portal.js` asks `GET /api/tabs/health` (`{"<tab id>": "up"|"down"|"unknown"}`, the caller's own tabs only) once a
+  minute while the page is visible; that request never renews the session cookie or counts as "Last active" (`SessionCookie.IsUnattended`). No answer turns the dots to unknown.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
   `portal.js` shows the failure panel straight away instead of loading the app ("<app> can't be shown inside

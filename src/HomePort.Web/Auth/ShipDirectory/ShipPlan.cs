@@ -1,9 +1,16 @@
 namespace HomePort.Web.Auth.ShipDirectory;
 
-/// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: every SHIP person it's already tied to.</summary>
+/// <summary>A HomePort account as the plan needs it. <paramref name="ShipIds"/>: every SHIP person it's tied to at SHIP's address of today, or by the directory's id.</summary>
 internal sealed record ShipPlanAccount(
     int Id, string Username, string? PrincipalName, string? Email, int GroupId, bool Disabled, bool NameTrusted, bool HasOwnPassword, IReadOnlyList<Guid> ShipIds,
-    IReadOnlyList<string> Tokens, bool IsLocal = false);
+    IReadOnlyList<string> Tokens, bool IsLocal = false)
+{
+    /// <summary>
+    /// People it was tied to at another address of SHIP. The objectGUID stays the same when only the address changes, so
+    /// one that's in the feed counts. One that isn't still means the account belongs to somebody: its name matches nobody.
+    /// </summary>
+    public IReadOnlyList<Guid> OldShipIds { get; init; } = [];
+}
 
 internal enum ShipOutcome
 {
@@ -31,6 +38,12 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// <summary>An Admin or Co-Admin matched by name only: somebody has to look at it and tick it before the mode starts.</summary>
     public bool NeedsTick => ByName && Before <= HomePort.Data.GroupLevels.CoAdmin && Outcome != ShipOutcome.Conflict;
 
+    /// <summary>They keep the old user name, because somebody else has the new one or it's too long. It never decides their level.</summary>
+    public bool NameTaken { get; init; }
+
+    /// <summary>Whether an Admin has something to sort out before following could start.</summary>
+    public bool NeedsSorting => Outcome == ShipOutcome.Conflict || (NameTaken && After is not null);
+
     public string? Detail { get; init; }
 
     /// <summary>The name SHIP shows for them.</summary>
@@ -50,5 +63,8 @@ internal sealed record ShipLevelState(int GroupId, Guid ShipGroupId, string? Nam
 /// <summary>The whole preview. Working it out reads nothing and changes nothing.</summary>
 internal sealed record ShipPlan(IReadOnlyList<ShipPlanRow> Rows, IReadOnlyList<ShipLevelState> Levels, IReadOnlyList<(string Token, string Owner)> StoppedTokens, IReadOnlyList<string> PasswordUsers, bool HasAdmin)
 {
+    /// <summary>How many accounts know a SHIP id when none of those ids is in the answer: SHIP then reads another directory. Otherwise 0.</summary>
+    public int UnknownIds { get; init; }
+
     public IEnumerable<ShipPlanRow> Of(ShipOutcome outcome) => Rows.Where(r => r.Outcome == outcome);
 }

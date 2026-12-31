@@ -69,21 +69,19 @@
                                     <MudAutocomplete T="Guid?" Value="choice.ShipGroupId" ValueChanged="@(id => Pick(choice, id))" Label="@GroupLabels.Name(choice.GroupId, _groups)"
                                                      SearchFunc="SearchAsync" ToStringFunc="GroupName" Clearable="true" ResetValueOnEmptyText="true" MaxItems="50"
                                                      Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="@LevelText(state)" />
-                                    @if (state is { Frozen: true })
+                                    @if (state is { Frozen: true } || Missing(choice).Count > 0)
                                     {
-                                        <MudAlert Severity="Severity.Warning" Class="mt-2">
-                                            @MissingText(state)
-                                            @if (!state.GroupMissing)
+                                        <MudAlert Severity="@(state is { Frozen: true } ? Severity.Warning : Severity.Info)" Class="mt-2">
+                                            @if (state is { Frozen: true })
                                             {
-                                                <MudCheckBox T="bool" Value="choice.AcceptMissing" ValueChanged="@(on => Accept(choice, on))" Dense="true"
-                                                             Label="I took it out on purpose. Its people may lose this level." />
+                                                @MissingText(state)
+                                            }
+                                            @if (Missing(choice).Count > 0)
+                                            {
+                                                <MudCheckBox T="bool" Value="choice.Accepted.Count > 0" ValueChanged="@(on => Accept(choice, on))" Dense="true"
+                                                             Label="@AcceptText(Missing(choice))" />
                                             }
                                         </MudAlert>
-                                    }
-                                    else if (choice.AcceptMissing)
-                                    {
-                                        <MudCheckBox T="bool" Value="true" ValueChanged="@(on => Accept(choice, on))" Dense="true"
-                                                     Label="I took the missing group out on purpose. Its people may lose this level." />
                                     }
                                 </div>
                             }
@@ -105,46 +103,54 @@
                     {
                         <MudAlert Severity="Severity.Warning" Class="mb-4">HomePort can't find an Admin in SHIP's answer. Link the @GroupLabels.Name(GroupLevels.Admin, _groups) level to a group with someone in it.</MudAlert>
                     }
-                    @foreach (var (outcome, title) in Sections)
+                    @if (plan.UnknownIds > 0)
                     {
-                        // Possible service accounts first, so they stand out before they get an account.
-                        var rows = plan.Of(outcome).OrderByDescending(r => r.MaybeNotAPerson).ToList();
-                        if (rows.Count == 0)
-                        {
-                            continue;
-                        }
-
-                        <MudCard Outlined="true" Class="mb-4">
+                        <MudAlert Severity="Severity.Warning" Class="mb-4">
+                            @Count(plan.UnknownIds, "account is", "accounts are") tied to a person in SHIP, but SHIP's answer has none of those people. SHIP is probably
+                            connected to a different directory now. HomePort doesn't match these accounts by user name, because the names may belong to other people.
+                        </MudAlert>
+                    }
+                    <MudTextField T="string" Value="_search" ValueChanged="Search" Immediate="true" DebounceInterval="250" Clearable="true" Label="Find a person"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4 hp-access-search" />
+                    @foreach (var section in _sections)
+                    {
+                        var rows = ShipPreview.Search(section.Rows, _search);
+                        var pages = (rows.Count + PageRows - 1) / PageRows;
+                        var page = Math.Clamp(_pages.GetValueOrDefault(section.Title, 1), 1, Math.Max(pages, 1));
+                        <MudCard Outlined="true" Class="mb-4" @key="section.Title">
                             <MudCardContent>
-                                <MudText Typo="Typo.subtitle1" HtmlTag="h3">@title (@rows.Count)</MudText>
-                                <MudSimpleTable Dense="true" Class="mt-2">
-                                    <thead><tr><th>Name</th><th>Now</th><th>With SHIP</th><th>Matched by</th><th>Note</th></tr></thead>
-                                    <tbody>
-                                        @foreach (var row in rows.Take(MaxRows))
-                                        {
-                                            <tr>
-                                                <td>@row.Name@(string.IsNullOrWhiteSpace(row.DisplayName) || row.DisplayName == row.Name ? null : $" ({row.DisplayName})")</td>
-                                                <td>@LevelName(row.Before)</td>
-                                                <td>@LevelName(row.After)</td>
-                                                <td>@(row.AccountId is null || row.ShipId is null ? "–" : row.ByName ? "User name" : "SHIP id")</td>
-                                                <td>
-                                                    @if (row.NeedsTick)
-                                                    {
-                                                        <strong>Check that this is the same person. </strong>
-                                                    }
-                                                    @if (row.MaybeNotAPerson)
-                                                    {
-                                                        <strong>No email address: is this a person? It may be a service account. </strong>
-                                                    }
-                                                    @row.Detail
-                                                </td>
-                                            </tr>
-                                        }
-                                    </tbody>
-                                </MudSimpleTable>
-                                @if (rows.Count > MaxRows)
+                                <MudText Typo="Typo.subtitle1" HtmlTag="h3">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText>
+                                @if (rows.Count > 0)
                                 {
-                                    <MudText Typo="Typo.caption" Class="mud-text-secondary">The first @MaxRows of @rows.Count.</MudText>
+                                    <MudSimpleTable Dense="true" Class="mt-2 hp-ship-preview">
+                                        <thead><tr><th>Name</th><th>Now</th><th>With SHIP</th><th>Matched by</th><th>Note</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var row in rows.Skip((page - 1) * PageRows).Take(PageRows))
+                                            {
+                                                <tr>
+                                                    <td>@row.Name@(string.IsNullOrWhiteSpace(row.DisplayName) || row.DisplayName == row.Name ? null : $" ({row.DisplayName})")</td>
+                                                    <td data-label="Now">@LevelName(row.Before)</td>
+                                                    <td data-label="With SHIP">@LevelName(row.After)</td>
+                                                    <td data-label="Matched by">@(row.AccountId is null || row.ShipId is null ? "–" : row.ByName ? "User name" : "SHIP id")</td>
+                                                    <td class="hp-ship-preview-note">
+                                                        @if (row.NeedsTick)
+                                                        {
+                                                            <strong>Check that this is the same person. </strong>
+                                                        }
+                                                        @if (row.MaybeNotAPerson)
+                                                        {
+                                                            <strong>No email address: is this a person? It may be a service account. </strong>
+                                                        }
+                                                        @row.Detail
+                                                    </td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </MudSimpleTable>
+                                }
+                                @if (pages > 1)
+                                {
+                                    <MudPagination Count="pages" Selected="page" SelectedChanged="@(to => _pages[section.Title] = to)" Class="mt-2" aria-label="@($"Pages of {section.Title}")" />
                                 }
                             </MudCardContent>
                         </MudCard>
@@ -179,20 +185,7 @@
 @code {
     public const string Path = "/admin/oidc/ship/people";
 
-    // A preview is for looking through, not for paging 20,000 people over a circuit.
-    private const int MaxRows = 200;
-
-    private static readonly (ShipOutcome Outcome, string Title)[] Sections =
-    [
-        (ShipOutcome.Conflict, "Needs sorting out first"),
-        (ShipOutcome.CantTell, "Can't tell yet"),
-        (ShipOutcome.LosesAccess, "Would lose access"),
-        (ShipOutcome.NotInLinkedGroup, "Not in a linked group"),
-        (ShipOutcome.LevelChange, "Would change level"),
-        (ShipOutcome.NewAccount, "Would get an account"),
-        (ShipOutcome.StaysDisabled, "Stays disabled"),
-        (ShipOutcome.NoChange, "Keeps the same level"),
-    ];
+    private const int PageRows = 50;
 
     private sealed class Choice
     {
@@ -200,7 +193,8 @@
 
         public Guid? ShipGroupId { get; set; }
 
-        public bool AcceptMissing { get; set; }
+        /// <summary>The missing groups that were on the page when the Admin ticked them as taken out on purpose.</summary>
+        public List<Guid> Accepted { get; set; } = [];
     }
 
     private FormSnapshot? _saved;
@@ -211,6 +205,10 @@
     private string? _issuer;
     private ShipLocalState? _local;
     private ShipPlan? _plan;
+    private List<ShipPreviewSection> _sections = [];
+    private readonly Dictionary<string, int> _pages = [];
+    private string? _search;
+    private Dictionary<int, List<ShipNestedGroup>> _missing = [];
     private string? _problem;
     private bool _busy;
     private bool _reading;
@@ -223,7 +221,7 @@
     private (AdminStatus Status, string? Label, string? Detail) State =>
         _problem is not null ? (AdminStatus.Problem, null, "SHIP couldn't be read")
         : _plan?.Levels.Any(l => l.Frozen) == true ? (AdminStatus.Problem, null, "a group is missing")
-        : _plan?.Of(ShipOutcome.Conflict).Any() == true ? (AdminStatus.Problem, null, "some people need sorting out")
+        : _plan?.Rows.Any(r => r.NeedsSorting) == true ? (AdminStatus.Problem, null, "some people need sorting out")
         : _stored.Links.Count == 0 ? (AdminStatus.NeedsSetup, null, "no levels linked yet")
         : (AdminStatus.Off, null, "preview only");
 
@@ -257,6 +255,16 @@
                 _local = await ReadAsync(db => ShipDirectoryAdmin.LocalStateAsync(db, new SettingsStore(db, Time), _issuer!, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
             }
 
+            FindMissing();
+            // A tick only counts for the groups that were on the page. Another set has to be looked at again.
+            if (_snapshot is not null)
+            {
+                foreach (var choice in _choices.Where(c => !ShipDirectoryAdmin.StillAccepted(c.Accepted, Missing(c))))
+                {
+                    choice.Accepted = [];
+                }
+            }
+
             Replan();
         }
         finally
@@ -265,23 +273,40 @@
         }
     }
 
-    private IEnumerable<ShipLinkChoice> Chosen => _choices.Where(c => c.ShipGroupId is not null).Select(c => new ShipLinkChoice(c.GroupId, c.ShipGroupId!.Value, c.AcceptMissing));
+    private IEnumerable<ShipLinkChoice> Chosen => _choices.Where(c => c.ShipGroupId is not null).Select(c => new ShipLinkChoice(c.GroupId, c.ShipGroupId!.Value, c.Accepted));
 
-    private void Replan() =>
+    private void Replan()
+    {
+        FindMissing();
         _plan = _snapshot is null || _local is null ? null : ShipPlanner.Plan(_snapshot, ShipDirectoryAdmin.Draft(_stored, Chosen, _snapshot), _local.Accounts);
+        _sections = _plan is null ? [] : ShipPreview.Sections(_plan);
+        _pages.Clear();
+    }
+
+    private void FindMissing() =>
+        _missing = _snapshot is not { } snapshot ? []
+            : _choices.Where(c => c.ShipGroupId is not null).ToDictionary(c => c.GroupId, c => ShipDirectoryAdmin.CanAccept(_stored, c.GroupId, c.ShipGroupId!.Value, snapshot));
+
+    private List<ShipNestedGroup> Missing(Choice choice) => _missing.GetValueOrDefault(choice.GroupId) ?? [];
+
+    private void Search(string? text)
+    {
+        _search = text;
+        _pages.Clear();
+    }
 
     private void Pick(Choice choice, Guid? id)
     {
         if (choice.ShipGroupId != id)
         {
-            (choice.ShipGroupId, choice.AcceptMissing) = (id, false);
+            (choice.ShipGroupId, choice.Accepted) = (id, []);
             Replan();
         }
     }
 
     private void Accept(Choice choice, bool on)
     {
-        choice.AcceptMissing = on;
+        choice.Accepted = on ? [.. Missing(choice).Select(n => n.Id)] : [];
         Replan();
     }
 
@@ -337,7 +362,11 @@
     private static string MissingText(ShipLevelState state) =>
         state.GroupMissing
             ? $"SHIP no longer lists {Named(state.Name, state.ShipGroupId)}. It may have been renamed, deleted or taken off the list of groups HomePort may see. Nobody loses this level because of it. Put it back in SHIP, or pick another group here."
-            : $"SHIP no longer lists {string.Join(", ", state.MissingInside.Take(5).Select(n => Named(n.Name, n.Id)))}{(state.MissingInside.Count > 5 ? $" and {state.MissingInside.Count - 5} more" : null)} inside this group. People who had the level through it keep it. Check in SHIP whether it was renamed or left out by mistake.";
+            : $"SHIP no longer lists {string.Join(", ", state.MissingInside.Select(n => Named(n.Name, n.Id)))} inside this group. People who had the level through it keep it. Check in SHIP whether it was renamed or left out by mistake.";
+
+    // Names every group, because the tick is for exactly these.
+    private static string AcceptText(List<ShipNestedGroup> missing) =>
+        $"I took {string.Join(", ", missing.Select(n => Named(n.Name, n.Id)))} out on purpose. People who had this level through {(missing.Count == 1 ? "it" : "them")} may lose it.";
 
     private static string Named(string? name, Guid id) => name is null ? $"a group with id {id}" : $"\"{name}\"";
 

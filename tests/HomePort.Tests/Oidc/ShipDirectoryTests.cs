@@ -139,6 +139,9 @@ public sealed class ShipDirectoryTests : IDisposable
     [InlineData("""{"items":[{"type":"robot","id":"11111111-1111-1111-1111-111111111111"}],"next":null,"cursor":"c"}""")]
     [InlineData("""{"items":[{"type":"user","id":"11111111-1111-1111-1111-111111111111","username":"a","enabled":true},{"type":"group","id":"22222222-2222-2222-2222-222222222222","name":"g","members":["33333333-3333-3333-3333-333333333333"],"memberGroups":[]}],"next":null,"cursor":"c"}""")]
     [InlineData("""{"items":[{"type":"user","id":"11111111-1111-1111-1111-111111111111","username":"a","enabled":true}],"next":null}""")]
+    [InlineData("""{"items":[{"type":"user","id":"11111111-1111-1111-1111-111111111111","username":"a","enabled":true}],"next":null,"cursor":"\ud800"}""")]
+    [InlineData("""{"items":[{"type":"user","id":"11111111-1111-1111-1111-111111111111","username":"a","enabled":true}],"next":"\ud800","cursor":"c"}""")]
+    [InlineData("""{"error":"\ud800"}""")]
     [InlineData("<html>Down for maintenance</html>")]
     public async Task An_answer_that_breaks_the_contract_is_thrown_away_whole(string page)
     {
@@ -148,6 +151,16 @@ public sealed class ShipDirectoryTests : IDisposable
         var exception = await Assert.ThrowsAsync<ShipFeedException>(() => ReadAsync());
 
         Assert.Equal(ShipFeedFailure.BadAnswer, exception.Failure);
+    }
+
+    [Theory]
+    [InlineData("error")]
+    [InlineData("access_token")]
+    public async Task A_token_answer_that_cant_be_read_is_a_problem_too(string field)
+    {
+        _test.Ship.Instead = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"{{field}}":"\ud800"}""") };
+
+        Assert.Equal(ShipFeedFailure.BadAnswer, (await Assert.ThrowsAsync<ShipFeedException>(() => ReadAsync())).Failure);
     }
 
     [Fact]
@@ -214,6 +227,12 @@ public sealed class ShipDirectoryTests : IDisposable
 
         Assert.Equal([id], local.Accounts.Single(a => a.Username == "linked").ShipIds);
         Assert.Equal([id], local.Accounts.Single(a => a.Username == "directory").ShipIds);
+        Assert.Empty(local.Accounts.Single(a => a.Username == "linked").OldShipIds);
+
+        // The same link once SHIP has another address. Another provider's ids never count.
+        var moved = (await LocalAsync("https://new-ship.example.com")).Accounts.Single(a => a.Username == "linked");
+        Assert.Empty(moved.ShipIds);
+        Assert.Equal([id], moved.OldShipIds);
     }
 
     [Fact]
@@ -231,8 +250,69 @@ public sealed class ShipDirectoryTests : IDisposable
         Assert.Null(await SaveAsync(caller, _test.Ship.Snapshot(), new ShipLinkChoice(GroupLevels.Admin, admins), new ShipLinkChoice(GroupLevels.User, family)));
         Assert.Equal("Night shift", Assert.Single((await SavedAsync()).Links[0].Nested).Name);
 
-        Assert.Null(await SaveAsync(caller, _test.Ship.Snapshot(), new ShipLinkChoice(GroupLevels.Admin, admins, AcceptMissing: true)));
+        Assert.Null(await SaveAsync(caller, _test.Ship.Snapshot(), new ShipLinkChoice(GroupLevels.Admin, admins, [inner])));
         Assert.Empty(Assert.Single((await SavedAsync()).Links).Nested);
+    }
+
+    [Fact]
+    public async Task Accepting_a_missing_group_never_covers_one_that_goes_missing_later()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        var caller = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var first = _test.Ship.Group("Night A", [_test.Ship.Person("alex")]);
+        var second = _test.Ship.Group("Night B", [_test.Ship.Person("robin")]);
+        var admins = _test.Ship.Group("Admins", [_test.Ship.Person("root")], [first, second]);
+        Assert.Null(await SaveAsync(caller, _test.Ship.Snapshot(), new ShipLinkChoice(GroupLevels.Admin, admins)));
+        var ticked = new ShipLinkChoice(GroupLevels.Admin, admins, [first]);
+
+        _test.Ship.Drop(first);
+        _test.Ship.Drop(second);
+        var snapshot = _test.Ship.Snapshot();
+        var saved = await SavedAsync();
+
+        // The preview still holds the level for the group nobody ticked, and saving is refused.
+        Assert.Equal(second, Assert.Single(Assert.Single(ShipDirectoryAdmin.Draft(saved, [ticked], snapshot)).Nested).Id);
+        Assert.False(ShipDirectoryAdmin.StillAccepted([first], ShipDirectoryAdmin.CanAccept(saved, GroupLevels.Admin, admins, snapshot)));
+        Assert.Equal(409, (await SaveAsync(caller, snapshot, ticked))!.Status);
+        Assert.Equal(2, Assert.Single((await SavedAsync()).Links).Nested.Count);
+
+        Assert.Null(await SaveAsync(caller, snapshot, ticked with { Accepted = [second, first] }));
+        Assert.Empty(Assert.Single((await SavedAsync()).Links).Nested);
+        // Once nothing is missing there's nothing to accept.
+        Assert.Equal(409, (await SaveAsync(caller, snapshot, ticked))!.Status);
+    }
+
+    [Fact]
+    public async Task The_audit_log_names_each_level_with_its_group_before_and_after()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        var caller = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var inner = _test.Ship.Group("Night", []);
+        var admins = _test.Ship.Group("Admins", [_test.Ship.Person("root")], [inner]);
+        var family = _test.Ship.Group("Family \"x\"\n" + new string('y', 100), []);
+        var friends = _test.Ship.Group("Friends", []);
+        Assert.Null(await SaveAsync(caller, _test.Ship.Snapshot(), new(GroupLevels.Admin, admins), new(GroupLevels.User, family)));
+        _test.Ship.Drop(inner);
+        Assert.Null(await SaveAsync(caller, _test.Ship.Snapshot(), new(GroupLevels.Admin, admins, [inner]), new(GroupLevels.User, friends)));
+
+        var details = await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == ShipDirectoryAdmin.LinksAction).OrderBy(a => a.Id).Select(a => a.Detail!).ToListAsync(Ct));
+
+        Assert.Equal(2, details.Count);
+        Assert.Contains($"no group → \"Admins\" ({admins})", details[0], StringComparison.Ordinal);
+        Assert.Contains($"\"Night\" ({inner}) accepted as taken out", details[1], StringComparison.Ordinal);
+        Assert.Contains($"still \"Admins\" ({admins})", details[1], StringComparison.Ordinal);
+        Assert.Contains($"\"Family 'x' {new string('y', 53)}…\" ({family}) → \"Friends\" ({friends})", details[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Many_levels_go_over_more_than_one_audit_entry_and_none_is_cut_off()
+    {
+        var after = new ShipDirectorySettings { Links = [.. Enumerable.Range(1, 40).Select(i => new ShipLevelLink { GroupId = i, ShipGroupId = Guid.NewGuid(), Name = new string('n', 100) })] };
+
+        var entries = ShipDirectoryAdmin.AuditDetails(new(), after, [], []);
+
+        Assert.All(entries, entry => Assert.InRange(entry.Length, 1, 2000));
+        Assert.All(after.Links, link => Assert.Contains(entries, entry => entry.Contains(link.ShipGroupId.ToString(), StringComparison.Ordinal)));
     }
 
     [Fact]

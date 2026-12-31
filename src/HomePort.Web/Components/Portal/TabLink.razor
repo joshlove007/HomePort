@@ -5,29 +5,33 @@
     @switch (Tab.Kind)
     {
         case TabKind.NewWindow when Tab.SameWindow:
-            <a class="@LinkClass" href="@Tab.Url" rel="noopener" title="@Title">
+            <a class="@LinkClass" @attributes="HealthAttributes" href="@Tab.Url" rel="noopener" title="@Title">
                 @Icon
                 <span class="@NameClass">@Tab.Name</span>
+                @HealthText
             </a>
             break;
         case TabKind.NewWindow:
-            <a class="@LinkClass" href="@Tab.Url" target="_blank" rel="noopener" title="@Title">
+            <a class="@LinkClass" @attributes="HealthAttributes" href="@Tab.Url" target="_blank" rel="noopener" title="@Title">
                 @Icon
                 <span class="@NameClass">@Tab.Name</span>
+                @HealthText
                 <svg class="hp-newwindow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Filled.NorthEast)</svg>
                 <span class="hp-visually-hidden" lang="@Text.LanguageAttribute">@Text["NewWindow"]</span>
             </a>
             break;
         case TabKind.AdminSettings:
-            <a class="@LinkClass" href="/admin" title="@Title">
+            <a class="@LinkClass" @attributes="HealthAttributes" href="/admin" title="@Title">
                 @Icon
                 <span class="@NameClass">@Tab.Name</span>
+                @HealthText
             </a>
             break;
         default:
-            <a class="@LinkClass" href="@Href(Tab.Name)" data-hp-tab="@Tab.Name" title="@Title">
+            <a class="@LinkClass" @attributes="HealthAttributes" href="@Href(Tab.Name)" data-hp-tab="@Tab.Name" title="@Title">
                 @Icon
                 <span class="@NameClass">@Tab.Name</span>
+                @HealthText
             </a>
             break;
     }
@@ -58,7 +62,26 @@
     // Tile names are cut short, so the full name is a tooltip there.
     private string? Title => Tile || Large ? Tab.Name : null;
 
-    private RenderFragment Icon => @<span class="hp-icon-tile"><TabIconView Icon="Tab.Icon" /></span>;
+    // The dot sits on the icon's corner. Its shape differs per state as well as its colour (app.css picks the one to show);
+    // the same in words follows the name. portal.js keeps both current.
+    private RenderFragment Icon => @<span class="hp-icon-tile"><TabIconView Icon="Tab.Icon" />@if (Tab.Health is not null)
+        {
+            <svg class="hp-health" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true" focusable="false">
+                <circle class="hp-health-up" cx="6" cy="6" r="4" />
+                <path class="hp-health-down" d="M3 3l6 6M9 3l-6 6" />
+                <circle class="hp-health-unknown" cx="6" cy="6" r="3" />
+            </svg>
+        }</span>;
+
+    private RenderFragment HealthText => @<text>@if (Tab.Health is { } health)
+        {
+            <span class="hp-visually-hidden" lang="@Text.LanguageAttribute" data-hp-health-text data-up="@Text["AppUp"]" data-down="@Text["AppDown"]"
+                  data-unknown="@Text["AppUnknown"]">@Text[health switch { Reachability.Up => "AppUp", Reachability.Down => "AppDown", _ => "AppUnknown" }]</span>
+        }</text>;
+
+    private Dictionary<string, object>? HealthAttributes => Tab.Health is { } health
+        ? new() { ["data-hp-health"] = Tab.Tab.Id, ["data-health"] = TabsEndpoints.StateName(health) }
+        : null;
 
     public static string Href(string name) => "/tab/" + Uri.EscapeDataString(name);
 }

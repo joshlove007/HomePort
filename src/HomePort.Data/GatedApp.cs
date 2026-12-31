@@ -53,6 +53,50 @@ public sealed class GatePathRule
     public int? MinGroupId { get; set; }
 }
 
+/// <summary>Which way a <see cref="GateHeaderRule"/> works (stored as the name).</summary>
+public enum GateHeaderDirection
+{
+    /// <summary>On requests the gate sends to the app.</summary>
+    Request,
+
+    /// <summary>On the app's answers to the browser.</summary>
+    Response,
+}
+
+/// <summary>What a <see cref="GateHeaderRule"/> does (stored as the name).</summary>
+public enum GateHeaderAction
+{
+    /// <summary>Replaces the header, or adds it when it isn't there.</summary>
+    Set,
+
+    /// <summary>Adds a value next to any already there.</summary>
+    Add,
+
+    Remove,
+}
+
+/// <summary>A header a <see cref="GatedApp"/> gets or sends that the gate changes (docs/gate.md "Header rules"). Stored as JSON on the app.</summary>
+public sealed class GateHeaderRule
+{
+    public GateHeaderDirection Direction { get; set; }
+
+    public GateHeaderAction Action { get; set; }
+
+    [MaxLength(100)]
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The value; null for <see cref="GateHeaderAction.Remove"/> and, in the database, always null for a <see cref="Secret"/> one.</summary>
+    [MaxLength(4000)]
+    public string? Value { get; set; }
+
+    /// <summary>The value is a credential: it lives in <see cref="SecretStore"/> under <see cref="SecretKey"/>, never here.</summary>
+    public bool Secret { get; set; }
+
+    /// <summary>Random, new for every value typed; null while a secret has no value yet (a rule from an import file).</summary>
+    [MaxLength(32)]
+    public string? SecretKey { get; set; }
+}
+
 /// <summary>Whether the gate changes an app's answers so HomePort can show it in an iframe tab (stored as the number).</summary>
 public enum GateFraming
 {
@@ -130,6 +174,9 @@ public sealed class GatedApp
 
     /// <summary>Path prefixes with their own access rule, longest first, in any mode. Empty (the default) leaves the mode alone.</summary>
     public List<GatePathRule> PathRules { get; set; } = [];
+
+    /// <summary>Headers the gate adds, sets or removes, in order. Empty (the default) changes nothing.</summary>
+    public List<GateHeaderRule> HeaderRules { get; set; } = [];
 
     /// <summary>Sends the public host name to the backend instead of the backend's own.</summary>
     public bool PreserveHost { get; set; } = true;

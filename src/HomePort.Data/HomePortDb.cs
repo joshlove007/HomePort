@@ -279,6 +279,12 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
                 rules.ToJson();
                 rules.Property(r => r.Access).HasConversion<string>();
             });
+            app.ComplexCollection(a => a.HeaderRules, rules =>
+            {
+                rules.ToJson();
+                rules.Property(r => r.Direction).HasConversion<string>();
+                rules.Property(r => r.Action).HasConversion<string>();
+            });
         });
 
         modelBuilder.Entity<GateHandshakeCode>().HasIndex(c => c.Expires);

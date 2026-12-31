@@ -105,6 +105,58 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal("other", Assert.Single(plan.Of(ShipOutcome.LosesAccess)).Name);
     }
 
+    [Theory]
+    [MemberData(nameof(ShipRuleCases.Names), MemberType = typeof(ShipRuleCases))]
+    public void Rules_about_disabled_people_and_ship_ids_hold(string name)
+    {
+        using var rule = ShipRuleCases.Get(name);
+
+        var plan = ShipPlanner.Plan(rule.Ship.Snapshot(), rule.Links, rule.Accounts);
+
+        foreach (var (id, expected) in rule.Expected)
+        {
+            var row = Assert.Single(plan.Rows, r => r.AccountId == id);
+            Assert.Equal(expected, new ShipRuleExpected(row.After, row.ShipId));
+            var account = rule.Accounts.Single(a => a.Id == id);
+            Assert.Equal(account.GroupId == GroupLevels.Admin && expected.Level != GroupLevels.Admin, plan.StoppedTokens.Any(t => t.Owner == account.Username));
+        }
+    }
+
+    [Fact]
+    public void A_changed_address_is_said_and_a_different_directory_too()
+    {
+        var alex = _ship.Person("alex");
+        var family = _ship.Group("Family", [alex]);
+
+        var moved = Plan([Link(GroupLevels.User, family)], Account(1, "alex", GroupLevels.User) with { OldShipIds = [alex] });
+        Assert.Contains("address has changed", Assert.Single(moved.Rows).Detail, StringComparison.Ordinal);
+        Assert.Equal(0, moved.UnknownIds);
+
+        var other = Plan([Link(GroupLevels.User, family)], Account(1, "alex", GroupLevels.User) with { OldShipIds = [Guid.NewGuid()] }, Account(2, "robin", GroupLevels.User, Guid.NewGuid()));
+        Assert.Equal(2, other.UnknownIds);
+        Assert.Equal(ShipOutcome.Conflict, Assert.Single(other.Rows, r => r.ShipId == alex).Outcome);
+        Assert.Equal(2, other.Of(ShipOutcome.LosesAccess).Count());
+    }
+
+    [Fact]
+    public void What_matters_comes_first_and_every_row_is_in_one_section()
+    {
+        var root = _ship.Person("zoe", email: "zoe@example.com");
+        var boss = _ship.Person("yara", email: "yara@example.com");
+        var many = Enumerable.Range(0, 300).Select(i => _ship.Person($"new{i:000}", email: $"new{i:000}@example.com")).ToArray();
+        var admins = _ship.Group("Admins", [root, boss]);
+        var family = _ship.Group("Family", [.. many, _ship.Person("untrusted")]);
+
+        var plan = Plan([Link(GroupLevels.Admin, admins), Link(GroupLevels.User, family)],
+            Account(1, "zoe", GroupLevels.Admin), Account(2, "gone", GroupLevels.User), Account(3, "untrusted", GroupLevels.User) with { NameTrusted = false });
+        var sections = ShipPreview.Sections(plan);
+
+        Assert.Equal(["Would lose access", "New Admins and Co-Admins", "Admins and Co-Admins matched by user name", "Needs sorting out first", "Would get an account"], sections.Select(s => s.Title));
+        Assert.Equal([1, 1, 1, 1, 300], sections.Select(s => s.Rows.Count));
+        Assert.Equal(plan.Rows.Count, sections.Sum(s => s.Rows.Count));
+        Assert.Equal("new299", Assert.Single(ShipPreview.Search(sections[^1].Rows, " NEW299 ")).Name);
+    }
+
     [Fact]
     public void A_user_name_that_is_too_long_is_a_conflict_and_never_shortened()
     {

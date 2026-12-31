@@ -24,6 +24,7 @@ internal static partial class AuditGateFields
         [nameof(GatedApp.LanCidrs)] = "LAN networks for this app",
         [nameof(GatedApp.PathPrefixes)] = "Paths that need sign-in",
         [nameof(GatedApp.PathRules)] = "Path rules",
+        [nameof(GatedApp.HeaderRules)] = "Header rules",
         [nameof(GatedApp.PreserveHost)] = "Send the public host name to the app",
         [nameof(GatedApp.PassPortalCookies)] = "Pass the Organizr-compatible cookie",
         [nameof(GatedApp.ForwardCookies)] = "Cookies the app gets",
