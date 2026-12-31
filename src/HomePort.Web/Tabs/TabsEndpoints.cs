@@ -20,6 +20,13 @@ internal static class TabsEndpoints
     public static string ReachablePath(int tabId) => $"/api/tabs/{tabId.ToString(CultureInfo.InvariantCulture)}/reachable";
 
     /// <summary>
+    /// <c>GET</c>: <c>{"12": "up"|"down"|"unknown"}</c> by tab id, for the tabs in the caller's menu with an up/down dot
+    /// (<see cref="MenuTab.Health"/>). Only repeats what the gate's last round saw. portal.js asks once a minute, which
+    /// doesn't keep a sign-in alive (<see cref="SessionCookie.CheckSlidingAsync"/>).
+    /// </summary>
+    public const string HealthPath = "/api/tabs/health";
+
+    /// <summary>
     /// Serves uploaded tab and category icons from <c>&lt;DataPath&gt;/images/tabs</c> (to everyone, like the menu) and
     /// imported avatars from <c>&lt;DataPath&gt;/images/avatars</c> (signed-in users only).
     /// </summary>
@@ -51,6 +58,14 @@ internal static class TabsEndpoints
                 return Results.Ok(new { verdict = result.Verdict.ToString().ToLowerInvariant(), message = result.Message, suggestNewWindow = result.SuggestNewWindow });
             })
             .RequireGroup(GroupLevels.CoAdmin);
+
+        app.MapGet(HealthPath, async (HttpContext http) =>
+        {
+            var menu = await PortalMenu.GetAsync(http);
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(menu.Tabs.Where(tab => tab.Health is not null)
+                .ToDictionary(tab => tab.Tab.Id.ToString(CultureInfo.InvariantCulture), tab => StateName(tab.Health!.Value)));
+        });
 
         // Anyone who can see the tab, guests included; only its own address is ever contacted. A GET another site can
         // trigger but not read, and the limit and the kept answers keep that cheap.

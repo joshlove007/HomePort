@@ -31,6 +31,12 @@ public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, Ta
 
     /// <summary>A new-window tab set to open in the portal's own window instead (<see cref="Tab.SameWindow"/>).</summary>
     public bool SameWindow => Kind == TabKind.NewWindow && Tab.SameWindow;
+
+    /// <summary>
+    /// Whether the app is up, from the gate's last check: only for a tab that asks for it (<see cref="Tab.Ping"/>) and
+    /// opens an app the gate checks and would let the caller into (<see cref="PortalMenu.HealthRouteFor"/>). Null shows no dot.
+    /// </summary>
+    internal Reachability? Health { get; init; }
 }
 
 internal sealed record MenuCategory(string Name, TabIcon Icon, IReadOnlyList<MenuTab> Tabs);
@@ -221,6 +227,21 @@ internal sealed class PortalMenu
             visible.RemoveAll(tab => tab.Kind == TabKind.Speedtest);
         }
 
+        if (visible.Any(tab => tab.Tab.Ping) && http.RequestServices.GetService<Gate.Proxy.GateConfig>() is { } checks &&
+            http.RequestServices.GetService<Gate.Proxy.GateHealth>() is { } health && Uri.TryCreate(checks.PortalOrigin, UriKind.Absolute, out var portal))
+        {
+            // Routes first: HealthRoutes adds the forward-auth apps, but lists an app with a host and a path only by host.
+            List<Gate.Proxy.GateRoute> routes = [.. checks.Routes, .. checks.HealthRoutes];
+            visible = [.. visible.Select(tab => tab with { Health = HealthOf(tab) })];
+
+            // Only for someone the gate would let in there: the tab's own group may be wider than the app's.
+            Reachability? HealthOf(MenuTab tab) =>
+                tab.Tab.Ping && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal) is { } route &&
+                Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
+                    ? TabReachability.FromGate(health.Status(route.Id))
+                    : null;
+        }
+
         if (settings.IsFrontDoor)
         {
             // The front door lists docked apps and the apps behind the gate; every other tab is kept, only not shown.
@@ -282,6 +303,24 @@ internal sealed class PortalMenu
         return routes.Any(route => route.PathPrefix is null
             ? route.Host == host
             : host == portalHost && new PathString(url.AbsolutePath).StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The gated app whose health check speaks for the tab: only when its address is one the gate serves, with HomePort's
+    /// own scheme and port. Another port on the same name is another service, which nothing checks.
+    /// </summary>
+    internal static Gate.Proxy.GateRoute? HealthRouteFor(Uri url, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, Uri portal)
+    {
+        if (url.Scheme != portal.Scheme || url.Port != portal.Port)
+        {
+            return null;
+        }
+
+        var host = Gate.GateSettings.NormalizeHostName(url.IdnHost);
+        var path = PathString.FromUriComponent(url);
+        return routes.FirstOrDefault(route => route.PathPrefix is null
+            ? route.Host == host
+            : host == Gate.GateSettings.NormalizeHostName(portal.IdnHost) && path.StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Null when the tab can't be shown (no usable URL).</summary>

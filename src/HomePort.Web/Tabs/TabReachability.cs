@@ -87,13 +87,7 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
     {
         if (gate.Match(new HostString(app.IdnHost)) is { } route)
         {
-            return gateHealth.Status(route.Id) switch
-            {
-                { Up: true } => Reachability.Up,
-                { Problem: GateHealth.TimedOut } => Reachability.Unknown,
-                { } => Reachability.Down,
-                null => Reachability.Unknown,
-            };
+            return FromGate(gateHealth.Status(route.Id));
         }
 
         var url = app.AbsoluteUri;
@@ -120,6 +114,15 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
 
         return await answer.WaitAsync(cancellationToken);
     }
+
+    /// <summary>The gate's own check of an app in these words: unknown before the first one, and when it timed out.</summary>
+    public static Reachability FromGate(GateBackendStatus? status) => status switch
+    {
+        { Up: true } => Reachability.Up,
+        { Problem: GateHealth.TimedOut } => Reachability.Unknown,
+        { } => Reachability.Down,
+        null => Reachability.Unknown,
+    };
 
     private async Task<Reachability> ProbeAsync(Uri app)
     {

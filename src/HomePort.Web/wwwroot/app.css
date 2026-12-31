@@ -302,7 +302,7 @@ h1:focus {
 }
 
 /* A docked app's sections after its name (js/dock-ui.js): text links in a bounded strip, never wider than the space
-   left; up to four inline and the rest under More. Phones get one "Sections" menu instead. */
+   left; what doesn't fit goes under More. Phones get one "Sections" menu instead. */
 .hp-dock-nav {
   display: flex;
   flex: 0 1 auto;
@@ -1368,6 +1368,53 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 .hp-icon-tile .hp-icon {
   width: 22px;
   height: 22px;
+}
+
+/* Up/down dot on the icon's corner (TabLink.razor): a full dot, a cross or an empty ring, so not by colour alone. The
+   surface-coloured edge keeps it apart from the icon. */
+.hp-icon-tile:has(.hp-health) {
+  position: relative;
+}
+
+/* Hidden outside a menu entry: the quick switcher copies the icon (dock-ui.js), and nothing keeps a copy current. */
+.hp-health {
+  display: none;
+}
+
+[data-health] .hp-health {
+  display: block;
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  padding: 1px;
+  border-radius: 999px;
+  background: var(--hp-surface);
+  forced-color-adjust: none;
+}
+
+.hp-health > * {
+  display: none;
+  fill: none;
+  stroke-width: 2;
+}
+
+.hp-health > .hp-health-up {
+  fill: var(--hp-ok);
+}
+
+.hp-health-down {
+  stroke: var(--hp-error);
+  stroke-linecap: round;
+}
+
+.hp-health-unknown {
+  stroke: var(--hp-muted);
+}
+
+[data-health="up"] .hp-health-up,
+[data-health="down"] .hp-health-down,
+[data-health="unknown"] .hp-health-unknown {
+  display: inline;
 }
 
 [data-icon-tiles="subtle"] .hp-icon-tile {

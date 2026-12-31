@@ -215,6 +215,8 @@
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">@formWarning</MudAlert>
                         }
+                        <GateHeaderRulesEditor Rules="Form.HeaderRules" Host="@Form.Host" PathPrefix="@Form.PathPrefix" OpenToAnyone="OpensWithoutSignIn"
+                                               RulesChanged="StateHasChanged" />
                         <MudSwitch T="bool" @bind-Value="Form.PassPortalCookies" Label="Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)" />
                         <MudSelect T="GateCookieForwarding" Label="Cookies the app gets" @bind-Value="Form.ForwardCookies" Class="mt-2">
                             <MudSelectItem Value="GateCookieForwarding.All">All the browser sends (default)</MudSelectItem>
@@ -428,6 +430,10 @@
 
     private bool UsesHandshake => Form.PathPrefix is null && (Form.HostOnlyCookie || HandshakeRequired);
 
+    // Somebody can reach part of the app without signing in, so a secret header would work for them too.
+    private bool OpensWithoutSignIn =>
+        Form.Mode != GateMode.Gate || Form.PathRules.Any(rule => rule.Access is GatePathAccess.Public or GatePathAccess.LanOnly);
+
     private string AdvancedHint
     {
         get
@@ -453,6 +459,11 @@
                 notes.Add("Doesn't send who's signed in");
             }
 
+            if (Form.HeaderRules.Count > 0)
+            {
+                notes.Add(HomePort.Web.Admin.Overview.HumanText.Count(Form.HeaderRules.Count, "header rule"));
+            }
+
             if (Form.ForwardCookies == GateCookieForwarding.OnlyNamed)
             {
                 notes.Add("Named cookies only");
@@ -468,7 +479,7 @@
                 notes.Add($"Uploads up to {limit} MB");
             }
 
-            return notes.Count == 0 ? "Host name, cookies, timeouts, maintenance" : string.Join(" · ", notes);
+            return notes.Count == 0 ? "Host name, headers, cookies, timeouts, maintenance" : string.Join(" · ", notes);
         }
     }
 

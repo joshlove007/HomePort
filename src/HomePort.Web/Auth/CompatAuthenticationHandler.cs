@@ -49,7 +49,10 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
             return AuthenticateResult.NoResult();
         }
 
-        Sessions.Touch(services, sessionId, active, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
+        if (!SessionCookie.IsUnattended(Request))
+        {
+            Sessions.Touch(services, sessionId, active, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
+        }
         var principal = Sessions.CreatePrincipal(active.UserId, active.Username, active.GroupId, sessionId);
         return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));
     }
