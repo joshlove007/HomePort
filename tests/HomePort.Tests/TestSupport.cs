@@ -112,6 +112,9 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         {
             services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
             services.AddSingleton<IStartupFilter>(_pipeline);
+            // Connections that never expire need no timer. The one for two minutes each would keep the whole host in memory as long,
+            // through whatever the test answers them with.
+            services.PostConfigureAll<Microsoft.Extensions.Http.HttpClientFactoryOptions>(options => options.HandlerLifetime = Timeout.InfiniteTimeSpan);
             services.ConfigureDbContext<HomePortDb>(options => options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning)));
             // Sign-ins sync profile pictures; tests never download them from the internet (classes can supply their own stub).
             services.AddHttpClient<HomePort.Web.Users.Avatars.AvatarHttp>().ConfigurePrimaryHttpMessageHandler(() => new Avatars.StubHttpHandler());
