@@ -149,7 +149,7 @@ internal static class AdminCli
             finally
             {
                 // The web app may be running: tell its forward-auth cache about revoked sessions and changed accounts.
-                await AccessGeneration.PublishAsync(app.Services, since, CancellationToken.None);
+                await AccessGeneration.PublishAsync(app.Services.GetRequiredService<IAccessGenerationStore>(), since, CancellationToken.None);
             }
         }
         catch (Exception exception)

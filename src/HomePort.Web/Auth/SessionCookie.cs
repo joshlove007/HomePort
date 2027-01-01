@@ -209,6 +209,20 @@ internal static class SessionCookie
         }
     }
 
+    /// <summary>Whether an Admin turned off the old cookie (<see cref="SigninSettings.RetireLegacySessionCookie"/>).</summary>
+    internal static bool LegacyRetired(HttpContext http) =>
+        http.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>()
+            .GetAsync<SigninSettings>(SigninSettings.Section, http.RequestAborted).GetAwaiter().GetResult().RetireLegacySessionCookie;
+
+    /// <summary>Whether the plain name doesn't count for this plain http request: HomePort is at https, and the old cookie is off.</summary>
+    internal static bool PlainRetired(HttpContext http) =>
+        Address.AddressSnapshot.IsHttps(AddressOf(http).PublicUrlFor(http)) && LegacyRetired(http);
+
+    /// <summary>The names <see cref="SessionCookieManager"/> reads the session from for this request, the current one first.</summary>
+    internal static IReadOnlyList<string> AcceptedNames(HttpContext http) =>
+        Name(http) == LegacyName ? (PlainRetired(http) ? [] : [LegacyName])
+        : PlainInUse(http) || LegacyRetired(http) ? [SecureName] : [SecureName, LegacyName];
+
     private static bool HasLegacyBeside(HttpContext http) =>
         Name(http) != LegacyName && http.Request.Cookies.ContainsKey(LegacyName) && !PlainInUse(http);
 }
@@ -236,13 +250,8 @@ internal sealed class SessionCookieManager : ICookieManager
             {
                 return null;
             }
-            if (Address.AddressSnapshot.IsHttps(context.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(context)) &&
-                context.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>().GetAsync<SigninSettings>(SigninSettings.Section, context.RequestAborted)
-                    .GetAwaiter().GetResult().RetireLegacySessionCookie)
-            {
-                return null;
-            }
-            return cookie;
+
+            return SessionCookie.PlainRetired(context) ? null : cookie;
         }
 
         // Request.Cookies ignores case, so a __HOST-homeport_session (which a browser checking the prefix case-sensitively
@@ -256,8 +265,7 @@ internal sealed class SessionCookieManager : ICookieManager
         var legacy = SessionCookie.PlainInUse(context) ? null : _inner.GetRequestCookie(context, SessionCookie.LegacyName);
         if (!string.IsNullOrEmpty(legacy))
         {
-            if (context.RequestServices.GetRequiredService<HomePort.Data.SettingsStore>()
-                .GetAsync<SigninSettings>(SigninSettings.Section, context.RequestAborted).GetAwaiter().GetResult().RetireLegacySessionCookie)
+            if (SessionCookie.LegacyRetired(context))
             {
                 return null;
             }
@@ -348,4 +356,12 @@ internal sealed class SessionCookieManager : ICookieManager
         filtered.Request.Headers.Cookie = string.Join("; ", pairs);
         return filtered;
     }
+}
+
+/// <summary>Tells the shared accounts code which session cookie counts (<see cref="SessionCookie"/>).</summary>
+internal sealed class SessionCookieNames : ISessionCookieNames
+{
+    public string NameFor(HttpContext http) => SessionCookie.Name(http);
+
+    public IReadOnlyList<string> AcceptedNames(HttpContext http) => SessionCookie.AcceptedNames(http);
 }

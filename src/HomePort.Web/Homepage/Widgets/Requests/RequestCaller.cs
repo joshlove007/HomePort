@@ -40,7 +40,7 @@ internal sealed record RequestCaller(CurrentUser User, string? Username, string?
             .Select(u => new { u.Username, u.Email, u.IdentifiersTrusted })
             .FirstOrDefaultAsync(cancellationToken);
         return user is { IdentifiersTrusted: true }
-            ? new RequestCaller(caller, user.Username, string.IsNullOrWhiteSpace(user.Email) || HomePort.Data.User.IsReservedEmail(user.Email) ? null : user.Email.Trim())
+            ? new RequestCaller(caller, user.Username, string.IsNullOrWhiteSpace(user.Email) || OwnWaters.Identity.User.IsReservedEmail(user.Email) ? null : user.Email.Trim())
             : new RequestCaller(caller, null, null);
     }
 

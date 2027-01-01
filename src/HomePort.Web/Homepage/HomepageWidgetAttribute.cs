@@ -21,7 +21,7 @@ internal sealed class HomepageWidgetAttribute(string type, string title) : Attri
     public int Order { get; set; } = 100;
 
     /// <summary>Who sees the card until an admin picks a group (<c>HomepageItem.RequiredGroupId</c> of a new item).</summary>
-    public int DefaultGroupId { get; set; } = HomePort.Data.GroupLevels.User;
+    public int DefaultGroupId { get; set; } = OwnWaters.Identity.GroupLevels.User;
 
     /// <summary>How often the card reloads its data unless the settings say otherwise; 0 loads it once.</summary>
     public int RefreshSeconds { get; set; } = 60;

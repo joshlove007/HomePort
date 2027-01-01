@@ -190,5 +190,5 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     };
 
     private static IDataProtector Protector(HttpContext http) =>
-        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Oidc.State");
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(IdentityProtectionNames.HomePort.OidcStatePurpose);
 }

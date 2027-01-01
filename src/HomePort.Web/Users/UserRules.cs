@@ -112,8 +112,8 @@ internal static partial class UserRules
         }
 
         // Either value may clash with either column, as in Organizr, and with anyone's principal name.
-        if (await UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null ||
-            (email is not null && await UserIdentity.TakenByAsync(db, email, 0, cancellationToken) is not null))
+        if (await AccountLookup.TakenByAsync(db, username, 0, cancellationToken) is not null ||
+            (email is not null && await AccountLookup.TakenByAsync(db, email, 0, cancellationToken) is not null))
         {
             return (null, new AdminError(conflict, $"Username: {username} or Email: {email} is already taken"));
         }
@@ -181,7 +181,7 @@ internal static partial class UserRules
             return readOnly;
         }
 
-        if (await UserIdentity.TakenByAsync(db, username, userId, cancellationToken) is not null)
+        if (await AccountLookup.TakenByAsync(db, username, userId, cancellationToken) is not null)
         {
             return new AdminError(StatusCodes.Status409Conflict, $"Username: {username} is already taken");
         }
@@ -221,7 +221,7 @@ internal static partial class UserRules
             return readOnly;
         }
 
-        return await UserIdentity.TakenByAsync(db, email, userId, cancellationToken) is not null
+        return await AccountLookup.TakenByAsync(db, email, userId, cancellationToken) is not null
             ? new AdminError(StatusCodes.Status409Conflict, $"Email: {email} is already taken")
             : null;
     }
@@ -380,7 +380,7 @@ internal static partial class UserRules
     /// </summary>
     public static async Task DeleteAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
-        var secretPrefix = $"users.{user.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)}.";
+        var secretPrefix = IdentityProtectionNames.HomePort.UserSecrets(user.Id);
         await db.Sessions.Where(s => s.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
         await db.ExternalLogins.Where(l => l.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
         await db.Secrets.Where(s => s.Name.StartsWith(secretPrefix)).ExecuteDeleteAsync(cancellationToken);

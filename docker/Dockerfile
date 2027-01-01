@@ -7,7 +7,7 @@ COPY external/ /external/
 RUN test -d /external/OwnWaters/src \
       || (echo "The shared OwnWaters library is missing. Run: git submodule update --init" && exit 1)
 RUN mkdir /restore && cd /external/OwnWaters \
- && cp --parents Directory.Build.props Directory.Packages.props global.json .editorconfig \
+ && cp --parents Directory.Build.props Directory.Build.targets Directory.Packages.props global.json .editorconfig \
       src/*/*.csproj src/*/packages.lock.json /restore/
 
 # The SDK stage runs on the build machine's architecture and cross-publishes for the target.

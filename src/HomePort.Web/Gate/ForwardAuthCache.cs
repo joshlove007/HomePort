@@ -6,7 +6,7 @@ namespace HomePort.Web.Gate;
 /// <summary>Who a forward-auth check is about. Guests have group 999 and no user id.</summary>
 internal sealed record ForwardAuthIdentity(int? UserId, string Username, string? Email, int GroupId, string? GroupName)
 {
-    public static ForwardAuthIdentity Guest { get; } = new(null, "Guest", null, Data.GroupLevels.Guest, null);
+    public static ForwardAuthIdentity Guest { get; } = new(null, "Guest", null, GroupLevels.Guest, null);
 
     /// <summary>The request carried an Organizr session cookie that isn't valid (Organizr then reports a guest email).</summary>
     public bool StaleCookie { get; init; }

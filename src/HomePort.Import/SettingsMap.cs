@@ -43,7 +43,7 @@ public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey,
     public int Position { get; init; }
 
     /// <summary>The group Organizr gives the widget when its group key is left out (1 for most, 999 for Donate).</summary>
-    public int DefaultGroupId { get; init; } = HomePort.Data.GroupLevels.CoAdmin;
+    public int DefaultGroupId { get; init; } = OwnWaters.Identity.GroupLevels.CoAdmin;
 
     /// <summary>Where the widget goes when nothing says otherwise.</summary>
     public int DefaultOrder => OrderKeys.Length > 0 ? OrderKeys.Min(key => key.Default) : Position;

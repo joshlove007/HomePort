@@ -30,7 +30,7 @@ public sealed partial class RazorElseTests : IClassFixture<HomePortFactory>
     public async Task The_SHIP_page_shows_no_code_and_isnt_checking_by_itself()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("razor-else", HomePort.Data.GroupLevels.Admin));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("razor-else", OwnWaters.Identity.GroupLevels.Admin));
 
         var html = await client.GetStringAsync(new Uri("/admin/homepage/ship", UriKind.Relative), ct);
 
