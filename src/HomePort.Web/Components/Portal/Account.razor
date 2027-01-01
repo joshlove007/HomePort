@@ -66,7 +66,36 @@
                     @* An app HomePort doesn't follow has an account of its own for them, so its name stays. *@
                     <h2 id="profile-directory">@(_ship is null ? $"Your details in {surface.TabName}" : CanEditAny ? "Your profile" : "Your details")</h2>
                 </div>
-                <DockSurfaceFrame View="surface" Title="@(_ship is null ? $"Your details in {surface.TabName}" : "Your details")" />
+                <DockSurfaceFrame View="surface" Title="@(_ship is null ? $"Your details in {surface.TabName}" : "Your details")">
+                    <Meanwhile>
+                        @if (_ship is not null)
+                        {
+                            @* The same person, from HomePort's own copy. The picture's own page isn't offered: the app has that. An app
+                               that HomePort doesn't follow may have another account for them, so their name would be a guess. *@
+                            <div class="hp-profile">
+                                <span class="hp-profile-avatar">
+                                    @if (_picture is not null)
+                                    {
+                                        <img src="@_picture" alt="" width="96" height="96" referrerpolicy="no-referrer" />
+                                    }
+                                    else
+                                    {
+                                        <span class="hp-profile-letter" aria-hidden="true">@Initial(user.NameToShow)</span>
+                                    }
+                                </span>
+                                <div class="hp-profile-text">
+                                    <p><strong>@user.NameToShow</strong></p>
+                                    <p class="hp-muted">@user.Username</p>
+                                    @if (Email(user.Email) is { } known)
+                                    {
+                                        <p class="hp-muted">@known</p>
+                                    }
+                                </div>
+                            </div>
+                        }
+                        <DockWaiting Text="@(_ship is not null ? "Getting the rest of your profile…" : "Getting your profile…")" />
+                    </Meanwhile>
+                </DockSurfaceFrame>
                 @if (_ship is not null)
                 {
                     <p><a class="hp-account-link" href="@_ship.Profile.Href" target="@_ship.Profile.Target" rel="@_ship.Profile.Rel">View your full profile<span class="hp-visually-hidden">@(_ship.Profile.NewWindow ? " (opens in a new window)" : null)</span></a></p>

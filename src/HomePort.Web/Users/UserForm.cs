@@ -239,6 +239,7 @@ internal static class UserFormSave
         {
             user.Locked = form.Locked;
             changed.Add("locked");
+            await EndSessionsAsync(db, user, time, changed, cancellationToken);
         }
 
         if (form.Disabled && !user.Disabled)
@@ -246,6 +247,8 @@ internal static class UserFormSave
             user.Disabled = true;
             changed.Add("disabled");
             await ForgetShipReasonAsync(db, user, cancellationToken);
+            await EndSessionsAsync(db, user, time, changed, cancellationToken);
+            await RevokeTokensAsync(db, user, time, changed, cancellationToken);
         }
         else if (user.Disabled && !form.Disabled && await EnableAsync(db, user, time, changed, cancellationToken) is { } refused)
         {
@@ -293,6 +296,7 @@ internal static class UserFormSave
         {
             user.Locked = false;
             changed.Add("locked");
+            await EndSessionsAsync(db, user, time, changed, cancellationToken);
         }
         else if (await EnableAsync(db, user, time, changed, cancellationToken) is { } refused)
         {
@@ -315,31 +319,62 @@ internal static class UserFormSave
             return refusal;
         }
 
-        var now = time.GetUtcNow().UtcDateTime;
         user.Disabled = false;
         changed.Add("disabled");
-        await ForgetShipReasonAsync(db, user, cancellationToken);
+        var byShip = await ForgetShipReasonAsync(db, user, cancellationToken);
         if (enable is not null && enable.Level != user.GroupId)
         {
-            db.AuditLog.Add(AdminAudit.MappedGroup(user, user.GroupId, enable.Level, Auth.ShipDirectory.ShipMode.Label, now));
+            db.AuditLog.Add(AdminAudit.MappedGroup(user, user.GroupId, enable.Level, Auth.ShipDirectory.ShipMode.Label, time.GetUtcNow().UtcDateTime));
             user.GroupId = enable.Level;
         }
 
-        if (await UserRules.RevokeSessionsAsync(db, user.Id, now, cancellationToken) is > 0 and var ended)
+        await EndSessionsAsync(db, user, time, changed, cancellationToken);
+        if (!byShip)
         {
-            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ended} session(s) ended"));
+            // As disabling does, for any that are left. When SHIP disabled them, their tokens were only paused.
+            await RevokeTokensAsync(db, user, time, changed, cancellationToken);
         }
 
         return null;
     }
 
-    // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.
-    private static async Task ForgetShipReasonAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    /// <summary>
+    /// For locking, disabling and the way back, in the same save: whoever is shut out is signed out, and comes back by
+    /// signing in again. On the way back for any that are left. Said once in <paramref name="changed"/>.
+    /// </summary>
+    public static async Task EndSessionsAsync(HomePortDb db, User user, TimeProvider time, List<string> changed, CancellationToken cancellationToken)
     {
-        foreach (var followed in await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken))
+        if (await UserRules.RevokeSessionsAsync(db, user.Id, time.GetUtcNow().UtcDateTime, cancellationToken) is > 0 and var ended)
+        {
+            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ended} session(s) ended"));
+        }
+    }
+
+    // For good: a token would otherwise work again once the account is enabled. Also the ones that have ended, since an end
+    // can be moved or the clock can be wrong. Only those that still worked are counted, as for the sessions.
+    private static async Task RevokeTokensAsync(HomePortDb db, User user, TimeProvider time, List<string> changed, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        var tokens = db.ApiTokens.Where(t => t.UserId == user.Id && t.Revoked == null);
+        var revoked = await tokens.CountAsync(t => t.Expires > now, cancellationToken);
+        await tokens.ExecuteUpdateAsync(s => s.SetProperty(t => t.Revoked, now), cancellationToken);
+        if (revoked > 0)
+        {
+            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{revoked} API token(s) revoked"));
+        }
+    }
+
+    // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own. True when it was
+    // SHIP that had disabled them.
+    private static async Task<bool> ForgetShipReasonAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    {
+        var blocked = await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken);
+        foreach (var followed in blocked)
         {
             followed.BlockedReason = null;
         }
+
+        return blocked.Count > 0;
     }
 
     /// <summary>Sets a new HomePort password for account <paramref name="id"/> and signs it out everywhere (but the caller's own session).</summary>

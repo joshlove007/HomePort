@@ -70,13 +70,16 @@ Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
   serves a different app (its id changed), undock the tab first.
 - **Change what it may do** opens the pairing screen again, ticked as the tab is now, to grant more or less. Pairing
   goes to the app's own page as the first time, and the tab keeps what it has until both admins have approved.
-- **Undock** keeps the tab as an ordinary tab showing the same address.
+- **Undock** first says what stops working, and then keeps the tab as an ordinary tab showing the same address.
+- **Pair again** shows when the app no longer knows HomePort, for example because HomePort was removed there or the app
+  was set up again. It opens the pairing screen, ticked as the tab is now; the tab and its settings stay. Admins get the
+  same button in the tab itself and on the app's cards. Everybody else reads that an Admin has to connect it again.
 
 HomePort docks each app once: a second tab for an app that's already docked isn't offered **Docked**, and says which
 tab has it.
 
-Removing HomePort on the app's side (in SHIP: its list of paired hosts) undocks it there; do the same on HomePort's
-side.
+Neither app tells the other when it ends the pairing. After **Undock**, remove HomePort in the app too (in SHIP:
+**Settings, Docking**, then **Unpair**). When HomePort was removed in the app first, either pair again or undock the tab.
 
 ## What people see
 
@@ -116,7 +119,8 @@ has a place for gets its own box; tick the ones you want:
   otherwise the card shows a button that opens the app's password page in its own window. The app owns the visible
   two-factor controls here. A separate link opens HomePort's own password sign-in factor only when someone wants to
   manage it explicitly; that page doesn't show the app's card at the same time.
-- **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account. HomePort tells the
+- **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account, or press somebody's
+  row while HomePort takes its people from SHIP. HomePort tells the
   app which person that is (their directory object ID), and the app decides what you may do there.
 - **Group editor card** in **Admin › Groups**, for the groups under "Groups of people" while HomePort takes its people from
   SHIP. Press a group's name to open it. HomePort tells the app which group that is (its directory object ID).
@@ -130,6 +134,12 @@ DNS or certificate status UI for Rigging yet.
 A card shows only to people who can open the app's tab, inside a HomePort card with HomePort's heading.
 It's the app's own page in a frame, sized to fit, with HomePort's theme. If the app doesn't connect, the card gives way
 to a link to its tab. The app's admin approves each card too, and a card whose page doesn't allow HomePort is left out.
+
+You don't wait for the app to read what HomePort already knows: a person's or group's window opens at once with their
+HomePort details, and your own Profile page with your name, and the card fills in the rest. To be quick, the lists in
+**Admin › Users** and **Admin › Groups** load one card in advance, without saying who it will be about, and only while
+you're on the page: after five minutes without a sign of life it's let go. Every person or group gets a freshly loaded card.
+On Account, your browser remembers how tall the cards were, so the page doesn't jump.
 
 ## Links to the app's own pages
 

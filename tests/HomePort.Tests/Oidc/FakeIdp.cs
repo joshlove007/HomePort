@@ -94,6 +94,9 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The key list answers 503 (the provider is down).</summary>
     public bool JwksDown { get; set; }
 
+    /// <summary>What the discovery document says for <c>jwks_uri</c>.</summary>
+    public string JwksUri { get; set; } = Issuer + "/jwks";
+
     /// <summary>The discovery document answers 503 (the provider is down).</summary>
     public bool DiscoveryDown { get; set; }
 
@@ -183,7 +186,7 @@ internal sealed class FakeIdp : HttpMessageHandler
                 ["authorization_endpoint"] = Issuer + "/authorize",
                 ["token_endpoint"] = PlainHttpTokenEndpoint ? "http://idp.test/token" : TokenEndpoint,
                 ["userinfo_endpoint"] = Issuer + "/userinfo",
-                ["jwks_uri"] = Issuer + "/jwks",
+                ["jwks_uri"] = JwksUri,
             }),
             "/jwks" => Jwks(),
             "/token" => Token(await request.Content!.ReadAsStringAsync(cancellationToken)),

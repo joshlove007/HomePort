@@ -656,6 +656,9 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
 - **The Users page's rules**: unique user names and primary addresses (also against everyone's principal names; other
   addresses may be shared), the reserved guest address, fields a directory or single sign-on provider manages stay
   read-only, nobody changes their own group, locks or deletes themselves, and the last Admin stays.
+- **Disabling an account** signs it out everywhere and revokes its API tokens, so enabling it again brings neither back.
+  Enabling revokes any token that is still there, unless it was SHIP that had disabled the account: that only pauses them.
+  **Locking** signs it out everywhere too; its tokens only rest until it's unlocked.
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): anything about an Admin's or Co-Admin's
   account, making someone an Admin or Co-Admin, letting a locked or disabled account sign in again, adding, renaming or
   deleting an account or changing its email address or other addresses (directory sign-in and the apps behind HomePort

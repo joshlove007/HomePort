@@ -2,11 +2,13 @@
 @using HomePort.Web.Dock
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Identity
+@inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 
 @implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
+        <NavigationLock OnBeforeInternalNavigation="LeavingAsync" />
         <MudStack Spacing="3">
             @if (_managedLabels.Count > 0)
             {
@@ -56,12 +58,20 @@
             }
             @if (!IsNew)
             {
-                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="@(ShipLocked ? "Locked in HomePort too" : "Locked (can't sign in until an admin unlocks it)")" Color="Color.Warning" Disabled="IsSelf" />
+                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="@(ShipLocked ? "Locked in HomePort too" : "Locked (can't sign in until an admin unlocks it)")" Color="Color.Warning" Disabled="IsSelf" aria-describedby="@(LockNote is null ? null : "user-lock-note")" />
+                @if (LockNote is { } lockNote)
+                {
+                    <MudText id="user-lock-note" Typo="Typo.body2" Class="ml-10 mud-text-secondary">@lockNote</MudText>
+                }
                 @if (ShipLocked)
                 {
                     <ShipLockNote Unlock="ShipUnlock" />
                 }
-                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(NoEnable is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {NoEnable}")" Color="Color.Error" Disabled="@(IsSelf || (NoEnable is not null && Form.Disabled))" />
+                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(NoEnable is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {NoEnable}")" Color="Color.Error" Disabled="@(IsSelf || (NoEnable is not null && Form.Disabled))" aria-describedby="@(DisableNote is null ? null : "user-disable-note")" />
+                @if (DisableNote is { } disableNote)
+                {
+                    <MudText id="user-disable-note" Typo="Typo.body2" Class="ml-10 mud-text-secondary">@disableNote</MudText>
+                }
             }
             @if (_surface is { } surface && _subject is not null)
             {
@@ -86,6 +96,11 @@
 </MudDialog>
 
 @code {
+    // A link in here was followed, and what was edited may go.
+    private bool _leaving;
+
+    private async Task LeavingAsync(LocationChangingContext context) => _leaving = await UnsavedDialogs.MayLeaveAsync(Dialogs, this, context);
+
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -125,6 +140,14 @@
     [Parameter]
     public string? NoEnable { get; set; }
 
+    /// <summary>The account's API tokens that haven't ended.</summary>
+    [Parameter]
+    public int Tokens { get; set; }
+
+    /// <summary>It was SHIP that disabled them, so enabling leaves their API tokens as they are.</summary>
+    [Parameter]
+    public bool DisabledByShip { get; set; }
+
     /// <summary>SHIP has locked them: that's another lock than the one here.</summary>
     [Parameter]
     public bool ShipLocked { get; set; }
@@ -155,7 +178,14 @@
 
     private readonly FormSnapshot _opened = new(emptyIsNull: true);
 
-    public bool HasUnsavedEdits => _opened.IsDirty(_form);
+    public bool HasUnsavedEdits => !_leaving && _opened.IsDirty(_form);
+
+    // What the two switches do, while they can be used.
+    private string? LockNote => IsSelf || Form.Locked ? null : AccountEffects.Lock(Tokens);
+
+    private string? DisableNote => IsSelf ? null
+        : !Form.Disabled ? AccountEffects.Disable(Tokens)
+        : NoEnable is not null || DisabledByShip ? null : AccountEffects.Enable(Tokens);
 
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
@@ -191,7 +221,7 @@
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _skipped = await SkippedValues.ForAsync(db, Form.Id, CancellationToken.None);
-        // Following SHIP, its card has a dialog of its own (ShipPersonDialog), and a local account is nobody in SHIP.
+        // Following SHIP, its card has a dialog of its own (ShipCardWindow), and a local account is nobody in SHIP.
         if (AuthenticationState is null || LevelFromShip || await Auth.ShipDirectory.ShipMode.AddressAsync(db, CancellationToken.None) is not null)
         {
             return;

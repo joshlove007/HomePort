@@ -4,15 +4,26 @@
    this is only the body. js/dock-host.js runs its handshake, follows dock:resize within the clamp, sends dock:context
    and sets data-state: the frame stays hidden until the app says hello, and gives way to a link to the app's tab if it
    never does. Meanwhile the script loads it again a few times by itself, and says so in the status line, which is always
-   there so that screen readers hear what's written into it. *@
+   there so that screen readers hear what's written into it. When the app no longer knows HomePort (Dock/DockKnown.cs) it
+   says that instead, with a way to pair again for Admins. Until the app has drawn something, and when it never does,
+   people see Meanwhile in its place. *@
 <div class="hp-dock-surface" data-dock-origin="@View.Origin" data-dock-grants="@View.Grants" data-dock-surface="@View.Name"
      data-dock-min-height="@View.MinHeight" data-dock-subject="@CheckedSubject" data-dock-subject-kind="@(CheckedSubject is null ? null : SubjectKind)" data-dock-subjects="@string.Join(' ', View.Subjects)"
-     data-tab="@View.TabName" data-dock-back="@Back" data-state="pending">
+     data-tab="@View.TabName" data-tab-id="@(View.TabId == 0 ? null : View.TabId)" data-dock-back="@Back" data-state="pending">
     <iframe class="hp-dock-surface-frame" title="@Title" src="@View.Src" name="dock-v1" sandbox="@View.Sandbox" allow="@View.Allow"
             referrerpolicy="@View.ReferrerPolicy" style="height: @(View.MinHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))px"></iframe>
+    @if (Meanwhile is not null)
+    {
+        <div class="hp-dock-meanwhile">@Meanwhile</div>
+    }
     <div class="hp-dock-surface-fallback">
-        <p role="status" data-dock-said data-trying="@View.TabName isn't answering right now. Trying again…" data-gave-up="@View.TabName didn't answer."></p>
+        <p role="status" data-dock-said data-trying="@View.TabName isn't answering right now. Trying again…" data-gave-up="@View.TabName didn't answer."
+           data-forgotten="@(View.CanPair ? $"{View.TabName} isn't paired with HomePort any more. Pair them again to get this card back." : $"This part isn't available right now. An Admin has to connect {View.TabName} to HomePort again.")"></p>
         <div class="hp-dock-surface-ways">
+            @if (View.CanPair && View.TabId != 0)
+            {
+                <a class="hp-dock-surface-pair" href="@FramePaneStatus.PairHref(View.TabId)">Pair again</a>
+            }
             <button type="button" class="hp-dock-surface-try" data-dock-try>Try again</button>
             <a href="@TabLink.Href(View.TabName)">Open @View.TabName</a>
         </div>
@@ -37,6 +48,10 @@
     /// <summary>The list a page the card opens in the app's tab leads back to (<see cref="ShipDock.Lists"/>).</summary>
     [Parameter]
     public string? Back { get; set; }
+
+    /// <summary>What HomePort can show already. Without it the place is grey bars.</summary>
+    [Parameter]
+    public RenderFragment? Meanwhile { get; set; }
 
     private string? CheckedSubject => DockSurfaces.Subject(View, SubjectKind, Subject);
 }

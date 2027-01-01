@@ -49,6 +49,19 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         Assert.Empty(Labels(Everything with { CanManage = false }));
     }
 
+    [Fact]
+    public void What_happens_to_sessions_and_tokens_is_said_first_and_tokens_only_when_there_are_any()
+    {
+        Assert.Equal("Signs them out everywhere.", AccountEffects.Lock(0));
+        Assert.Equal("Signs them out everywhere. Their API token is paused until they're unlocked.", AccountEffects.Lock(1));
+        Assert.Equal("Signs them out everywhere.", AccountEffects.Disable(0));
+        Assert.Equal("Signs them out everywhere and revokes their 2 API tokens for good, even if you enable them again.", AccountEffects.Disable(2));
+
+        static IReadOnlyList<string> Points(int tokens) => UserMenu.For(Everything with { TokensEnablingRevokes = tokens }).Single(i => i.Action == UserAction.Unblock).Confirm!.Points;
+        Assert.Empty(Points(0));
+        Assert.Equal(["Enabling them revokes their API token for good."], Points(1));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

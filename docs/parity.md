@@ -120,7 +120,7 @@ comparison:
 | `no-php-session` | api/auth.md, OIDC | The `PHPSESSID` cookie isn't compared. |
 | `no-user-uuid-cookie` | compatibility.md §A.10, §C | The `organizr_user_uuid` cookie isn't compared. |
 | `own-session-cookie` | design.md, Authentication and sessions | HomePort's `homeport_session` and antiforgery cookies aren't compared. |
-| `sso-no-redirect-flag` | auth-and-sso.md §6.3, §6.4 | The `homeport_sso_noredirect` flag HomePort sets at sign-out (so SSO auto-redirect doesn't sign straight back in) and `homeport_sso_choose` (so SHIP shows who's signing in) aren't compared. |
+| `sso-no-redirect-flag` | auth-and-sso.md §6.3, §6.4 | The `homeport_sso_noredirect` flag HomePort sets at sign-out (so SSO auto-redirect doesn't sign straight back in) and its `homeport_sso_choose` and `homeport_sso_choose_other` cookies (so SHIP shows who's signing in) aren't compared. |
 
 Cases opt into these:
 

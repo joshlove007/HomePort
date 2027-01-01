@@ -9,8 +9,10 @@
 //   badge     { badge: { count?, tone, label, reason? } | null }.  results   { requestId, query, items: [{ kind, label, detail?, path }], late? }.
 //   shortcut  Ctrl+K inside the app, while its frame has focus.  reset     a new document: forget sections and badge.
 //   open      { path }: a card is about to open that page in the app's tab.
+//   forgotten the app no longer knows HomePort (Dock/DockKnown.cs), after a nohello.  known  it does (again), it told the server.
 //   nohello   no hello within 4 s of the frame's load (again after each try that fails, see "Trying again").
 // API (window.HomePortDock): docked(pane), state(pane), granted(pane, token), navigate(pane, path), search(query),
+//   refusal(pane), clearRefusal(pane), recheck(pane): see "What is known against showing it".
 //   leaveAlone(pane), loadAgain(frame, url), dropQueued(), cancelSearch(), searchPanes(), searchLimits(pane), cleanPath(path, origin), cleanText(text, limit).
 (() => {
   'use strict';
@@ -34,6 +36,17 @@
   const TONES = ['info', 'warning', 'danger'];
   const MAX_BYTES = 16 * 1024;
   const NO_HELLO_MS = 4000;
+  // A card says hello before it has anything to show, and then reports how tall it is. From DRAWN_PX on that's something to
+  // read; a smaller one, such as a line that says no, is shown after DRAWN_MS. That's long enough for an app whose session
+  // ended: it first offers to sign in, renews by itself and loads again, and until then HomePort's words stay.
+  const DRAWN_PX = 120;
+  const DRAWN_MS = 4500;
+  // The same for a card that was there already and is told about somebody else: it has had its time to sign in.
+  const REDRAWN_MS = 2500;
+  // Apps draw in steps (a placeholder, then the real thing): shown once the height has stood still this long.
+  const SETTLED_MS = 80;
+  // Its height is its real one once it has stood still this long. Until then the page keeps the room it held for the card.
+  const AT_REST_MS = 2000;
   // Trying again: the waits before each try, how long a frame may take to load anything at all (an app that's only slow
   // must not be broken off), and the least time between two tries that the window's focus or the network brings on.
   const RETRY_WAITS = [5000, 10000, 20000, 40000];
@@ -155,9 +168,16 @@
         name: null,
         search: null,
         noHello: 0,
+        drawing: 0,
+        resting: 0,
+        height: 0,
+        // Try again had the focus: the card gets it once it's there to see.
+        focusNext: false,
         noLoad: 0,
         // Trying again: null, or { tries, timer, due, over, loading, at }.
         retry: null,
+        // Counts the times somebody gave the frame an address, so an answer about an earlier one is dropped.
+        starts: 0,
         // Since the frame got its address: it said hello, or somebody clicked into it.
         spoke: false,
         touched: false,
@@ -240,6 +260,12 @@
     }
     s.spoke = true;
     forgetTries(pane);
+    // The app itself says it works. The server asks it too before it drops what it kept.
+    if (refusal(pane)) {
+      clearRefusal(pane);
+      questions.delete(pane.dataset.tabId);
+      askKnown(pane.dataset.tabId);
+    }
     s.version = Math.max(...common);
     s.name = cleanText(app.name, 120);
     s.granted = s.allowed.filter(token => offered.includes(token));
@@ -271,9 +297,82 @@
     post(pane, welcome);
     if (isSurface(pane)) {
       reveal(pane);
+      s.signedInBy = performance.now() + DRAWN_MS;
+      expectDrawing(pane);
       sendContext(pane);
     }
     emit(pane, 'ready', { granted: [...s.granted] });
+  };
+
+  // Until then the page shows what HomePort knows in the card's place (DockSurfaceFrame's Meanwhile).
+  const drawn = pane => {
+    clearTimeout(state(pane).drawing);
+    pane.dataset.drawn = '';
+    expectRest(pane);
+    const s = state(pane);
+    if (s.focusNext && (!document.activeElement || document.activeElement === document.body)) {
+      frameOf(pane).focus({ preventScroll: true });
+    }
+    s.focusNext = false;
+  };
+  // Growing is followed at once. The room that was held only goes once the card has come to rest, so what's below it moves
+  // at most once, and a card that really is short leaves no hole.
+  const expectRest = pane => {
+    clearTimeout(state(pane).resting);
+    state(pane).resting = setTimeout(() => {
+      pane.dataset.rested = '';
+      remember(pane);
+    }, AT_REST_MS);
+  };
+  // Ready, but HomePort's own words still stand in its place.
+  const isCovered = pane => pane.dataset.drawn === undefined && pane.querySelector('.hp-dock-meanwhile') !== null;
+  // How tall the cards on the account pages were in this browser: next time the page keeps that much room from the start,
+  // so what's below doesn't move. (dock-host.js runs before the page is drawn.) Only the height, for these two names.
+  const REMEMBERED = ['account.profile', 'account.security'];
+  const heightKey = surface => `hp-dock-height:${surface}`;
+  const shorterKey = surface => `hp-dock-shorter:${surface}`;
+  const ABOUT_PX = 40;
+  const remember = pane => {
+    const surface = pane.dataset.dockSurface;
+    const { height: drawnHeight, touched } = state(pane);
+    // Somebody who clicked into it may have a sign-in or a confirmation open, which isn't how it starts next time.
+    if (REMEMBERED.includes(surface) && drawnHeight >= DRAWN_PX && !touched) {
+      const height = Math.min(drawnHeight, SURFACE_MAX_HEIGHT);
+      try {
+        // Much shorter than last time may just be an error, so that counts when it's the same twice.
+        const [last, shorter] = [heightKey(surface), shorterKey(surface)].map(key => Number(localStorage.getItem(key)));
+        if (height < last - ABOUT_PX && Math.abs(height - shorter) > ABOUT_PX) {
+          localStorage.setItem(shorterKey(surface), String(height));
+        } else {
+          localStorage.setItem(heightKey(surface), String(height));
+          localStorage.removeItem(shorterKey(surface));
+        }
+      } catch {
+        // Without storage the page keeps its usual room.
+      }
+    }
+  };
+  REMEMBERED.forEach(surface => {
+    try {
+      const height = Number(localStorage.getItem(heightKey(surface)));
+      if (Number.isInteger(height) && height >= DRAWN_PX && height <= SURFACE_MAX_HEIGHT) {
+        document.documentElement.style.setProperty(`--hp-${surface.replace('.', '-')}-height`, `${height}px`);
+      }
+    } catch {
+      // As above.
+    }
+  });
+  const expectDrawing = (pane, wait = DRAWN_MS) => {
+    const s = state(pane);
+    clearTimeout(s.drawing);
+    clearTimeout(s.resting);
+    delete pane.dataset.drawn;
+    delete pane.dataset.rested;
+    delete pane.dataset.small;
+    s.height = 0;
+    s.drawnBy = performance.now() + wait;
+    s.settling = false;
+    s.drawing = setTimeout(() => drawn(pane), wait);
   };
 
   // The kinds only one surface takes (§8.3).
@@ -312,12 +411,23 @@
         }
       });
     }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
-    new MutationObserver(changes => changes.forEach(change => {
-      const pane = change.target instanceof Element && change.target.closest('.hp-dock-surface[data-dock-origin]');
-      if (pane && states.has(pane)) {
-        sendContext(pane);
-      }
-    })).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject', 'data-dock-subject-kind'] });
+    new MutationObserver(changes => {
+      // The subject and its kind often change together: the app is told once.
+      const changed = new Set(changes.map(change => change.target instanceof Element && change.target.closest('.hp-dock-surface[data-dock-origin]')));
+      changed.forEach(pane => {
+        if (pane && states.has(pane)) {
+          if (grantedTo(pane, 'surfaces')) {
+            expectDrawing(pane, Math.max(REDRAWN_MS, state(pane).signedInBy - performance.now()));
+          }
+          sendContext(pane);
+          // A card that was loaded in advance and got no answer: now somebody wants it. One whose app no longer knows
+          // HomePort says so already, and waits for Try again.
+          if (pane.dataset.dockSubject && state(pane).retry && !isForgotten(pane)) {
+            askAgain(pane);
+          }
+        }
+      });
+    }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject', 'data-dock-subject-kind'] });
   }
 
   // dock:open (§8.2): the app's docked tab, at that page. Two a second for each app.
@@ -402,6 +512,25 @@
       if (frame) {
         frame.style.height = `${Math.min(Math.max(data.height, min), SURFACE_MAX_HEIGHT)}px`;
       }
+      const changed = s.height !== data.height;
+      s.height = data.height;
+      if (changed && pane.dataset.drawn !== undefined) {
+        expectRest(pane);
+      }
+      if (data.height >= DRAWN_PX && pane.dataset.drawn === undefined) {
+        clearTimeout(s.drawing);
+        s.drawing = setTimeout(() => drawn(pane), SETTLED_MS);
+        s.settling = true;
+        delete pane.dataset.small;
+      } else if (pane.dataset.drawn === undefined) {
+        // Small, or small again: that's SHIP's page for signing in, or a line that says no. It waits for what's left.
+        if (s.settling) {
+          s.settling = false;
+          clearTimeout(s.drawing);
+          s.drawing = setTimeout(() => drawn(pane), Math.max(0, s.drawnBy - performance.now()));
+        }
+        pane.dataset.small = '';
+      }
     },
     'dock:open': (pane, data, s) => {
       const path = cleanPath(data.path, s.origin);
@@ -468,6 +597,22 @@
     handlers[data.type](pane, data, s);
   });
 
+  // --- What is known against showing it ---------------------------------------------------------------------------
+  // One mark, data-frame-hint, for a tab's pane and a card: "blocked" (the server's, from a frame check) or "forgotten"
+  // (the app no longer knows HomePort; the server's, or setForgotten's). It stays through reloads, closing the tab, and
+  // Try again, until clearRefusal: the app says hello, or a check finds it's fine. Everything else, portal.js too, only
+  // asks refusal().
+  const refusal = pane => pane.dataset.frameHint || null;
+  const isForgotten = pane => refusal(pane) === 'forgotten';
+  const setForgotten = pane => {
+    pane.dataset.frameHint = 'forgotten';
+    giveUp(pane);
+    emit(pane, 'forgotten', {});
+  };
+  const clearRefusal = pane => {
+    delete pane.dataset.frameHint;
+  };
+
   // --- Trying again -----------------------------------------------------------------------------------------------
   // An app that restarts answers nobody for a moment, and the frame keeps whatever came instead. A few tries, further
   // and further apart, load it again: only while the page is looked at, sooner when somebody comes back to it or the
@@ -479,7 +624,7 @@
     if (isSurface(pane)) {
       pane.dataset.state = 'nohello';
       const said = pane.querySelector('[data-dock-said]');
-      const text = trying ? said?.dataset.trying : said?.dataset.gaveUp;
+      const text = trying ? said?.dataset.trying : isForgotten(pane) ? said?.dataset.forgotten : said?.dataset.gaveUp;
       // Only a change is written, so a screen reader hears it once and not at every try.
       if (said && said.textContent !== text) {
         said.textContent = text;
@@ -503,7 +648,9 @@
     if (said) {
       said.textContent = '';
     }
-    if (focused) {
+    if (focused && pane.querySelector('.hp-dock-meanwhile')) {
+      state(pane).focusNext = true;
+    } else if (focused) {
       frameOf(pane).focus({ preventScroll: true });
     }
   };
@@ -552,11 +699,13 @@
     }
     return isSurface(pane) ? Math.max(0, focus.typedAt + TYPING_MS - performance.now()) : TYPING_MS;
   };
+  // Loaded ahead in a window nobody opened yet (js/ship-card.js, which keeps it inert too).
+  const isShut = pane => pane.closest('dialog:not([open])') !== null;
   // Whether the app took the focus. A click into the frame looks the same from here (not even the pointer shows), so only
   // somebody who was typing this very moment counts, and a card nobody can see yet.
   const wasTaken = pane => {
     const now = performance.now();
-    if (isSurface(pane) && pane.dataset.state !== 'ready') {
+    if (isSurface(pane) && (pane.dataset.state !== 'ready' || isCovered(pane) || isShut(pane))) {
       return true;
     }
     return state(pane).byItself && inField() && (focus.leftAt === null || now - focus.leftAt < JUST_LEFT_MS) && now - focus.tabAt > JUST_LEFT_MS &&
@@ -616,6 +765,52 @@
     }
   };
 
+  // HomePort's server can ask the app itself whether it still knows HomePort: "known", "forgotten", or anything else for no
+  // clear answer. Several cards of one app share a question.
+  const KNOWN_MS = 5000;
+  const questions = new Map();
+  const askKnown = id => {
+    const last = questions.get(id);
+    if (last && performance.now() - last.at < KNOWN_MS) {
+      return last.answer;
+    }
+    const answer = fetch(`/api/dock/${encodeURIComponent(id)}/known`, { method: 'GET', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(response => (response?.ok ? response.json() : null))
+      .then(body => body?.state)
+      .catch(() => null);
+    questions.set(id, { at: performance.now(), answer });
+    return answer;
+  };
+  const foundKnown = pane => {
+    clearRefusal(pane);
+    emit(pane, 'known', {});
+  };
+  // For a pane that came with the mark: the app may have been paired again since.
+  const recheck = pane => askKnown(pane.dataset.tabId).then(known => {
+    if (known === 'known' && isForgotten(pane)) {
+      foundKnown(pane);
+    }
+  });
+  // Why no hello came. When the app forgot HomePort, trying again won't help, so that ends.
+  const askWhy = pane => {
+    const s = state(pane);
+    const { starts } = s;
+    if (!pane.dataset.tabId) {
+      return;
+    }
+    askKnown(pane.dataset.tabId).then(known => {
+      // Meanwhile it said hello, or somebody started over.
+      if (s.starts !== starts || s.welcomed || !s.retry || s.retry.loading) {
+        return;
+      }
+      if (known === 'forgotten') {
+        setForgotten(pane);
+      } else if (known === 'known' && isForgotten(pane)) {
+        foundKnown(pane);
+      }
+    });
+  };
+
   const noHello = pane => {
     const s = state(pane);
     clearTimeout(s.noHello);
@@ -634,6 +829,7 @@
     }
     emit(pane, 'reset', {});
     emit(pane, 'nohello', {});
+    askWhy(pane);
   };
 
   // A frame that somebody else gave an address (the tab was opened, reloaded or closed, a card was drawn): a new start.
@@ -644,6 +840,7 @@
       return;
     }
     forgetTries(pane);
+    s.starts += 1;
     s.spoke = false;
     s.touched = false;
     s.byItself = false;
@@ -658,10 +855,11 @@
   };
 
   // Somebody or the network came back. After the last try, one more each time, without a word unless it works; for a tab
-  // only with the network, since what its frame shows may be a page somebody is reading.
+  // only with the network, since what its frame shows may be a page somebody is reading. Not for an app that no longer
+  // knows HomePort: that only changes when somebody pairs them again, so it waits for Try again.
   const cameBack = event => hosts().forEach(pane => {
     const { retry } = state(pane);
-    if (retry && !retry.loading && (!retry.over || isSurface(pane) || event.type === 'online') && (retry.due || performance.now() - retry.at >= RETRY_GAP_MS) && mayTry(pane)) {
+    if (retry && !(retry.over && isForgotten(pane)) && !retry.loading && (!retry.over || isSurface(pane) || event.type === 'online') && (retry.due || performance.now() - retry.at >= RETRY_GAP_MS) && mayTry(pane)) {
       tryNow(pane);
     }
   });
@@ -692,17 +890,22 @@
     }
   };
 
+  // Somebody asks for it: the tries start over, the first one now.
+  const askAgain = pane => {
+    const { retry } = state(pane);
+    Object.assign(retry, { tries: 0, over: false });
+    say(pane, true);
+    // A click may have brought the window's focus back too, and that has just started a try.
+    if (!retry.loading || performance.now() - retry.at > 1000) {
+      tryNow(pane);
+    }
+  };
+
   // A card's Try again (a tab's is portal.js's, which gives the frame its address anew).
   document.addEventListener('click', event => {
     const pane = event.target instanceof Element && event.target.closest('[data-dock-try]')?.closest('.hp-dock-surface[data-dock-origin]');
-    const retry = pane && state(pane).retry;
-    // The click may have brought the window's focus back too, and that has just started a try.
-    if (retry) {
-      Object.assign(retry, { tries: 0, over: false });
-      say(pane, true);
-      if (!retry.loading || performance.now() - retry.at > 1000) {
-        tryNow(pane);
-      }
+    if (pane && state(pane).retry) {
+      askAgain(pane);
     }
   });
 
@@ -906,6 +1109,9 @@
     granted: grantedTo,
     navigate,
     leaveAlone,
+    refusal,
+    clearRefusal,
+    recheck,
     // For any tab's frame. The address may stay the same, which nobody else would notice as a new start.
     loadAgain: (frame, url) => {
       loadAgain(frame, url);

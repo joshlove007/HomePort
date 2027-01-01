@@ -358,25 +358,66 @@ h1:focus {
   visibility: hidden;
 }
 
-/* An account page waits for the app's card, at most 0.8s, so both show at once rather than the card popping in. The
-   extra 100ms after its hello lets it draw and size itself first. A slower app shows a placeholder in the card. */
-.hp-account-main {
-  transition: visibility 0s linear 0.1s;
+/* What HomePort knows stands in the card's place until the app has drawn something. Both take the same place, so the page
+   keeps its room for the card. */
+.hp-dock-surface:has(> .hp-dock-meanwhile) {
+  display: grid;
+  align-content: start;
 }
 
-.hp-scripted .hp-account-main:has(.hp-dock-surface[data-state="pending"]) {
+.hp-dock-surface > .hp-dock-surface-frame,
+.hp-dock-meanwhile {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.hp-dock-surface:has(> .hp-dock-meanwhile):not([data-drawn]) > .hp-dock-surface-frame {
   visibility: hidden;
-  transition: none;
-  animation: hp-surface-wait 0s linear 0.8s forwards;
 }
 
-@keyframes hp-surface-wait {
-  to {
-    visibility: visible;
+/* About as tall as SHIP's, until this browser has seen how tall it really is (js/dock-host.js). The room goes once the card
+   has come to rest. */
+.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-state="nohello"]) {
+  min-height: var(--hp-account-profile-height, 350px);
+}
+
+.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-state="nohello"]) {
+  min-height: var(--hp-account-security-height, 780px);
+}
+
+.hp-dock-surface[data-state="ready"][data-drawn] > .hp-dock-meanwhile,
+.hp-dock-surface[data-state="nohello"] .hp-dock-waiting {
+  display: none;
+}
+
+.hp-dock-waiting span {
+  display: block;
+  width: 60%;
+  height: 14px;
+  margin-top: 8px;
+  border-radius: 4px;
+  background: var(--hp-border);
+}
+
+.hp-dock-waiting span + span {
+  width: 85%;
+  margin-top: 18px;
+}
+
+.hp-dock-waiting p {
+  margin: 18px 0 0;
+  color: var(--hp-muted);
+  font-size: .875rem;
+  animation: hp-dock-late 0s linear 1s both;
+}
+
+@keyframes hp-dock-late {
+  from {
+    visibility: hidden;
   }
 }
 
-.hp-dock-surface[data-state="pending"] {
+.hp-dock-surface[data-state="pending"]:not(:has(> .hp-dock-meanwhile)) {
   border-radius: 8px;
   background: linear-gradient(var(--hp-border) 0 0) 0 8px / 60% 14px no-repeat,
     linear-gradient(var(--hp-border) 0 0) 0 40px / 85% 14px no-repeat,
@@ -400,6 +441,8 @@ h1:focus {
   margin: 0;
 }
 
+.hp-dock-surface:not([data-frame-hint="forgotten"]) .hp-dock-surface-pair,
+.hp-dock-surface[data-dock-trying] .hp-dock-surface-pair,
 .hp-dock-surface:not([data-state="nohello"]) .hp-dock-surface-ways {
   display: none;
 }
@@ -431,11 +474,18 @@ h1:focus {
 
 /* A docked app's account status (js/dock-status.js): small chips in the status colours, filters as toggle buttons. The
    cell keeps room for a chip, so the columns don't move when the answer arrives. */
+/* As wide and as tall as it gets, from the start: what the browser learns later doesn't move the list (js/dock-status.js
+   shows two lines at most). */
 .hp-dock-status {
   display: inline-flex;
   flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
   gap: 4px;
-  min-width: 9rem;
+  width: 13rem;
+  max-width: 100%;
+  min-height: 52px;
+  vertical-align: top;
 }
 
 .hp-dock-status-chip {
@@ -444,8 +494,16 @@ h1:focus {
   font-size: .75rem;
   font-weight: 600;
   white-space: nowrap;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: color-mix(in srgb, var(--hp-status, #64748b) 14%, transparent);
   color: var(--hp-status-text, inherit);
+}
+
+.hp-dock-status-chip:has(+ .hp-dock-status-more) {
+  max-width: calc(100% - 44px);
 }
 
 .hp-dock-status-chip[data-tone="warning"] {
@@ -495,6 +553,29 @@ h1:focus {
 
 .hp-dock-status-note {
   margin: 0;
+}
+
+.hp-dock-waiting .hp-dock-again,
+.hp-dock-surface[data-small] .hp-dock-waiting p:not(.hp-dock-again) {
+  display: none;
+}
+
+.hp-dock-surface[data-small] .hp-dock-waiting .hp-dock-again {
+  display: block;
+}
+
+/* The app offers no second factor at all: one warning for everybody, in the chips' warning colour. */
+.hp-dock-status-mfa {
+  margin: 0;
+  padding: 1px 8px;
+  border-left: 3px solid #d97706;
+  border-radius: 4px;
+  background: color-mix(in srgb, #d97706 12%, transparent);
+  font-size: .875rem;
+}
+
+.hp-dock-status-mfa a {
+  text-decoration: underline;
 }
 
 /* A docked app's page after its name (js/dock-ui.js): quieter than the name, cut first when room runs out. */
@@ -1721,6 +1802,13 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   gap: 6px;
 }
 
+/* With "Pair again" beside it, opening the app elsewhere is the second choice. */
+.hp-pane-actions .hp-button:not([hidden]) + [data-hp-pane-newwindow] {
+  border: 1px solid var(--hp-border);
+  background: none;
+  color: var(--hp-text);
+}
+
 .hp-button .hp-newwindow {
   color: inherit;
 }
@@ -1763,6 +1851,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 }
 
 .hp-link-button[hidden],
+.hp-pane-actions .hp-button[hidden],
 .hp-pane-failed .hp-button-outlined[hidden],
 .hp-pane[data-reason="insecure"] [data-hp-retry],
 .hp-pane[data-reason="homeport"] .hp-pane-card [data-hp-pane-newwindow] {
@@ -2610,4 +2699,11 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 .hp-menu-why {
   max-width: 18rem;
   white-space: normal;
+}
+
+/* The only place that says why, so as readable as any other small print, though it can't be picked. */
+.mud-menu-item.hp-menu-why.mud-disabled,
+.mud-menu-item.hp-menu-why.mud-disabled * {
+  color: var(--mud-palette-text-secondary) !important;
+  opacity: 1;
 }

@@ -163,7 +163,7 @@ internal static class UsersCompatEndpoints
             var changed = new List<string>();
             var needsProof = person && NeedsProof(caller, user, body);
             var unconfirmed = caller.Id == id && ChangesCredential(user, body) && user.SecurityStamp != confirmation.Stamp;
-            if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(http.RequestServices, db, caller, body, user, changed, cancellationToken)) is { } invalid)
+            if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(http.RequestServices, db, time, caller, body, user, changed, cancellationToken)) is { } invalid)
             {
                 return invalid;
             }
@@ -227,7 +227,7 @@ internal static class UsersCompatEndpoints
 
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
     private static async Task<AdminError?> ApplyAsync(
-        IServiceProvider services, HomePortDb db, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)
+        IServiceProvider services, HomePortDb db, TimeProvider time, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)
     {
         var identifierChanged = false;
         if (body.Has("username"))
@@ -331,8 +331,13 @@ internal static class UsersCompatEndpoints
                 user.RotateSecurityStamp();
             }
 
+            var turned = locked != user.Locked;
             user.Locked = locked;
             changed.Add("locked");
+            if (turned)
+            {
+                await UserFormSave.EndSessionsAsync(db, user, time, changed, cancellationToken);
+            }
         }
 
         body.ReadText("image", changed, value => user.Image = value);

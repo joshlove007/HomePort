@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Homepage.Widgets.Ship;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,7 +9,8 @@ namespace HomePort.Web.Dock;
 /// Where a page's script reads account status from a docked app (protocol §8.4): the app's origin (for the page's
 /// <c>connect-src</c>), the endpoint, and where its sign-in is, for the "Sign in to see status" prompt.
 /// </summary>
-public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl)
+/// <param name="MfaFixUrl">SHIP's own settings page for its second factor, for when it says it offers none; null for another app.</param>
+public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl, string? MfaFixUrl = null)
 {
     /// <summary>Whether this is the SHIP that HomePort follows, at <paramref name="followed"/>.</summary>
     public bool IsFollowed(string? followed) => string.Equals(Origin, followed, StringComparison.Ordinal);
@@ -51,7 +53,8 @@ internal static class DockStatus
                 Possible(manifest, host) && (services is null || await DockGate.CurrentAsync(services, app, cancellationToken) is null))
             {
                 var signIn = manifest.Links.FirstOrDefault(link => link.Rel == "signin")?.Path ?? manifest.EmbedPath;
-                return new DockStatusSource(tab.Name, app.Origin, app.Origin + path, DockRules.Standalone(app.Origin + signIn));
+                return new DockStatusSource(tab.Name, app.Origin, app.Origin + path, DockRules.Standalone(app.Origin + signIn),
+                    manifest.Id == ShipAdmin.DockId ? DockRules.Standalone((app.ManifestBase?.TrimEnd('/') ?? app.Origin) + "/settings/Authenticator") : null);
             }
         }
 

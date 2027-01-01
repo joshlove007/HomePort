@@ -796,6 +796,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 </AdminPageShell>
 ```
 
+- **Who may see it:** `AdminGate.razor`, in the layout around every admin page, checks who's there again each time a page
+  opens: going from one admin page to another keeps the connection, and with it who they were when it began. With another
+  level by now it asks for a reload instead of showing the page.
 - **Header** (`.hp-page-header`): the `h1` (`Title`), one line saying what the page is for (`Description`, or
   `DescriptionContent` when it needs a link), an optional "Read the guide" link to `docs/<Docs>` on GitHub, an
   optional `Icon` before the title (a provider's logo) and the page's **one** primary action on the right (`Actions`).
@@ -935,7 +938,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   "Search", at 900px and below) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`); at 700px and below it
   fills the screen, the search box at the top with Cancel beside it (in place of the round close button), results
   below. It lists every tab the caller can see and, for
-  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
+  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Once two letters are typed, Co-Admins
+  and up also find people (`Components/Portal/PeopleSearch.cs`, asked by palette.js after a 200 ms pause, only from
+  HomePort's own database); a hit is `/admin/users?person=<id>`, which opens them over the Users
+  list. Order: pages that start with it, people whose name does, pages that only contain it, other people, loose
+  matches; nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
   between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
@@ -1145,8 +1152,12 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   after each welcome and when `data-dock-subject` changes, applies `dock:resize` (height only, clamped from `minHeight`
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
   `data-state` (`ready`, or `nohello` after 4 s, which shows what's going on, Try again and the link to the tab). Pages with a surface send COOP
-  `same-origin-allow-popups`, as the portal does. So the card doesn't pop in after the page, an account page stays
-  hidden until it says hello (plus 100 ms to draw), at most 0.8 s (`app.css`); past that the card shows a placeholder.
+  `same-origin-allow-popups`, as the portal does. Nothing waits for the
+  card: `Meanwhile` stands in its place until the app reports a height worth reading (`data-drawn`), and the account pages
+  keep the room their cards took last time in this browser (`localStorage`, two heights and nothing else). On
+  **Admin › Users** and **Groups**, `ShipCardWindow` loads one frame in advance without a subject; each person or group
+  gets a frame of its own, as nothing in Dock says who a card is showing. If that frame got no answer, opening somebody
+  starts the tries over at once.
   `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
   always takes `user` and `admin.group` always takes `group`, and no other surface takes those (`DockSurface.OwnSubject`). The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
   New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.
@@ -1165,7 +1176,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   the app was paired reloads once on the CSP violation to get its own. Arriving in place at a plan or logbook page also
   loads it again (`dock-status.js`), so it gets its stricter policy, and leaving the user list drops what was read.
   `dock-status.js` (loaded on admin pages and the Security page) fetches `?ids=` (100 a request, `credentials:
-  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type, draws chips and filters with
+  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type (an app that answers
+  `mfaAvailable: false`, contract C12, gets one warning with a link to SHIP's Authenticator app settings in place of every "No MFA"), draws chips and filters with
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
   focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.

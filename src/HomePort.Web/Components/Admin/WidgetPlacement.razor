@@ -66,11 +66,7 @@
     {
         if (!ReferenceEquals(sender, this))
         {
-            _ = InvokeAsync(async () =>
-            {
-                await LoadAsync();
-                StateHasChanged();
-            });
+            _ = InvokeAsync(ReloadIfAdminAsync);
         }
     }
 

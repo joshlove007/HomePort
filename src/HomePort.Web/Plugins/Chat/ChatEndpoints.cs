@@ -87,9 +87,12 @@ internal static class ChatEndpoints
         var scopes = http.RequestServices.GetRequiredService<IServiceScopeFactory>();
         var time = http.RequestServices.GetRequiredService<TimeProvider>();
         yield return new SseItem<object?>(null, "ready") { ReconnectionInterval = TimeSpan.FromSeconds(5) };
+        // A stop ends the stream at once, or every update would wait for each open chat (QuickStop). The page connects again by itself.
+        using var ends = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, http.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
         // Checked on a clock of its own, so a busy chat can't keep a stream going for someone signed out or demoted.
         var lastCheck = time.GetTimestamp();
-        while (!cancellationToken.IsCancellationRequested)
+        while (!ends.IsCancellationRequested)
         {
             // Cut off for falling behind (ChatHub): ending the response makes the page reconnect and reload.
             if (listener.Lost)
@@ -102,7 +105,7 @@ internal static class ChatEndpoints
             var untilCheck = RecheckInterval - time.GetElapsedTime(lastCheck);
             if (untilCheck > TimeSpan.Zero)
             {
-                using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ends.Token);
                 wait.CancelAfter(untilCheck);
                 try
                 {
@@ -117,11 +120,11 @@ internal static class ChatEndpoints
                 }
                 catch (OperationCanceledException)
                 {
-                    // Time for the check, or the browser went away (the loop condition notices).
+                    // Time for the check, or the browser went away or HomePort stops (the loop condition notices).
                 }
             }
 
-            if (closed || cancellationToken.IsCancellationRequested)
+            if (closed || ends.IsCancellationRequested)
             {
                 yield break;
             }

@@ -136,6 +136,126 @@
   cursor: pointer;
 }
 
+/* The window with SHIP's card (ShipCardWindow.razor). It grows downwards only, so nothing moves under the pointer. */
+.hp-ship-card {
+  box-sizing: border-box;
+  width: min(600px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(90dvh - 16px);
+  margin: 10vh auto 0;
+  padding: 16px 24px;
+  overflow: auto;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+  color: var(--mud-palette-text-primary);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
+}
+
+.hp-ship-card::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+/* Closed it's out of sight and reach but still there, as wide as when it's open: its frame loads and draws in advance. */
+.hp-ship-card:not([open]) {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.hp-ship-card:not([open]),
+.hp-ship-card:not([open]) * {
+  visibility: hidden !important;
+}
+
+.hp-ship-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+
+.hp-ship-card-head h2 {
+  min-width: 0;
+  margin: 0;
+  outline: none;
+  font-size: 1.25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.hp-ship-card-known {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-ship-card-known > div:last-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-ship-card-who {
+  margin: 0 0 8px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.hp-ship-card dl {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) 1fr;
+  flex: 1;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: .875rem;
+}
+
+.hp-ship-card dt {
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-ship-card dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hp-ship-card-standing {
+  margin: 0 0 8px;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+/* About as tall as SHIP's card with its buttons, so it doesn't push the ones below away. */
+.hp-ship-card .hp-dock-surface {
+  min-height: 280px;
+}
+
+.hp-ship-card .hp-dock-surface[data-dock-surface="admin.group"] {
+  min-height: 200px;
+}
+
+@media (max-width: 599.98px) {
+  .hp-ship-card .hp-dock-surface {
+    min-height: 340px;
+  }
+}
+
+.hp-ship-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hp-ship-returned {
     animation: none;

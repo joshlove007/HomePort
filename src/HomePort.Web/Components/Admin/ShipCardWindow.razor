@@ -1,0 +1,222 @@
+@implements IAsyncDisposable
+@using HomePort.Web.Components.Portal
+@using HomePort.Web.Dock
+@inject IJSRuntime JS
+@inject TimeProvider Time
+
+@* SHIP's card for one person or group, in a window over HomePort's list. The window opens at once with what HomePort knows
+   (Details), and SHIP's card follows underneath. Its frame is loaded while the list is just looked at, without anybody's
+   name: only a click says who it's about. SHIP decides what the admin may do there.
+   Each person gets a frame of their own. Dock has no answer that says who a card is showing (dock:context gets no reply),
+   so a frame that went from one person to the next could show or change the wrong one, and whatever was still open in it,
+   such as a new password, would stay.
+   It's the browser's own dialog, since a frame that moves in the page would load again. *@
+<dialog @ref="_dialog" class="hp-ship-card" aria-labelledby="hp-ship-card-name">
+    <div class="hp-ship-card-head">
+        <h2 id="hp-ship-card-name" tabindex="-1" autofocus>@_name</h2>
+        <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="CloseAsync" />
+    </div>
+    @_details
+    @if (_ready)
+    {
+        <DockSurfaceFrame @key="_load" View="Card" Title="@(_name ?? "Account actions")" Subject="@_subject" SubjectKind="@Kind" Back="@Back">
+            <Meanwhile>
+                @if (_standing is not null)
+                {
+                    <p class="hp-ship-card-standing">@_standing</p>
+                }
+                <DockWaiting Text="@(Kind == "group" ? "Getting the group's actions…" : "Getting password and account actions…")" />
+            </Meanwhile>
+        </DockSurfaceFrame>
+    }
+    <div class="hp-ship-card-actions mud-dialog-actions">
+        @if (_edit is not null)
+        {
+            <MudButton Href="@_edit.Href" data-hp-ship="@_subject" data-enhance-nav="false">@(Kind == "group" ? "Edit and members" : "Details and groups")</MudButton>
+        }
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="CloseAsync">Done</MudButton>
+    </div>
+</dialog>
+
+@code {
+    /// <summary>A frame that waited this long is loaded again before it's used: SHIP may have ended it by now.</summary>
+    internal static readonly TimeSpan Fresh = TimeSpan.FromMinutes(10);
+
+    [Parameter, EditorRequired]
+    public DockSurfaceView Card { get; set; } = default!;
+
+    /// <summary><c>user</c> or <c>group</c>.</summary>
+    [Parameter]
+    public string Kind { get; set; } = "user";
+
+    /// <summary>The list a page the card opens leads back to (<see cref="ShipDock.Lists"/>).</summary>
+    [Parameter, EditorRequired]
+    public string Back { get; set; } = string.Empty;
+
+    /// <summary>After the window closed, with the id in SHIP it was about.</summary>
+    [Parameter]
+    public EventCallback<string> Closed { get; set; }
+
+    private readonly CancellationTokenSource _gone = new();
+    private ElementReference _dialog;
+    private DotNetObjectReference<ShipCardWindow>? _self;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _script;
+    private string? _name;
+    private string? _subject;
+    private ShipLink? _edit;
+    private RenderFragment? _details;
+    private string? _standing;
+    private bool _open;
+    private bool _show;
+
+    // Counts who it was opened for, so that a window that closed is never taken for the next one.
+    private int _opened;
+
+    // Whether there's a frame: not until the page has settled, nor while nobody is there. _load counts them.
+    private bool _ready;
+    private int _load;
+    private long _loaded;
+
+    /// <summary>
+    /// Opens the window for somebody, or for a group. <paramref name="standing"/>, such as that they're locked, only shows
+    /// until SHIP's card says it itself, and newer.
+    /// </summary>
+    public void Open(string name, string subject, ShipLink? edit, RenderFragment details, string? standing = null)
+    {
+        // Two quick clicks may both get here before the window covers the list.
+        if (IsStale || (_subject is not null && _subject != subject))
+        {
+            NewFrame();
+        }
+
+        (_name, _subject, _edit, _details, _standing, _open, _show) = (name, subject, edit, details, standing, true, true);
+        _opened++;
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// The page has settled, or somebody came back to it: time to have a frame ready. <paramref name="again"/> loads a new
+    /// one even if one is waiting.
+    /// </summary>
+    [JSInvokable]
+    public void GetReady(bool again)
+    {
+        if (!_open && (again || IsStale))
+        {
+            NewFrame();
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Nobody is there: a waiting frame would only keep SHIP busy.</summary>
+    [JSInvokable]
+    public void LetGo()
+    {
+        if (!_open && _ready)
+        {
+            _ready = false;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                _self = DotNetObjectReference.Create(this);
+                _module = await JS.InvokeAsync<IJSObjectReference>("import", _gone.Token, $"./{Assets["js/ship-card.js"]}");
+                _script = await _module.InvokeAsync<IJSObjectReference>("start", _gone.Token, _dialog, _self);
+            }
+
+            if (_show && _script is not null)
+            {
+                _show = false;
+                await _script.InvokeVoidAsync("show", _gone.Token, _opened);
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The page is gone, or its script didn't load: the list's Edit still leads to the person.
+        }
+    }
+
+    private bool IsStale => !_ready || Time.GetElapsedTime(_loaded) >= Fresh;
+
+    private void NewFrame() => (_ready, _load, _loaded) = (true, _load + 1, Time.GetTimestamp());
+
+    private async Task CloseAsync()
+    {
+        try
+        {
+            if (_script is not null)
+            {
+                await _script.InvokeVoidAsync("close", _gone.Token);
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The page is gone.
+        }
+    }
+
+    /// <summary>
+    /// However it closed: a button, Escape, or a click beside it. <paramref name="opened"/> is the one it showed: somebody else
+    /// may have been clicked just before, and their window is on its way.
+    /// </summary>
+    [JSInvokable]
+    public async Task ClosedAsync(int opened)
+    {
+        if (!_open || opened != _opened || _subject is not { } about)
+        {
+            return;
+        }
+
+        Empty();
+        await Closed.InvokeAsync(about);
+    }
+
+    /// <summary>Closes it because the page goes on to something else, so without <see cref="Closed"/>.</summary>
+    public async Task LeaveAsync()
+    {
+        if (_open)
+        {
+            Empty();
+            await CloseAsync();
+        }
+    }
+
+    private void Empty()
+    {
+        (_name, _subject, _edit, _details, _standing, _open, _show) = (null, null, null, null, null, false, false);
+        NewFrame();
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _gone.CancelAsync();
+        try
+        {
+            if (_script is not null)
+            {
+                await _script.InvokeVoidAsync("stop");
+                await _script.DisposeAsync();
+            }
+
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // The connection is gone, and the page with it.
+        }
+
+        _self?.Dispose();
+        _gone.Dispose();
+    }
+}
