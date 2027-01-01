@@ -63,7 +63,7 @@ internal static class Sessions
             AuthSetup.Scheme,
             principal,
             new AuthenticationProperties { IsPersistent = true });
-        Oidc.OidcChooser.Started(context, session);
+        await Oidc.OidcChooser.StartedAsync(context, session);
 
         // The rest of this request (the signed-in hooks) sees the new session.
         context.User = principal;

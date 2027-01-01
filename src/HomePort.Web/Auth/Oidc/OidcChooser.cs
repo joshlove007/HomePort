@@ -13,14 +13,14 @@ namespace HomePort.Web.Auth.Oidc;
 internal static class OidcChooser
 {
     /// <summary>
-    /// Holds which single sign-on session was last here (encrypted), so how it ended can be looked up later, or
+    /// Holds which session from SHIP was last here (encrypted), so how it ended can be looked up later, or
     /// <see cref="Ask"/>. Only sent to the sign-in addresses.
     /// </summary>
     public const string Cookie = "homeport_sso_choose";
 
     /// <summary>
-    /// The same for a session that began without single sign-on. A cookie of its own: the sign-in page can't see
-    /// <see cref="Cookie"/>, and a password there mustn't replace what it says, since only SHIP can show who is there.
+    /// The same for a session that began without SHIP. A cookie of its own: the sign-in page can't see
+    /// <see cref="Cookie"/>, and signing in another way mustn't replace what it says, since only SHIP can show who is there.
     /// </summary>
     public const string OtherCookie = "homeport_sso_choose_other";
 
@@ -33,13 +33,15 @@ internal static class OidcChooser
     private static readonly TimeSpan Lifetime = TimeSpan.FromDays(400);
 
     /// <summary>A session started here. <see cref="Sessions.StartAsync"/> calls this, so no way of signing in can leave it out.</summary>
-    public static void Started(HttpContext http, Session session)
+    public static async Task StartedAsync(HttpContext http, Session session)
     {
-        var singleSignOn = session.ProviderCheckedAt is not null;
-        Set(http, singleSignOn ? Cookie : OtherCookie, Protector(http).Protect(session.Id), Lifetime);
-        if (singleSignOn)
+        var ship = OidcPresets.Find(OidcSessionInfo.ProviderOf(session.Method) ?? string.Empty) is { } preset &&
+                   await ShipSignIn.IsShipAsync(http.RequestServices, preset, http.RequestAborted);
+        Set(http, ship ? Cookie : OtherCookie, Protector(http).Protect(session.Id));
+        if (ship)
         {
-            Set(http, OtherCookie, string.Empty, TimeSpan.Zero);
+            // After a second step this runs on the sign-in page, which isn't sent the cookie.
+            FlowCookies.Delete(http, OtherCookie, Options(http, null), unseen: true);
         }
     }
 
@@ -47,7 +49,7 @@ internal static class OidcChooser
     public static void Ended(HttpContext http)
     {
         http.Items[EndedNow] = true;
-        Set(http, Cookie, Ask, Lifetime);
+        Set(http, Cookie, Ask);
     }
 
     /// <summary>
@@ -117,10 +119,12 @@ internal static class OidcChooser
         !await http.RequestServices.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .AnyAsync(s => s.Id == sessionId && !s.Revoked && !s.ScreenLocked && !s.User!.Locked && !s.User.Disabled, http.RequestAborted);
 
-    private static void Set(HttpContext http, string cookie, string value, TimeSpan lifetime) => FlowCookies.Append(http, cookie, value, new CookieOptions
+    private static void Set(HttpContext http, string cookie, string value) => FlowCookies.Append(http, cookie, value, Options(http, Lifetime));
+
+    private static CookieOptions Options(HttpContext http, TimeSpan? maxAge) => new()
     {
-        Path = http.Request.PathBase + OidcPending.CookiePath, HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true, MaxAge = lifetime,
-    });
+        Path = http.Request.PathBase + OidcPending.CookiePath, HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true, MaxAge = maxAge,
+    };
 
     private static IDataProtector Protector(HttpContext http) =>
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Oidc.LastSession");

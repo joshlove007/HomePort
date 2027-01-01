@@ -19,14 +19,15 @@ internal static class FlowCookies
     public static string? Read(HttpContext http, string name) =>
         IsOnTrial(http) ? http.Request.Cookies[name + TrialSuffix] : http.Request.Cookies[name] ?? http.Request.Cookies[name + TrialSuffix];
 
-    public static void Delete(HttpContext http, string name, CookieOptions options)
+    /// <param name="unseen">Its path isn't this page's, so the request can't show whether there's one from the trial.</param>
+    public static void Delete(HttpContext http, string name, CookieOptions options, bool unseen = false)
     {
         if (!IsOnTrial(http))
         {
             http.Response.Cookies.Delete(name, options);
         }
 
-        if (http.Request.Cookies.ContainsKey(name + TrialSuffix))
+        if (unseen || http.Request.Cookies.ContainsKey(name + TrialSuffix))
         {
             http.Response.Cookies.Delete(name + TrialSuffix, options);
         }

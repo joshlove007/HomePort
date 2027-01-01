@@ -5,6 +5,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.SelfService;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -270,6 +271,7 @@ public sealed partial class ShipSignOutTests : IDisposable
     [InlineData("a new account of their own")]
     [InlineData("Local account")]
     [InlineData("SHIP")]
+    [InlineData("SHIP and code")]
     [InlineData("another provider")]
     [InlineData("another provider, linked by email")]
     [InlineData("another provider and code")]
@@ -341,12 +343,50 @@ public sealed partial class ShipSignOutTests : IDisposable
         Assert.Null(Prompt(await OidcTestApp.StartAsync(client, "ship")));
     }
 
-    [Fact]
-    public async Task Signing_in_without_ship_after_a_sign_out_doesnt_forget_that_ship_should_ask()
+    [Theory]
+    [InlineData("SHIP")]
+    // Finished on the sign-in page, which isn't sent the cookie.
+    [InlineData("SHIP and code")]
+    public async Task A_note_left_from_an_address_on_trial_goes_with_the_next_sign_in_with_ship(string way)
+    {
+        var cookies = new CookieContainer();
+        using var client = _test.Client(cookies);
+        cookies.Add(new Cookie(OidcChooser.OtherCookie + "_trial", "1", "/api/v2/oidc", "localhost"));
+        await _test.ConfigureAsync("ship");
+        Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
+
+        await SignInAsync(_test, client, way);
+        _test.Time.Offset = TimeSpan.FromDays(30);
+
+        Assert.Null(Prompt(await OidcTestApp.StartAsync(client, "ship")));
+    }
+
+    [Theory]
+    [InlineData("local", 1)]
+    [InlineData("oidc:keycloak", 1)]
+    [InlineData("oidc:ship", 3)]
+    public async Task The_notes_are_set_and_cleared_under_homeports_own_path(string method, int headers)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.PathBase = "/home";
+
+        await OidcChooser.StartedAsync(http, new Session { Id = "session-1", Method = method });
+
+        var set = http.Response.Headers.SetCookie;
+        Assert.Equal(headers, set.Count);
+        Assert.All(set, c => Assert.Contains("; path=/home/api/v2/oidc;", c, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Local account")]
+    [InlineData("another provider")]
+    public async Task Signing_in_without_ship_after_a_sign_out_doesnt_forget_that_ship_should_ask(string way)
     {
         using var client = await SignedInAsync();
         (await SignOutAsync(client)).Dispose();
-        await SignInAsync(_test, client, "Local account");
+        _test.Idp.Claims = FakeIdp.Person("sub-bob", "bob", "bob@example.test");
+        await SignInAsync(_test, client, way);
         _test.Time.Offset = TimeSpan.FromDays(30);
 
         Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
@@ -525,9 +565,32 @@ public sealed partial class ShipSignOutTests : IDisposable
         }
         else
         {
-            var provider = way == "SHIP" ? "ship" : "keycloak";
+            var provider = way.StartsWith("SHIP", StringComparison.Ordinal) ? "ship" : "keycloak";
             await test.ConfigureAsync(provider, provider: p => p.TrustProviderTwoFactor = false);
+            if (way == "SHIP and code")
+            {
+                await test.WithDbAsync(async db =>
+                {
+                    db.ExternalLogins.Add(new ExternalLogin
+                    {
+                        Provider = "ship", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = await db.Users.Select(u => u.Id).SingleAsync(Ct), Linked = DateTime.UtcNow.AddDays(-1),
+                    });
+                    return await db.SaveChangesAsync(Ct);
+                });
+            }
+
+            if (way == "another provider, linked by email")
+            {
+                // Not by the user name, which nobody here has.
+                (test.Idp.Claims["preferred_username"], test.Idp.Claims["email_verified"]) = ("alice.elsewhere", true);
+            }
+
             first = await test.SignInAsync(client, provider);
+            if (way == "another provider, linked by email")
+            {
+                Assert.Equal("alice", await test.WithDbAsync(db => db.Sessions.Select(s => s.User!.Username).SingleAsync(Ct)));
+                Assert.Equal(1, await test.WithDbAsync(db => db.Users.CountAsync(Ct)));
+            }
         }
 
         using (first)
