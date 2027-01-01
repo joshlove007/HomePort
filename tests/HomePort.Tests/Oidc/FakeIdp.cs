@@ -109,6 +109,11 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The discovery document never answers.</summary>
     public bool DiscoveryHangs { get; set; }
 
+    /// <summary>How often a discovery document was asked for.</summary>
+    public int DiscoveryRequests => _discoveryRequests;
+
+    private int _discoveryRequests;
+
     /// <summary>The key list answers 200 with a maintenance page instead of keys.</summary>
     public bool JwksHtml { get; set; }
 
@@ -169,6 +174,7 @@ internal sealed class FakeIdp : HttpMessageHandler
 
         if (url.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
         {
+            Interlocked.Increment(ref _discoveryRequests);
             if (DiscoveryHangs)
             {
                 await Task.Delay(Timeout.Infinite, cancellationToken);

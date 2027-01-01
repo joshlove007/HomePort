@@ -519,8 +519,9 @@ token needs **`signin:write`** instead of `config:apply`.
 - Not here at all: how HomePort confirms it's you, the Local account, following SHIP, the Organizr API key, uploaded
   certificates and the background picture.
 - Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a
-  [security alert](gate.md#security-alerts) whatever is switched off there. Several within ten minutes come as one summary
-  after the first.
+  [security alert](gate.md#security-alerts) whatever is switched off there. Each change alerts at
+  once and says what it was. Only changes of words and the like (the sign-in page's texts, a provider's name, when its client
+  secret expires) share one alert: more of those within ten minutes come as one summary that names them.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/sign-in

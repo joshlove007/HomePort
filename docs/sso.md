@@ -604,7 +604,8 @@ window is blocked or scripts are off, HomePort's own page (`/account/confirm`) d
 
 **The hours belong to one session** and are kept on the server. They end when you sign out or are signed out, when your
 password or second factor changes, when your level changes, and when you're locked or disabled: let back in, you confirm
-again. Another browser asks for itself. API tokens and the Organizr
+again. Another browser asks for itself. What you confirmed with your password still counts after you save a provider, also when the password wouldn't be offered any
+more: otherwise an Admin who mistyped something in their only provider couldn't put it right. API tokens and the Organizr
 API key never have them.
 
 **Signing in with a second step counts as confirming**, from the moment of that sign-in: a HomePort code you entered, or a
@@ -627,7 +628,8 @@ A provider's second step counts only when all of these hold:
 - you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
 
 While a provider's second step can't be used (it, or whether it counts, was changed or switched off after you signed in, or it can't be reached or doesn't answer as it should), it's still your second
-step: an Admin or Co-Admin isn't offered the password instead. That goes for a linked provider whose second
+step: an Admin or Co-Admin isn't offered the password instead. HomePort asks the providers all at the same time and waits 3 seconds at most. One that didn't answer
+is asked again after 2 minutes, or at once after a save of its settings or a sign-in there. With a HomePort code nobody waits for a provider. That goes for a linked provider whose second
 step wasn't trusted too, because HomePort can't tell afterwards: after saving one, Admins and Co-Admins linked to it sign in again. HomePort says what helps: signing out and in again, or
 trying again later. A HomePort code, a recovery code and the Local account always work.
 

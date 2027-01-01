@@ -107,6 +107,9 @@ internal sealed record StepUpNotNow(string Id, string Name, bool Changed, bool S
 internal sealed record StepUpLinks(IReadOnlyList<StepUpProvider> Counting, IReadOnlyList<StepUpNotNow> NotNow)
 {
     public static StepUpLinks None { get; } = new([], []);
+
+    /// <summary>What the providers answered for this, by address.</summary>
+    internal IReadOnlyDictionary<string, OidcDiscovery?>? Taken { get; init; }
 }
 
 /// <summary>Whether somebody has a second step. Only <see cref="None"/> is like never having had one.</summary>
@@ -148,8 +151,9 @@ internal static class StepUp
         }
 
         var secret = await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken);
-        var links = await SecondStepLinksAsync(services, userId, sessionId, cancellationToken);
-        return new StepUpStatus(settings.Required, Totp.IsUsableSecret(secret), links.Counting, links.NotNow);
+        var code = Totp.IsUsableSecret(secret);
+        var links = await SecondStepLinksAsync(services, userId, sessionId, cancellationToken, ask: !code);
+        return new StepUpStatus(settings.Required, code, links.Counting, links.NotNow);
     }
 
     /// <summary>
@@ -161,29 +165,36 @@ internal static class StepUp
         (await SecondStepLinksAsync(services, userId, sessionId, cancellationToken)).Counting;
 
     /// <summary>As <see cref="SecondStepProvidersAsync"/>, with those that can't be used right now: they're a second step all the same.</summary>
+    /// <param name="ask">Off for somebody with a HomePort code: that always works, so nobody waits for a provider, and what HomePort knows itself is enough.</param>
     public static async Task<StepUpLinks> SecondStepLinksAsync(
-        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken) =>
-        await LinkedAsync(services, userId, sessionId, secondStep: true, cancellationToken);
+        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken, bool ask = true) =>
+        await LinkedAsync(services, userId, sessionId, secondStep: true, cancellationToken, ask);
 
     /// <summary>
     /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SecondStepProvidersAsync"/>,
     /// linked before the session began and not changed since.
     /// </summary>
+    /// <param name="taken">What the providers answered for <see cref="SecondStepLinksAsync"/> just before: nobody waits twice, and both go by the same.</param>
     public static async Task<IReadOnlyList<StepUpProvider>> LinkedProvidersAsync(
-        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken) =>
-        (await LinkedAsync(services, userId, sessionId, secondStep: false, cancellationToken)).Counting;
+        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken, IReadOnlyDictionary<string, OidcDiscovery?>? taken = null) =>
+        (await LinkedAsync(services, userId, sessionId, secondStep: false, cancellationToken, taken: taken)).Counting;
 
-    private static async Task<StepUpLinks> LinkedAsync(IServiceProvider services, int userId, string sessionId, bool secondStep, CancellationToken cancellationToken)
+    private static async Task<StepUpLinks> LinkedAsync(IServiceProvider services, int userId, string sessionId, bool secondStep, CancellationToken cancellationToken, bool ask = true,
+        IReadOnlyDictionary<string, OidcDiscovery?>? taken = null)
     {
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var created = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
             .Select(s => (DateTime?)s.Created).FirstOrDefaultAsync(cancellationToken);
-        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep, cancellationToken) : StepUpLinks.None;
+        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep, cancellationToken, ask, askAll: true, taken) : StepUpLinks.None;
     }
 
+    /// <param name="askAll">
+    /// Asks those whose second step doesn't count too, in the same wait: when nobody's does, the box looks for them next.
+    /// </param>
     private static async Task<StepUpLinks> LinkedSinceAsync(
-        IServiceProvider services, int userId, DateTime sessionCreated, bool secondStep, CancellationToken cancellationToken)
+        IServiceProvider services, int userId, DateTime sessionCreated, bool secondStep, CancellationToken cancellationToken, bool ask = true, bool askAll = false,
+        IReadOnlyDictionary<string, OidcDiscovery?>? taken = null)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
@@ -200,12 +211,15 @@ internal static class StepUp
         }
 
         var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => s.Updated, cancellationToken);
+        var empty = await EmptyAsync(db, cancellationToken);
         var accepted = !secondStep || (await SettingsAsync(services, cancellationToken)).AcceptSso;
         bool SavedSinceThen(string section) => saved.GetValueOrDefault(section) > sessionCreated;
-        var sso = (config.Global.Enabled, accepted) is (true, true) ? SsoCounts.Yes
-            : (config.Global.Enabled || SavedSinceThen(OidcSettings.Section)) && (accepted || SavedSinceThen(StepUpSettings.Section)) ? SsoCounts.SwitchedOffSince
+        // Whether it's on can't be told from settings that say nothing; that they can't be read decides below.
+        var enabled = config.Global.Enabled || empty.Contains(OidcSettings.Section);
+        var sso = (enabled, accepted) is (true, true) ? SsoCounts.Yes
+            : (enabled || SavedSinceThen(OidcSettings.Section)) && (accepted || SavedSinceThen(StepUpSettings.Section)) ? SsoCounts.SwitchedOffSince
             : SsoCounts.NotAllAlong;
-        var (counting, notNow) = (new List<StepUpProvider>(), new List<StepUpNotNow>());
+        var found = new List<(OidcPreset Preset, OidcProviderSettings Provider, string Issuer, bool SinceSaved, DateTime Saved, SecondStepFacts Facts)>();
         foreach (var preset in OidcPresets.All)
         {
             if (linked.FirstOrDefault(l => l.Provider == preset.Id) is not { } link)
@@ -219,13 +233,22 @@ internal static class StepUp
                 : !following || (address is not null && await ShipDirectory.ShipMode.IsShipAsync(db, preset.Id, address, cancellationToken));
             // Following SHIP, it's SHIP's exactly already. Otherwise who the provider is only gets asked when that decides.
             var facts = new SecondStepFacts(link.Linked <= sessionCreated, sso, SavedSinceThen(OidcProviderSettings.SectionFor(preset.Id)),
-                trusted, provider.Enabled, SaysWho.Theirs, SaysWho.Nothing, Fits: false);
-            if (!following && SecondStepRules.Answer(facts) == SecondStep.Has)
-            {
-                var sinceSaved = link.Linked >= saved.GetValueOrDefault(OidcProviderSettings.SectionFor(preset.Id));
-                facts = await WithWhoAsync(services, db, preset, provider, link.Issuer, sinceSaved, facts, cancellationToken);
-            }
+                trusted, provider.Enabled, SaysWho.Theirs, SaysWho.Nothing, Fits: false,
+                Readable: IsReadable(empty, preset.Id, provider));
+            var savedAt = saved.GetValueOrDefault(OidcProviderSettings.SectionFor(preset.Id));
+            found.Add((preset, provider, link.Issuer, link.Linked >= savedAt, savedAt, facts));
+        }
 
+        bool WhoDecides(SecondStepFacts facts) => !following && SecondStepRules.Answer(facts) == SecondStep.Has;
+        // Everything below goes by these: an answer that comes later counts the next time.
+        var documents = taken ?? await DocumentsAsync(services, db,
+            [.. found.Where(p => WhoDecides(askAll ? p.Facts with { Trusted = true, Sso = enabled ? SsoCounts.Yes : p.Facts.Sso } : p.Facts)).Select(p => (Url: p.Preset.DiscoveryUrlFor(p.Provider), p.Saved)).Where(p => p.Url is not null).Select(p => (p.Url!, p.Saved)).Distinct()],
+            ask, cancellationToken);
+
+        var (counting, notNow) = (new List<StepUpProvider>(), new List<StepUpNotNow>());
+        foreach (var (preset, provider, issuer, sinceSaved, _, known) in found)
+        {
+            var facts = WhoDecides(known) ? await WithWhoAsync(services, db, preset, provider, documents, issuer, sinceSaved, known, cancellationToken) : known;
             switch (SecondStepRules.Answer(facts))
             {
                 case SecondStep.Has:
@@ -238,18 +261,101 @@ internal static class StepUp
             }
         }
 
-        return new StepUpLinks(counting, notNow);
+        return new StepUpLinks(counting, notNow) { Taken = documents };
     }
 
-    /// <summary>A provider that answers does so well within this; the page isn't kept waiting for one that doesn't.</summary>
-    private static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// Whether this account's second step can't be told because of settings that can't be read. Waiting doesn't help then.
+    /// </summary>
+    public static async Task<bool> IsUnreadableAsync(IServiceProvider services, int userId, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var empty = await EmptyAsync(db, cancellationToken);
+        var linked = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).Select(l => l.Provider).ToListAsync(cancellationToken);
+        return linked.Any(id => !IsReadable(empty, id, config.GetProvider(id)));
+    }
+
+    // Stored as null, which reads like settings nobody ever saved. About SHIP that only matters with a Local account: without
+    // one HomePort can't be following it.
+    private static async Task<HashSet<string>> EmptyAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        (await db.Settings.AsNoTracking()
+            .Where(s => s.Name.StartsWith(OidcSettings.Section) || (s.Name == ShipDirectory.ShipDirectorySettings.Section && db.Users.Any(u => u.IsLocalAccount)))
+            .Select(s => new { s.Name, s.Json }).ToListAsync(cancellationToken))
+        // Not in SQL: SQLite's trim() only takes spaces away.
+        .Where(s => s.Json.Trim() == "null").Select(s => s.Name).ToHashSet();
+
+    // Without a client ID nobody signs in there, and a null one is from an edit by hand.
+    private static bool IsReadable(HashSet<string> empty, string providerId, OidcProviderSettings provider) =>
+        provider.ClientId is not null && !empty.Contains(OidcSettings.Section) && !empty.Contains(OidcProviderSettings.SectionFor(providerId)) &&
+        !empty.Contains(ShipDirectory.ShipDirectorySettings.Section);
+
+    /// <summary>For all the providers together: one that answers does so well within this, and nobody is kept waiting for those that don't.</summary>
+    internal static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// How long one that didn't answer isn't asked again here. A save of the provider ends it, and so does a sign-in there: that
+    /// reads the document, which is looked at first.
+    /// </summary>
+    private static readonly TimeSpan NoAnswerFor = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// What each of these providers says it is, null for one that hasn't said. With <paramref name="ask"/> those sign-in's cache
+    /// has nothing of are asked, all at the same time. One that answers too late can't be used now, but its answer still gets there.
+    /// </summary>
+    private static async Task<Dictionary<string, OidcDiscovery?>> DocumentsAsync(
+        IServiceProvider services, HomePortDb db, IReadOnlyList<(string Url, DateTime Saved)> providers, bool ask, CancellationToken cancellationToken)
+    {
+        if (services.GetService<IMemoryCache>() is not { } cache)
+        {
+            return [];
+        }
+
+        var documents = Now();
+        // Nobody waits for a provider inside a write transaction. Pages and the API look before theirs, which fills the cache.
+        if (!ask || db.Database.CurrentTransaction is not null || services.GetService<OidcHttp>() is not { } oidc)
+        {
+            return documents;
+        }
+
+        var silent = providers.Where(p => documents[p.Url] is null && !cache.TryGetValue(NoAnswer(p), out _)).ToList();
+        if (silent.Count == 0)
+        {
+            return documents;
+        }
+
+        try
+        {
+            // Fresh: a failure that sign-in remembers may be from before a save.
+            await Task.WhenAll(silent.Select(p => oidc.GetDiscoveryAsync(p.Url, fresh: true, CancellationToken.None))).WaitAsync(AskLimit, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // One doesn't answer now, or with something else.
+        }
+
+        documents = Now();
+        foreach (var provider in silent.Where(p => documents[p.Url] is null))
+        {
+            cache.Set(NoAnswer(provider), true, NoAnswerFor);
+        }
+
+        return documents;
+
+        Dictionary<string, OidcDiscovery?> Now() => providers.Select(p => p.Url).Distinct().ToDictionary(url => url, url => WholeDocument(cache, url));
+
+        static (string, string, DateTime) NoAnswer((string Url, DateTime Saved) provider) => ("step-up-no-answer", provider.Url, provider.Saved);
+    }
+
+    private static OidcDiscovery? WholeDocument(IMemoryCache cache, string url) =>
+        OidcHttp.CachedDiscovery(cache, url) is { } document && document.MissingField() is null ? document : null;
 
     /// <summary>
     /// Adds who <paramref name="provider"/> is now, next to <paramref name="issuer"/>, a link's. Sign-in takes no other, so a
     /// link from an address it had before is no way to confirm anything.
     /// </summary>
     private static async Task<SecondStepFacts> WithWhoAsync(
-        IServiceProvider services, HomePortDb db, OidcPreset preset, OidcProviderSettings provider, string issuer, bool linkedSinceSaved,
+        IServiceProvider services, HomePortDb db, OidcPreset preset, OidcProviderSettings provider, IReadOnlyDictionary<string, OidcDiscovery?> documents, string issuer, bool linkedSinceSaved,
         SecondStepFacts facts, CancellationToken cancellationToken)
     {
         // Nobody's until it's shown: whatever goes wrong here ends in "can't tell".
@@ -259,22 +365,8 @@ internal static class StepUp
             return facts;
         }
 
-        var document = services.GetService<IMemoryCache>() is { } cache ? OidcHttp.CachedDiscovery(cache, url) : null;
-        // Nobody waits for a provider inside a write transaction. Pages and the API look before theirs, which fills the cache.
-        if ((document is null || document.MissingField() is not null) && db.Database.CurrentTransaction is null && services.GetService<OidcHttp>() is { } oidc)
-        {
-            try
-            {
-                document = await oidc.GetDiscoveryAsync(url, fresh: false, CancellationToken.None).WaitAsync(AskLimit, cancellationToken);
-            }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                // It doesn't answer now, or with something else.
-            }
-        }
-
         // Only a whole document says anything: that it's the link's, or, when it's the one for this address, that it's another's.
-        if (document is { Issuer: { } named } && document.MissingField() is null && (named == issuer || IsFor(url, named, preset)))
+        if (documents.GetValueOrDefault(url) is { Issuer: { } named } && (named == issuer || IsFor(url, named, preset)))
         {
             await KnownIssuers.RememberAsync(services, db, preset, provider, named, cancellationToken);
             return facts with { Document = Who(named) };
