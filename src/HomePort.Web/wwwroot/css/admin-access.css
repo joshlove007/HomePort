@@ -10,6 +10,37 @@
   margin-bottom: 16px;
 }
 
+/* The docked app's filters and the line beside or under them (js/dock-status.js) come a moment later. Room for all of it is
+   kept free whatever the app says, so the list never moves under a click. */
+.hp-access-filters .hp-dock-status-source {
+  flex-basis: 100%;
+  min-width: 0;
+  min-height: 29px;
+}
+
+.hp-access-filters .hp-dock-status-note,
+.hp-access-filters .hp-dock-status-mfa {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: .8125rem;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1099px) {
+  .hp-access-filters .hp-dock-status-source {
+    align-content: flex-start;
+    min-height: 60px;
+  }
+}
+
+@media (max-width: 799px) {
+  .hp-access-filters .hp-dock-status-source {
+    min-height: 94px;
+  }
+}
+
 .hp-access-search {
   flex: 0 1 320px;
   min-width: 220px;

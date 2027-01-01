@@ -1145,8 +1145,12 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   after each welcome and when `data-dock-subject` changes, applies `dock:resize` (height only, clamped from `minHeight`
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
   `data-state` (`ready`, or `nohello` after 4 s, which shows what's going on, Try again and the link to the tab). Pages with a surface send COOP
-  `same-origin-allow-popups`, as the portal does. So the card doesn't pop in after the page, an account page stays
-  hidden until it says hello (plus 100 ms to draw), at most 0.8 s (`app.css`); past that the card shows a placeholder.
+  `same-origin-allow-popups`, as the portal does. Nothing waits for the
+  card: `Meanwhile` stands in its place until the app reports a height worth reading (`data-drawn`), and the account pages
+  keep the room their cards took last time in this browser (`localStorage`, two heights and nothing else). On
+  **Admin › Users** and **Groups**, `ShipCardWindow` loads one frame in advance without a subject; each person or group
+  gets a frame of its own, as nothing in Dock says who a card is showing. If that frame got no answer, opening somebody
+  starts the tries over at once.
   `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
   always takes `user` and `admin.group` always takes `group`, and no other surface takes those (`DockSurface.OwnSubject`). The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
   New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.
