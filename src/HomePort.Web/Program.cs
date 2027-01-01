@@ -127,6 +127,7 @@ app.MapHomePortMcp();
 app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
 app.MapDockChanged();
+HomePort.Web.Dock.DockKnown.Map(app);
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapSigninBackgroundEndpoints();

@@ -121,6 +121,12 @@ public sealed class FakeDockApp : IAsyncDisposable
     /// <summary>The embed page's frame-ancestors without paired hosts, for tests that want something else.</summary>
     public string? CspOverride { get; set; }
 
+    /// <summary>What its pages send as X-Frame-Options, if anything.</summary>
+    public string? FrameOptions { get; set; }
+
+    /// <summary>The status of its pages: 502 is a reverse proxy's while the app restarts.</summary>
+    public int PageStatus { get; set; } = StatusCodes.Status200OK;
+
     /// <summary>Pages that refuse every frame (<c>frame-ancestors 'none'</c>), whoever is paired.</summary>
     public HashSet<string> RefusedPaths { get; } = [];
 
@@ -142,10 +148,15 @@ public sealed class FakeDockApp : IAsyncDisposable
             http.Response.Headers.ContentSecurityPolicy = "script-src 'self'; frame-ancestors 'self' " + string.Join(' ', FrameAncestors.Distinct());
         }
 
+        if (FrameOptions is { } options)
+        {
+            http.Response.Headers.XFrameOptions = options;
+        }
+
         var hosts = Esc(string.Join(' ', FrameAncestors.Distinct()));
         return Results.Content(
             $"<!doctype html><title>{Esc(title)}</title><script src=\"/fake-dock-app.js\" data-hosts=\"{hosts}\"></script><h1>{Esc(title)}</h1>" +
-            "<p><a href=\"/\">Home</a> · <a href=\"/me\">My profile</a> · <a href=\"/people\">People</a></p>", "text/html; charset=utf-8");
+            "<p><a href=\"/\">Home</a> · <a href=\"/me\">My profile</a> · <a href=\"/people\">People</a></p>", "text/html; charset=utf-8", statusCode: PageStatus);
     }
 
     private static string Esc(string? value) => System.Net.WebUtility.HtmlEncode(value ?? string.Empty);
