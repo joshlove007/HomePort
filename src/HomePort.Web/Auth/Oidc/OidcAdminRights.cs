@@ -1,5 +1,8 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Admin.Oidc;
 using HomePort.Web.Homepage;
 using Microsoft.EntityFrameworkCore;
@@ -7,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>
-/// The question the single sign-on pages ask before a save that makes more people Admins or Co-Admins, as Directory groups
+/// The question the single sign-on pages ask before a save that can make more people Admins or Co-Admins, as Directory groups
 /// does. Only the question: the server confirms who's asking anyway.
 /// </summary>
 internal static class OidcAdminRights
@@ -18,107 +21,320 @@ internal static class OidcAdminRights
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-        return await SettingsSnapshot.ReadAsync(db, async () =>
-        {
-            // While HomePort follows SHIP, SHIP's groups decide and none of this counts.
-            if (await ShipMode.IsOnAsync(db, cancellationToken))
-            {
-                return null;
-            }
-
-            var before = await OidcConfig.LoadAsync(store, cancellationToken);
-            return Question(before, change(before), await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
-        }, cancellationToken);
+        return await SettingsSnapshot.ReadAsync(db, () => QuestionAsync(db, store, change, cancellationToken), cancellationToken);
     }
 
-    /// <summary>Who gets admin rights under <paramref name="after"/> but not under <paramref name="before"/>, over every provider that's on; null when nobody does.</summary>
+    /// <summary>As above, inside the caller's own transaction or snapshot: the admin API refuses with it.</summary>
+    /// <param name="whileFollowing">Also asks while HomePort follows SHIP: for a token, which isn't there when that stops.</param>
+    public static async Task<string?> QuestionAsync(
+        HomePortDb db, SettingsStore store, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken, bool whileFollowing = false)
+    {
+        // While HomePort follows SHIP, SHIP's groups decide and none of this counts until that stops.
+        if (!whileFollowing && await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return null;
+        }
+
+        var before = await OidcConfig.LoadAsync(store, cancellationToken);
+        return Question(before, change(before), await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// Who gets admin rights under <paramref name="after"/>, when getting there from <paramref name="before"/> can give them to
+    /// somebody new: for every provider that's on, any change to who is found, to their groups or to what those give, except
+    /// the few that can't raise anyone (<see cref="RaisesNobody"/>). Null when there's nothing to ask.
+    /// </summary>
     public static string? Question(OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
     {
-        var had = Grants(before, groups);
-        var gained = Grants(after, groups).Select(grant => grant.Without(had)).Where(grant => grant.Existing || grant.New).ToList();
-        if (gained.Count == 0)
+        var asked = new List<(string Provider, Rules Rules)>();
+        foreach (var (preset, provider) in after.UsableProviders())
+        {
+            var next = Rules.Of(preset, provider, after.Global, groups);
+            var old = before.IsUsable(preset.Id) ? Rules.Of(preset, before.GetProvider(preset.Id), before.Global, groups) : null;
+            if (next.GivesRights && (old is null || !RaisesNobody(old, next)))
+            {
+                asked.Add((preset.DefaultName, next));
+            }
+        }
+
+        if (asked.Count == 0)
         {
             return null;
         }
 
         var parts = new List<string>();
+        var mapped = asked.SelectMany(a => a.Rules.Mapped.Select(m => (m.Group, m.Level, a.Rules.Updates))).ToList();
         foreach (var (level, role) in new[] { (GroupLevels.Admin, "an Admin"), (GroupLevels.CoAdmin, "a Co-Admin") })
         {
-            if (Names(gained.Where(g => g.Level == level && g.Existing)) is { } everyone)
+            if (Names(mapped.Where(m => m.Level == level && m.Updates).Select(m => m.Group)) is { } everyone)
             {
                 parts.Add($"everyone in {everyone} becomes {role} at their next single sign-on");
             }
 
-            if (Names(gained.Where(g => g.Level == level && !g.Existing && g.Group is not null)) is { } people)
+            if (Names(mapped.Where(m => m.Level == level && !m.Updates).Select(m => m.Group)) is { } people)
             {
                 parts.Add($"a new account for anyone in {people} starts as {role}");
             }
 
-            if (gained.Any(g => g.Level == level && g.Group is null))
+            if (asked.Any(a => a.Rules.Creates && a.Rules.Default == level))
             {
                 parts.Add($"a new account for anyone no mapping matches starts as {role}");
             }
         }
 
-        var others = gained.Any(g => g.Existing) ? string.Empty : " People who already have an account keep their group.";
+        var links = asked.Where(a => a.Rules.LinksAdmins).Select(a => a.Provider).Distinct(StringComparer.Ordinal).ToList();
+        if (links.Count > 0)
+        {
+            parts.Add($"whoever has an Admin's or Co-Admin's user name or email at {Join(links, "or")} can sign in as them");
+        }
+
+        var others = links.Count > 0 || mapped.Any(m => m.Updates) ? string.Empty : " People who already have an account keep their group.";
         return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
     }
 
-    /// <summary>One way to admin rights: a provider's group, or no group for whoever no mapping matches.</summary>
-    /// <param name="Source">The provider, where it's found and the claim: the same group name elsewhere is other people.</param>
-    /// <param name="Mode">Which mapping wins for somebody in several groups; null when there's only one.</param>
-    /// <param name="Existing">Accounts that are there already get them too.</param>
-    /// <param name="New">New accounts get them.</param>
-    private sealed record Grant(string Source, string? Mode, string? Group, int Level, bool Existing, bool New)
+    private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider)
     {
-        /// <summary>What's left of this when <paramref name="had"/> was already so.</summary>
-        public Grant Without(List<Grant> had)
+        // Microsoft's tenant ID is the same however it's written, as sign-in compares it (OidcIdentity). Without an address of its own it's in the address too.
+        var tenant = preset.IsEntra && Guid.TryParse(provider.TenantId, out var id) ? id.ToString() : provider.TenantId.Trim();
+        var address = preset.DiscoveryUrlFor(new OidcProviderSettings { DiscoveryUrl = provider.DiscoveryUrl, TenantId = tenant, ClientId = provider.ClientId });
+        return (Canonical(address), tenant, provider.ClientId.Trim());
+    }
+
+    /// <summary>Whether both lead to the same address, tenant and client.</summary>
+    public static bool SameTarget(OidcPreset preset, OidcProviderSettings a, OidcProviderSettings b) => Target(preset, a) == Target(preset, b);
+
+    // As it's requested (CredentialBindings compares it so too): the host without case or default port, the path and query as they are.
+    private static string? Canonical(string? address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : address;
+
+    /// <summary>
+    /// What an Admin trusted <paramref name="stored"/> with goes off when <paramref name="next"/> has another address, tenant or
+    /// client: that was about the provider there. What the same save turns on anew stays on. Pinned keys stay too, they only refuse.
+    /// </summary>
+    /// <param name="loaded">
+    /// What the form started from. Somebody else may have saved the new address since, which switched this off: a form from
+    /// before that only still says on, nobody chose it for the new one.
+    /// </param>
+    /// <returns>What went off, in the page's words.</returns>
+    public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next, OidcProviderSettings? loaded = null)
+    {
+        var moved = Moved(stored);
+        var stale = loaded is not null && Moved(loaded);
+        if (!moved && !stale)
         {
-            var same = had.Where(g => g.Source == Source && string.Equals(g.Group, Group, StringComparison.OrdinalIgnoreCase) && g.Level <= Level &&
-                (g.Mode is null || Mode is null || g.Mode == Mode || Mode == OidcSettings.ModeLowest)).ToList();
-            return this with { Existing = Existing && !same.Exists(g => g.Existing), New = New && !same.Exists(g => g.New) };
+            return [];
+        }
+
+        // From no address or no client at all it's a first setup, which keeps the defaults: there was nobody to trust yet.
+        bool Moved(OidcProviderSettings from) =>
+            Target(preset, from) != Target(preset, next) && preset.DiscoveryUrlFor(from) is not null && from.ClientId.Trim().Length > 0;
+
+        bool Carried(Func<OidcProviderSettings, bool> on) => on(next) && (on(stored) ? moved : stale && on(loaded!));
+
+        var off = new List<string>();
+        if (Carried(p => p.TrustProviderTwoFactor))
+        {
+            next.TrustProviderTwoFactor = false;
+            off.Add("trusting its two-factor");
+        }
+
+        if (Carried(p => p.LinkAdmins))
+        {
+            next.LinkAdmins = false;
+            off.Add("linking Admin and Co-Admin accounts automatically");
+        }
+
+        if (Carried(p => p.TrustUsernames))
+        {
+            next.TrustUsernames = false;
+            // These providers have a claim of their own for it, and no switch.
+            if (preset.LoginClaim is null)
+            {
+                off.Add("linking people by their user name");
+            }
+        }
+
+        // SHIP's is the suite's own, the same for every SHIP.
+        if ((next.TwoFactorAcr ?? string.Empty).Trim() is { Length: > 0 } acr && !(preset.Id == OidcPresets.Ship && acr == ShipMode.SecondStepAcr) &&
+            Carried(p => p.TwoFactorAcr?.Trim() == acr))
+        {
+            next.TwoFactorAcr = string.Empty;
+            off.Add("the acr value that means multi-factor");
+        }
+
+        return off;
+    }
+
+    /// <summary>What saving <paramref name="form"/> over <paramref name="stored"/> would switch off (<see cref="ForgetTrust"/>).</summary>
+    public static IReadOnlyList<string> WouldForget(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcProviderSettings? loaded = null) =>
+        Target(preset, stored) == Target(preset, form) && (loaded is null || Target(preset, loaded) == Target(preset, form))
+            ? []
+            : ForgetTrust(preset, stored, FormSnapshot.Copy(form), loaded);
+
+    // What ForgetTrust reads and writes, as SettingsStore names it.
+    private static readonly string[] TrustProperties =
+        ["discoveryUrl", "tenantId", "clientId", "trustProviderTwoFactor", "linkAdmins", "trustUsernames", "twoFactorAcr"];
+
+    /// <summary>
+    /// <see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, OidcProviderSettings?)"/> for whoever writes a settings
+    /// section itself (the config API, the Organizr import): from <paramref name="saved"/> to <paramref name="next"/>, which is changed.
+    /// Any other section than a provider's stays as it is.
+    /// </summary>
+    public static IReadOnlyList<string> ForgetTrust(string section, JsonObject saved, JsonObject next)
+    {
+        if (OidcPresets.All.FirstOrDefault(p => OidcProviderSettings.SectionFor(p.Id) == section) is not { } preset ||
+            Read(saved) is not { } stored || Read(next) is not { } provider)
+        {
+            return [];
+        }
+
+        var off = ForgetTrust(preset, stored, provider);
+        if (off.Count > 0 || stored.TrustUsernames != provider.TrustUsernames)
+        {
+            next["trustProviderTwoFactor"] = provider.TrustProviderTwoFactor;
+            next["linkAdmins"] = provider.LinkAdmins;
+            next["trustUsernames"] = provider.TrustUsernames;
+            next["twoFactorAcr"] = provider.TwoFactorAcr;
+        }
+
+        return off;
+
+        // Only these: a value somewhere else that doesn't fit doesn't matter here. With one of these unreadable nobody signs in with it.
+        static OidcProviderSettings? Read(JsonObject values)
+        {
+            var some = new JsonObject(values.Where(v => v.Value is not null && TrustProperties.Contains(v.Key, StringComparer.OrdinalIgnoreCase))
+                .Select(v => KeyValuePair.Create(v.Key, (JsonNode?)v.Value!.DeepClone())));
+            try
+            {
+                return (OidcProviderSettings?)SettingsStore.Deserialize(some.ToJsonString(), typeof(OidcProviderSettings));
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
     }
 
-    private static List<Grant> Grants(OidcConfig config, IReadOnlyList<Group> groups)
+    /// <summary>The import's side of it: the note for its report, or null.</summary>
+    public static string? ForgetForImport(string section, JsonObject saved, JsonObject merged) => ForgetTrust(section, saved, merged) is { Count: > 0 } off
+        ? $"{section}: switched off {Listed(off)}, because you trusted that at another address, tenant or client than Organizr's. Turn it on again on the provider's page if you trust this one too."
+        : null;
+
+    /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it.</summary>
+    public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form)
     {
-        var grants = new List<Grant>();
-        foreach (var (preset, provider) in config.UsableProviders())
-        {
-            var shared = config.Global;
-            var place = $"{preset.Id}\n{provider.DiscoveryUrl.Trim()}\n{provider.TenantId.Trim()}";
-            // As sign-in takes them: the provider's own, else the shared ones, and the first of two spellings.
-            var mappings = (provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? [])
-                .GroupBy(m => m.Key.Trim(), StringComparer.OrdinalIgnoreCase).Select(same => (Group: same.Key, Id: same.First().Value)).ToList();
-            // SHIP only sends groups when they're asked for.
-            if (preset.Id == OidcPresets.Ship && !preset.ScopesFor(provider).Contains("groups"))
-            {
-                mappings = [];
-            }
-
-            foreach (var (group, id) in mappings)
-            {
-                Add(new($"{place}\n{preset.GroupClaimFor(provider, shared)}", mappings.Count > 1 ? shared.GroupMappingMode : null, group,
-                    GroupMappingRows.GroupSignInGives(id, shared.DefaultGroupId, groups), provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers));
-            }
-
-            Add(new(place, null, null, GroupMappingRows.GroupSignInGives(null, shared.DefaultGroupId, groups), Existing: false, shared.AutoCreateUsers));
-        }
-
-        return grants;
-
-        void Add(Grant grant)
-        {
-            if (GroupLevels.Allows(grant.Level, GroupLevels.CoAdmin))
-            {
-                grants.Add(grant);
-            }
-        }
+        var saved = FormSnapshot.Copy(form);
+        ForgetTrust(preset, stored, saved);
+        return saved;
     }
 
-    private static string? Names(IEnumerable<Grant> grants)
+    /// <summary>The names from <see cref="ForgetTrust"/> as a list in a sentence.</summary>
+    public static string Listed(IReadOnlyList<string> off) => Join([.. off], "and");
+
+    /// <summary>Everything about a provider that decides who somebody is, which groups they're in and what that gives them.</summary>
+    /// <param name="Reads">Where the answers come from and how they're read: who is found, and what their groups are.</param>
+    /// <param name="Pins">The signing keys it's held to; empty takes any.</param>
+    /// <param name="Table">The mappings as sign-in looks them up.</param>
+    /// <param name="Missing">The mapped groups that aren't there any more: their people get <paramref name="Default"/>.</param>
+    /// <param name="Default">The level of a new account that no mapping matches.</param>
+    /// <param name="LinksAdmins">It links Admin and Co-Admin accounts by itself (<see cref="OidcProviderSettings.LinkAdmins"/>), and there's something to find them by.</param>
+    /// <param name="Attributes">What fills an account's names and addresses, which others may be found by.</param>
+    private sealed record Rules(
+        Reads Reads, HashSet<string> Pins, Dictionary<string, int> Table, HashSet<int> Missing, string Mode, bool Updates, bool Creates, int Default, bool LinksAdmins, string Attributes)
     {
-        var names = grants.Select(g => g.Group!).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(name => $"\"{name}\"").ToList();
+        public static Rules Of(OidcPreset preset, OidcProviderSettings provider, OidcSettings shared, IReadOnlyList<Group> groups)
+        {
+            // The providers with a login claim of their own are always trusted with user names.
+            var (trustsNames, claim, scopes) = (preset.LoginClaim is not null || provider.TrustUsernames, preset.GroupClaimFor(provider, shared), preset.ScopesFor(provider));
+            // The provider's own mappings, else the shared ones. SHIP only sends its groups when they're asked for; another claim has nothing to do with that.
+            var table = preset.Id == OidcPresets.Ship && claim == "groups" && !scopes.Contains("groups") ? []
+                : GroupMapper.Table(provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? []);
+            return new(
+                new(preset.Id, Target(preset, provider), claim, string.Join(' ', scopes.Order(StringComparer.Ordinal)), provider.IdTokenOnly, trustsNames, shared.LinkExistingUsers),
+                [.. provider.PinnedKeys], table, [.. table.Values.Where(id => groups.All(g => g.Id != id))],
+                shared.GroupMappingMode, provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers, GroupMappingRows.GroupSignInGives(null, shared.DefaultGroupId, groups),
+                provider.LinkAdmins && (trustsNames || shared.LinkExistingUsers), JsonSerializer.Serialize(provider.Attributes));
+        }
+
+        /// <summary>The mapped groups whose people get admin rights, and the level.</summary>
+        public IEnumerable<(string Group, int Level)> Mapped => !Updates && !Creates ? []
+            : Table.Select(row => (row.Key, Level: Missing.Contains(row.Value) ? Default : row.Value)).Where(row => Privileged(row.Level));
+
+        /// <summary>Whether anybody can get admin rights with these at all.</summary>
+        public bool GivesRights => LinksAdmins || (Creates && Privileged(Default)) || Mapped.Any();
+    }
+
+    private sealed record Reads(string Provider, (string?, string, string) Target, string Claim, string Scopes, bool IdTokenOnly, bool TrustsNames, bool FindsByEmail);
+
+    private static bool Privileged(int level) => GroupLevels.Allows(level, GroupLevels.CoAdmin);
+
+    /// <summary>
+    /// Whether going from <paramref name="old"/> to <paramref name="next"/> can't give anybody more rights, whoever they are and
+    /// whatever the provider says about them. A short list on purpose, and anything that isn't on it asks: each line holds
+    /// whatever the other settings are, so they hold together as well. Asking once too often is fine.
+    /// </summary>
+    private static bool RaisesNobody(Rules old, Rules next)
+    {
+        // Another address, claim, scope or way to find accounts can mean other people or other groups.
+        if (old.Reads != next.Reads || old.Mode != next.Mode)
+        {
+            return false;
+        }
+
+        // Fewer keys only refuse. The first ones also change which of the provider's answers counts.
+        if (!next.Pins.SetEquals(old.Pins) && (next.Pins.Count == 0 || !next.Pins.IsSubsetOf(old.Pins)))
+        {
+            return false;
+        }
+
+        var sameTable = old.Table.Count == next.Table.Count && old.Table.All(row => next.Table.TryGetValue(row.Key, out var id) && id == row.Value);
+        // An Admin's account that gets linked by itself keeps its rights unless a mapping takes them, so what takes them counts too.
+        if (next.LinksAdmins)
+        {
+            return old.LinksAdmins && sameTable && old.Updates == next.Updates && old.Creates == next.Creates && old.Default == next.Default && old.Attributes == next.Attributes;
+        }
+
+        // Without these, people keep the group they have, or don't get in.
+        if ((next.Updates && !old.Updates) || (next.Creates && !old.Creates))
+        {
+            return false;
+        }
+
+        return NotMore(old.Default, next.Default) && (sameTable || OnlyLess());
+
+        static bool NotMore(int was, int now) => !Privileged(now) || now >= was;
+
+        // The number of a group that's gone still counts when one of several is picked, and then gives the default one.
+        bool OnlyLess() => old.Missing.Count == 0 && next.Missing.Count == 0 &&
+            // A new name for an ordinary group only takes people from other mappings, and an old one may give less.
+            next.Table.All(row => old.Table.TryGetValue(row.Key, out var was) ? NotMore(was, row.Value) : !Privileged(row.Value)) &&
+            // Without its mapping, somebody counts by their other groups, or by a shorter form of the same name. That can only be
+            // less than Admin was; for any other group it can be more.
+            old.Table.All(row => next.Table.ContainsKey(row.Key) || row.Value == GroupLevels.Admin);
+    }
+
+    /// <summary>
+    /// The providers that <paramref name="after"/> points at another address or client than <paramref name="before"/>, or
+    /// that people can sign in with now and couldn't before. Whoever runs one says who somebody is.
+    /// </summary>
+    public static List<string> NewlyTrusted(OidcConfig before, OidcConfig after)
+    {
+        var names = new List<string>();
+        foreach (var preset in OidcPresets.All)
+        {
+            var (old, next) = (before.GetProvider(preset.Id), after.GetProvider(preset.Id));
+            var pointed = next.DiscoveryUrl.Trim().Length + next.TenantId.Trim().Length + next.ClientId.Trim().Length > 0 && Target(preset, old) != Target(preset, next);
+            if (pointed || (after.IsUsable(preset.Id) && !before.IsUsable(preset.Id)))
+            {
+                names.Add(preset.NameFor(next));
+            }
+        }
+
+        return names;
+    }
+
+    private static string? Names(IEnumerable<string> groups)
+    {
+        var names = groups.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(name => $"\"{name}\"").ToList();
         return names.Count == 0 ? null : Join(names, "or");
     }
 

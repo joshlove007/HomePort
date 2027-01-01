@@ -410,15 +410,28 @@
     }
   };
 
+  // The one answer to "can this pane be shown?". What a check or the app itself said is dock-host.js's to set and clear.
   const knownFailure = (pane, frame) =>
-    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
+    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : window.HomePortDock?.refusal(pane) ?? null;
 
   // A server hint stays until the tab editor checks the app again, so an app that has since started allowing HomePort
-  // would keep its card. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first
+  // would keep its card. A docked app that forgot HomePort is asked again for everybody, once per page. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first
   // opened (limited and audited like the editor's); an app that now allows HomePort loads as usual, and the server
   // drops the hint for everyone.
   const rechecked = new WeakSet();
+  const loadAllowed = pane => {
+    if (pane.dataset.state === 'failed' && (pane.dataset.reason === 'blocked' || pane.dataset.reason === 'forgotten')) {
+      navigate(pane, false);
+    }
+  };
   const recheckHint = pane => {
+    if (window.HomePortDock?.refusal(pane) === 'forgotten') {
+      if (!rechecked.has(pane)) {
+        rechecked.add(pane);
+        window.HomePortDock.recheck(pane);
+      }
+      return;
+    }
     if (pane.dataset.frameRecheck !== 'true' || rechecked.has(pane)) {
       return;
     }
@@ -434,10 +447,8 @@
         if (body?.verdict !== 'allowed') {
           return;
         }
-        delete pane.dataset.frameHint;
-        if (pane.dataset.state === 'failed' && pane.dataset.reason === 'blocked') {
-          navigate(pane, false);
-        }
+        window.HomePortDock.clearRefusal(pane);
+        loadAllowed(pane);
       })
       .catch(() => { });
   };
@@ -614,7 +625,12 @@
       fresh.add(pane);
     }
     watch(pane);
-    frame.src = frame.dataset.src;
+    if (frame.getAttribute('src') && frame.dataset.src.includes('#') && window.HomePortDock) {
+      // The same address again would only jump to its # part.
+      window.HomePortDock.loadAgain(frame, frame.dataset.src);
+    } else {
+      frame.src = frame.dataset.src;
+    }
   };
 
   // timeout "reload": reload a tab every timeout-ms, counted from when its iframe first loads.
@@ -697,8 +713,12 @@
       const navigation = navigations.get(pane);
       if (navigation) {
         navigation.touched = true;
+        navigation.dismissed = true;
       }
       clearHint(pane);
+      if (pane.dataset.dockOrigin) {
+        window.HomePortDock?.leaveAlone(pane);
+      }
       frameOf(pane).focus();
     }
   });
@@ -777,7 +797,7 @@
     pane.hidden = false;
     load(pane);
     // Only when a pane is shown, not when it's preloaded out of sight.
-    if (pane.dataset.frameHint === 'blocked') {
+    if (window.HomePortDock?.refusal(pane)) {
       recheckHint(pane);
     }
     current = pane;
@@ -892,7 +912,7 @@
         navigation.hello = true;
       }
       // The server may have called it down (it can't always reach what the browser can): the hello says otherwise.
-      if (navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down') {
+      if (navigation && pane.dataset.state === 'failed' && (pane.dataset.reason === 'down' || pane.dataset.reason === 'forgotten')) {
         delete pane.dataset.reason;
         pane.dataset.state = 'loading';
       }
@@ -901,9 +921,14 @@
       }
     } else if (kind === 'nohello') {
       forgetAsked(pane);
-      if (pane.dataset.state === 'loaded' && !pane.dataset.hint) {
+      if (pane.dataset.state === 'loaded' && !pane.dataset.hint && !navigations.get(pane)?.dismissed) {
         pane.dataset.hint = 'dock';
       }
+    } else if (kind === 'forgotten') {
+      // What the frame shows is an error page. An app that can't be shown for another reason keeps that card.
+      fail(pane, knownFailure(pane, frameOf(pane)));
+    } else if (kind === 'known') {
+      loadAllowed(pane);
     }
   });
 

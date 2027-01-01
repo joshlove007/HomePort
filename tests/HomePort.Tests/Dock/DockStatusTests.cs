@@ -93,6 +93,30 @@ public sealed class DockStatusTests : IClassFixture<HomePortFactory>
         Assert.Matches("data-hp-dock-status-id=\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\"", html);
     }
 
+    [Theory]
+    [InlineData("io.github.joshlove007.ship", "", "https://ship.example.test/settings/Authenticator?dock_standalone=1")]
+    [InlineData("io.github.joshlove007.ship", "https://ship.example.test/ship/", "https://ship.example.test/ship/settings/Authenticator?dock_standalone=1")]
+    [InlineData("com.example.other", "", null)]
+    public async Task Only_SHIP_gets_a_link_to_its_second_factor_settings(string id, string manifestBase, string? expected)
+    {
+        await DockAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var apps = await DockApps.LoadAsync(store, Ct);
+            var app = apps.Apps.Single().Value;
+            var manifest = JsonNode.Parse(app.Manifest)!.AsObject();
+            manifest["id"] = id;
+            app.Manifest = manifest.ToJsonString();
+            app.ManifestBase = manifestBase.Length == 0 ? null : manifestBase;
+            await store.SaveAsync(DockApps.Section, apps, Ct);
+        });
+
+        var source = await _factory.QueryAsync(db => DockStatus.FindAsync(db, new SettingsStore(db, TimeProvider.System), GroupLevels.Admin, new Uri("https://homepage.example.test"), Ct));
+
+        Assert.Equal(expected, Assert.IsType<DockStatusSource>(source).MfaFixUrl);
+    }
+
     [Fact]
     public async Task Without_the_status_grant_nothing_reads_and_nothing_may_connect()
     {

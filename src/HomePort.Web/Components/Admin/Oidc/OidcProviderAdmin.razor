@@ -6,6 +6,7 @@
 @inject EntraCertificate Certificates
 @inject HomePortOptions Options
 @inject ISnackbar Snackbar
+@using HomePort.Web.Admin
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
 
@@ -81,6 +82,12 @@ else if (_provider is not null)
                           HelperText="@DiscoveryHelp" />
             <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
             <CopyField Id="oidc-redirect-uri" Value="@RedirectUri" Label="Redirect URI to register at the provider" What="the redirect URI" Class="mt-4" />
+            @if (WouldForget is { Count: > 0 } off)
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-4" id="hp-provider-will-forget">
+                    This is another address, tenant or client than the one you trusted. Saving switches off @OidcAdminRights.Listed(off). You can turn that on again afterwards.
+                </MudAlert>
+            }
 
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
                 @if (_preset.IsEntra)
@@ -95,7 +102,7 @@ else if (_provider is not null)
                 }
             </MudSelect>
 
-            @if (UsesSecret || ProviderMoved)
+            @if (UsesSecret || ProviderMoved || FileMoved)
             {
                 @if (ProviderMoved && SecretStore.IsMasked(_secret))
                 {
@@ -107,12 +114,19 @@ else if (_provider is not null)
                         }
                     </MudAlert>
                 }
+                @if (FileMoved && FileProblem is { } fileProblem)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mt-4">@fileProblem</MudAlert>
+                }
                 <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
                               HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it. Type it again when you change the discovery URL or tenant." />
-                @if (UsesSecret)
+                @if (UsesSecret || FileMoved)
                 {
                     <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
                     <SecretFileNote Reference="@_provider.ClientSecretFile" />
+                }
+                @if (UsesSecret)
+                {
                     <MudDatePicker Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
                                    HelperText="Admins are warned 30 days before." />
                 }
@@ -150,6 +164,13 @@ else if (_provider is not null)
             <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test discovery</MudButton>
         </MudCardActions>
     </MudCard>
+
+    @if (_forgotten.Count > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-6" id="hp-provider-forgotten">
+            Saved, and switched off @OidcAdminRights.Listed(_forgotten). You trusted that at the old address, tenant or client. Turn it on again here if you trust the new one too.
+        </MudAlert>
+    }
 
     @if (_brokenSave is { } broken)
     {
@@ -199,7 +220,7 @@ else if (_provider is not null)
 
     <CascadingValue Value="_preset">
         <CascadingValue Value="_provider">
-            <OidcProviderSecurity @key="_provider" BaseUrl="@BaseUrl" ReadOnly="@(!_isAdmin)" Changed="StateHasChanged" />
+            <OidcProviderSecurity @key="_provider" BaseUrl="@BaseUrl" ReadOnly="@(!_isAdmin)" IsShip="_isShip" Changed="StateHasChanged" />
         </CascadingValue>
     </CascadingValue>
 
@@ -235,15 +256,7 @@ else if (_provider is not null)
             </tbody>
         </MudSimpleTable>
     }
-    @if (_isAdmin && _saved.IsDirty(Snapshot))
-    {
-        <MudPaper Outlined="true" Class="pa-4 mt-4">
-            <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
-            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Whoever controls a sign-in provider can sign in as the people linked to it, so changing one needs a second factor.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" OnEnter="SaveAsync" CanEnter="!_busy" />
-        </MudPaper>
-    }
-    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" CanSave="_confirmReady" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
     </ChildContent>
     </AdminPageShell>
 }
@@ -262,8 +275,6 @@ else if (_provider is not null)
     private OidcProviderSettings? _provider;
     private bool _clientAuthNotChosen;
     private string? _secret;
-    private StepUpField? _field;
-    private bool _confirmReady;
     private List<GroupMappingRow> _mappingRows = [];
     private List<Group> _groups = [];
     private string _mappingMode = OidcSettings.ModeFirst;
@@ -279,8 +290,11 @@ else if (_provider is not null)
     private OidcTimeFault? _timeFault;
     private (int Status, string Message)? _testResult;
     private string? _brokenSave;
+    private IReadOnlyList<string> _forgotten = [];
     private bool _busy;
     private OidcProviderSettings? _stored;
+    // What the form started from; _stored is read again after a refused save.
+    private OidcProviderSettings? _loaded;
     private bool _hasStoredSecret;
 
     private bool UsesSecret => _provider is not null && !(_preset!.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient;
@@ -292,6 +306,15 @@ else if (_provider is not null)
     private bool ProviderMoved =>
         _hasStoredSecret && _stored is not null && _provider is not null &&
         HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(OidcProviderSettings.SectionFor(_preset!.Id), _stored, _provider);
+
+    // As ProviderMoved, for a secret read from a file. It stays true while the file field is being cleared, so that stays on screen.
+    private bool FileMoved =>
+        _stored is { ClientSecretFile.Length: > 0 } && _provider is not null &&
+        HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(OidcProviderSettings.SectionFor(_preset!.Id), _stored, _provider);
+
+    private IReadOnlyList<string> WouldForget => _isAdmin && _stored is not null ? OidcAdminRights.WouldForget(_preset!, _stored, _provider!, _loaded) : [];
+
+    private string? FileProblem => HomePort.Web.Settings.CredentialBindings.FileProblem(OidcProviderSettings.SectionFor(_preset!.Id), _stored!, _provider!);
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -314,6 +337,11 @@ else if (_provider is not null)
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_preset?.Id != OidcPresets.Find(Provider)?.Id)
+        {
+            _forgotten = [];
+        }
+
         _preset = OidcPresets.Find(Provider);
         if (_preset is null)
         {
@@ -325,12 +353,15 @@ else if (_provider is not null)
     }
 
     // The page lives as long as its connection, so every load and change uses a fresh scope (and database context).
+    private bool _isShip;
+
     private async Task LoadAsync()
     {
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
         _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
-        _stored = FormSnapshot.Copy(_provider);
+        _stored = _loaded = FormSnapshot.Copy(_provider);
+        _isShip = await ShipSignIn.IsShipAsync(scope.ServiceProvider, _preset, CancellationToken.None);
         if (!_preset.IsEntra && _provider.UsesCertificate)
         {
             // Only Entra signs with HomePort's certificate; sign-in treats anything else as a client secret.
@@ -376,7 +407,7 @@ else if (_provider is not null)
         }
 
         _busy = true;
-        (_brokenSave, _testResult) = (null, null);
+        (_brokenSave, _testResult, _forgotten) = (null, null, []);
         try
         {
             _provider.GroupMappings = mappings;
@@ -386,13 +417,13 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, _provider), CancellationToken.None) is { } question &&
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, now.GetProvider(_preset.Id), _provider)), CancellationToken.None) is { } question &&
                 !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
             {
                 return;
             }
 
-            if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, new Confirmation(_field is null ? null : await _field.TakeCodeAsync()), CancellationToken.None) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off, _loaded)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused != OidcAdminActions.AdminOnly)
@@ -483,20 +514,27 @@ else if (_provider is not null)
         var question = $"Stop {link.Username ?? "this account"} signing in with {_preset!.NameFor(_provider!)}? Sessions they started with it end, and they aren't linked again automatically by name or email.";
         if (link.IsAdmin)
         {
-            await ConfirmYouDialog.AskAsync(Dialogs, Title, question, "Remove", code => RemoveLinkAsync(link, code));
+            await ConfirmYouDialog.AskAsync(Dialogs, Title, question, "Remove", () => RemoveLinkAsync(link));
         }
         else if (await UserConfirmDialog.AskAsync(Dialogs, new(Title, question, "Remove")))
         {
-            await RemoveLinkAsync(link, null);
+            await RemoveLinkAsync(link);
         }
     }
 
-    private async Task<bool> RemoveLinkAsync(LinkRow link, string? code)
+    private async Task<bool> RemoveLinkAsync(LinkRow link)
     {
         _busy = true;
         try
         {
-            var refused = await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None, code: code);
+            string? refused = null;
+            var unconfirmed = await ConfirmBox.RunAsync(Dialogs, async () =>
+            {
+                ConfirmAsk? ask = null;
+                refused = await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None, asks: a => ask = a);
+                return ask is null ? null : new AdminError(StatusCodes.Status409Conflict, refused!) { Ask = ask };
+            });
+            refused = unconfirmed?.Message ?? refused;
             if (refused is not null)
             {
                 Snackbar.Add(refused, Severity.Error);

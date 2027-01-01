@@ -415,6 +415,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   or audit a message body: reset and confirmation emails carry tokens.
 - **Links in emails** use `mailer.LinkBase(settings)`: the email page's `portalUrl`, else `HomePort__PublicUrl`;
   never the request's host. `CanSendLinksAsync` says whether email and a link base are both there.
+- **A `BackgroundService` never lets an exception out of `ExecuteAsync`**: .NET stops HomePort for it. Catch every exception
+  of one round inside the loop (`when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)`,
+  as a time-out is an `OperationCanceledException` too), log it and try again on the next tick (`BackgroundRoundTests`).
 - **Background work**: `MailOutbox.TryQueue((services, ct) => ...)` runs work (in its own scope) one item at a time;
   `TryQueueCopies` is a second queue for the copies to people's further addresses.
   Anything whose answer must not depend on an account existing queues the whole job there, lookup included.
@@ -547,7 +550,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   a schedule that fails shows. For an hour after the backup settings were saved the first copy may still be on its way.
   Times in the future (the clock ran ahead) don't count, here, for the schedule and for the retention.
   `Hosting/ClockAhead.cs` is that rule (more than five minutes ahead), for whatever else waits for a time to pass: logbook
-  and security alerts, plugin schedules, the picture refresh, "last seen" and "last used". Use it for a new one.
+  and security alerts, plugin schedules, the picture refresh, "last seen" and "last used", confirming and re-checking a
+  sign-in. A session that started ahead ends when it is refused, so the person signs in again. Use it for a new one.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
   links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
@@ -792,6 +796,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 </AdminPageShell>
 ```
 
+- **Who may see it:** `AdminGate.razor`, in the layout around every admin page, checks who's there again each time a page
+  opens: going from one admin page to another keeps the connection, and with it who they were when it began. With another
+  level by now it asks for a reload instead of showing the page.
 - **Header** (`.hp-page-header`): the `h1` (`Title`), one line saying what the page is for (`Description`, or
   `DescriptionContent` when it needs a link), an optional "Read the guide" link to `docs/<Docs>` on GitHub, an
   optional `Icon` before the title (a provider's logo) and the page's **one** primary action on the right (`Actions`).
@@ -931,7 +938,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   "Search", at 900px and below) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`); at 700px and below it
   fills the screen, the search box at the top with Cancel beside it (in place of the round close button), results
   below. It lists every tab the caller can see and, for
-  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
+  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Once two letters are typed, Co-Admins
+  and up also find people (`Components/Portal/PeopleSearch.cs`, asked by palette.js after a 200 ms pause, only from
+  HomePort's own database); a hit is `/admin/users?person=<id>`, which opens them over the Users
+  list. Order: pages that start with it, people whose name does, pages that only contain it, other people, loose
+  matches; nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
   between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
@@ -1071,7 +1082,11 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   own origin; a host the gate serves needs the manifest's explicit `embed.hostGate: "allowed"` and the admin's
   gated acknowledgement. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
   `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
-  "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
+  "weaker isolation" acceptance. Same site is what browsers make of it, by the public suffix
+  list in `src/HomePort.Web/Hosting/PublicSuffixes` (its README says how to update it). The question before docking and
+  the hint on a docked tab go by the spec's stricter rule (`DockSites.ForDocking`: both https, a domain of somebody's own, a list
+  of at most 365 days); nothing else depends on the list's age. Gated docking and a cookie domain from
+  before HomePort had the list go on.
   The pairing URL also carries the ticked browser features (`permissions`, 1.1). One app per origin
   (`DockApps.ConflictAsync`, checked when the editor looks, at Start, and again inside Finish's transaction): another
   tab docking that origin, or this tab docking another manifest `id` or base there, refuses. **Change what it may do**
@@ -1101,7 +1116,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **`portal.js`**: the hash is `#<encoded tab>/<path>` (a whole hash that is a tab's name wins); a docked pane skips
   the reachability question, stays covered until its first `location` (1.5 s at most), keeps the address in step with
   `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
-  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"), which for a
+  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect", with "Trying again…" while
+  `dock-host.js` does: `data-dock-trying`), which for a
   docked pane sits under the frame, never over it, since an app may refuse clicks on anything covered. After a hello,
   the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored: apart from the
   loading cover, nothing of HomePort's goes over a frame that has said hello (§12.1).
@@ -1115,6 +1131,13 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   tab editor, a logbook entry's "In the app", and the sign-in, password and account links, in emails too. A new link
   needs it too. The other homepage cards link to apps that don't speak Dock and don't use it, and neither do links written
   inside an announcement or custom HTML: those are the author's text. The frame never gets it, nor does the pairing page.
+- **Trying again.** After `nohello` (or no load at all within 60 s) `dock-host.js` loads the frame
+  again after 5, 10, 20 and 40 s, only while the page is visible, and at once when the window gets the focus or the
+  network back. After the last try the network, and for a card the focus too, still brings one quiet try. A docked tab that has said hello or been clicked
+  into is never loaded again by itself; a card's frame is hidden without a hello, so it always may be. The browser can't
+  say why there was no hello, so neither does the text, and it changes only twice, so screen readers hear it once.
+  A try waits while somebody types in HomePort, and an app that then puts the cursor in its own field gives it back;
+  a card that isn't shown yet never keeps it.
 - **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
   people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
@@ -1128,9 +1151,13 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `dock-host.js` (also loaded by `AdminLayout`) handles it like a pane with its own handshake, sends `dock:context`
   after each welcome and when `data-dock-subject` changes, applies `dock:resize` (height only, clamped from `minHeight`
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
-  `data-state` (`ready`, or `nohello` after 4 s, which shows the link to the tab). Pages with a surface send COOP
-  `same-origin-allow-popups`, as the portal does. So the card doesn't pop in after the page, an account page stays
-  hidden until it says hello (plus 100 ms to draw), at most 0.8 s (`app.css`); past that the card shows a placeholder.
+  `data-state` (`ready`, or `nohello` after 4 s, which shows what's going on, Try again and the link to the tab). Pages with a surface send COOP
+  `same-origin-allow-popups`, as the portal does. Nothing waits for the
+  card: `Meanwhile` stands in its place until the app reports a height worth reading (`data-drawn`), and the account pages
+  keep the room their cards took last time in this browser (`localStorage`, two heights and nothing else). On
+  **Admin › Users** and **Groups**, `ShipCardWindow` loads one frame in advance without a subject; each person or group
+  gets a frame of its own, as nothing in Dock says who a card is showing. If that frame got no answer, opening somebody
+  starts the tries over at once.
   `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
   always takes `user` and `admin.group` always takes `group`, and no other surface takes those (`DockSurface.OwnSubject`). The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
   New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.
@@ -1149,9 +1176,10 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   the app was paired reloads once on the CSP violation to get its own. Arriving in place at a plan or logbook page also
   loads it again (`dock-status.js`), so it gets its stricter policy, and leaving the user list drops what was read.
   `dock-status.js` (loaded on admin pages and the Security page) fetches `?ids=` (100 a request, `credentials:
-  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type, draws chips and filters with
+  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type (an app that answers
+  `mfaAvailable: false`, contract C12, gets one warning with a link to SHIP's Authenticator app settings in place of every "No MFA"), draws chips and filters with
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
-  focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
+  focus, and after a card's `dock:changed` the one it names (`dock-host.js` passes it on as `changed`). Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.
 - **Section icons** (`DockIcons`, protocol 1.3 §8.2, §11.2, H19): a section's `icon` in the manifest is copied by the
   server when an admin docks the app, uses a new manifest, or checks for updates with the same one, and only when
@@ -1162,6 +1190,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   uses an icon from a live message. An icon that's missing or refused leaves the section as it was. An SVG that should
   read in both themes can use `prefers-color-scheme`, or an admin can turn on Icon backgrounds.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
+  without the area an app adds after ` · `,
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
   (every one that fits, the rest under More, which is marked when the open section is there; when they don't all fit
   with their icons, the icons in the bar go first, and stay in the menu; at 700px and below one menu, whose button is
@@ -1504,7 +1533,10 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
-in small batches and leaves an `audit.prune` entry.
+in small batches and leaves an `audit.prune` entry. It, the Logbook's and the chat's first ask `Hosting/CleanUpGuard.cs`, so
+a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
+when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
+nothing for another 24 hours, with a line in the log. A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
@@ -1566,12 +1598,14 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
-  or a plan: `GateAdmin.IsPublic` is *Anyone on the internet, no sign-in*, or *Sign-in only on some paths* unless `/` is one, and `GateAdmin.OpeningAsync`
-  compares the app with the row still in the database before the save; one alert per entry, naming the app's host);
+  or a plan: `GateAdmin.IsPublic` is *Anyone on the internet, no sign-in*, or *Sign-in only on some paths* unless `/` is one, and `GateAdmin.Opening`
+  compares the app with what it was before the save, as the question does (`GateReach`); one alert per entry, naming the app's host);
   paths made public (`gate.app.public-paths`, written instead when the save doesn't make the whole app public but leaves
-  paths open that weren't: `OpeningAsync` asks `GatePathRules.Access` about every path a rule or the paths mode names,
+  paths open that weren't: `GateReach` asks `GatePathRules.Access` about every path a rule or the paths mode names,
   before and after; all of them in one entry and one alert, naming the host, the count and up to three paths that don't
-  look like secrets; same switch as an app made public); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database); confirming sensitive actions loosened (`stepup.weaken`, [sso.md](sso.md#confirming-sensitive-actions)). A feature whose change should alert writes an audit entry with one of these keys.
+  look like secrets; same switch as an app made public, and so for paths that may have opened, `gate.app.maybe-public-paths`; what opens on
+  the LAN only is audited as `gate.app.lan-paths`, without an alert; `GateAdmin.ReadPaths` reads the entry back, and when
+  it can't, the alert says there may be more); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database); confirming sensitive actions loosened (`stepup.weaken`, [sso.md](sso.md#confirming-sensitive-actions)). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the

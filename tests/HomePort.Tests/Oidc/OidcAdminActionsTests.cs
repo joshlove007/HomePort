@@ -638,6 +638,157 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal((FakeIdp.ClientId, "synthetic-new"), await ProviderAsync());
     }
 
+    [Theory]
+    [InlineData("address")]
+    [InlineData("client")]
+    public async Task What_was_trusted_goes_off_with_another_address_or_client_and_the_page_hears_it(string moves)
+    {
+        await _test.ConfigureAsync(provider: p => (p.TrustProviderTwoFactor, p.LinkAdmins, p.TrustUsernames, p.TwoFactorAcr, p.PinnedKeys) =
+            (true, true, true, "strong", ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var form = await StoredProviderAsync();
+        IReadOnlyList<string>? heard = null;
+
+        // The same provider keeps it all.
+        form.Name = "Work";
+        Assert.Null(await SaveAsync());
+        Assert.Empty(heard!);
+        Assert.Equal((true, true, true, "strong"), Trust(await StoredProviderAsync()));
+
+        _ = moves == "address" ? form.DiscoveryUrl = "https://elsewhere.example.test/.well-known/openid-configuration" : form.ClientId = "other";
+        Assert.Equal(3, OidcAdminRights.WouldForget(OidcPresets.Find("keycloak")!, await StoredProviderAsync(), form).Count);
+        Assert.Null(await SaveAsync());
+
+        var saved = await StoredProviderAsync();
+        Assert.Equal((false, false, false, string.Empty), Trust(saved));
+        Assert.Single(saved.PinnedKeys);
+        Assert.Equal(["trusting its two-factor", "linking Admin and Co-Admin accounts automatically", "the acr value that means multi-factor"], heard!);
+        Assert.Contains("switched off with it: trusting its two-factor", await _test.WithDbAsync(db =>
+            db.AuditLog.Where(a => a.Action == OidcAdminActions.ProviderAction).OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Ct)), StringComparison.Ordinal);
+        // The form itself isn't touched: a save that's refused is tried again with it.
+        Assert.Equal((true, true, true, "strong"), Trust(form));
+
+        // Turned on again for the new one, it stays.
+        Assert.Null(await SaveAsync());
+        Assert.Empty(heard!);
+        Assert.Equal((true, true, true, "strong"), Trust(await StoredProviderAsync()));
+
+        Task<string?> SaveAsync() => OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct, off => heard = off);
+        static (bool, bool, bool, string) Trust(OidcProviderSettings p) => (p.TrustProviderTwoFactor, p.LinkAdmins, p.TrustUsernames, p.TwoFactorAcr);
+    }
+
+    [Fact]
+    public async Task A_form_from_before_somebody_elses_move_doesnt_turn_it_on_again()
+    {
+        await _test.ConfigureAsync(provider: p => (p.TrustProviderTwoFactor, p.LinkAdmins, p.TwoFactorAcr) = (true, true, "strong"));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var preset = OidcPresets.Find("keycloak")!;
+        var (loaded, first, second) = (await StoredProviderAsync(), await StoredProviderAsync(), await StoredProviderAsync());
+        IReadOnlyList<string>? heard = null;
+        first.ClientId = second.ClientId = "other";
+        Assert.Null(await SaveAsync(first, loaded));
+        Assert.Equal(3, heard!.Count);
+
+        // The other form only still says on; the page and the save both say it goes off.
+        Assert.Equal(3, OidcAdminRights.WouldForget(preset, await StoredProviderAsync(), second, loaded).Count);
+        Assert.Null(await SaveAsync(second, loaded));
+        Assert.Equal(3, heard!.Count);
+        var saved = await StoredProviderAsync();
+        Assert.Equal((false, false, string.Empty), (saved.TrustProviderTwoFactor, saved.LinkAdmins, saved.TwoFactorAcr));
+
+        // What somebody turned on for the new one since stays, and so does what this form turns on after loading it.
+        saved.LinkAdmins = true;
+        Assert.Null(await SaveAsync(saved, await StoredProviderAsync()));
+        Assert.Empty(heard!);
+        Assert.Null(await SaveAsync(second, loaded));
+        Assert.Equal(["trusting its two-factor", "the acr value that means multi-factor"], heard!);
+        Assert.True((await StoredProviderAsync()).LinkAdmins);
+
+        Task<string?> SaveAsync(OidcProviderSettings form, OidcProviderSettings from) =>
+            OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct, off => heard = off, from);
+    }
+
+    [Fact]
+    public void A_first_setup_and_what_the_same_save_turns_on_keep_their_trust()
+    {
+        var preset = OidcPresets.Find("keycloak")!;
+        var stored = new OidcProviderSettings { DiscoveryUrl = "https://a.example.test/.well-known/openid-configuration", LinkAdmins = false };
+        var next = new OidcProviderSettings { DiscoveryUrl = "https://b.example.test/.well-known/openid-configuration", ClientId = "home", LinkAdmins = true };
+        Assert.Empty(OidcAdminRights.ForgetTrust(preset, stored, next));
+        Assert.True(next.TrustProviderTwoFactor);
+
+        stored.ClientId = "home";
+        Assert.Equal(["trusting its two-factor"], OidcAdminRights.ForgetTrust(preset, stored, next));
+        Assert.True(next.LinkAdmins);
+
+        // User names have a switch only where the provider has no login name of its own.
+        (stored.TrustUsernames, next.TrustUsernames) = (true, true);
+        Assert.Equal(["linking people by their user name"], OidcAdminRights.ForgetTrust(OidcPresets.Find("generic")!, stored, next));
+        Assert.False(next.TrustUsernames);
+    }
+
+    [Theory]
+    [InlineData("https://ID.Example.Test:443/realms/Home?a=B", true)]
+    [InlineData(" https://id.example.test/realms/Home?a=B ", true)]
+    [InlineData("https://id.example.test/realms/home?a=B", false)]
+    [InlineData("https://id.example.test/realms/Home?a=b", false)]
+    [InlineData("https://id.example.test:8443/realms/Home?a=B", false)]
+    [InlineData("http://id.example.test/realms/Home?a=B", false)]
+    [InlineData("https://id.example.test/realms/Home/?a=B", false)]
+    public void Another_way_to_write_the_same_address_is_the_same_provider(string written, bool same)
+    {
+        var stored = new OidcProviderSettings { DiscoveryUrl = "https://id.example.test/realms/Home?a=B", ClientId = "home" };
+        var next = new OidcProviderSettings { DiscoveryUrl = written, ClientId = "home" };
+
+        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("generic")!, stored, next).Count == 0);
+        Assert.Equal(same, next.TrustProviderTwoFactor);
+    }
+
+    [Theory]
+    [InlineData("0A1B2C3D-0000-4000-8000-00000000ABCD", "", true)]
+    [InlineData("0A1B2C3D-0000-4000-8000-00000000ABCD", "https://id.example.test/.well-known/openid-configuration", true)]
+    [InlineData("0a1b2c3d-0000-4000-8000-00000000abce", "", false)]
+    [InlineData("0a1b2c3d-0000-4000-8000-00000000abce", "https://id.example.test/.well-known/openid-configuration", false)]
+    [InlineData("contoso.example", "", false)]
+    public void A_microsoft_tenant_id_in_capitals_is_the_same_tenant(string written, string address, bool same)
+    {
+        var stored = new OidcProviderSettings { TenantId = "0a1b2c3d-0000-4000-8000-00000000abcd", DiscoveryUrl = address, ClientId = "home" };
+        var next = new OidcProviderSettings { TenantId = written, DiscoveryUrl = address, ClientId = "home" };
+
+        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("entra")!, stored, next).Count == 0);
+        Assert.Equal(same, next.TrustProviderTwoFactor);
+    }
+
+    [Fact]
+    public async Task A_first_setup_keeps_the_defaults_and_the_first_move_after_it_counts()
+    {
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin, change: u => u.PasswordHash = "x"));
+        await SaveAsync(p => p.DiscoveryUrl = FakeIdp.DiscoveryUrl);
+        await SaveAsync(p => (p.Enabled, p.ClientId) = (true, FakeIdp.ClientId));
+        Assert.True((await StoredProviderAsync()).TrustProviderTwoFactor);
+
+        // Nobody signed in with it yet, and it never had its secret: that makes no difference.
+        await SaveAsync(p => p.DiscoveryUrl = "https://elsewhere.example.test/.well-known/openid-configuration");
+        Assert.False((await StoredProviderAsync()).TrustProviderTwoFactor);
+
+        async Task SaveAsync(Action<OidcProviderSettings> change)
+        {
+            var form = await StoredProviderAsync();
+            change(form);
+            Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, string.Empty, Confirmed.Passed, Ct));
+        }
+    }
+
+    [Fact]
+    public void The_order_of_two_spellings_of_a_group_is_a_change()
+    {
+        static OidcSettings With(params (string, int)[] rows) => new() { GroupMappings = rows.ToDictionary(row => row.Item1, row => row.Item2) };
+        var stored = With(("owners", GroupLevels.User), ("OWNERS", GroupLevels.Admin), ("staff", GroupLevels.User));
+
+        Assert.True(OidcAdminActions.PrivilegeChanged(stored, With(("OWNERS", GroupLevels.Admin), ("owners", GroupLevels.User), ("staff", GroupLevels.User))));
+        Assert.False(OidcAdminActions.PrivilegeChanged(stored, With(("staff", GroupLevels.User), ("owners", GroupLevels.User), ("OWNERS", GroupLevels.Admin))));
+    }
+
     [Fact]
     public async Task A_page_refused_after_someone_else_moved_the_provider_sees_the_move()
     {
@@ -726,7 +877,7 @@ public sealed class OidcAdminActionsTests : IDisposable
             return await db.SaveChangesAsync(Ct);
         });
         // They just confirmed it's them, for the sign-in settings.
-        SignInProof.RememberPassword(_test.App.Services, sessionId, user.SecurityStamp);
+        Confirmed.WithPassword(_test.App.Services, sessionId, user.SecurityStamp);
         return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
     }
 

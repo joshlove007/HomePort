@@ -81,18 +81,20 @@
   };
 
   // The page's title after the tab's name in the header ("SHIP › Ann Lee"), unless it only repeats the highlighted
-  // section or the tab's name. header.js writes the name itself on hp:tabshown, before this runs.
+  // section or the tab's name. Apps add the page's area after a dot ("Ann Lee \u00b7 Directory"): there's no room for that,
+  // and the sections say it. header.js writes the name itself on hp:tabshown, before this runs.
   const renderCrumb = () => {
     const pane = shownPane();
     const page = pane && has(pane, 'navigate') ? dock.state(pane).location : null;
     const { items, current } = pane && has(pane, 'sections') ? sectionsOf(pane) : { items: [], current: null };
-    const repeats = page?.title === pane?.dataset.tab || page?.title === items.find(item => item.id === current)?.label;
+    const name = page?.title?.split(' \u00b7 ')[0];
+    const repeats = name === pane?.dataset.tab || name === items.find(item => item.id === current)?.label;
     document.querySelectorAll('[data-hp-header-title]').forEach(title => {
       title.querySelector('.hp-header-crumb')?.remove();
-      if (page?.title && !repeats && title.textContent === pane.dataset.tab) {
+      if (name && !repeats && title.textContent === pane.dataset.tab) {
         const crumb = document.createElement('span');
         crumb.className = 'hp-header-crumb';
-        crumb.textContent = ` \u203a ${page.title}`;
+        crumb.textContent = ` \u203a ${name}`;
         title.append(crumb);
       }
     });

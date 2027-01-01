@@ -527,11 +527,12 @@ public sealed class CertificatesApiTests : IDisposable
         Assert.Equal((HttpStatusCode.Forbidden, "owner.not-yours"), Of(await CallAsync(HttpMethod.Put, "certificates/requests/cr_ours/chain", new { chain = "x" })));
         Assert.Equal((HttpStatusCode.Forbidden, "owner.not-yours"), Of(await DeleteAsync("ours", ours.ETag)));
 
-        // Reading isn't changing, "read" isn't enough for either, and neither is every other scope together.
+        // Reading isn't changing, "read" isn't enough for either, and neither is every other scope together that a service may have.
         _token = await TokenAsync(AgentScopes.CertificatesRead);
         Assert.Equal(HttpStatusCode.OK, (await GetAsync()).Status);
         Assert.Equal((HttpStatusCode.Forbidden, "auth.scope"), Of(await AskAsync("more")));
-        _token = await TokenAsync([.. AgentScopes.Names.Except([AgentScopes.CertificatesRead, AgentScopes.CertificatesWrite, AgentScopes.AdminHigh, AgentScopes.LogbookWrite])]);
+        _token = await TokenAsync([.. AgentScopes.Names.Except([AgentScopes.CertificatesRead, AgentScopes.CertificatesWrite, AgentScopes.AdminHigh, AgentScopes.LogbookWrite,
+            AgentScopes.SigninWrite])]);
         Assert.Equal((HttpStatusCode.Forbidden, "auth.scope"), Of(await GetAsync()));
         Assert.Equal((HttpStatusCode.Forbidden, "auth.scope"), Of(await DeleteAsync("wildcard", "*")));
 

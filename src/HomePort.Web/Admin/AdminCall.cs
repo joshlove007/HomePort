@@ -162,49 +162,14 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
 
     /// <summary>
     /// The one check for a change that a person confirms first (<see cref="Auth.Oidc.SignInProof"/>), run where it's made and
-    /// inside its transaction: null when it may go on. Tokens have their own rules, and the server's command line and the
-    /// first setup have no session to ask.
+    /// inside its transaction: null when it may go on. <paramref name="group"/> says which choice on the Sign-in page it
+    /// follows. Tokens have their own rules, and the server's command line and the first setup have no session to ask.
     /// </summary>
-    public Task<AdminError?> ConfirmAsync(CancellationToken cancellationToken) =>
+    /// <param name="code">The code typed, for a caller without a <see cref="Confirmation"/>.</param>
+    public Task<AdminError?> ConfirmAsync(ConfirmGroup group, CancellationToken cancellationToken, string? code = null, ConfirmNeed need = ConfirmNeed.Any) =>
         IsToken || Via.Kind is AdminVia.Cli or AdminVia.Setup
             ? Task.FromResult<AdminError?>(null)
-            : (Confirmation ?? new Confirmation(null)).RequireAsync(this, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken);
-
-    /// <summary>As <see cref="ConfirmAsync(CancellationToken)"/>, for a page whose form asks for the code itself.</summary>
-    public Task<AdminError?> ConfirmAsync(string? code, CancellationToken cancellationToken) =>
-        (this with { Confirmation = Confirmation ?? new Confirmation(code) }).ConfirmAsync(cancellationToken);
-
-    /// <summary>
-    /// As <see cref="ConfirmAsync(string?, CancellationToken)"/>, where a password alone doesn't do while sensitive actions are
-    /// confirmed: HomePort's address, its https and certificates. A code counts for the next saves too, as there.
-    /// </summary>
-    public async Task<AdminError?> ConfirmSecondStepAsync(string? code, CancellationToken cancellationToken)
-    {
-        if (IsToken || Via.Kind is AdminVia.Cli or AdminVia.Setup || !(await StepUp.SettingsAsync(Services, cancellationToken)).Required)
-        {
-            return await ConfirmAsync(code, cancellationToken);
-        }
-
-        if (Caller.Id is not { } id || await Db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
-        {
-            return new AdminError(StatusCodes.Status403Forbidden, "Your session has ended. Reload the page.", Code: "stepup.forbidden");
-        }
-
-        if (Via.Kind == AdminVia.Ui && Auth.Oidc.SignInProof.CodeCounts(Services, Caller, user.SecurityStamp))
-        {
-            return null;
-        }
-
-        var lastStep = user.TotpLastStep;
-        var result = await FreshCode.CheckAsync(this, user, code, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken);
-        // Only a code that was used: while single sign-on counts, nobody looks at what was typed.
-        if (result == FreshCodeResult.Ok && user.TotpLastStep != lastStep)
-        {
-            Auth.Oidc.SignInProof.RememberCode(this, user.SecurityStamp);
-        }
-
-        return FreshCode.Refusal(result);
-    }
+            : (Confirmation ?? new Confirmation(code)).RequireAsync(this, group, Auth.Oidc.SignInProof.SettingsPurpose, cancellationToken, need);
 
     /// <summary>
     /// The one check for a High-risk part of a change (<paramref name="what"/>): noted while planning

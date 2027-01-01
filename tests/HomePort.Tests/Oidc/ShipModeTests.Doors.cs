@@ -132,7 +132,7 @@ public sealed partial class ShipModeTests
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
             var session = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Sessions.AsNoTracking().SingleAsync(Ct);
-            return (await StepUp.SsoAsync(scope.ServiceProvider, user.Id, session.Id, new StepUpSettings(), Ct)).Counting;
+            return (await StepUp.SecondStepProvidersAsync(scope.ServiceProvider, user.Id, session.Id, Ct)).SingleOrDefault();
         }
     }
 
@@ -169,7 +169,16 @@ public sealed partial class ShipModeTests
             Assert.DoesNotContain("mfa", back.Headers.Location!.OriginalString, StringComparison.Ordinal);
         }
 
-        Assert.Equal(works ? OidcPresets.Ship : null, await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+        // The sign-in itself, with its second step, only counts for changes where SHIP's second step does.
+        var session = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().Include(s => s.User).SingleAsync(Ct));
+        Assert.Equal(works ? "mfa:ship" : "in:ship", session.ConfirmedProvider?.Split('#')[0]);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(session.UserId, "alex", GroupLevels.Admin, session.Id));
+        SignInProof.UsedUp(scope.ServiceProvider, call.Caller);
+        foreach (var need in new[] { ConfirmNeed.Any, ConfirmNeed.SecondStep })
+        {
+            Assert.Equal(works ? null : "stepup.needs-2fa", (await SignInProof.RequireAsync(call, ConfirmGroup.SignIn, null, "test-code", Ct, need))?.Code);
+        }
     }
 
     [Theory]
@@ -477,7 +486,7 @@ public sealed partial class ShipModeTests
         Assert.Equal(!on, profile.Contains("a longer name you can sign in with", StringComparison.Ordinal));
         var security = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
         Assert.Equal(!on, security.Contains("to password sign-ins", StringComparison.Ordinal));
-        Assert.Equal(on, security.Contains("set up your second step there", StringComparison.Ordinal));
+        Assert.Equal(on, security.Contains("so set it up in SHIP", StringComparison.Ordinal));
     }
 
     private static OidcIdentity Identity(Guid id) => new(FakeIdp.Issuer, id.ToString(), "x", null, null, []);
@@ -490,6 +499,7 @@ public sealed partial class ShipModeTests
         var id = Ship.Person("alex");
         var user = await _test.AddUserAsync("alex", GroupLevels.User, change: u => u.PasswordHash = UserRules.HashPassword(u, Password));
         await StartAsync();
+        _test.Idp.Others.Add(OtherShip);
         await _test.ConfigureAsync("keycloak", provider: p => p.DiscoveryUrl = OtherShip + "/.well-known/openid-configuration");
         await LinkAsync(user.Id, id);
         await LinkAsync(user.Id, id, "keycloak", OtherShip);
@@ -505,10 +515,10 @@ public sealed partial class ShipModeTests
         Assert.Equal(on ? [OidcPresets.Ship] : [OidcPresets.Ship, "keycloak"], offer.Providers.Select(p => p.Id).OrderDescending());
 
         // A sign-in with another provider from just before it was turned on.
-        SignInProof.Remember(scope.ServiceProvider, session, user.SecurityStamp, "keycloak", OtherShip);
+        Confirmed.WithProvider(scope.ServiceProvider, session, user.SecurityStamp, "keycloak", OtherShip, forOwn: true);
         Assert.Equal(!on, (await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct)).Confirmed);
 
-        SignInProof.Remember(scope.ServiceProvider, session, "another stamp", OidcPresets.Ship, FakeIdp.Issuer);
+        Confirmed.WithProvider(scope.ServiceProvider, session, "another stamp", OidcPresets.Ship, FakeIdp.Issuer, forOwn: true);
         using var body = new StringContent($$"""{"current_password":"{{Password}}"}""", System.Text.Encoding.UTF8, "application/json");
         using var posted = await client.PostAsync(new Uri("/api/v2/2fa/google", UriKind.Relative), body, Ct);
         Assert.Equal(on ? HttpStatusCode.Forbidden : HttpStatusCode.OK, posted.StatusCode);

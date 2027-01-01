@@ -53,6 +53,12 @@ else
         <p class="hp-signin-intro" role="status">@_notice</p>
     }
 
+    @if (_shipAddress is not null)
+    {
+        <p class="hp-signin-intro" role="status">You're signed out of HomePort, but you may still be signed in to SHIP in this browser.</p>
+        <p class="hp-signin-links"><a href="@_shipAddress">Open SHIP to sign out there too</a></p>
+    }
+
     @if (_pendingKey is not null)
     {
         <form method="post" @formname="signin-2fa" @onsubmit="VerifyCodeAsync" class="hp-signin-form">
@@ -230,6 +236,8 @@ else
 
     // SHIP can stand in for the HomePort code (OidcShipStep).
     private bool _shipStep;
+    // Signing out here couldn't sign them out of SHIP too.
+    private string? _shipAddress;
     private HomePort.Web.Gate.Proxy.GateRoute? _loop;
     private bool _firstRun;
     private List<HomePort.Web.SelfService.SignInLink> _links = [];
@@ -322,6 +330,12 @@ else
         if (Ended == OidcRecheck.EndedNote && _pendingKey is null && _error is null)
         {
             _notice = OidcRecheck.EndedText;
+        }
+
+        if (Ended == OidcLogout.StillAtShip && _pendingKey is null && HttpMethods.IsGet(HttpContext.Request.Method))
+        {
+            _shipAddress = await ShipSignIn.SignInAddressAsync(HttpContext.RequestServices, Aborted);
+            _autoRedirect = null;
         }
 
         // Already signed in (for example sent here by a gate after signing in elsewhere): carry on. After a link from
@@ -434,7 +448,7 @@ else
         switch (await PasswordSignIn.CheckTwoFactorAsync(HttpContext, _settings, user, Code, entry.SecurityStamp, Aborted))
         {
             case SignInStatus.Success when OidcTwoStep.IsSingleSignOn(entry) && Pending.Take(PendingKey!) is { } parked:
-                if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, entry.SecurityStamp, Aborted))
+                if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, entry.SecurityStamp, Code!, Aborted))
                 {
                     Navigation.NavigateTo(SignInContinue.AfterPost(HttpContext.Request, entry.ReturnUrl));
                     break;
@@ -447,7 +461,7 @@ else
             case SignInStatus.Success when Pending.Take(PendingKey!, out var photo) is { } password:
                 DirectoryPhoto.Keep(HttpContext, photo);
                 var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created) { PasswordExpires = entry.PasswordExpires };
-                if (await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted, entry.SecurityStamp))
+                if (await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted, entry.SecurityStamp, Code))
                 {
                     Navigation.NavigateTo(SignInContinue.AfterPost(HttpContext.Request, entry.ReturnUrl));
                     break;

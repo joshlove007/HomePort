@@ -18,7 +18,7 @@ namespace HomePort.Tests;
 public sealed partial class AdminConfirmListTests
 {
     // The list Admin > Sign-in shows, so what it says asks is what does.
-    private static readonly HashSet<string> Asks = ConfirmedChanges.SecondStep.Concat(ConfirmedChanges.Always).SelectMany(c => c.Routes).ToHashSet(StringComparer.Ordinal);
+    private static readonly HashSet<string> Asks = ConfirmedChanges.Groups.SelectMany(g => g.Changes).SelectMany(c => c.Routes).ToHashSet(StringComparer.Ordinal);
 
     private static readonly HashSet<string> DoesNotNeedIt = new(StringComparer.Ordinal)
     {
@@ -26,6 +26,8 @@ public sealed partial class AdminConfirmListTests
         "PAGE /admin", "PAGE /admin/gate/try", "PAGE /admin/logbook", "PAGE /admin/logbook/{Id:long}", "PAGE /admin/plans", "PAGE /admin/plugins",
         "PAGE /admin/dock/return", "POST /admin/address/confirm", "POST /api/directory-groups/preview", "POST /api/tabs/frame-check",
         "POST /api/admin/v1/tabs/{id:int}/frame-check",
+        // Ctrl+K's people: only reads names, and is a POST so that what's typed stays out of addresses and logs.
+        "POST /api/admin/people/search",
         // A session is sent to the page, or refused: only tokens and the first setup use these.
         "PATCH /api/admin/v1/address", "POST /api/admin/v1/certificates/requests", "PUT /api/admin/v1/certificates/requests/{requestId}/chain",
         "DELETE /api/admin/v1/certificates/{id}", "DELETE /api/admin/v1/certificates/{id}/previous", "POST /api/admin/v1/setup", "POST /mcp",
@@ -34,7 +36,6 @@ public sealed partial class AdminConfirmListTests
         // Proposing a plan changes nothing yet, and approving it asks on its page.
         "POST /api/admin/v1/plans", "POST /api/admin/v1/plans/{id}/cancel",
         // Only takes something away.
-        "PAGE /admin/users/{UserId:int}/sessions", "DELETE /api/admin/v1/users/{id:int}/sessions", "DELETE /api/admin/v1/users/{id:int}", "DELETE /api/v2/users/{id:int}",
         "DELETE /api/admin/v1/tokens", "DELETE /api/admin/v1/tokens/{id:int}", "DELETE /api/admin/v1/gate/apps/{id:int}", "DELETE /api/v2/backup/{filename}", "DELETE /api/v2/log/{number?}",
         // How often backups are made and how many are kept. Only a token needs admin:high to have fewer.
         "PATCH /api/admin/v1/settings/backups",
@@ -57,12 +58,12 @@ public sealed partial class AdminConfirmListTests
         "POST /api/v2/homepage/sabnzbd/queue/pause", "POST /api/v2/homepage/sabnzbd/queue/resume",
     };
 
-    // The homepage apps' own pages, under /admin/homepage. None asks: a stored credential stays with its address.
+    // The homepage apps' own pages, under /admin/homepage. None of these asks: a stored credential stays with its address.
     private static readonly string[] HomepagePages =
     [
         "adguard", "calendar", "couchpotato", "customhtml", "deluge", "donate", "emby", "embylivetv", "healthchecks", "homeassistant", "immich", "jackett", "jdownloader",
         "jellyfin", "jellystat", "lidarr", "monitorr", "netdata", "nextcloud", "nzbget", "octoprint", "ombi", "overseerr", "pihole", "plex", "prompage", "prowlarr",
-        "qbittorrent", "radarr", "rss", "rtorrent", "sabnzbd", "ship", "sickrage", "sonarr", "speedtest", "tautulli", "trakt", "transmission", "unifi", "uptimekuma",
+        "qbittorrent", "radarr", "rss", "rtorrent", "sabnzbd", "sickrage", "sonarr", "speedtest", "tautulli", "trakt", "transmission", "unifi", "uptimekuma",
         "utorrent", "vaultwarden", "weather",
     ];
 
@@ -75,7 +76,7 @@ public sealed partial class AdminConfirmListTests
         "ANY /api/v2/organizr-auth/{group}/{type}", "ANY /api/v2/organizr-auth/{group}/{type}/{ips}", "ANY /auth/check", "ANY /healthz", "ANY /healthz/ready",
         "DELETE /api/plugins/chat/messages/{id:long}", "DELETE /api/v2/2fa", "DELETE /api/v2/homepage/ombi/requests/{kind}/{id}",
         "DELETE /api/v2/homepage/overseerr/requests/{kind}/{id}", "DELETE /api/v2/plugins/invites/{code}", "DELETE /api/v2/token/{id}", "PAGE /", "PAGE /account",
-        "PAGE /account/confirm", "PAGE /account/picture", "PAGE /account/preferences", "PAGE /account/security", "PAGE /account/sessions", "PAGE /Error",
+        "PAGE /account/confirm", "POST /account/confirm/answer", "PAGE /account/picture", "PAGE /account/preferences", "PAGE /account/security", "PAGE /account/sessions", "PAGE /Error",
         "PAGE /not-found", "PAGE /plugins/chat", "PAGE /plugins/speedtest", "PAGE /signin", "PAGE /signin/continue", "PAGE /signin/invite", "PAGE /signin/local",
         "PAGE /signin/recover", "PAGE /signin/register", "PAGE /signin/register/confirm", "PAGE /signin/reset", "PAGE /signout", "PAGE /sso/plex/continue",
         "PAGE /status/{Code:int}", "PAGE /tab/{Name}", "POST /account/picture/remove", "POST /account/picture/upload", "POST /account/plex/link",

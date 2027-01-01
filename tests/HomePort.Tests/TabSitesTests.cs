@@ -67,6 +67,7 @@ public sealed partial class TabSitesTests : IDisposable
         await SetUpAsync();
         using var client = await CoAdminAsync();
         var id = await _factory.QueryAsync(db => db.Tabs.Where(t => t.Name == "Notes").Select(t => t.Id).SingleAsync(Ct));
+        var person = await _factory.QueryAsync(db => db.Sessions.Select(s => s.UserId).SingleAsync(Ct));
         (HttpMethod Method, string Path, object Body, object Confirmed)[] calls =
         [
             (HttpMethod.Post, TabsUrl, new { name = "One", image = "i", url, localUrl }, new { name = "One", image = "i", url, localUrl, currentPassword = Password }),
@@ -78,6 +79,7 @@ public sealed partial class TabSitesTests : IDisposable
         foreach (var (method, path, body, confirmed) in calls)
         {
             var before = await StateAsync();
+            await Confirmed.HoursAreOverAsync(_factory.Services, person, Ct);
 
             var (status, text) = await SendAsync(client, method, path, body);
 

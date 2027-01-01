@@ -76,6 +76,7 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `backups` | Backups and exports. |
 | `certificates:read` | HomePort's [certificates](#certificates): names, dates, issuer and state, never a private key. `read` doesn't include it. |
 | `certificates:write` | Get certificates for HomePort and remove its own. Only for Rigging's service token, and only an Admin on the API tokens page gives it, confirming it's them. |
+| `signin:write` | Change [how people sign in](#how-people-sign-in): the sign-in page, the directory, single sign-on, recovery. Only for a script's token, and only its Admin gives it, on the API tokens page with a second step. No token has it unless somebody ticked it. |
 | `logbook:write` | Sending [Logbook events](logbook-events.md): only Rigging's or SHIP's service token, on its own, and only on the Logbook routes (a year at most). |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
@@ -215,6 +216,7 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `owner.not-yours` | 403 | A token limited to one owner reached for someone else's item ([Owners](#owners)). |
 | `request.invalid` | 400 | The body or a query value couldn't be read (not JSON, or a value of the wrong kind). |
 | `not-found`, `*.not-found` | 404 | No such route or resource. |
+| `request.timeout` | 408 | The body took longer than 30 seconds to arrive. Nothing was changed: send the request again. |
 | `conflict` | 409 | The change clashes with what's there (a name already taken, say). |
 | `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
 | `precondition-required` | 428 | The change needs [`If-Match`](#etags), and it was missing or `*`. |
@@ -223,6 +225,11 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
 | `rate-limited` | 429 | Too many requests: wait `Retry-After` seconds. |
 | `server-error` | 500 | Something failed in HomePort. Nothing about it is in the answer; an Admin can read the [diagnostics](#overview-and-diagnostics). |
+
+A change is made for its caller as they are when it's saved. HomePort checks the token (or the session) when the request
+arrives and again in the same write that makes the change, so any `401`, `auth.scope` or `auth.level` above can also be the
+answer to a request that was already under way. Nothing was changed then, and an [idempotency key](#idempotency) doesn't
+keep that answer.
 
 ## ETags
 
@@ -432,11 +439,93 @@ The settings of some admin pages, one area each. A change is checked, saved and 
 - Settings that can't be read are never overwritten: `409` `settings.unreadable`. Restoring a backup from when they could
   brings them back.
 - Not here: the portal's mode ([`PUT /portal/mode`](#portal-mode)). [Plans](#plans) have no step for settings.
+- [How people sign in](#how-people-sign-in) has a scope and a few rules of its own.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/chat
 etag=$(hp_curl -s -D - -o /dev/null "$url" | sed -n 's/^etag: //Ip' | tr -d '\r')
 hp_curl -X PATCH -H "If-Match: $etag" -H 'Content-Type: application/json' -d '{"retentionDays": 30}' "$url"
+```
+
+### How people sign in
+
+The same `GET` and `PATCH`, with everything above, for the pages about signing in. Only Admins read and change them, and a
+token needs **`signin:write`** instead of `config:apply`.
+
+| Route | Fields |
+| --- | --- |
+| `/settings/sign-in` | `layout` (`classic`, `sso_first`, `sso_only`), `title`, `text`, `resetText`, `forgotUsernameText`, `registerText`, `newTab`; `resetUrl`, `forgotUsernameUrl`, `registerUrl`; `rememberMeDays` (1 to 365), `rememberMeDefault`, `maxLoginAttempts` (1 to 100), `lockoutMs`, `matchUserAgent`, `matchUserIp`, `returnHosts` (`app.example.com`, `*.example.com`); `organizrCookieForwardAuthOnly` (`null` is automatic), `organizrCookieHostOnly`, `retireLegacySessionCookie` |
+| `/settings/directory` | `enabled`, `mode` (`internal`, `external`, `both`), `hosts`, `useSsl`, `useStartTls`, `verifyCertificate`, `directoryType` (`activeDirectory`, `openLdap`, `freeIpa`), `baseDn`, `userPrefix`, `userSuffix`, `bindUsername`; read-only `bindPasswordSet`; write-only `bindPassword` |
+| `/settings/directory-groups` | `enabled`, `mappings` (directory group to HomePort group id), `nestedGroups`, `defaultGroupId`, `denyWhenNoMatch` |
+| `/settings/single-sign-on` | `enabled`, `autoRedirect`, `autoRedirectProvider`, `autoCreateUsers`, `linkExistingUsers`, `defaultGroupId`, `groupClaim`, `groupMappings`, `groupMappingMode` (`first`, `highest_privilege`, `lowest_privilege`), `updateGroupsOnLogin` |
+| `/settings/single-sign-on/{provider}` | one provider (`ship`, `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google`, `generic`): `enabled`, `name`, `discoveryUrl`, `tenantId`, `clientId`, `clientAuth` (`secret`, `none`, `certificate`), `clientSecretFile`, `clientSecretExpires`, `scopes`, `groupClaim`, `groupMappings`, `updateGroupsOnLogin` (`global`, `on`, `off`), `trustUsernames`, `linkAdmins`, `pinnedKeys`, `idTokenOnly`, `twoFactor` (`none`, `admins`, `everyone`), `trustProviderTwoFactor`, `twoFactorAcr`, `signOutAtProvider`, `backChannelLogout`, `frontChannelLogout`, `recheckHours`; read-only `clientSecretSet`; write-only `clientSecret` |
+| `/settings/recovery` | `recoveryEnabled`, `recoveryForAdmins`, `recoveryText`, `registration` (`off`, `open`, `password`), `registrationGroupId`, `registrationVerifyEmail`, `passwordPortalUrl`, `passwordPortalName`, `passwordPortalForgot`, `passwordPortalChange`, `passwordPortalRegister`, `passwordExpiryNoticeDays`; read-only `registrationPasswordSet`; write-only `registrationPassword` |
+
+- **The scope** is only for a script's token. Its Admin ticks it on the API tokens page and confirms with a second step.
+  An agent's or a service's token never has it, and neither the `admin` command, the setup call nor another token can give
+  it. Each request checks that the token's Admin is still an active Admin; each change, that they still have a second step
+  (`403` `auth.owner-second-step`). When that's their single sign-on and HomePort can't reach it to check, it's `503`
+  `auth.owner-second-step-unknown`: nothing changed, try again later.
+- **High risk:** everything the page confirms with you needs `admin:high` from a token, so it lasts 24 hours at most.
+  That's how HomePort's owner chose it for now, instead of a plan that waits for approval. `signin:write` alone is enough
+  for what the sign-in page says, the automatic redirect, a directory group mapping that makes nobody an Admin, lets
+  nobody new in and takes no Admin's rights or anybody's sign-in, and recovery changes that let nobody do more. A signed-in
+  person confirms with `currentPassword` or `code`, when [Confirm it's you](sso.md#confirming-sensitive-actions) asks for
+  **Sign-in settings**. That setting changes nothing for a token, and what a token sends there doesn't count.
+- **Admin rights:** a change that may give people admin rights is `409` `signin.gives-admin-rights` and says who gets them,
+  where the page asks "Give admin rights?". Send `"giveAdminRights": true` if it's meant. A token needs `admin:high` for it
+  too. For single sign-on that's every change to the mappings, to which one counts, to the claim, address, client, scopes or
+  pinned keys, or to how accounts are found, made and updated, while a mapping, the default group or `linkAdmins` gives admin
+  rights. It doesn't ask for the few that can't raise anyone: a lower group for a mapping or the default, one more mapping to an
+  ordinary group, one to Admin less, a pinned key less, `linkAdmins` off, or no more new accounts or group updates. While
+  `linkAdmins` stays on, a change to the mappings, the default group, new accounts or group updates always asks. A token is asked
+  the same while HomePort follows SHIP, although the mappings don't count until that stops.
+- **One spelling:** a single sign-on group is mapped once, whatever its capitals. Two from an import may stay, in the order they
+  were: the first one counts.
+- **Who signs in:** a new provider, turning one on, or another address, tenant or client for it is `409`
+  `signin.changes-who-signs-in`. So is a directory that starts to check passwords, or one in use that gets other servers, another
+  port, `baseDn`, `userPrefix` or `userSuffix`. Send `"changesWhoSignsIn": true` if it's meant. Every change to a directory in use,
+  a new `bindPassword` too, needs `giveAdminRights` as well: it decides whose password counts for Admins too. So does one that
+  only reads groups, while a mapping or the default group gives admin rights.
+- **Trust stays with the old address:** when a provider's address, tenant or client changes, `trustProviderTwoFactor`,
+  `linkAdmins` and `trustUsernames` go off and `twoFactorAcr` is emptied. `pinnedKeys` stay. `trustProviderTwoFactor` is also off
+  after a token sets up a provider or turns one on, and for every provider that's on when a token turns on single sign-on as a
+  whole (the audit log names them). A person turns it on again.
+- **Signing out at SHIP:** for a provider that is SHIP, `signOutAtProvider` and `backChannelLogout` read `true` until somebody
+  sets them. Sending one sets it, also with the value it has: then it stays like that.
+- **A way in stays:** `409` `signin.no-admin-left` when no Admin could sign in any more, `signin.redirect-depends` when the
+  sign-in page goes straight to a provider nobody could use then (its client secret removed, say), and `signin.ship-depends` when HomePort takes its people
+  from SHIP and they couldn't sign in with it.
+- **Secrets again:** with other directory servers, or another provider address or tenant, send the password or client secret
+  in the same change (or an empty one to remove it).
+- **Only for a person** (`403` `auth.not-for-tokens`), with `admin:high` or without, and whatever flags come with it:
+  - `clientSecretFile` (or another address for a provider that uses one), `trustProviderTwoFactor` and `twoFactorAcr`;
+  - a weaker `twoFactor`: `everyone`, then `admins`, then `none`;
+  - `pinnedKeys`, except taking some away while at least one stays;
+  - `clientAuth` to `none`;
+  - `recheckHours` to 0, which is never;
+  - a shorter `lockoutMs` than it is when that's under a minute (60000), 0 included;
+  - `recoveryForAdmins` on, or `recoveryEnabled` on while it is;
+  - less safe TLS for the directory.
+
+  Stricter is fine from a token.
+- **Enough with `admin:high`**, and in the audit log like the rest: any other number of hours for `recheckHours`,
+  `signOutAtProvider`, `backChannelLogout` and `frontChannelLogout` off, `updateGroupsOnLogin` off, fewer group mappings,
+  `maxLoginAttempts` and `rememberMeDays` up to their highest, `matchUserAgent` and `matchUserIp` off, `returnHosts` (only where
+  people go on to: nothing about their sign-in goes along), the three cookie switches, open `registration` and
+  `registrationVerifyEmail` off.
+- **Other ways:** `PUT /api/v2/config` refuses all sign-in settings from the API key and from tokens, except the sign-in page's layout and
+  words, the automatic redirect, a new client secret for Microsoft Entra or Synology and when Entra's expires. No token imports settings or restores a backup.
+- Not here at all: how HomePort confirms it's you, the Local account, following SHIP, the Organizr API key, uploaded
+  certificates and the background picture.
+- Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a
+  [security alert](gate.md#security-alerts) whatever is switched off there. Several within ten minutes come as one summary
+  after the first.
+
+```bash
+url=https://homeport.example.com/api/admin/v1/settings/sign-in
+etag=$(hp_curl -s -D - -o /dev/null "$url" | sed -n 's/^etag: //Ip' | tr -d '\r')
+hp_curl -X PATCH -H "If-Match: $etag" -H 'Content-Type: application/json' -d '{"title": "Welcome home"}' "$url"
 ```
 
 ## Tokens
@@ -584,6 +673,9 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
 - **The Users page's rules**: unique user names and primary addresses (also against everyone's principal names; other
   addresses may be shared), the reserved guest address, fields a directory or single sign-on provider manages stay
   read-only, nobody changes their own group, locks or deletes themselves, and the last Admin stays.
+- **Disabling an account** signs it out everywhere and revokes its API tokens, so enabling it again brings neither back.
+  Enabling revokes any token that is still there, unless it was SHIP that had disabled the account: that only pauses them.
+  **Locking** signs it out everywhere too; its tokens only rest until it's unlocked.
 - **High risk** (`admin:high` from a token, `403` `auth.high-risk` without it): anything about an Admin's or Co-Admin's
   account, making someone an Admin or Co-Admin, letting a locked or disabled account sign in again, adding, renaming or
   deleting an account or changing its email address or other addresses (directory sign-in and the apps behind HomePort
@@ -597,9 +689,11 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   password or a code first.
 - **Confirming it's you** ([what asks for it](sso.md#what-else-asks-for-it)): a session sends `currentPassword`, or `code`
   from the authenticator app for someone who has one, in the body of `PATCH /users/{id}` when it changes an Admin's or
-  Co-Admin's user name, email addresses or principal name, of `PUT /users/{id}/password` and `POST /users/{id}/reset-2fa`
-  for another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **Ask for a second factor** is on,
-  that's done on the Users page: `403` `auth.confirm-on-page`). The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
+  Co-Admin's user name, email addresses or principal name, lowers their level, or locks, disables or lets them back in, of
+  `PUT /users/{id}/password`, `POST /users/{id}/reset-2fa`, `DELETE /users/{id}` and `DELETE /users/{id}/sessions` for
+  another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **A password isn't enough for what can
+  do most** is on, that's done on the Users page: `403` `auth.confirm-on-page`). It isn't asked again within the hours set
+  in [Confirm it's you](sso.md#confirming-sensitive-actions), and not where that says **Don't ask**. The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
   when the app gets another host or address, or [more than before](sso.md#what-else-asks-for-it), and
   `POST /gate/import?preview=false` when the import does one of those (there the two go in the file's own JSON object).
   `POST /tabs`, `PATCH /tabs/{id}` and `PUT /tabs/by-name/{name}` ask when the tab leads to a

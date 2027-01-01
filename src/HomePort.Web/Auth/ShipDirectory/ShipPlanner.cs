@@ -322,7 +322,7 @@ internal static class ShipPlanner
     private static string Compare(ShipPlanAccount account, ShipPerson person)
     {
         var last = account.LastSignIn is { } at ? $"last signed in on {at.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}" : "never signed in";
-        return $"The account in HomePort: {Email(account.Email)}, {last}. The person in SHIP: {(string.IsNullOrWhiteSpace(person.DisplayName) ? person.Username : person.DisplayName)}, {Email(person.Email)}.";
+        return $"The account in HomePort: {Email(account.Email)}, {last}. The person in SHIP: {(string.IsNullOrWhiteSpace(person.DisplayName) || person.DisplayName == person.Username ? person.Username : $"{person.DisplayName} ({person.Username})")}, {Email(person.Email)}.";
 
         static string Email(string? value) => string.IsNullOrWhiteSpace(value) ? "no email address" : value.Trim();
     }

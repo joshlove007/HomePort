@@ -19,6 +19,38 @@ public sealed class LastWayInTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task A_secret_file_that_hangs_keeps_one_read_busy_however_many_ask()
+    {
+        var file = "file:/run/secrets/" + Guid.NewGuid().ToString("N");
+        var (reads, answer) = (0, new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+        Task<bool> AskAsync(TimeSpan limit) => SignInMethods.ReadOnceAsync(file, () =>
+        {
+            Interlocked.Increment(ref reads);
+            return answer.Task;
+        }, limit, Ct);
+
+        // Together, and again once its time is up: then without waiting.
+        Assert.All(await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => AskAsync(TimeSpan.FromMilliseconds(50)))), Assert.False);
+        Assert.False(await AskAsync(TimeSpan.FromMilliseconds(50)));
+        Assert.Equal(1, reads);
+
+        // One that gives up takes the read from nobody else, and who waits gets its answer.
+        using var gaveUp = new CancellationTokenSource();
+        var left = SignInMethods.ReadOnceAsync(file, () => answer.Task, TimeSpan.FromMinutes(5), gaveUp.Token);
+        var waiting = AskAsync(TimeSpan.FromMinutes(5));
+        await gaveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left);
+        answer.SetResult(true);
+        Assert.True(await waiting);
+
+        // It's looked at again after that.
+        while (Volatile.Read(ref reads) == 1)
+        {
+            Assert.True(await AskAsync(TimeSpan.FromMinutes(5)));
+        }
+    }
+
     public void Dispose() => _test.Dispose();
 
     // The provider was never asked in most of these, so nothing here depends on it answering.
@@ -77,7 +109,21 @@ public sealed class LastWayInTests : IDisposable
         var admin = await OnlyByProviderAsync();
 
         Assert.Null(await SaveProviderAsync(admin, p => p.DiscoveryUrl = "https://moved.example.test/.well-known/openid-configuration", "synthetic-moved"));
+        // Moving it switched off trusting its second step, so a person turns that on again.
+        Assert.Null(await SaveProviderAsync(admin, p => (p.TwoFactor, p.TrustProviderTwoFactor) = (OidcProviderSettings.TwoFactorAdmins, true)));
+    }
+
+    [Fact]
+    public async Task A_provider_whose_second_step_is_the_only_way_in_doesnt_move()
+    {
+        var admin = await OnlyByProviderAsync();
         Assert.Null(await SaveProviderAsync(admin, p => p.TwoFactor = OidcProviderSettings.TwoFactorAdmins));
+
+        Assert.Equal(SignInMethods.NoAdminLeft, await SaveProviderAsync(admin, p => p.DiscoveryUrl = "https://moved.example.test/.well-known/openid-configuration", "synthetic-moved", _ => Assert.Fail("Nothing was saved.")));
+
+        // A code of HomePort's own does for that second step.
+        await SetSecretAsync(PasswordSignIn.TotpSecretName(admin.Id!.Value), Code);
+        Assert.Null(await SaveProviderAsync(admin, p => p.DiscoveryUrl = "https://moved.example.test/.well-known/openid-configuration", "synthetic-moved"));
     }
 
     [Fact]
@@ -170,14 +216,14 @@ public sealed class LastWayInTests : IDisposable
     {
         var settings = await SettingsAsync<OidcSettings>(OidcSettings.Section);
         change(settings);
-        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, settings, await ConfirmedAsync(caller), Ct);
+        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, settings, Confirmed.Passed, Ct);
     }
 
-    private async Task<string?> SaveProviderAsync(CurrentUser caller, Action<OidcProviderSettings> change, string? secret = SecretStore.Masked)
+    private async Task<string?> SaveProviderAsync(CurrentUser caller, Action<OidcProviderSettings> change, string? secret = SecretStore.Masked, Action<IReadOnlyList<string>>? forgotten = null)
     {
         var settings = await SettingsAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider));
         change(settings);
-        return await OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, Provider, settings, secret, await ConfirmedAsync(caller), Ct);
+        return await OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, Provider, settings, secret, Confirmed.Passed, Ct, forgotten);
     }
 
     private async Task<AdminError?> SavePageAsync(CurrentUser caller, Action<LdapSettings> change)
@@ -189,9 +235,6 @@ public sealed class LastWayInTests : IDisposable
         return await AdminPage.RunAsCallerAsync(_test.Scopes, caller, TimeProvider.System, (services, current) =>
             SigninSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), signin, ldap, SecretStore.Masked, code, "again", _ => { }, Ct));
     }
-
-    // Confirming it's them passed already: these Admins have nothing to do it with, which isn't what this is about.
-    private async Task<Confirmation> ConfirmedAsync(CurrentUser caller) => Confirmation.Checked(await _test.StampAsync(caller.Id), null);
 
     private Task<CurrentUser> CallerAsync(User user) => _test.WithDbAsync(async db =>
     {

@@ -69,6 +69,7 @@ public sealed class SigninUnitTests
     [InlineData("home.myds.me", ".home.myds.me")]
     [InlineData("portal.services.home.example.com", null)]
     [InlineData("a.b.c.d.e", null)]
+    [InlineData("example-nas.synology.me", null)]
     [InlineData("example.com", ".example.com")]
     [InlineData("localhost", null)]
     [InlineData("10.0.0.5", null)]

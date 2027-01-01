@@ -171,7 +171,12 @@
                     <MudAlert Severity="Severity.Warning" Dense="true">
                         admin:high lets the token make High-risk changes (sign-in, Admins, who gets through the gate) without asking you. It ends after 24 hours.
                     </MudAlert>
-                    <StepUpField SecondStep="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make an admin:high token" OnEnter="CreateAsync" CanEnter="!_busy" />
+                }
+                @if (SignIn)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        signin:write lets the token change how people sign in. Who gets in, and how, needs admin:high too. Every change raises a security alert, and it stops working when you're no longer an Admin or have no second step any more.
+                    </MudAlert>
                 }
                 @if (Certificates)
                 {
@@ -185,18 +190,9 @@
                         This token works from those networks until someone revokes it. Making it raises a security alert.
                     </MudAlert>
                 }
-                @if (Never || Certificates)
-                {
-                    <StepUpField SecondStep="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady"
-                                 ConfirmLabel="@(Never ? "Yes, make a token that never expires" : "Yes, let it manage certificates")" OnEnter="CreateAsync" CanEnter="!_busy" />
-                }
-                @if (!High && !Never && !Certificates)
-                {
-                    <StepUpField SignIn="true" @key="_attempt" @bind-Code="_code" @bind-Ready="_confirmReady" ConfirmLabel="Yes, make this token" OnEnter="CreateAsync" CanEnter="!_busy" />
-                }
             </MudStack>
             <MudStack Row="true" Spacing="2" Class="mt-3">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="@(_busy || !_confirmReady)">Create token</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="_busy">Create token</MudButton>
                 <MudButton Variant="Variant.Text" OnClick="CloseForm" Disabled="_busy">Cancel</MudButton>
             </MudStack>
         </MudPaper>
@@ -244,19 +240,18 @@
     private string? _name;
     private ApiTokenForm _form = new(ApiTokenRules.DefaultDays, []);
     private bool _never;
-    private bool _confirmReady;
-    private int _attempt;
     private bool _agent;
     private string _kind = ApiToken.KindAgent;
     private string? _ownerScope = "rigging";
     private string? _agentName;
     private string? _networks;
-    private string? _code;
     private int _pendingPlans;
 
     private bool High => _form.High;
 
     private bool Certificates => _agent && _kind == ApiToken.KindService && _form.Scopes.Contains(AgentScopes.CertificatesWrite);
+
+    private bool SignIn => !_agent && _form.Scopes.Contains(AgentScopes.SigninWrite);
 
     private bool CanNeverExpire => _agent && _kind == ApiToken.KindService && !_form.Scopes.Contains(AgentScopes.LogbookWrite);
 
@@ -278,6 +273,7 @@
     private IEnumerable<(string Name, string Description)> AdminApiScopes =>
         AgentScopes.All.Where(scope => (_agent || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
                                        !(_agent && _kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
+                                       !(_agent && scope.Name == AgentScopes.SigninWrite) &&
                                        !(scope.Name is AgentScopes.LogbookWrite or AgentScopes.CertificatesWrite && !(_agent && _kind == ApiToken.KindService)));
 
     private static readonly string[] MainAgentScopes = [AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.ConfigApply];
@@ -353,10 +349,7 @@
         _name = null;
         _agentName = null;
         _networks = null;
-        _code = null;
         _never = false;
-        _confirmReady = false;
-        _attempt++;
         _form = agent ? new ApiTokenForm(ApiTokensAdmin.AgentDefaultDays, AgentScopes.AgentDefaults) : new ApiTokenForm(ApiTokenRules.DefaultDays, []);
         _showForm = true;
         Focus.Open("#hp-token-form");
@@ -383,10 +376,7 @@
             OwnerScope = _agent && _kind == ApiToken.KindService ? _ownerScope : null,
             AllowedNetworks = _networks,
             NeverExpires = Never,
-            TwoFactorCode = _code,
         };
-        // A code works once; the next try needs the next one.
-        _code = null;
         ApiTokenRules.NewApiToken? created = null;
         _busy = true;
         try
@@ -406,9 +396,6 @@
         finally
         {
             _busy = false;
-            // A code and a tick each work once.
-            _confirmReady = false;
-            _attempt++;
         }
     }
 

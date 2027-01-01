@@ -172,15 +172,19 @@ internal static class TabsCompatEndpoints
         }
 
         // The valid elements before a malformed one still apply (the spec), together with their audit entry.
-        await ApplyOrderAsync(db, order.Items, CompatCaller.From(http), time, cancellationToken);
+        if (await ApplyOrderAsync(db, order.Items, CompatCaller.From(http), time, cancellationToken) is { } error)
+        {
+            return error.ToCompatResult();
+        }
+
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Tab Order updated");
     }
 
     /// <summary>Sets the orders and records the change in one transaction: all of it is saved, or none.</summary>
-    internal static async Task ApplyOrderAsync(HomePortDb db, IReadOnlyList<(int Id, int Order)> items, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
-        await AdminWrite.RunAsync(db, async () =>
+    internal static Task<AdminError?> ApplyOrderAsync(HomePortDb db, IReadOnlyList<(int Id, int Order)> items, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
+        AdminWrite.RunAsync(db, async () =>
         {
             await TabsAdmin.ReorderTabAsync(db, items, cancellationToken);
 
@@ -188,6 +192,7 @@ internal static class TabsCompatEndpoints
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
+
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, SettingsStore settings, TimeProvider time, GateConfig gate)
     {
         var cancellationToken = http.RequestAborted;
@@ -245,7 +250,7 @@ internal static class TabsCompatEndpoints
         }
 
         var (stamp, error) = await Auth.Oidc.SignInProof.ForApiAsync(
-            http, caller, body.Text("code"), body.Text("current_password"), "making a tab lead to a new site", passwordField: "current_password");
+            http, caller, ConfirmGroup.Apps, body.Text("code"), body.Text("current_password"), "making a tab lead to a new site", passwordField: "current_password");
         db.ChangeTracker.Clear();
         return async cancellationToken => error ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, stamp, cancellationToken);
     }

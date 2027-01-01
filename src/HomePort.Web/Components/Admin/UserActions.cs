@@ -6,6 +6,8 @@ namespace HomePort.Web.Components.Admin;
 internal enum UserAction
 {
     ResetPassword,
+    Unlock,
+    Unblock,
     Sessions,
     SignOutEverywhere,
     ResetTwoFactor,
@@ -16,7 +18,14 @@ internal enum UserAction
 }
 
 /// <summary>The question asked before an action that ends sessions, weakens sign-in or can't be undone.</summary>
-internal sealed record UserConfirmation(string Title, string Message, string Yes);
+internal sealed record UserConfirmation(string Title, string Message, string Yes)
+{
+    /// <summary>What happens then, one by one, under the message.</summary>
+    public IReadOnlyList<string> Points { get; init; } = [];
+
+    /// <summary>What to do afterwards, under the points.</summary>
+    public string? Afterwards { get; init; }
+}
 
 internal sealed record UserMenuItem(UserAction Action, string Label, string Icon, UserConfirmation? Confirm = null)
 {
@@ -37,7 +46,36 @@ internal sealed record UserMenuFacts(
     bool HasSsoLinks,
     bool CanMakeLocal = false,
     bool FollowsShip = false,
-    bool IsAdmin = false);
+    bool IsAdmin = false,
+    bool Locked = false,
+    bool Blocked = false,
+    int TokensEnablingRevokes = 0);
+
+/// <summary>What locking, disabling and enabling an account does to its sessions and API tokens, said before it's done.</summary>
+internal static class AccountEffects
+{
+    public static string Lock(int tokens) => "Signs them out everywhere." + tokens switch
+    {
+        0 => string.Empty,
+        1 => " Their API token is paused until they're unlocked.",
+        _ => FormattableString.Invariant($" Their {tokens} API tokens are paused until they're unlocked."),
+    };
+
+    public static string Disable(int tokens) => tokens switch
+    {
+        0 => "Signs them out everywhere.",
+        1 => "Signs them out everywhere and revokes their API token for good, even if you enable them again.",
+        _ => FormattableString.Invariant($"Signs them out everywhere and revokes their {tokens} API tokens for good, even if you enable them again."),
+    };
+
+    /// <summary>For tokens that are still there on a disabled account; null when there are none.</summary>
+    public static string? Enable(int tokens) => tokens switch
+    {
+        0 => null,
+        1 => "Enabling them revokes their API token for good.",
+        _ => FormattableString.Invariant($"Enabling them revokes their {tokens} API tokens for good."),
+    };
+}
 
 /// <summary>
 /// The users table's per-person menu: labelled items instead of a row of icons, and a confirmation for everything that
@@ -68,6 +106,23 @@ internal static class UserMenu
         {
             // Opens the password dialog, which is its own confirmation.
             items.Add(new(UserAction.ResetPassword, "Reset password…", MudBlazor.Icons.Material.Outlined.Password));
+        }
+
+        // HomePort's own lock and block. While it follows SHIP, SHIP has others of its own, so these say whose they are.
+        var here = user.FollowsShip ? " in HomePort" : string.Empty;
+        if (user.CanManage && user.Locked && !user.IsSelf)
+        {
+            items.Add(new(UserAction.Unlock, $"Unlock{here}…", MudBlazor.Icons.Material.Outlined.LockOpen,
+                new($"Unlock{here}", $"Take away HomePort's lock on {name}'s account?", "Unlock")));
+        }
+
+        if (user.CanManage && user.Blocked && !user.IsSelf)
+        {
+            items.Add(new(UserAction.Unblock, $"Enable{here}…", MudBlazor.Icons.Material.Outlined.CheckCircle,
+                new($"Enable{here}", $"Let {name}'s account work in HomePort again?", "Enable")
+                {
+                    Points = AccountEffects.Enable(user.TokensEnablingRevokes) is { } tokens ? [tokens] : [],
+                }));
         }
 
         items.Add(new(UserAction.Sessions, "Sessions", MudBlazor.Icons.Material.Outlined.Devices));

@@ -2,58 +2,63 @@
 @using HomePort.Web.Auth
 @inherits AdminPage
 
-@* Admin > Sign-in: how sensitive actions are confirmed (StepUpSettings). Changed on its own (not with the page's
-   unsaved-changes bar), since loosening it asks for its own confirmation. *@
+@* Admin > Sign-in: "Confirm it's you before sensitive changes" (StepUpSettings), for the whole install. Changed on its own (not
+   with the page's unsaved-changes bar), since loosening it always asks. *@
 @if (_form is { } form)
 {
     <MudCard Outlined="true" id="hp-stepup-settings">
-        <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Confirming sensitive actions</MudText></MudCardHeader>
+        <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Confirm it's you</MudText></MudCardHeader>
         <MudCardContent>
-            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
-                Whoever finds an open session shouldn't get to change who can sign in. So some changes ask you to confirm it's you.
-            </MudText>
-            <details class="hp-confirm-list" id="hp-stepup-list">
-                <summary>What asks</summary>
-                <h3>With a second step, while Ask for a second factor is on</h3>
-                <ul>
-                    @foreach (var change in ConfirmedChanges.SecondStep)
+            <MudSwitch T="bool" @bind-Value="form.Ask" Color="Color.Primary" Label="Confirm it's you before sensitive changes" />
+            @if (form.Ask)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">HomePort asks for your code, password or single sign-on, and then not again for this long. It asks sooner after you sign out or change your password.</MudText>
+                <MudNumericField T="int" @bind-Value="form.Hours" Immediate="true" Min="1" Max="StepUpSettings.MaxHours" Label="Ask again after" Adornment="Adornment.End"
+                                 AdornmentText="@(form.Hours == 1 ? "hour" : "hours")" HelperText="@($"1 to {StepUpSettings.MaxHours}. A new session asks again, unless you sign in with a second step.")" Style="max-width:320px" />
+                <h3 class="hp-confirm-heading">What asks</h3>
+                <div class="hp-confirm-groups" id="hp-stepup-list">
+                    @foreach (var group in ConfirmedChanges.Groups)
                     {
-                        <li>@change.What</li>
+                        <div class="hp-confirm-group">
+                            <details class="hp-confirm-list">
+                                <summary>@group.Title</summary>
+                                <ul>
+                                    @foreach (var change in group.Changes)
+                                    {
+                                        <li>@change.What</li>
+                                    }
+                                </ul>
+                            </details>
+                            <MudSelect T="ConfirmChoice" Value="form.Chosen(group.Group)" ValueChanged="choice => form.Choose(group.Group, choice)" Label="Ask" Dense="true" Margin="Margin.Dense"
+                                       Variant="Variant.Outlined" ToStringFunc="ConfirmedChanges.Words" UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = $"When to ask for: {group.Title}" })">
+                                <MudSelectItem Value="ConfirmChoice.Follow">@ConfirmedChanges.Words(ConfirmChoice.Follow)</MudSelectItem>
+                                <MudSelectItem Value="ConfirmChoice.EveryTime">@ConfirmedChanges.Words(ConfirmChoice.EveryTime)</MudSelectItem>
+                                <MudSelectItem Value="ConfirmChoice.Never">@ConfirmedChanges.Words(ConfirmChoice.Never)</MudSelectItem>
+                            </MudSelect>
+                            @if (form.Chosen(group.Group) == ConfirmChoice.Never && ConfirmedChanges.Risk(group.Group) is { } risk)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="hp-confirm-risk">@risk</MudAlert>
+                            }
+                        </div>
                     }
-                </ul>
-                <h3>Always, with a code, single sign-on or your password</h3>
-                <ul>
-                    @foreach (var change in ConfirmedChanges.Always)
-                    {
-                        <li>@change.What</li>
-                    }
-                    <li>@ConfirmedChanges.OwnAccount.What</li>
-                </ul>
-            </details>
-            <MudSwitch T="bool" @bind-Value="form.Required" Color="Color.Primary" Label="Ask for a second factor" />
-            <p class="hp-choice-hint" id="hp-stepup-off">
-                Off: the first ones on that list ask for your password or a fresh sign-in (a code, if you have one) too, as the others always do.
-            </p>
-            <MudSwitch T="bool" @bind-Value="form.AcceptSso" Disabled="!form.Required" Color="Color.Primary"
-                       Label="Accept single sign-on MFA instead of a HomePort code" />
-            <p class="hp-choice-hint">
-                For providers set to trust their two-factor: an Entra ID (or other) sign-in that proved a second step counts.
-            </p>
-            <MudSelect T="int" @bind-Value="form.SsoMinutes" Disabled="!form.Required || !form.AcceptSso" Label="Single sign-on counts for" Style="max-width:320px">
-                @foreach (var minutes in StepUpSettings.Windows)
-                {
-                    <MudSelectItem Value="minutes">@Words(minutes)</MudSelectItem>
-                }
-            </MudSelect>
+                </div>
+                <p class="hp-choice-hint">@ConfirmedChanges.OwnAccount.What always ask.</p>
+                <MudSwitch T="bool" @bind-Value="form.Required" Color="Color.Primary" Label="A password isn't enough for what can do most" />
+                <p class="hp-choice-hint">Addresses, https, certificates, API tokens that may do a lot and High-risk plans then need a code or single sign-on with a second step.</p>
+                <MudSwitch T="bool" @bind-Value="form.AcceptSso" Color="Color.Primary" Label="Single sign-on's second step counts, instead of a HomePort code" />
+                <p class="hp-choice-hint">For providers set to trust their two-factor.</p>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="my-3" id="hp-stepup-off">
+                    HomePort never asks. Anybody using a browser where an Admin is signed in can then change everything, including making new Admins.
+                </MudAlert>
+            }
             @if (Weakening)
             {
-                <MudAlert Severity="Severity.Warning" Dense="true" Class="my-3">
-                    This asks for less than before: confirm it's you. It's recorded and raises a security alert.
-                </MudAlert>
-                <StepUpField ForSettings="true" @ref="_field" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, loosen it" OnEnter="SaveAsync" CanEnter="!_busy" />
+                <MudText Typo="Typo.body2" Class="mt-3">This can ask for less than before, so you confirm it's you once. It's recorded and raises a security alert.</MudText>
             }
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-stepup-save"
-                       Disabled="@(_busy || !Dirty || (Weakening && !_ready))">Change confirmation settings</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-stepup-save" Disabled="@(_busy || !Dirty)">Save these choices</MudButton>
         </MudCardContent>
     </MudCard>
 }
@@ -61,13 +66,9 @@
 @code {
     private StepUpSettings? _stored;
     private StepUpSettings? _form;
-    private StepUpField? _field;
-    private string? _code;
-    private bool _ready;
     private bool _busy;
 
-    private bool Dirty => _stored is { } stored && _form is { } form &&
-        (stored.Required != form.Required || stored.AcceptSso != form.AcceptSso || stored.SsoMinutes != form.SsoMinutes);
+    private bool Dirty => _stored is { } stored && _form is { } form && !stored.Same(form);
 
     private bool Weakening => Dirty && _stored!.IsWeakenedBy(_form!);
 
@@ -75,38 +76,16 @@
     {
         await using var scope = Scopes.CreateAsyncScope();
         _stored = await StepUp.SettingsAsync(scope.ServiceProvider, CancellationToken.None);
-        if (!StepUpSettings.Windows.Contains(_stored.SsoMinutes))
-        {
-            _stored.SsoMinutes = StepUpSettings.DefaultMinutes;
-        }
-
-        _form = await StepUp.SettingsAsync(scope.ServiceProvider, CancellationToken.None);
-        _form.SsoMinutes = _stored.SsoMinutes;
-        (_code, _ready) = (null, false);
-    }
-
-    private static string Words(int minutes)
-    {
-        var words = StepUpAdmin.WindowWords(minutes);
-        return char.ToUpperInvariant(words[0]) + words[1..];
+        _form = _stored.Copy();
     }
 
     private async Task SaveAsync()
     {
-        var next = new StepUpSettings { Required = _form!.Required, AcceptSso = _form.AcceptSso, SsoMinutes = _form.SsoMinutes };
-        var code = _code;
-        // A code works once; the next try needs the next one.
-        _code = null;
+        var next = _form!.Copy();
         _busy = true;
         try
         {
-            var error = await ChangeInScopeAsync(
-                (services, caller) => StepUpAdmin.SaveAsync(AdminCall.ForPage(services, caller), next, code, CancellationToken.None),
-                "Confirmation settings saved");
-            if (error is not null && _field is not null)
-            {
-                await _field.RefreshAsync();
-            }
+            await ChangeInScopeAsync((services, caller) => StepUpAdmin.SaveAsync(AdminCall.ForPage(services, caller), next, null, CancellationToken.None), "Saved");
         }
         finally
         {

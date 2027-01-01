@@ -142,15 +142,11 @@
                     {
                         <MudAlert Severity="Severity.Error" Dense="true" role="alert">@_problem</MudAlert>
                     }
-                    @if (_panel != Panel.Upload || MaySendKeys)
-                    {
-                        <StepUpField SecondStep="true" ForSettings="true" @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" OnEnter="SubmitAsync" CanEnter="@(!_busy && HasInput)" />
-                    }
                 </MudStack>
                 <MudStack Row="true" Spacing="2" Class="mt-3">
                     @if (_panel != Panel.Upload || MaySendKeys)
                     {
-                        <MudButton Variant="Variant.Filled" Color="@(Destroys ? Color.Error : Color.Primary)" OnClick="SubmitAsync" Disabled="@(_busy || !_ready || !HasInput)">@SubmitLabel</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="@(Destroys ? Color.Error : Color.Primary)" OnClick="SubmitAsync" Disabled="@(_busy || !HasInput)">@SubmitLabel</MudButton>
                     }
                     <MudButton Variant="Variant.Text" OnClick="Close" Disabled="_busy">@(_panel == Panel.Answer ? "Close" : "Cancel")</MudButton>
                 </MudStack>
@@ -286,14 +282,7 @@
                     }
                 </MudPaper>
 
-                @if (_saved.IsDirty(_form))
-                {
-                    <MudPaper Outlined="true" Class="pa-4">
-                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Confirm it's you to change which certificate is used.</MudText>
-                        <StepUpField SecondStep="true" ForSettings="true" @key="@($"choices-{_choicesAttempt}")" @ref="_choicesStepUp" @bind-Ready="_choicesReady" ConfirmLabel="Yes, it's me" OnEnter="SaveChoicesAsync" CanEnter="!_busy" />
-                    </MudPaper>
-                }
-                <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" CanSave="_choicesReady" OnSave="SaveChoicesAsync" OnDiscard="LoadAsync" />
+                <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveChoicesAsync" OnDiscard="LoadAsync" />
             </MudStack>
         }
     </ChildContent>
@@ -333,19 +322,12 @@
     private CertificateStatus? _target;
     private string? _problem;
     private string? _notice;
-    private int _attempt;
-    private StepUpField? _stepUp;
-    private bool _ready;
     private string? _id;
     private string? _names;
     private string? _answer;
     private string? _passphrase;
     private IBrowserFile? _certificateFile;
     private IBrowserFile? _keyFile;
-
-    private int _choicesAttempt;
-    private StepUpField? _choicesStepUp;
-    private bool _choicesReady;
 
     private bool MaySendKeys => CertificatesAdmin.MaySendKeys(new Uri(Navigation.Uri));
 
@@ -435,8 +417,6 @@
         _panel = Panel.None;
         _target = null;
         _problem = null;
-        _ready = false;
-        _attempt++;
         _id = _names = _answer = _passphrase = null;
         _certificateFile = _keyFile = null;
     }
@@ -470,7 +450,7 @@
                     break;
                 case Panel.Request:
                     var (names, made) = (_names, id ?? (string.IsNullOrWhiteSpace(_id) ? CertificateNames.SuggestId(CertificateNames.Parse(_names).Names) : _id.Trim()));
-                    if (await ChangeAsync((call, code) => CertificatesAdmin.RequestAsync(call, made, names, seen, code, CancellationToken.None), "Signing request made") &&
+                    if (await ChangeAsync(call => CertificatesAdmin.RequestAsync(call, made, names, seen, null, CancellationToken.None), "Signing request made") &&
                         _overview?.Certificates.FirstOrDefault(row => row.Item.Id == made) is { } created)
                     {
                         Open(Panel.Answer, created);
@@ -482,20 +462,20 @@
                     var answer = _certificateFile is null ? Encoding.UTF8.GetBytes(_answer ?? string.Empty) : await ReadFileAsync(_certificateFile);
                     if (answer is not null)
                     {
-                        await ChangeAsync((call, code) => chain
-                            ? CertificatesAdmin.AddChainAsync(call, id!, seen!, answer, code, CancellationToken.None)
-                            : CertificatesAdmin.AnswerAsync(call, id!, seen!, answer, code, CancellationToken.None), chain ? "Intermediates saved" : "Certificate added");
+                        await ChangeAsync(call => chain
+                            ? CertificatesAdmin.AddChainAsync(call, id!, seen!, answer, null, CancellationToken.None)
+                            : CertificatesAdmin.AnswerAsync(call, id!, seen!, answer, null, CancellationToken.None), chain ? "Intermediates saved" : "Certificate added");
                     }
 
                     break;
                 case Panel.Cancel:
-                    await ChangeAsync((call, code) => CertificatesAdmin.CancelRequestAsync(call, id!, seen!, code, CancellationToken.None), "Signing request cancelled");
+                    await ChangeAsync(call => CertificatesAdmin.CancelRequestAsync(call, id!, seen!, null, CancellationToken.None), "Signing request cancelled");
                     break;
                 case Panel.DropPrevious:
-                    await ChangeAsync((call, code) => CertificatesAdmin.DropPreviousAsync(call, id!, seen!, code, CancellationToken.None), "Previous certificate deleted");
+                    await ChangeAsync(call => CertificatesAdmin.DropPreviousAsync(call, id!, seen!, null, CancellationToken.None), "Previous certificate deleted");
                     break;
                 case Panel.Remove:
-                    await ChangeAsync((call, code) => CertificatesAdmin.RemoveAsync(call, id!, seen!, code, CancellationToken.None), "Certificate removed");
+                    await ChangeAsync(call => CertificatesAdmin.RemoveAsync(call, id!, seen!, null, CancellationToken.None), "Certificate removed");
                     break;
             }
         }
@@ -545,7 +525,7 @@
                     return;
                 }
 
-                await ChangeAsync((call, code) => CertificatesAdmin.SaveAsync(call, id ?? _id, certificate, seen, code, CancellationToken.None),
+                await ChangeAsync(call => CertificatesAdmin.SaveAsync(call, id ?? _id, certificate, seen, null, CancellationToken.None),
                     id is null ? "Certificate added" : "Certificate saved");
             }
         }
@@ -556,11 +536,10 @@
         }
     }
 
-    // Makes the change with the code typed, then deletes the keys it let go of. Closes the panel when it worked.
-    private async Task<bool> ChangeAsync(Func<AdminCall, string?, Task<AdminError?>> change, string success)
+    // Makes the change, then deletes the keys it let go of. Closes the panel when it worked.
+    private async Task<bool> ChangeAsync(Func<AdminCall, Task<AdminError?>> change, string success)
     {
-        var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
-        if (await ChangeInScopeAsync((services, caller) => change(AdminCall.ForPage(services, caller), code), success) is { } error)
+        if (await ChangeInScopeAsync((services, caller) => change(AdminCall.ForPage(services, caller)), success) is { } error)
         {
             if (error.Code is CertificatesAdmin.ChangedCode or "certificates.not-found" or "certificates.request-not-found")
             {
@@ -587,20 +566,13 @@
         _busy = true;
         try
         {
-            var code = _choicesStepUp is null ? null : await _choicesStepUp.TakeCodeAsync();
             var choices = _form.Choices.ToDictionary(c => c.Key, string? (c) => c.Value, StringComparer.Ordinal);
             var seen = _overview!.Settings.ChoicesVersion();
-            var error = await ChangeInScopeAsync((services, caller) => CertificatesAdmin.SaveChoicesAsync(AdminCall.ForPage(services, caller), choices, _form.Default, seen, code, CancellationToken.None), "Certificate choices saved");
+            var error = await ChangeInScopeAsync((services, caller) => CertificatesAdmin.SaveChoicesAsync(AdminCall.ForPage(services, caller), choices, _form.Default, seen, null, CancellationToken.None), "Certificate choices saved");
             if (error?.Code is CertificatesAdmin.ChangedCode)
             {
                 _notice = error.Message;
                 await LoadAsync();
-            }
-
-            if (error is null || error.Code is CertificatesAdmin.ChangedCode)
-            {
-                _choicesReady = false;
-                _choicesAttempt++;
             }
         }
         finally

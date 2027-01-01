@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Dock;
 using HomePort.Web.Gate.Proxy;
@@ -173,7 +174,7 @@ internal static class TabsApiEndpoints
     // What the person sent to confirm it's them, for an address on a new site (TabSites).
     private static async Task<AdminCall> WithProofAsync(AdminCall call, TabBody body, HashSet<string> sent, HttpContext http) =>
         sent.Contains("url") || sent.Contains("localUrl")
-            ? await Auth.Oidc.SignInProof.ForCallAsync(call, http, body.Code, body.CurrentPassword, "making a tab lead to a new site")
+            ? await Auth.Oidc.SignInProof.ForCallAsync(call, http, ConfirmGroup.Apps, body.Code, body.CurrentPassword, "making a tab lead to a new site")
             : call;
 
     /// <summary>
@@ -205,7 +206,7 @@ internal static class TabsApiEndpoints
                 ? HighRisk(call, "Frame security looser than Recommended") : null)
             ?? VariableRisk(call, before: null, tab)
             ?? await MayTakeDefaultAsync(call, tab, cancellationToken)
-            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(tab), call.ConfirmAsync, cancellationToken);
+            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(tab), token => call.ConfirmAsync(ConfirmGroup.Apps, token), cancellationToken);
         if (refused is not null)
         {
             return (null, refused, null);
@@ -354,7 +355,16 @@ internal static class TabsApiEndpoints
             return new AdminError(StatusCodes.Status429TooManyRequests, FrameCheckGate.LimitMessage, Code: "rate-limited").ToProblem();
         }
 
-        await TabFrameHints.RecordAsync(call.Db, call.Services.GetRequiredService<SettingsStore>(), id, tab.Url, portal, result.Verdict, cancellationToken);
+        var gone = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            await TabFrameHints.RecordAsync(call.Db, call.Services.GetRequiredService<SettingsStore>(), id, tab.Url, portal, result.Verdict, cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (gone is not null)
+        {
+            return gone.ToProblem();
+        }
+
         return TypedResults.Ok(new FrameCheckAnswer(result.Verdict.ToString().ToLowerInvariant(), result.Message, result.SuggestNewWindow));
     }
 
@@ -448,7 +458,7 @@ internal static class TabsApiEndpoints
                 ? call.HighRisk("Switching off a tab's Dock pairing", Refusal("Switching off a tab's Dock pairing")) : null)
             ?? VariableRisk(call, before, edited)
             ?? await MayTakeDefaultAsync(call, edited, cancellationToken)
-            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(edited, before), call.ConfirmAsync, cancellationToken);
+            ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(edited, before), token => call.ConfirmAsync(ConfirmGroup.Apps, token), cancellationToken);
         if (refused is not null)
         {
             return new([], false, refused);

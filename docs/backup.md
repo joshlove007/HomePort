@@ -41,9 +41,9 @@ reach it, and delete exports you no longer need. HomePort can't recover a forgot
   `database version 2026-12-19 17:22`) when it isn't this install's. Download or delete each one. A download asks you to
   confirm it's you first; then the row's **Download** button works once, only for you, for 15 minutes.
 - **Schedule and keep**: back up every day or every week (counted from the last scheduled run, which is kept in the
-  `backups.schedule` settings section, so deleting backups doesn't bring the next one forward; checked every 15
-  minutes), and keep only the newest *N* backups of any kind (0 keeps all; the safety copy below is kept on top). The
-  retention runs after each new backup,
+  `backups.schedule` settings section, so deleting backups doesn't bring the next one forward, or from the newest
+  scheduled backup in the folder if that's later; checked every 15 minutes), and keep only the newest *N* backups of any kind (0 keeps all; the safety copy below is kept on top). The
+  retention runs after each new backup, once that's in the audit log,
   including one made through the compat route. Newest means by the time and number in the name (`-10` is newer than
   `-9`, which is newer than the name without a number), not by file times, which can be coarse or reset when the data
   folder is copied.

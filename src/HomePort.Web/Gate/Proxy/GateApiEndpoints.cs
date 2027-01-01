@@ -221,9 +221,10 @@ internal static class GateApiEndpoints
         }
 
         if (patch.Upstream is not null || patch.Host is not null || patch.IdentityHeaders == true || patch.AcceptAnyCertificate == true ||
-            patch.ForwardCookies is not null || patch.CookieAllowList is not null || patch.HeaderRules is not null)
+            patch.ForwardCookies is not null || patch.CookieAllowList is not null || patch.HeaderRules is not null ||
+            patch.Mode is not null || patch.LanNetworks is not null || patch.SignInPaths is not null || patch.Paths is not null || patch.Enabled == true)
         {
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "changing where an app leads or what it gets");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, [ConfirmGroup.Addresses, ConfirmGroup.AppAccess], code, password, "changing where an app leads, what it gets or who opens it");
         }
 
         var db = call.Db;
@@ -379,18 +380,18 @@ internal static class GateApiEndpoints
             return new(null, null, headers);
         }
 
-        if (GateAdmin.NeedsProof(db, app!) && await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+        var opening = GateAdmin.Opening(db, app!);
+        if (await GateAdmin.ConfirmAsync(db, app!, opening, (group, token) => call.ConfirmAsync(group, token), cancellationToken) is { } unconfirmed)
         {
             return new(null, null, unconfirmed);
         }
 
-        var opening = await GateAdmin.OpeningAsync(db, app!);
         await db.SaveChangesAsync(cancellationToken);
         await GateHeaderRules.SaveSecretsAsync(call.Services.GetRequiredService<SecretStore>(), form.NewHeaderSecrets, cancellationToken);
         AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-        if (opening is not null)
+        foreach (var (action, detail) in opening?.Entries ?? [])
         {
-            AdminAudit.Add(call, opening.Action, opening.Detail(app));
+            AdminAudit.Add(call, action, detail(app));
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -492,7 +493,7 @@ internal static class GateApiEndpoints
             return Invalid("lanNetworks takes one network per entry.");
         }
 
-        call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "adding a LAN network");
+        call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.Addresses, code, password, "adding a LAN network");
         var options = call.Services.GetRequiredService<HomePortOptions>();
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
@@ -503,7 +504,7 @@ internal static class GateApiEndpoints
 
             var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
             return await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, call.Time, options, body.ProxyEnabled ?? gate.ProxyEnabled,
-                string.Join(", ", body.LanNetworks ?? gate.LanNetworks), call.ConfirmAsync, call);
+                string.Join(", ", body.LanNetworks ?? gate.LanNetworks), token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call);
         }, cancellationToken);
         if (error is not null)
         {
@@ -526,7 +527,7 @@ internal static class GateApiEndpoints
         (text, var code, var password) = TakeProof(call, text);
         if (!previewOnly)
         {
-            call = await SignInProof.ForCallAsync(call, request.HttpContext, code, password, "importing gate rules");
+            call = await SignInProof.ForCallAsync(call, request.HttpContext, [ConfirmGroup.Addresses, ConfirmGroup.AppAccess], code, password, "importing gate rules");
         }
 
         var db = call.Db;
@@ -543,7 +544,7 @@ internal static class GateApiEndpoints
             error = await AdminWrite.RunAsync(call, async () =>
             {
                 var saved = call.Trust is null ? [] : await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
-                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, call.ConfirmAsync, call);
+                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, (group, token) => call.ConfirmAsync(group, token), call);
                 return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null);
             }, cancellationToken);
             db.ChangeTracker.Clear();

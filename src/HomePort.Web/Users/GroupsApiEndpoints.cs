@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.AdminApi;
 using Microsoft.EntityFrameworkCore;
 
@@ -128,7 +129,7 @@ internal static class GroupsApiEndpoints
 
         if (body.Default == true && id <= GroupLevels.CoAdmin)
         {
-            call = await Auth.Oidc.SignInProof.ForCallAsync(call, request.HttpContext, body.Code, body.CurrentPassword, "making new accounts start as Co-Admins");
+            call = await Auth.Oidc.SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.People, body.Code, body.CurrentPassword, "making new accounts start as Co-Admins");
         }
 
         Group? saved = null;

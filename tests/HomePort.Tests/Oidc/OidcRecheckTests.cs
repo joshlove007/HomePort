@@ -22,6 +22,10 @@ public sealed class OidcRecheckTests : IDisposable
     [InlineData(4, 3.9, false)]
     [InlineData(4, 4, true)]
     [InlineData(4, 30, true)]
+    // The clock ran ahead and was put right: due now. A few minutes are only the clock being set.
+    [InlineData(4, -1, true)]
+    [InlineData(4, -0.05, false)]
+    [InlineData(0, -1, false)]
     public void A_session_is_due_after_the_set_hours(int hours, double hoursSince, bool due)
     {
         var now = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
@@ -29,15 +33,17 @@ public sealed class OidcRecheckTests : IDisposable
         Assert.Equal(due, OidcRecheck.IsDue(now.AddHours(-hoursSince), hours, now));
     }
 
-    [Theory]
-    [InlineData("server_error", true)]
-    [InlineData("temporarily_unavailable", true)]
-    [InlineData("login_required", false)]
-    [InlineData("interaction_required", false)]
-    [InlineData("consent_required", false)]
-    [InlineData("account_selection_required", false)]
-    [InlineData("access_denied", false)]
-    public void Only_the_providers_own_trouble_keeps_the_session(string error, bool keeps) => Assert.Equal(keeps, OidcRecheck.KeepsSession(error));
+    [Fact]
+    public void A_try_noted_ahead_does_not_hold_up_the_next_one()
+    {
+        var now = new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+        var attempts = new OidcRecheckAttempts();
+
+        Assert.True(attempts.TryStart("one", now.AddDays(1)));
+        Assert.True(attempts.TryStart("one", now));
+        Assert.False(attempts.TryStart("one", now.AddMinutes(14)));
+        Assert.True(attempts.TryStart("one", now.AddMinutes(15)));
+    }
 
     [Fact]
     public async Task Before_the_hours_are_up_nothing_happens()
@@ -190,17 +196,50 @@ public sealed class OidcRecheckTests : IDisposable
     [InlineData(HttpStatusCode.InternalServerError, "<html>oops</html>")]
     [InlineData(HttpStatusCode.OK, "<html>Down for maintenance</html>")]
     [InlineData(HttpStatusCode.TooManyRequests, """{"error":"slow_down"}""")]
+    [InlineData(HttpStatusCode.InternalServerError, """{"error":"invalid_grant"}""")]
+    // No verdict in it.
+    [InlineData(HttpStatusCode.BadRequest, "{}")]
+    [InlineData(HttpStatusCode.BadRequest, "")]
+    [InlineData(HttpStatusCode.BadRequest, "null")]
+    [InlineData(HttpStatusCode.BadRequest, "[]")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":400}""")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"code":"invalid_grant"}}""")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":""}""")]
+    [InlineData(HttpStatusCode.NotFound, "<html>No such page</html>")]
+    [InlineData(HttpStatusCode.OK, "{}")]
     public async Task A_token_endpoint_in_trouble_keeps_the_session(HttpStatusCode status, string body)
     {
         using var client = await SignedInAsync(recheckHours: 4);
+        var before = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().SingleAsync(Ct));
         _test.Time.Offset = TimeSpan.FromHours(5);
 
         var authorize = await StartRecheckAsync(client, "/account/security");
         _test.Idp.TokenError = (status, body);
         using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+        _test.Time.Offset += OidcRecheck.RetryAfter;
+        using var later = await NavigateAsync(client, "/account/security");
 
         Assert.Equal("/account/security", back.Headers.Location!.OriginalString);
-        Assert.False((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
+        // It goes on as when the provider can't be reached: asked again soon, and not a minute longer than it had.
+        var after = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().SingleAsync(Ct));
+        Assert.False(after.Revoked);
+        Assert.Equal((before.ProviderCheckedAt, before.Expires), (after.ProviderCheckedAt, after.Expires));
+        Assert.Equal(HttpStatusCode.Redirect, later.StatusCode);
+    }
+
+    [Fact]
+    public async Task What_the_provider_said_about_a_refused_re_check_is_kept()
+    {
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.TokenError = (HttpStatusCode.BadRequest, """{"error":"invalid_grant","error_description":"The account\r\nwas moved."}""");
+        (await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}")).Dispose();
+
+        var detail = await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "signout.oidc-recheck").Select(a => a.Detail).SingleAsync(Ct));
+        Assert.Contains("(the provider answered invalid_grant: The account was moved.)", detail, StringComparison.Ordinal);
+        Assert.Contains(_test.Logs.Entries, entry => entry.Message.Contains("The account was moved.", StringComparison.Ordinal));
     }
 
     [Theory]

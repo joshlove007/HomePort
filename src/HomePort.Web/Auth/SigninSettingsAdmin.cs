@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.SecurityAlerts;
+using HomePort.Web.Settings;
 
 namespace HomePort.Web.Auth;
 
@@ -28,9 +29,11 @@ internal static class SigninSettingsAdmin
         // Those two have pages of their own.
         var directory = Copy(ldap);
         (directory.Attributes, directory.Groups) = (storedLdap.Attributes, storedLdap.Groups);
-        return !Same(wording, form) || !Same(directory, storedLdap) ||
-            (!SecretStore.KeepsStored(bindPassword) && (hasBindPassword || !string.IsNullOrEmpty(bindPassword)));
+        return !Same(wording, form) || !Same(directory, storedLdap) || ChangesSecret(bindPassword, hasBindPassword);
     }
+
+    private static bool ChangesSecret(string? submitted, bool stored) =>
+        !SecretStore.KeepsStored(submitted) && (stored || !string.IsNullOrEmpty(submitted));
 
     /// <summary>Saves the page's form. <paramref name="moved"/> hears how many directory accounts went to the new address.</summary>
     /// <param name="reenter">What to say when the stored lookup password may not go to the new servers.</param>
@@ -38,6 +41,58 @@ internal static class SigninSettingsAdmin
         AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken) =>
         SignInMethods.KeepAnAdminWayInAsync(call.Services, SecretFiles.UnknownCount, NoAdminLeft,
             () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Whether passwords would go to the directory less safely with <paramref name="after"/>: no LDAPS or StartTLS any more, no
+    /// certificate check, or a directory without one of the two that's new or starts to check passwords.
+    /// </summary>
+    internal static bool LessProtected(LdapSettings before, LdapSettings after)
+    {
+        return CredentialBindings.WeakensTls(LdapSettings.Section, TlsChanges.Stored(before), TlsChanges.Stored(after)) ||
+            (Open(after) && (!Open(before) || (after.UsedForSignIn && !before.UsedForSignIn)));
+
+        static bool Open(LdapSettings ldap) => ldap.IsConfigured && (!ldap.VerifyCertificate || (!ldap.UseStartTls && !ldap.Endpoints().UseSsl));
+    }
+
+    /// <summary>
+    /// Whether another directory decides whose password counts with <paramref name="after"/>: other servers, port or base DN,
+    /// other names sent to it, or one that starts to check passwords.
+    /// </summary>
+    internal static bool ChangesWhoSignsIn(LdapSettings before, LdapSettings after) =>
+        after.UsedForSignIn && (!before.UsedForSignIn || PasswordSignIn.DirectoryIssuer(before) != PasswordSignIn.DirectoryIssuer(after) ||
+            before.UserPrefix != after.UserPrefix || before.UserSuffix != after.UserSuffix);
+
+    /// <summary>What the page asks before it saves <paramref name="form"/>, or null (<see cref="QuestionAsync(IServiceProvider, LdapSettings, LdapSettings, string?, CancellationToken)"/>).</summary>
+    public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, LdapSettings form, string? bindPassword, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var stored = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        return await QuestionAsync(scope.ServiceProvider, stored, form, bindPassword, cancellationToken);
+    }
+
+    /// <summary>
+    /// Who gets admin rights when the directory's settings become <paramref name="form"/>, or null
+    /// (<see cref="DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync"/>). The page and the admin API ask the same.
+    /// </summary>
+    /// <param name="bindPassword">As typed: masked or null keeps the stored one, empty clears it.</param>
+    public static async Task<string?> QuestionAsync(
+        IServiceProvider services, LdapSettings stored, LdapSettings form, string? bindPassword, CancellationToken cancellationToken)
+    {
+        var after = Copy(form);
+        // Those two have pages of their own; the save keeps what they saved.
+        (after.Attributes, after.Groups) = (stored.Attributes, stored.Groups);
+        return ChangesSecret(bindPassword, await services.GetRequiredService<SecretStore>().ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) || !Same(Comparable(stored), Comparable(after))
+            ? await DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync(services.GetRequiredService<HomePortDb>(), stored, after, cancellationToken)
+            : null;
+
+        // The page writes several servers as one each, where an import may have left them in one text.
+        static LdapSettings Comparable(LdapSettings ldap)
+        {
+            var copy = Copy(ldap);
+            copy.Hosts = [.. ldap.Hosts.SelectMany(hosts => hosts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
+            return copy;
+        }
+    }
 
     internal static AdminError NoAdminLeft(string message) => new(StatusCodes.Status409Conflict, message, Code: "signin.no-admin-left");
 
@@ -59,9 +114,14 @@ internal static class SigninSettingsAdmin
 
         var stored = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         if (NeedsProof(stored, form, storedLdap, ldap, bindPassword, await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) &&
-            await new Confirmation(code).RequireAsync(call, Purpose, cancellationToken) is { } refused)
+            await SignInChanges.ConfirmAsync(call, new Confirmation(code), Purpose, cancellationToken) is { } refused)
         {
             return refused;
+        }
+
+        if (call.IsToken && LessProtected(storedLdap, ldap))
+        {
+            return SignInChanges.PersonOnly("Only a person lets HomePort talk to the directory without TLS, or without checking its certificate, on the Sign-in page.");
         }
 
         var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
@@ -83,7 +143,7 @@ internal static class SigninSettingsAdmin
 
     /// <summary>Makes a new Organizr API key, which <paramref name="made"/> hears; it's shown once. As for an API token, one confirmation makes one key.</summary>
     public static async Task<AdminError?> NewApiKeyAsync(AdminCall call, string? code, Action<string> made, CancellationToken cancellationToken) =>
-        call.Caller.GroupId != GroupLevels.Admin ? AdminsOnly : await SignInProof.GuardAsync(call, code, Purpose, async () =>
+        call.Caller.GroupId != GroupLevels.Admin ? AdminsOnly : await SignInProof.GuardAsync(call, ConfirmGroup.SignIn, code, Purpose, async () =>
         {
             made(await call.Services.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(cancellationToken));
             AdminAudit.Add(call.Db, call.Caller, call.Time, AuditAlerts.ApiKeyAction, "New API key generated");
@@ -102,7 +162,7 @@ internal static class SigninSettingsAdmin
             return AdminsOnly;
         }
 
-        if (await new Confirmation(code).RequireAsync(call, Purpose, cancellationToken) is { } refused)
+        if (await new Confirmation(code).RequireAsync(call, ConfirmGroup.SignIn, Purpose, cancellationToken) is { } refused)
         {
             return refused;
         }

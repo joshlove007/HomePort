@@ -10,6 +10,37 @@
   margin-bottom: 16px;
 }
 
+/* The docked app's filters and the line beside or under them (js/dock-status.js) come a moment later. Room for all of it is
+   kept free whatever the app says, so the list never moves under a click. */
+.hp-access-filters .hp-dock-status-source {
+  flex-basis: 100%;
+  min-width: 0;
+  min-height: 29px;
+}
+
+.hp-access-filters .hp-dock-status-note,
+.hp-access-filters .hp-dock-status-mfa {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: .8125rem;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1099px) {
+  .hp-access-filters .hp-dock-status-source {
+    align-content: flex-start;
+    min-height: 60px;
+  }
+}
+
+@media (max-width: 799px) {
+  .hp-access-filters .hp-dock-status-source {
+    min-height: 94px;
+  }
+}
+
 .hp-access-search {
   flex: 0 1 320px;
   min-width: 220px;
@@ -194,6 +225,19 @@
    doesn't push the row's actions off the screen. */
 @media (max-width: 1279.98px) {
   .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+/* Also on a wider screen with a docked app's status column (js/dock-status.js): the actions would cover its words. An
+   address of an ordinary length stays on one line. */
+@media (min-width: 1280px) {
+  .hp-access-table:has(.hp-dock-status) .mud-table-cell[data-label="Person"] .hp-access-person-text {
+    min-width: 10.5rem;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-cell[data-label="Person"] .hp-access-person-email {
     overflow-wrap: anywhere;
     white-space: normal;
   }
@@ -603,6 +647,7 @@
 
 /* What's left to do before HomePort follows SHIP: a tick, the words, and a button that gets there. */
 .hp-ship-changes { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
+.hp-ship-rest > summary { min-height: 24px; cursor: pointer; }
 #levels, #people, [id^="people-"] { scroll-margin-top: calc(var(--hp-header-height, 64px) + 16px); }
 .hp-ship-steps { list-style: none; margin: 0 0 16px; padding: 0; }
 .hp-ship-steps > li { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--mud-palette-lines-default); }

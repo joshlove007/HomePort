@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -91,26 +92,7 @@ internal static class OidcAdminActions
                     KeepAccess(stored, submitted);
                 }
 
-                var privileged = PrivilegeChanged(stored, submitted);
-                if (privileged && await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
-                {
-                    return refused.Message;
-                }
-
-                await store.SaveAsync(OidcSettings.Section, submitted, cancellationToken);
-                if (privileged)
-                {
-                    var time = services.GetRequiredService<TimeProvider>();
-                    AdminAudit.Add(db, caller, time, GlobalAction, DescribeGlobal(submitted));
-                    if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
-                    {
-                        AdminAudit.Add(db, caller, time, AdminGroupsAction, "Single sign-on may make people Admins or Co-Admins");
-                    }
-
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-
-                return null;
+                return (await SaveGlobalAsync(AdminCall.ForPage(services, caller), stored, submitted, confirmation, cancellationToken))?.Message;
             }
 
             if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
@@ -130,93 +112,158 @@ internal static class OidcAdminActions
         }, cancellationToken));
 
     /// <summary>
+    /// The save itself, for an Admin: the pages and the admin API share it. In the caller's write transaction, where
+    /// <paramref name="stored"/> was read, and under <see cref="SignInMethods.KeepAnAdminWayInAsync"/>.
+    /// </summary>
+    public static async Task<AdminError?> SaveGlobalAsync(
+        AdminCall call, OidcSettings stored, OidcSettings submitted, Confirmation? confirmation, CancellationToken cancellationToken)
+    {
+        var privileged = PrivilegeChanged(stored, submitted);
+        if (privileged && await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(OidcSettings.Section, submitted, cancellationToken);
+        if (privileged)
+        {
+            AdminAudit.Add(call.Db, call.Caller, call.Time, GlobalAction, DescribeGlobal(submitted));
+            if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
+            {
+                AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, "Single sign-on may make people Admins or Co-Admins");
+            }
+
+            await call.Db.SaveChangesAsync(cancellationToken);
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Saves a provider's settings and client secret (as <see cref="SecretStore.ApplyAsync"/> takes it), Admins only. Both
     /// in one transaction, so the client id and its secret never get out of step. Whoever controls a provider can sign in
     /// as anyone linked to it, and its second step can stand in for a HomePort code, so any change is confirmed
     /// (<paramref name="confirmation"/>), recorded and raises a security alert.
     /// </summary>
-    public static Task<string?> SaveProviderAsync(
+    /// <param name="loaded">What the caller's form started from, when that may be older than what's saved now.</param>
+    /// <param name="forgotten">Hears what was switched off with a new address, tenant or client (<see cref="OidcAdminRights.ForgetTrust"/>), if anything.</param>
+    public static async Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
-        CancellationToken cancellationToken) =>
-        InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
+        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
+    {
+        IReadOnlyList<string> off = [];
+        var error = await InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
         {
             if (!await IsAdminAsync(db, caller, Now(services), cancellationToken))
             {
                 return AdminOnly;
             }
 
-            if (!KnownClientAuth(providerId, submitted.ClientAuth))
-            {
-                return UnknownClientAuth;
-            }
-
-            var pins = OidcKeyPins.Normalize(submitted.PinnedKeys);
-            if (pins.Count > OidcKeyPins.MaxPins)
-            {
-                return TooManyPins;
-            }
-
-            if (!pins.All(OidcKeyPins.IsWellFormed))
-            {
-                return InvalidPin;
-            }
-
-            // The assurance settings only keep values sign-in understands.
-            submitted.PinnedKeys = pins;
-            submitted.TwoFactor = submitted.TwoFactor is OidcProviderSettings.TwoFactorAdmins or OidcProviderSettings.TwoFactorEveryone
-                ? submitted.TwoFactor
-                : OidcProviderSettings.TwoFactorNone;
-            submitted.TwoFactorAcr = OidcSessionInfo.Cut((submitted.TwoFactorAcr ?? string.Empty).Trim())!;
-            submitted.RecheckHours = Math.Clamp(submitted.RecheckHours, 0, OidcProviderSettings.MaxRecheckHours);
-
-            if (submitted.IsPublicClient)
-            {
-                // A public client has no secret, so no secret expiry to warn about.
-                submitted.ClientSecretExpires = string.Empty;
-            }
-
-            var store = services.GetRequiredService<SettingsStore>();
-            var secrets = services.GetRequiredService<SecretStore>();
-            var section = OidcProviderSettings.SectionFor(providerId);
-            var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
-            submitted.ClientSecretFile = submitted.ClientSecretFile.Trim();
-            if (secrets.Files.ProblemWithChange(stored.ClientSecretFile, submitted.ClientSecretFile) is { } fileProblem)
-            {
-                return fileProblem;
-            }
-
-            var hadSecret = await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken);
-            if (SecretStore.IsMasked(secret) && hadSecret && CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
-            {
-                return ReenterClientSecret;
-            }
-
-            // The attribute mapping has its own page (User attributes); keep what that saved.
-            submitted.Attributes = stored.Attributes;
-            secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
-            var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
-            if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
-            {
-                return null;
-            }
-
-            if (await confirmation.RequireAsync(AdminCall.ForPage(services, caller), ConfirmPurpose, cancellationToken) is { } refused)
-            {
-                return refused.Message;
-            }
-
-            await store.SaveAsync(section, submitted, cancellationToken);
-            await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
-            var time = services.GetRequiredService<TimeProvider>();
-            AdminAudit.Add(db, caller, time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty));
-            if (submitted.LinkAdmins && !stored.LinkAdmins)
-            {
-                AdminAudit.Add(db, caller, time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-            return null;
+            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken, loaded, names => off = names))?.Message;
         }, cancellationToken));
+        // Only now it's sure: the last-way-in check may still have taken the save back.
+        if (error is null)
+        {
+            forgotten?.Invoke(off);
+        }
+
+        return error;
+    }
+
+    /// <summary>
+    /// The save itself, for an Admin: the provider pages and the admin API share it. In the caller's write transaction, and
+    /// under <see cref="SignInMethods.KeepAnAdminWayInAsync"/>.
+    /// </summary>
+    /// <param name="loaded">As the other overload takes it.</param>
+    /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
+    public static async Task<AdminError?> SaveProviderAsync(
+        AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null)
+    {
+        if (!KnownClientAuth(providerId, submitted.ClientAuth))
+        {
+            return Invalid(UnknownClientAuth);
+        }
+
+        var pins = OidcKeyPins.Normalize(submitted.PinnedKeys);
+        if (pins.Count > OidcKeyPins.MaxPins)
+        {
+            return Invalid(TooManyPins);
+        }
+
+        if (!pins.All(OidcKeyPins.IsWellFormed))
+        {
+            return Invalid(InvalidPin);
+        }
+
+        // The assurance settings only keep values sign-in understands.
+        submitted.PinnedKeys = pins;
+        submitted.TwoFactor = submitted.TwoFactor is OidcProviderSettings.TwoFactorAdmins or OidcProviderSettings.TwoFactorEveryone
+            ? submitted.TwoFactor
+            : OidcProviderSettings.TwoFactorNone;
+        submitted.TwoFactorAcr = OidcSessionInfo.Cut((submitted.TwoFactorAcr ?? string.Empty).Trim())!;
+        submitted.RecheckHours = Math.Clamp(submitted.RecheckHours, 0, OidcProviderSettings.MaxRecheckHours);
+
+        if (submitted.IsPublicClient)
+        {
+            // A public client has no secret, so no secret expiry to warn about.
+            submitted.ClientSecretExpires = string.Empty;
+        }
+
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var secrets = call.Services.GetRequiredService<SecretStore>();
+        var section = OidcProviderSettings.SectionFor(providerId);
+        var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
+        submitted.ClientSecretFile = submitted.ClientSecretFile.Trim();
+        if (secrets.Files.ProblemWithChange(stored.ClientSecretFile, submitted.ClientSecretFile) is { } fileProblem)
+        {
+            return Invalid(fileProblem);
+        }
+
+        var hadSecret = await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken);
+        if (SecretStore.IsMasked(secret) && hadSecret && CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
+        {
+            return Invalid(ReenterClientSecret);
+        }
+
+        if (CredentialBindings.FileProblem(section, stored, submitted) is { } movedFile)
+        {
+            return Invalid(movedFile);
+        }
+
+        // The attribute mapping has its own page (User attributes); keep what that saved.
+        submitted.Attributes = stored.Attributes;
+        // A copy: a refused save is tried again with the same form, which must still say what it's about to switch off.
+        submitted = FormSnapshot.Copy(submitted);
+        var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted, loaded);
+        secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
+        var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
+        if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
+        {
+            return null;
+        }
+
+        if (await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        await store.SaveAsync(section, submitted, cancellationToken);
+        await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+        AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
+            CredentialBindings.AuditWords(section, stored, submitted) +
+            (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
+        if (submitted.LinkAdmins && !stored.LinkAdmins)
+        {
+            AdminAudit.Add(call.Db, call.Caller, call.Time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
+        }
+
+        await call.Db.SaveChangesAsync(cancellationToken);
+        forgotten?.Invoke(off);
+        return null;
+    }
+
+    private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 
     /// <summary>A provider's saved settings and whether it has a stored client secret, read together.</summary>
     public static Task<(OidcProviderSettings Stored, bool HasSecret)> SavedProviderAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>
@@ -244,10 +291,11 @@ internal static class OidcAdminActions
     /// write transaction, so the last-way check knows which other links work. Sessions signed in with it end too, the
     /// caller's included. For their own link <paramref name="confirmedStamp"/> is the account's security stamp when they
     /// confirmed it's them (<see cref="SignInProof"/>); without it nothing is removed. For another Admin's or Co-Admin's link
-    /// the caller confirms it's them with <paramref name="code"/>, as on the Users page.
+    /// the caller confirms it's them with <paramref name="code"/>, as on the Users page; <paramref name="asks"/> hears when they have to first.
     /// </summary>
     public static async Task<string?> RemoveLinkAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken, string? confirmedStamp = null, string? code = null)
+        IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken, string? confirmedStamp = null, string? code = null,
+        Action<ConfirmAsk>? asks = null)
     {
         var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
         return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
@@ -278,9 +326,9 @@ internal static class OidcAdminActions
                 return ConfirmFirst;
             }
 
-            if (link.UserId == caller.Id && GroupLevels.Allows(group, GroupLevels.CoAdmin) && await LastWayToConfirmAsync(services, caller, link.Provider, cancellationToken) is { } name)
+            if (link.UserId == caller.Id && GroupLevels.Allows(group, GroupLevels.CoAdmin) && await IsLastWayToConfirmAsync(services, caller, link.Provider, cancellationToken))
             {
-                return $"This is your last way to confirm sensitive actions. Sign out and back in with {name} first, then remove it.";
+                return "This is your last way to confirm changes that need a second step. Set up two-factor sign-in here first, then remove it.";
             }
 
             if (link.UserId == caller.Id &&
@@ -292,6 +340,11 @@ internal static class OidcAdminActions
             if (link.UserId != caller.Id && await UserFormSave.GuardAdminAsync(
                     services, caller, link.UserId, code, () => Task.FromResult<AdminError?>(null), cancellationToken) is { } unconfirmed)
             {
+                if (unconfirmed.Ask is { } ask)
+                {
+                    asks?.Invoke(ask);
+                }
+
                 return unconfirmed.Message;
             }
 
@@ -307,16 +360,13 @@ internal static class OidcAdminActions
         }, cancellationToken));
     }
 
-    /// <summary>
-    /// The provider's name when removing the caller's link to it would leave them nothing to confirm sensitive actions
-    /// with (<see cref="Confirmation"/> then stops asking) and its sign-in doesn't count for this session right now.
-    /// </summary>
-    private static async Task<string?> LastWayToConfirmAsync(IServiceProvider services, CurrentUser caller, string providerId, CancellationToken cancellationToken)
+    /// <summary>Whether removing the caller's link to it would leave them nothing to confirm the strongest changes with (<see cref="ConfirmNeed.SecondStep"/>).</summary>
+    private static async Task<bool> IsLastWayToConfirmAsync(IServiceProvider services, CurrentUser caller, string providerId, CancellationToken cancellationToken)
     {
         var status = await StepUp.StatusAsync(services, caller, cancellationToken);
-        return status.Required && !status.HasCode && status.Counting is null && status.CanConfirm.Count > 0 && status.CanConfirm.All(p => p.Id == providerId)
-            ? status.CanConfirm[0].Name
-            : null;
+        // One that can't be used right now is still one.
+        var ways = status.CanConfirm.Select(p => p.Id).Concat(status.NotNow.Select(p => p.Id)).ToList();
+        return status is { Required: true, HasCode: false } && ways.Count > 0 && ways.All(id => id == providerId);
     }
 
     private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
@@ -403,6 +453,8 @@ internal static class OidcAdminActions
     {
         a ??= [];
         b ??= [];
-        return a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var id) && id == pair.Value);
+        // Of two spellings of one name the first counts, so their order does too.
+        return a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var id) && id == pair.Value) &&
+            GroupMapper.Table(a) is var counts && GroupMapper.Table(b).All(pair => counts[pair.Key] == pair.Value);
     }
 }

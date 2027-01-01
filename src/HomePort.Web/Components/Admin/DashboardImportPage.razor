@@ -121,7 +121,7 @@
         var chosen = _rows.Where(r => r.Chosen).Select(r => r.Link).ToList();
         var sites = await ReadAsync(db => TabSites.NewAsync(db, Options, [.. chosen.Select(link => link.Url)], CancellationToken.None));
         if (await ChangeConfirmedAsync($"These tabs lead to sites HomePort doesn't know yet: {string.Join(", ", sites)}. What people type there goes to them.",
-                call => DashboardImport.AddAsync(call.Db, call.Caller, Time, chosen, _groupId, Options, call.ConfirmAsync, CancellationToken.None),
+                call => DashboardImport.AddAsync(call.Db, call.Caller, Time, chosen, _groupId, Options, token => call.ConfirmAsync(ConfirmGroup.Apps, token), CancellationToken.None),
                 $"{chosen.Count} tab(s) added") is null)
         {
             await PreviewAsync();

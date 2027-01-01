@@ -95,7 +95,7 @@ internal sealed partial class AddressChanges(
         }
 
         // Last, since a code works once.
-        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep) is { } notThem)
         {
             return (notThem, check);
         }
@@ -143,7 +143,7 @@ internal sealed partial class AddressChanges(
             return refused;
         }
 
-        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep) is { } notThem)
         {
             return notThem;
         }
@@ -182,7 +182,7 @@ internal sealed partial class AddressChanges(
             await using (var scope = scopes.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-                await AdminWrite.RunAsync(db, async () =>
+                await AdminWrite.RunUpkeepAsync(db, async () =>
                 {
                     var (settings, _, _) = await AddressSettings.ReadAsync(db, CancellationToken.None);
                     if (settings.Pending is { Extended: false } pending && pending.Id == change.Id && pending.Id != _undone && !Expired(pending))
@@ -376,7 +376,7 @@ internal sealed partial class AddressChanges(
                 {
                     await TickAsync(read: ticks++ % ReadEvery == 0, stoppingToken);
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException)
+                catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     // Tried again at the next tick; the undo itself has already happened in memory.
                     LogFailed(logger, exception);
@@ -432,7 +432,7 @@ internal sealed partial class AddressChanges(
     internal static async Task UndoExpiredAsync(IServiceProvider services, string id, DateTime now, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
-        await AdminWrite.RunAsync(db, async () =>
+        await AdminWrite.RunUpkeepAsync(db, async () =>
         {
             var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
             if (settings.Pending?.Id == id)

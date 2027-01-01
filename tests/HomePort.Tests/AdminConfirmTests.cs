@@ -65,6 +65,19 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: more LAN")]
     [InlineData("gate: wider LAN")]
     [InlineData("import: more LAN")]
+    [InlineData("gate: public")]
+    [InlineData("gate: public path")]
+    [InlineData("gate: LAN without sign-in")]
+    [InlineData("gate: LAN list of its own")]
+    [InlineData("gate: path for the LAN")]
+    [InlineData("gate: path's sign-in gone")]
+    [InlineData("gate: path's sign-in is the app's")]
+    [InlineData("import: path's sign-in gone")]
+    [InlineData("gate: public app back on")]
+    [InlineData("import: public app back on")]
+    [InlineData("gate: public and another server")]
+    [InlineData("import: public")]
+    [InlineData("tab: the app signs in")]
     [InlineData("import: header rule")]
     [InlineData("sign-in page: links")]
     [InlineData("import: new app")]
@@ -119,6 +132,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     [Theory]
     [InlineData("gate: who gets in")]
     [InlineData("gate: off")]
+    [InlineData("gate: path with sign-in")]
     [InlineData("gate: less LAN")]
     [InlineData("gate: narrower LAN")]
     [InlineData("gate: not running")]
@@ -145,6 +159,120 @@ public sealed partial class AdminConfirmTests : IDisposable
         Assert.NotEqual(before, await StateAsync());
     }
 
+    [Fact]
+    public async Task Who_opens_an_app_without_signing_in_has_its_own_choice()
+    {
+        var caller = await SetUpAsync();
+        async Task ChooseAsync(ConfirmChoice access, ConfirmChoice addresses)
+        {
+            var settings = new StepUpSettings();
+            settings.Choose(ConfirmGroup.AppAccess, access);
+            settings.Choose(ConfirmGroup.Addresses, addresses);
+            await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, settings, Ct));
+        }
+
+        await ChooseAsync(ConfirmChoice.Never, ConfirmChoice.Follow);
+        Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: public and another server", caller))?.Code);
+        Assert.Null(await RunAsync("gate: public", caller));
+        Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: server", caller))?.Code);
+
+        await ChooseAsync(ConfirmChoice.EveryTime, ConfirmChoice.Never);
+        Assert.Null(await RunAsync("gate: server", caller));
+        Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: LAN without sign-in", caller))?.Code);
+
+        // The hours do for the server, not for the mode; one answer does for both.
+        await ChooseAsync(ConfirmChoice.EveryTime, ConfirmChoice.Follow);
+        await Confirmed.ForHoursAsync(_factory.Services, caller, Ct);
+        Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: LAN without sign-in", caller))?.Code);
+        Confirmed.Again(_factory.Services, caller);
+        Assert.Null(await RunAsync("gate: LAN without sign-in", caller));
+        // Any switch asks, also back.
+        Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: back to sign-in", caller))?.Code);
+    }
+
+    [Fact]
+    public async Task One_answer_does_for_both_groups_when_each_asks_every_time()
+    {
+        var caller = await SetUpAsync();
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, Confirmed.EveryTime(), Ct));
+
+        Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: public and another server", caller))?.Code);
+        Confirmed.Again(_factory.Services, caller);
+        Assert.Null(await RunAsync("gate: public and another server", caller));
+    }
+
+    [Fact]
+    public async Task The_api_asks_for_who_opens_an_app_and_one_password_does_for_all_of_a_change()
+    {
+        await SetUpAsync();
+        using var client = await _factory.SignedInClientAsync(await UserAsync("alice"));
+        var path = $"{GateUrl}/apps/{await _factory.QueryAsync(db => db.GatedApps.Select(a => a.Id).SingleAsync(Ct))}";
+        var settings = new StepUpSettings();
+        settings.Choose(ConfirmGroup.AppAccess, ConfirmChoice.EveryTime);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, settings, Ct));
+        var before = await StateAsync();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "open" })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { lanNetworks = (string[])["192.168.9.0/24"], currentPassword = "wrong" })).Status);
+        Assert.Equal(before, await StateAsync());
+        var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { mode = "open", upstream = "http://192.168.0.98/", currentPassword = Password });
+        Assert.True(status == HttpStatusCode.OK, body);
+
+        // Now the hours run: they do for another server, and the mode still asks every time.
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "open", upstream = "http://192.168.0.97/" })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "lan" })).Status);
+    }
+
+    [Fact]
+    public async Task The_api_asks_before_it_takes_a_paths_sign_in_away()
+    {
+        await SetUpAsync();
+        using var client = await _factory.SignedInClientAsync(await UserAsync("alice"));
+        await _factory.UpdateAsync(async db =>
+        {
+            var app = await db.GatedApps.SingleAsync(Ct);
+            (app.Mode, app.PathRules) = (GateMode.Lan, [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }]);
+            await db.SaveChangesAsync(Ct);
+        });
+        var path = $"{GateUrl}/apps/{await _factory.QueryAsync(db => db.GatedApps.Select(a => a.Id).SingleAsync(Ct))}";
+        var import = new { format = "homeport-gate/1.1", apps = new[] { new { host = "app.example.com", paths = Array.Empty<object>() } } };
+        var before = await StateAsync();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { paths = Array.Empty<object>() })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { paths = new[] { new { prefix = "/admin", access = "app" } } })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Post, GateUrl + "/import?preview=false", import)).Status);
+        Assert.Equal(before, await StateAsync());
+        var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { paths = Array.Empty<object>(), currentPassword = Password });
+        Assert.True(status == HttpStatusCode.OK, body);
+    }
+
+    [Theory]
+    [InlineData(GateMode.Open, true)]
+    [InlineData(GateMode.Lan, true)]
+    [InlineData(GateMode.Gate, false)]
+    public async Task The_api_asks_before_it_turns_an_app_on_that_somebody_opens_without_signing_in(GateMode mode, bool asks)
+    {
+        await SetUpAsync();
+        using var client = await _factory.SignedInClientAsync(await UserAsync("alice"));
+        await _factory.UpdateAsync(db => db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.Enabled, false).SetProperty(a => a.Mode, mode), Ct));
+        var settings = new StepUpSettings();
+        settings.Choose(ConfirmGroup.AppAccess, ConfirmChoice.EveryTime);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, settings, Ct));
+        var path = $"{GateUrl}/apps/{await _factory.QueryAsync(db => db.GatedApps.Select(a => a.Id).SingleAsync(Ct))}";
+
+        var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { enabled = true });
+
+        Assert.True(status == (asks ? HttpStatusCode.Forbidden : HttpStatusCode.OK), body);
+        Assert.Equal(!asks, await _factory.QueryAsync(db => db.GatedApps.Select(a => a.Enabled).SingleAsync(Ct)));
+        if (asks)
+        {
+            Assert.Contains("currentPassword", body, StringComparison.Ordinal);
+            (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { enabled = true, currentPassword = Password });
+            Assert.True(status == HttpStatusCode.OK, body);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, HttpMethod.Patch, path, new { enabled = false })).Status);
+        }
+    }
+
     // Saving a page as it is asks for nothing.
     [Theory]
     [InlineData("gate: nothing")]
@@ -160,12 +288,16 @@ public sealed partial class AdminConfirmTests : IDisposable
     public async Task One_confirmation_covers_the_next_saves_of_the_same_session()
     {
         var caller = await SetUpAsync();
-        Confirmed.Again(_factory.Services, caller);
+        await Confirmed.ForHoursAsync(_factory.Services, caller, Ct);
 
         Assert.Null(await RunAsync("gate: server", caller));
         Assert.Null(await RunAsync("mail: server", caller));
 
-        await _factory.UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Id, "another"), Ct));
+        await _factory.UpdateAsync(db =>
+        {
+            db.Sessions.Add(new Session { Id = "another", UserId = caller.Id!.Value, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1) });
+            return db.SaveChangesAsync(Ct);
+        });
         Assert.Equal("stepup.needs-2fa", (await RunAsync("audit: shorter", caller with { SessionId = "another" }))?.Code);
     }
 
@@ -175,11 +307,11 @@ public sealed partial class AdminConfirmTests : IDisposable
         var caller = await SetUpAsync();
         await using var scope = _factory.Services.CreateAsyncScope();
 
-        Assert.NotNull(await AdminCall.ForPage(scope.ServiceProvider, caller).ConfirmAsync(Ct));
-        Assert.NotNull(await new AdminCall(scope.ServiceProvider, caller, new AdminVia(AdminVia.Api)).ConfirmAsync(Ct));
-        Assert.Null(await AdminCall.ForCommandLine(scope.ServiceProvider).ConfirmAsync(Ct));
-        Assert.Null(await new AdminCall(scope.ServiceProvider, caller, AdminVia.SetupToken).ConfirmAsync(Ct));
-        Assert.Null(await new AdminCall(scope.ServiceProvider, caller with { IsScopedToken = true }, AdminVia.Token(1, "script"), new HashSet<string>()).ConfirmAsync(Ct));
+        Assert.NotNull(await AdminCall.ForPage(scope.ServiceProvider, caller).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.NotNull(await new AdminCall(scope.ServiceProvider, caller, new AdminVia(AdminVia.Api)).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.Null(await AdminCall.ForCommandLine(scope.ServiceProvider).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.Null(await new AdminCall(scope.ServiceProvider, caller, AdminVia.SetupToken).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.Null(await new AdminCall(scope.ServiceProvider, caller with { IsScopedToken = true }, AdminVia.Token(1, "script"), new HashSet<string>()).ConfirmAsync(ConfirmGroup.Addresses, Ct));
     }
 
     [Fact]
@@ -349,7 +481,8 @@ public sealed partial class AdminConfirmTests : IDisposable
     private Task<AdminError?> RunAsync(string change, CurrentUser caller) =>
         AdminPage.RunAsCallerAsync(_factory.Services.GetRequiredService<IServiceScopeFactory>(), caller, TimeProvider.System, async (services, current) =>
         {
-            var call = AdminCall.ForPage(services, current);
+            // One for the whole change, as the pages have it.
+            var call = AdminCall.ForPage(services, current) with { Confirmation = new Confirmation(null) };
             var options = services.GetRequiredService<HomePortOptions>();
             var store = services.GetRequiredService<SettingsStore>();
 
@@ -359,17 +492,25 @@ public sealed partial class AdminConfirmTests : IDisposable
                     ? new GateAppForm { Host = "new.example.com", BackendUrl = "http://192.168.0.30/" }
                     : GateAdmin.ToForm(await call.Db.GatedApps.AsNoTracking().SingleAsync(Ct), new HashSet<int>(), new HashSet<int>());
                 edit(form);
-                return await GateAdmin.SaveAppAsync(call.Db, current, TimeProvider.System, options, form, call.ConfirmAsync, services.GetRequiredService<SecretStore>());
+                return await GateAdmin.SaveAppAsync(call.Db, current, TimeProvider.System, options, form, (group, token) => call.ConfirmAsync(group, token), services.GetRequiredService<SecretStore>());
             }
 
-            Task<AdminError?> Lan(string networks, bool on = true) => GateAdmin.SaveSettingsAsync(call.Db, current, TimeProvider.System, options, on, networks, call.ConfirmAsync);
+            async Task PathForSignInAsync(GateMode mode)
+            {
+                var app = await call.Db.GatedApps.SingleAsync(Ct);
+                (app.Mode, app.PathRules) = (mode, [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }]);
+                await call.Db.SaveChangesAsync(Ct);
+                call.Db.ChangeTracker.Clear();
+            }
+
+            Task<AdminError?> Lan(string networks, bool on = true) => GateAdmin.SaveSettingsAsync(call.Db, current, TimeProvider.System, options, on, networks, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
 
             async Task<AdminError?> ImportLan(params string[] networks) =>
                 (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options,
-                    $$"""{ "format": "homeport-gate/1.1", "lanNetworks": {{JsonSerializer.Serialize(networks)}}, "apps": [] }""", call.ConfirmAsync)).Error;
+                    $$"""{ "format": "homeport-gate/1.1", "lanNetworks": {{JsonSerializer.Serialize(networks)}}, "apps": [] }""", (group, token) => call.ConfirmAsync(group, token))).Error;
 
             async Task<AdminError?> Import(string app) =>
-                (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options, $$"""{ "format": "homeport-gate/1.1", "apps": [{{app}}] }""", call.ConfirmAsync)).Error;
+                (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options, $$"""{ "format": "homeport-gate/1.1", "apps": [{{app}}] }""", (group, token) => call.ConfirmAsync(group, token))).Error;
 
             async Task<AdminError?> Mail(Action<MailSettings> edit, string? password = SecretStore.Masked)
             {
@@ -382,7 +523,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             {
                 var settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, Ct);
                 edit(settings);
-                return await SelfServiceAdmin.SaveAsync(services, current, settings, SecretStore.Masked, call.ConfirmAsync);
+                return await SelfServiceAdmin.SaveAsync(services, current, settings, SecretStore.Masked, token => call.ConfirmAsync(ConfirmGroup.SignIn, token));
             }
 
             async Task<AdminError?> Alerts(Action<SecurityAlertSettings> edit, string? webhook = SecretStore.Masked, string? signing = SecretStore.Masked, string? ntfy = SecretStore.Masked, string? topic = SecretStore.Masked)
@@ -399,7 +540,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 await store.SaveAsync(SecurityAlertSettings.Section, settings, Ct);
             }
 
-            Task<AdminError?> Retention(int days) => AuditRetention.SetDaysAsync(call.Db, current, days, TimeProvider.System, call.ConfirmAsync, Ct);
+            Task<AdminError?> Retention(int days) => AuditRetention.SetDaysAsync(call.Db, current, days, TimeProvider.System, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
             async Task<AdminError?> SignInPage(Action<SigninSettings> edit)
             {
                 var (form, ldap) = (await store.GetAsync<SigninSettings>(SigninSettings.Section, Ct), await store.GetAsync<LdapSettings>(LdapSettings.Section, Ct));
@@ -408,7 +549,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             }
 
             Task<AdminError?> Forward(string hosts, string? page = null) =>
-                ForwardAuthPage.SaveSettingsAsync(call.Db, current, TimeProvider.System, hosts, page is not null, page, null, call.ConfirmAsync);
+                ForwardAuthPage.SaveSettingsAsync(call.Db, current, TimeProvider.System, hosts, page is not null, page, null, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
             async Task<AdminError?> Default(int group) =>
                 (await GroupsAdmin.UpdateAsync(call, group, new GroupsAdmin.GroupEdit(MakeDefault: true), requireImage: false, Ct)).Error;
 
@@ -441,11 +582,41 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "import: header rule": return await Import("""{ "host": "app.example.com", "headerRules": [{ "on": "response", "action": "set", "name": "Link", "value": "</a.css>" }] }""");
                 case "sign-in page: links": return await SignInPage(s => s.ResetUrl = "https://reset.example.net");
                 case "sign-in page: words": return await SignInPage(s => (s.Title, s.ResetText) = ("Welcome", "Lost it?"));
-                case "logbook: shorter": return await LogbookSources.SetRetentionAsync(services, current, 30, call.ConfirmAsync, Ct);
-                case "logbook: longer": return await LogbookSources.SetRetentionAsync(services, current, 700, call.ConfirmAsync, Ct);
-                case "logbook: later silence warning": return await LogbookSources.SetSilenceAsync(services, current, 10_080, call.ConfirmAsync, Ct);
-                case "logbook: earlier silence warning": return await LogbookSources.SetSilenceAsync(services, current, 30, call.ConfirmAsync, Ct);
+                case "logbook: shorter": return await LogbookSources.SetRetentionAsync(services, current, 30, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
+                case "logbook: longer": return await LogbookSources.SetRetentionAsync(services, current, 700, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
+                case "logbook: later silence warning": return await LogbookSources.SetSilenceAsync(services, current, 10_080, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
+                case "logbook: earlier silence warning": return await LogbookSources.SetSilenceAsync(services, current, 30, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
                 case "gate: who gets in": return await Gate(f => (f.MinGroupId, f.ShowOnStartPage) = (GroupLevels.AnySignedIn, true));
+                case "gate: public": return await Gate(f => f.Mode = GateMode.Open);
+                case "gate: public path": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.Public }]);
+                case "gate: LAN without sign-in": return await Gate(f => f.Mode = GateMode.Lan);
+                case "gate: back to sign-in": return await Gate(f => f.Mode = GateMode.Gate);
+                case "gate: LAN list of its own": return await Gate(f => f.LanCidrs = "192.168.9.0/24");
+                case "gate: path for the LAN": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.LanOnly }]);
+                case "gate: path with sign-in": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.SignIn }]);
+                case "gate: path's sign-in gone":
+                    await PathForSignInAsync(GateMode.Lan);
+                    return await Gate(f => f.PathRules = []);
+                case "gate: path's sign-in is the app's":
+                    await PathForSignInAsync(GateMode.LanOnly);
+                    return await Gate(f => f.PathRules[0].Access = GatePathAccess.App);
+                case "import: path's sign-in gone":
+                    await PathForSignInAsync(GateMode.Lan);
+                    return await Import("""{ "host": "app.example.com", "paths": [] }""");
+                case "gate: public and another server": return await Gate(f => (f.Mode, f.BackendUrl) = (GateMode.Open, "http://192.168.0.98/"));
+                case "import: public": return await Import("""{ "host": "app.example.com", "mode": "open" }""");
+                case "tab: the app signs in":
+                    var appTab = new Tab { Name = "Player", Url = "https://app.example.com/", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User };
+                    call.Db.Tabs.Add(appTab);
+                    await call.Db.SaveChangesAsync(Ct);
+                    await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.TabId, appTab.Id), Ct);
+                    return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, appTab, new AppAddressRequest { AppSignsIn = true }, (group, token) => call.ConfirmAsync(group, token))).Error;
+                case "gate: public app back on":
+                    await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.Enabled, false).SetProperty(a => a.Mode, GateMode.Open), Ct);
+                    return await Gate(f => f.Enabled = true);
+                case "import: public app back on":
+                    await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.Enabled, false).SetProperty(a => a.Mode, GateMode.Open), Ct);
+                    return await Import("""{ "host": "app.example.com", "enabled": true }""");
                 case "gate: off": return await Gate(f => f.Enabled = false);
                 case "gate: less for the app": return await Gate(f => f.CookieAllowList = "");
                 case "gate: nothing": return await Gate(_ => { });
@@ -463,7 +634,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                     var tab = new Tab { Name = "Notes", Url = "http://192.168.0.40:8080/", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User };
                     call.Db.Tabs.Add(tab);
                     await call.Db.SaveChangesAsync(Ct);
-                    return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, tab, new AppAddressRequest { ConfirmTrust = true }, call.ConfirmAsync)).Error;
+                    return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, tab, new AppAddressRequest { ConfirmTrust = true }, (group, token) => call.ConfirmAsync(group, token))).Error;
                 case "mail: server": return await Mail(m => m.Host = "smtp.example.net");
                 case "mail: password": return await Mail(_ => { }, "synthetic-new");
                 case "mail: links": return await Mail(m => m.PortalUrl = "https://elsewhere.example.net");
@@ -479,7 +650,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "recovery: nothing": return await Recovery(_ => { });
                 case "attributes":
                     return await UserAttributesSection.SaveAsync(services, current, TimeProvider.System,
-                        [new("keycloak", "Keycloak", false, CanUseGraph: false, new IdentityMapping { DisplayName = "nickname" })], call.ConfirmAsync);
+                        [new("keycloak", "Keycloak", false, CanUseGraph: false, new IdentityMapping { DisplayName = "nickname" })], token => call.ConfirmAsync(ConfirmGroup.People, token));
                 case "audit: shorter": return await Retention(30);
                 case "audit: longer": return await Retention(700);
                 case "audit: forever": return await Retention(0);
@@ -523,7 +694,7 @@ public sealed partial class AdminConfirmTests : IDisposable
 
     private Task<string> StateAsync() => _factory.QueryAsync(async db => string.Join('\n',
     [
-        .. (await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(Ct)).Select(a => JsonSerializer.Serialize(new { a.Id, a.Host, a.BackendUrl, a.Enabled, a.MinGroupId, a.PassPortalCookies, a.ForwardCookies, a.CookieAllowList, a.SendIdentityHeaders, a.AcceptAnyCertificate, a.HeaderRules })),
+        .. (await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(Ct)).Select(a => JsonSerializer.Serialize(new { a.Id, a.Host, a.BackendUrl, a.Enabled, a.MinGroupId, a.PassPortalCookies, a.ForwardCookies, a.CookieAllowList, a.SendIdentityHeaders, a.AcceptAnyCertificate, a.HeaderRules, a.Mode, a.LanCidrs, a.PathRules })),
         .. (await db.Settings.AsNoTracking().OrderBy(s => s.Name).ToListAsync(Ct)).Select(s => s.Name + s.Json),
         .. (await db.Secrets.AsNoTracking().Where(s => s.Name != "compat.apiKey").OrderBy(s => s.Name).ToListAsync(Ct)).Select(s => s.Name + s.ProtectedValue),
         "default " + await db.Groups.Where(g => g.IsDefault).Select(g => g.Id).SingleAsync(Ct),

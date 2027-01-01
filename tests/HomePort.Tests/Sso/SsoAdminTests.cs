@@ -223,15 +223,15 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         var jellyfin = new JellyfinSsoSettings { Enabled = true, Url = "https://media.example.test" };
         var seerr = new SeerrSsoSettings { Enabled = true, Url = "https://requests.example.test" };
 
-        Assert.Equal(HomePort.Web.Auth.Oidc.SignInProof.NothingYet, await SsoAdmin.SaveJellyfinAsync(Scopes, admin, jellyfin, null, new Confirmation(null), Ct));
-        Assert.Equal(HomePort.Web.Auth.Oidc.SignInProof.NothingYet, await SsoAdmin.SaveSeerrAsync(Scopes, admin, seerr, null, null, new Confirmation(null), Ct));
+        Assert.Equal(HomePort.Web.Auth.Oidc.SignInProof.NothingYet, await SsoAdmin.SaveJellyfinAsync(Scopes, admin, jellyfin, "typed-key", new Confirmation(null), Ct));
+        Assert.Equal(HomePort.Web.Auth.Oidc.SignInProof.NothingYet, await SsoAdmin.SaveSeerrAsync(Scopes, admin, seerr, "typed-key", "typed-password", new Confirmation(null), Ct));
         Assert.Equal(SsoFixture.JellyfinUrl, (await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section)).Url);
         Assert.NotEqual(seerr.Url, (await ReadAsync<SeerrSsoSettings>(SeerrSsoSettings.Section)).Url);
 
         // Both cards are saved with the page's one confirmation.
         var confirmation = Confirmed.Settings(Scopes, admin);
-        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, jellyfin, null, confirmation, Ct));
-        Assert.Null(await SsoAdmin.SaveSeerrAsync(Scopes, admin, seerr, null, null, confirmation, Ct));
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, jellyfin, "typed-key", confirmation, Ct));
+        Assert.Null(await SsoAdmin.SaveSeerrAsync(Scopes, admin, seerr, "typed-key", "typed-password", confirmation, Ct));
         Assert.Equal(jellyfin.Url, (await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section)).Url);
         Assert.Equal(seerr.Url, (await ReadAsync<SeerrSsoSettings>(SeerrSsoSettings.Section)).Url);
     }
@@ -253,9 +253,12 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { CookieMinutes = -1 }, null, Confirmed.Settings(Scopes, admin), Ct));
         Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { CookieMinutes = JellyfinSsoSettings.MaxCookieMinutes + 1 }, null, Confirmed.Settings(Scopes, admin), Ct));
 
-        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, submitted, SecretStore.Masked, Confirmed.Settings(Scopes, admin), Ct));
-        Assert.Equal("https://elsewhere.example", (await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section)).Url);
+        // A masked key stays while the address does.
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = SsoFixture.JellyfinUrl }, SecretStore.Masked, Confirmed.Settings(Scopes, admin), Ct));
         Assert.Equal(SsoFixture.ApiKey, await SecretAsync(JellyfinSsoSettings.ApiKeySecret));
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, submitted, "typed-key", Confirmed.Settings(Scopes, admin), Ct));
+        Assert.Equal("https://elsewhere.example", (await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section)).Url);
+        Assert.Equal("typed-key", await SecretAsync(JellyfinSsoSettings.ApiKeySecret));
 
         Assert.Null(await SsoAdmin.SaveSeerrAsync(Scopes, admin, new SeerrSsoSettings { Url = SsoFixture.SeerrUrl, FallbackUser = "requests@example.test" }, "seerr-key", "fallback-password", Confirmed.Settings(Scopes, admin), Ct));
         Assert.Equal("fallback-password", await SecretAsync(SeerrSsoSettings.FallbackPasswordSecret));

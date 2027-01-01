@@ -21,6 +21,9 @@ public sealed class SecretFileRule
 
     private const int MaxLinks = 40;
 
+    // A file opens at once; only something else (a named pipe) keeps it waiting.
+    private static readonly TimeSpan OpenLimit = TimeSpan.FromSeconds(5);
+
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -116,13 +119,20 @@ public sealed class SecretFileRule
     /// <summary>The text of the file <see cref="Find"/> returned, or null when it isn't a regular file with 1 to <see cref="MaxBytes"/> bytes.</summary>
     internal static async Task<string?> ReadAsync(string path, CancellationToken cancellationToken)
     {
-        // Pipes and devices have no length: they aren't opened, since that could wait forever.
+        // Pipes and devices have no length: they aren't opened, since that could wait forever. What was opened is looked at
+        // again, in case it changed in between.
         if (new FileInfo(path).Length is 0 or > MaxBytes)
         {
             return null;
         }
 
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var handle = await SecretFileHandle.OpenAsync(path, OpenLimit, cancellationToken);
+        if (handle is null || RandomAccess.GetLength(handle) is 0 or > MaxBytes)
+        {
+            return null;
+        }
+
+        await using var stream = new FileStream(handle, FileAccess.Read, bufferSize: 0);
         // One more than allowed, to notice a file that grew since.
         var buffer = new byte[MaxBytes + 1];
         var read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken);

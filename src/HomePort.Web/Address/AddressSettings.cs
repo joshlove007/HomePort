@@ -327,7 +327,7 @@ internal sealed class AddressSnapshot
 
         if (saved.CookieDomain is { } domain)
         {
-            var (value, error) = AddressRules.CookieDomain(domain);
+            var (value, error) = AddressRules.CookieDomain(domain, inUse: true);
             saved.CookieDomain = Usable(value, error, AddressRules.CookieDomainField);
         }
 

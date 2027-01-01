@@ -142,11 +142,23 @@ internal sealed class OidcProviderSettings
     /// <summary>HomePort's own: an <c>acr</c> value that means a second step was done; also asked for (<c>acr_values</c>) when a sign-in came back without one.</summary>
     public string TwoFactorAcr { get; set; } = string.Empty;
 
-    /// <summary>HomePort's own: signing out of HomePort also signs out at the provider (its <c>end_session_endpoint</c>).</summary>
+    /// <summary>
+    /// HomePort's own: signing out of HomePort also signs out at the provider (its <c>end_session_endpoint</c>). SHIP's is
+    /// on until an Admin chooses otherwise, so ask <see cref="SignsOutAtProvider"/>.
+    /// </summary>
     public bool SignOutAtProvider { get; set; }
 
-    /// <summary>HomePort's own: accept OpenID Connect Back-Channel Logout requests from the provider.</summary>
+    /// <summary>HomePort's own: an Admin used the <see cref="SignOutAtProvider"/> switch, so off means off for SHIP too.</summary>
+    public bool SignOutChosen { get; set; }
+
+    /// <summary>
+    /// HomePort's own: accept OpenID Connect Back-Channel Logout requests from the provider. SHIP's are accepted until an
+    /// Admin chooses otherwise, so ask <see cref="AcceptsBackChannelLogout"/>.
+    /// </summary>
     public bool BackChannelLogout { get; set; }
+
+    /// <summary>HomePort's own: an Admin used the <see cref="BackChannelLogout"/> switch.</summary>
+    public bool BackChannelChosen { get; set; }
 
     /// <summary>HomePort's own: accept front-channel logout requests (the provider loads a HomePort address in a hidden frame).</summary>
     public bool FrontChannelLogout { get; set; }
@@ -165,8 +177,13 @@ internal sealed class OidcProviderSettings
     public bool UsesCertificate => ClientAuth == AuthCertificate;
 
     /// <summary>Whether sessions keep the ID token (encrypted) for <c>id_token_hint</c>: to sign out there, or to re-check.</summary>
-    [JsonIgnore]
-    public bool KeepsIdTokenHint => SignOutAtProvider || RecheckHours > 0;
+    public bool KeepsIdTokenHint(bool isShip) => SignsOutAtProvider(isShip) || RecheckHours > 0;
+
+    /// <summary>Whether signing out of HomePort signs out here too. <paramref name="isShip"/> is <see cref="ShipSignIn.IsShipAsync"/>.</summary>
+    public bool SignsOutAtProvider(bool isShip) => SignOutAtProvider || (isShip && !SignOutChosen);
+
+    /// <summary>Whether this provider's signed logout requests are taken.</summary>
+    public bool AcceptsBackChannelLogout(bool isShip) => BackChannelLogout || (isShip && !BackChannelChosen);
 
     [JsonIgnore]
     public bool IsPublicClient => ClientAuth == AuthNone;

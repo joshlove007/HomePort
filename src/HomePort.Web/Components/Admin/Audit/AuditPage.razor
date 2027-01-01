@@ -152,7 +152,7 @@ else
                 <MudStack Row="true" AlignItems="AlignItems.Center">
                     <MudNumericField T="int" Immediate="true" Label="Keep entries for" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
                                      Adornment="Adornment.End" AdornmentText="days"
-                                     HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" />
+                                     HelperText="0 keeps them forever. Older entries are deleted for good once a day." Style="max-width: 20rem" />
                 </MudStack>
             }
             else
@@ -316,7 +316,7 @@ else
 
     private async Task SaveRetentionAsync() =>
         await ChangeConfirmedAsync("Older entries are deleted for good.", call =>
-            AuditRetention.SetDaysAsync(call.Db, call.Caller, _retentionDays, Time, call.ConfirmAsync, CancellationToken.None), "Saved");
+            AuditRetention.SetDaysAsync(call.Db, call.Caller, _retentionDays, Time, token => call.ConfirmAsync(ConfirmGroup.Mail, token), CancellationToken.None), "Saved");
 
     private static DateOnly? Day(DateTime? date) => date is { } value ? DateOnly.FromDateTime(value) : null;
 

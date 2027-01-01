@@ -50,7 +50,7 @@ internal static partial class OidcEndpoints
                 OidcLinkTickets.GiveBack(cache, ticket, caller.SessionId);
                 // "Try again" asks for this same link (with its ticket), not a sign-in.
                 LogStartFailed(Logger(http), exception, provider);
-                return OidcErrors.Page(http, exception is OidcConfigurationException ? exception.Message : "The identity provider can't be reached right now. Try again in a moment.",
+                return OidcErrors.Page(await OidcRefusals.ForStartAsync(http, provider, exception, returnUrl: null),
                     retry: http.Request.Path + http.Request.QueryString);
             }
         }).RequireGroup(GroupLevels.AnySignedIn);
@@ -61,6 +61,7 @@ internal static partial class OidcEndpoints
         app.MapGet(OidcConfirm.DonePath, (HttpContext http, string? confirm, string? page, string? provider) => OidcConfirm.DonePage(http, confirm, page, provider));
 
         app.MapAccountLinkEndpoints();
+        app.MapConfirmEndpoints();
         app.MapGet(OidcShipStep.Path, (Delegate)OidcShipStep.StartAsync);
 
         app.MapOidcLogoutEndpoints();
@@ -92,11 +93,18 @@ internal static partial class OidcEndpoints
 
         try
         {
-            return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd, linkUserId: null));
+            var (preset, settings) = (OidcPresets.Find(provider)!, config.GetProvider(provider));
+            return Results.Redirect(await OidcFlow.StartAsync(http, preset, settings, rd, linkUserId: null, await OidcChooser.OptionsAsync(http, preset, settings)));
         }
         catch (Exception exception) when (IsProviderFailure(exception))
         {
             LogStartFailed(Logger(http), exception, provider);
+            // Somebody who clicked "Sign in with ..." gets a page; Organizr's own clients get its JSON.
+            if (http.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase))
+            {
+                return OidcErrors.Page(await OidcRefusals.ForStartAsync(http, provider, exception, rd));
+            }
+
             return OrganizrResponse.Error("Failed to generate authorization URL", StatusCodes.Status500InternalServerError);
         }
     }

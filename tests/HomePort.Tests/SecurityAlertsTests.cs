@@ -4,11 +4,13 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
@@ -265,13 +267,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await AuditAsync("user.2fa.off", null, member);
         await AuditAsync("user.2fa.reset", $"two-factor sign-in turned off for user {admin.Id}", member);
         await AuditAsync(AuditAlerts.ApiKeyAction, "New API key generated", admin);
+        await AuditAsync(StepUpAdmin.WeakenAction, "Confirm it's you: off", admin);
         await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"], VerifyCertificate = false });
 
         var raised = await ScanAsync();
 
         Assert.All(raised, a => Assert.Equal(SecurityEvent.ProtectionOff, a.Event));
         Assert.Equal(
-            ["Two-factor sign-in turned off for admin alerts-2fa-admin", "API key replaced", "Directory (LDAP): TLS check weakened"],
+            ["Two-factor sign-in turned off for admin alerts-2fa-admin", "API key replaced", "Confirming sensitive actions was loosened", "Directory (LDAP): TLS check weakened"],
             raised.Select(a => a.Title));
         Assert.Contains("They turned it off themselves", raised[0].Text, StringComparison.Ordinal);
     }
@@ -427,10 +430,10 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         // Only counted: none of its paths could be written.
         await AuditAsync(GateAdmin.PublicPathsAction, "Gated app 6 'hooks.example.com': 1 path made public, open without signing in to HomePort", admin);
         // A path that doesn't read as a plain one isn't repeated.
-        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 4, Host = "nas.example.com", BackendUrl = "http://192.168.1.4" }, ["/<b>hp_secret</b>", "/x"], GateAdmin.MadePublic), admin);
         // Nor one holding the list's own separators, which the detail quotes: the alert counts instead of naming a wrong path.
-        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PublicPathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/status and 2 more"]), admin);
-        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PublicPathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/api, /share"]), admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/status and 2 more"], GateAdmin.MadePublic), admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/api, /share"], GateAdmin.MadePublic), admin);
 
         var alerts = await ScanAsync();
         Assert.All(alerts, alert => Assert.Equal(SecurityEvent.AppPublic, alert.Event));
@@ -445,9 +448,92 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.StartsWith("alerts-paths-admin made 2 paths on nas.example.com public", alerts[4].Text, StringComparison.Ordinal);
         Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Title + a.Text)), StringComparison.Ordinal);
 
+        // One that can't be read, as it isn't HomePort's own words or was cut short: there may be more.
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 1 path {Open}/x; 1 path may now open with", admin);
+        await AuditAsync(GateAdmin.MaybePublicPathsAction, $"Gated app 4 'nas.example.com': 1 path may now open without signing in to HomePort: /x and", admin);
+        alerts = await ScanAsync();
+        Assert.Equal(["Paths on nas.example.com were made public; more may be open now", "A path on nas.example.com was made public; more may be open now", "A path on nas.example.com may now open without signing in"], alerts.Select(a => a.Title));
+        Assert.All(alerts, alert => Assert.Contains("there may be more", alert.Text, StringComparison.Ordinal));
+        Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Title + a.Text)), StringComparison.Ordinal);
+
         await UseSettingsAsync(s => (s.NewAdmin, s.AppPublic) = (false, false));
         await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 5 'quiet.example.com': 1 path {Open}/api", admin);
         Assert.Empty(await ScanAsync());
+    }
+
+    [Fact]
+    public async Task Saving_rules_that_open_a_path_alerts_and_one_that_opens_only_on_the_lan_is_just_noted()
+    {
+        await UseSettingsAsync(s => s.NewAdmin = false);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        var admin = await Factory.AddUserAsync("alerts-capitals-admin", GroupLevels.Admin);
+        async Task<List<string>> SaveAsync(string host, GateMode mode, params (string Prefix, GatePathAccess Access)[] rules)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var app = await db.GatedApps.AsNoTracking().SingleOrDefaultAsync(a => a.Host == host, Ct);
+            var form = app is null ? new GateAppForm { Host = host, BackendUrl = "http://192.168.1.30:80" } : GateAdmin.ToForm(app, new HashSet<int>(), new HashSet<int>());
+            (form.Mode, form.PathRules) = (mode, [.. rules.Select(rule => new GatePathRule { Prefix = rule.Prefix, Access = rule.Access })]);
+            Assert.Null(await AdminWrite.RunAsync(db, () => GateAdmin.SaveAppAsync(
+                db, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null), _fixture.Clock, scope.ServiceProvider.GetRequiredService<HomePortOptions>(), form, Confirmed.Done), Ct));
+            return [.. (await ScanAsync()).Select(alert => alert.Title)];
+        }
+
+        Assert.Equal(["A path on feed.example.com was made public: /apiFeed"], await SaveAsync("feed.example.com", GateMode.Gate, ("/apiFeed", GatePathAccess.Public), ("/apifeed/admin", GatePathAccess.SignIn)));
+        Assert.Equal(["A path on feed.example.com was made public: /apiFeed/admin"], await SaveAsync("feed.example.com", GateMode.Gate, ("/apiFeed", GatePathAccess.Public)));
+
+        Assert.Empty(await SaveAsync("home.example.com", GateMode.Lan, ("/admin", GatePathAccess.SignIn)));
+        Assert.Empty(await SaveAsync("home.example.com", GateMode.Lan));
+        Assert.EndsWith(": 1 path now open on the LAN without signing in to HomePort: /admin",
+            await Factory.QueryAsync(db => db.AuditLog.Where(a => a.Action == GateAdmin.LanPathsAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+        // Open at home already, and now to anyone.
+        Assert.Equal(["A path on home.example.com was made public: /admin"], await SaveAsync("home.example.com", GateMode.Lan, ("/admin", GatePathAccess.Public)));
+
+        await AuditAsync(GateAdmin.MaybePublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 9, Host = "maybe.example.com", BackendUrl = "http://192.168.1.9" }, ["/a", "/b"], GateAdmin.MayOpen), admin);
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal("Paths on maybe.example.com may now open without signing in: /a, /b", alert.Title);
+        Assert.Contains("can't tell whether", alert.Text, StringComparison.Ordinal);
+
+        // Both in one save: one alert, which keeps them apart.
+        await SaveAsync("both.example.com", GateMode.Open, ("/A", GatePathAccess.SignIn), ("/a/b", GatePathAccess.SignIn), ("/A/b/c", GatePathAccess.Public));
+        Assert.Equal(["A path on both.example.com was made public: /a/b/c; more may be open now"],
+            await SaveAsync("both.example.com", GateMode.Open, ("/A", GatePathAccess.SignIn), ("/A/b/c", GatePathAccess.Public)));
+    }
+
+    [Theory]
+    [InlineData("/z", "/a,/b", "A path on two.example.com was made public: /z", "made /z on", "too: /a, /b. ")]
+    [InlineData("/a,/b,/c,/d", "/e,/f,/g,/h,/i", "Paths on two.example.com were made public: /a, /b, /c and 1 more", "made /a, /b, /c and 1 more on", "too: /e, /f, /g and 2 more. ")]
+    // Quoted in the log, so only counted here.
+    [InlineData("/two words", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/z", "/two words,/a", "A path on two.example.com was made public: /z", "made /z on", "too: 2 paths. ")]
+    // Quotes inside a path, odd and even, in either half.
+    [InlineData("/two\"words", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/two\"wo\"rds", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/z", "/two\"words", "A path on two.example.com was made public: /z", "made /z on", "too: a path. ")]
+    [InlineData("/z", "/two\"wo\"rds", "A path on two.example.com was made public: /z", "made /z on", "too: a path. ")]
+    // A secret in one list only.
+    [InlineData("/token=hunter2", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/z", "/token=hunter2", "A path on two.example.com was made public: /z", "made /z on", "too: a path. ")]
+    // Nothing inside a path reads as the second half.
+    [InlineData("/q; 7 paths may now open without signing in to HomePort: /wrong", "", "A path on two.example.com was made public", "made a path on", null)]
+    public async Task An_alert_keeps_what_opened_and_what_may_have_apart(string opened, string may, string title, string sure, string? unsure)
+    {
+        await UseSettingsAsync(s => s.NewAdmin = false);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        var admin = await Factory.AddUserAsync("alerts-both-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var app = new GatedApp { Id = 10, Host = "two.example.com", BackendUrl = "http://192.168.1.10" };
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(app, opened.Split(','), GateAdmin.MadePublic) +
+            GateAdmin.AndMaybe(may.Split(',', StringSplitOptions.RemoveEmptyEntries), GateAdmin.MayOpen) + "; asked for by token 'x'", admin);
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal(title + (unsure is null ? null : "; more may be open now"), alert.Title);
+        Assert.Contains(sure + " two.example.com public", alert.Text, StringComparison.Ordinal);
+        Assert.Equal(unsure is not null, alert.Text.Contains("This may be open now " + (unsure ?? "too"), StringComparison.Ordinal));
+        Assert.DoesNotContain("hunter2", alert.Title + alert.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("/wrong", alert.Title + alert.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -531,6 +617,27 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
 
         Assert.DoesNotContain("Hunter2synthetic", SecurityAlertPayload.EmailBody(alert, new Uri("https://home.example.test/")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_try_that_ran_out_of_memory_is_a_failed_one()
+    {
+        await UseWebhookAsync();
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Memory check alert", "Synthetic", Now, "webhook-memory-check");
+        var tries = 0;
+        _fixture.Respond = request => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains(alert.Id.ToString(), StringComparison.Ordinal) &&
+            Interlocked.Increment(ref tries) == 1 ? throw new InsufficientMemoryException() : HttpStatusCode.OK;
+        try
+        {
+            await DeliverWithOwnSenderAsync(alert);
+        }
+        finally
+        {
+            _fixture.Respond = _ => HttpStatusCode.OK;
+        }
+
+        var delivery = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
+        Assert.Equal((true, 2), (delivery.Delivered, delivery.Attempts));
     }
 
     [Fact]

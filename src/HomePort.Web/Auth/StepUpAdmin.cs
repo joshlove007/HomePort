@@ -1,6 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
-using Microsoft.EntityFrameworkCore;
+using HomePort.Web.Auth.Oidc;
 
 namespace HomePort.Web.Auth;
 
@@ -9,7 +9,7 @@ internal static class StepUpAdmin
 {
     public const string UpdateAction = "stepup.update";
 
-    /// <summary>A change that asks for less than before; raises a security alert.</summary>
+    /// <summary>A change that asks for less than before, or changes what counts as a second step; raises a security alert.</summary>
     public const string WeakenAction = "stepup.weaken";
 
     public static async Task<AdminError?> SaveAsync(AdminCall call, StepUpSettings next, string? code, CancellationToken cancellationToken)
@@ -19,41 +19,40 @@ internal static class StepUpAdmin
             return new AdminError(StatusCodes.Status403Forbidden, "Only an Admin changes this, on the Sign-in page.", Code: "stepup.forbidden");
         }
 
-        if (!StepUpSettings.Windows.Contains(next.SsoMinutes))
+        if (next.Hours is < 1 or > StepUpSettings.MaxHours)
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose how long single sign-on counts from the list.", Code: "validation");
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Ask again after 1 to {StepUpSettings.MaxHours} hours.", Code: "validation");
         }
 
         var current = await StepUp.SettingsAsync(call.Services, cancellationToken);
-        if (current.Required == next.Required && current.AcceptSso == next.AcceptSso && current.SsoMinutes == next.SsoMinutes)
+        if (current.Same(next))
         {
             return null;
         }
 
+        // Asks whatever the settings say, also while nothing else does.
         var weaker = current.IsWeakenedBy(next);
-        if (weaker)
+        if (weaker && await SignInProof.RequireToWeakenAsync(call, code, cancellationToken) is { } refused)
         {
-            var refused = await new Confirmation(code).RequireAsync(call, "confirm-settings-code", cancellationToken);
-            if (refused is not null)
-            {
-                return refused;
-            }
+            return refused;
         }
 
-        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, next, cancellationToken);
-        AdminAudit.Add(call, weaker ? WeakenAction : UpdateAction,
-            $"Ask for a second factor: {OnOff(next.Required)}; single sign-on counts: {OnOff(next.AcceptSso)}; for: {WindowWords(next.SsoMinutes)}");
+        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, next.Copy(), cancellationToken);
+        AdminAudit.Add(call, weaker ? WeakenAction : UpdateAction, Words(next));
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;
     }
 
-    public static string WindowWords(int minutes) => minutes switch
+    private static string Words(StepUpSettings settings)
     {
-        StepUpSettings.WholeSession => "the whole session",
-        15 => "15 minutes",
-        720 => "12 hours",
-        _ => "1 hour",
-    };
+        var others = Enum.GetValues<ConfirmGroup>().Where(group => settings.Chosen(group) != ConfirmedChanges.DefaultFor(group))
+            .Select(group => $"; {ConfirmedChanges.Find(group).Title}: {ConfirmedChanges.Words(settings.Chosen(group))}");
+        return $"Confirm it's you: {(settings.Ask ? HoursWords(settings) : "off")}; second step for what can do most: {OnOff(settings.Required)}; " +
+               $"single sign-on's second step counts: {OnOff(settings.AcceptSso)}{string.Concat(others)}";
+    }
+
+    public static string HoursWords(StepUpSettings settings) =>
+        settings.Window().TotalHours is 1 ? "every hour" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"every {settings.Window().TotalHours:0} hours");
 
     private static string OnOff(bool on) => on ? "on" : "off";
 }

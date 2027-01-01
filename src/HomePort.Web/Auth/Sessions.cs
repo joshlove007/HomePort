@@ -1,8 +1,10 @@
 using System.Buffers.Text;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
@@ -61,6 +63,7 @@ internal static class Sessions
             AuthSetup.Scheme,
             principal,
             new AuthenticationProperties { IsPersistent = true });
+        await Oidc.OidcChooser.StartedAsync(context, session);
 
         // The rest of this request (the signed-in hooks) sees the new session.
         context.User = principal;
@@ -105,6 +108,7 @@ internal static class Sessions
             }
             else
             {
+                await Oidc.OidcChooser.RefusedAsync(context.HttpContext, sessionId);
                 await context.HttpContext.SignOutAsync(AuthSetup.Scheme);
             }
 
@@ -134,44 +138,142 @@ internal static class Sessions
         HomePortDb db, IReadOnlyCollection<string> sessionIds, DateTime now, CancellationToken cancellationToken)
     {
         var active = new Dictionary<string, Gate.ForwardAuthIdentity>(StringComparer.Ordinal);
+        var ahead = new List<(string Id, DateTime Created)>();
+        var upTo = now + ClockAhead.Slack;
         foreach (var ids in sessionIds.Chunk(500))
         {
             var rows = await db.Sessions.AsNoTracking()
-                .Where(s => ids.Contains(s.Id) && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
+                .Where(s => ids.Contains(s.Id) && !s.Revoked && s.Expires > now && (s.Created > upTo || (!s.ScreenLocked && !s.User!.Locked && !s.User.Disabled)))
                 .Select(s => new
                 {
-                    s.Id, s.UserId, s.User!.Username, s.User.Email, s.User.GroupId,
+                    s.Id, s.Created, s.UserId, s.User!.Username, s.User.Email, s.User.GroupId,
                     GroupName = db.Groups.Where(g => g.Id == s.User.GroupId).Select(g => g.Name).FirstOrDefault(),
                 })
                 .ToListAsync(cancellationToken);
             foreach (var row in rows)
             {
+                if (StartedAhead(row.Id, row.Created, now))
+                {
+                    ahead.Add((row.Id, row.Created));
+                    continue;
+                }
+
                 active[row.Id] = new Gate.ForwardAuthIdentity(row.UserId, row.Username, row.Email, row.GroupId, row.GroupName) { SessionId = row.Id };
             }
         }
 
+        await EndRefusedAsync(db, ahead, cancellationToken);
         return active;
     }
 
     /// <summary>
     /// The session as one read of its row and user finds it: <see cref="SessionSnapshot.Active"/> when usable (as
     /// <see cref="FindActiveAsync"/>), <see cref="SessionSnapshot.Locked"/> when only the lock screen stands in the way,
-    /// neither when it's revoked, expired, unknown, or the user is locked or disabled.
+    /// neither when it's revoked, expired, unknown, started ahead (which also ends it, <see cref="EndRefusedAsync"/>), or the user is locked or disabled.
     /// </summary>
     internal static async Task<SessionSnapshot> ReadAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken)
     {
         var row = await db.Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)
-            .Select(s => new { s.UserId, s.Revoked, s.ScreenLocked, s.Expires, s.LastSeen, s.User!.Username, s.User.GroupId, s.User.Locked, s.User.Disabled })
+            .Select(s => new { s.UserId, s.Revoked, s.ScreenLocked, s.Created, s.Expires, s.LastSeen, s.User!.Username, s.User.GroupId, s.User.Locked, s.User.Disabled })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (row is null || row.Revoked || row.Expires <= now || row.Locked || row.Disabled)
+        if (row is null || row.Revoked || row.Expires <= now)
+        {
+            return default;
+        }
+
+        if (StartedAhead(sessionId, row.Created, now))
+        {
+            await EndRefusedAsync(db, [(sessionId, row.Created)], cancellationToken);
+            return default;
+        }
+
+        if (row.Locked || row.Disabled)
         {
             return default;
         }
 
         var session = new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
         return row.ScreenLocked ? new SessionSnapshot(null, session) : new SessionSnapshot(session, null);
+    }
+
+    /// <summary>
+    /// Ends the sessions that started while the clock ran ahead (<see cref="ClockAhead"/>): nothing can be said to have
+    /// happened since they began, so the person signs in again. One that's used is refused
+    /// and ended there and then (<see cref="ReadAsync"/>); this ends the ones nobody used, before the clock caught up. Returns how many ended.
+    /// </summary>
+    internal static async Task<int> EndAheadAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
+    {
+        var upTo = now + ClockAhead.Slack;
+        var ahead = db.Sessions.Where(s => !s.Revoked && s.Created > upTo);
+        // Looks first: a write waits for the database.
+        if (!await ahead.AnyAsync(cancellationToken))
+        {
+            return 0;
+        }
+
+        var ended = await ahead.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        db.AccessChanged();
+        return ended;
+    }
+
+    // Refused for starting ahead, but not saved as ended yet: the read was part of a change that may be undone, or the
+    // database was busy. Kept so the clock catching up doesn't let them back in; the next read saves it.
+    private static readonly ConcurrentDictionary<(string Id, DateTime Created), bool> _refused = new();
+
+    private static bool StartedAhead(string sessionId, DateTime created, DateTime now) =>
+        ClockAhead.IsAhead(created, now) || _refused.ContainsKey((sessionId, created));
+
+    /// <summary>Ends the sessions a read just refused for starting ahead, so they stay refused once the clock caught up. A busy database doesn't fail the read.</summary>
+    private static async Task EndRefusedAsync(HomePortDb db, List<(string Id, DateTime Created)> ahead, CancellationToken cancellationToken)
+    {
+        if (ahead.Count == 0)
+        {
+            return;
+        }
+
+        var first = false;
+        foreach (var session in ahead)
+        {
+            first |= _refused.TryAdd(session, true);
+        }
+
+        if (first)
+        {
+            // At once, in case it can't be saved yet: an app may remember the person from before the clock went back. What's
+            // read from here on refuses them too. Only the first time, or one such session would keep emptying the caches.
+            db.AccessChanged();
+        }
+
+        if (db.Database.CurrentTransaction is not null)
+        {
+            return;
+        }
+
+        var timeout = db.Database.GetCommandTimeout();
+        db.Database.SetCommandTimeout(SessionTouches.WriteTimeout);
+        try
+        {
+            foreach (var ids in ahead.Select(session => session.Id).Chunk(500))
+            {
+                await db.Sessions.Where(s => ids.Contains(s.Id)).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+            }
+
+            db.AccessChanged();
+            foreach (var session in ahead)
+            {
+                _refused.TryRemove(session, out _);
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // It's remembered, and the next read or the clean-up (SessionTouches) saves it.
+        }
+        finally
+        {
+            db.Database.SetCommandTimeout(timeout);
+        }
     }
 
     internal sealed record ActiveSession(int UserId, string Username, int GroupId, DateTime LastSeen, DateTime Expires);

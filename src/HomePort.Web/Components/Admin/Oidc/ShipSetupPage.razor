@@ -41,6 +41,12 @@ else
                 <text>Link your own account now, or turn on automatic admin linking on SHIP's provider page.</text>
             }
         </MudAlert>
+        @if (_forgotten.Count > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-4" id="hp-ship-forgotten">
+                Switched off @OidcAdminRights.Listed(_forgotten). You trusted that at SHIP's old address or client ID. Turn it on again on <MudLink Href="/admin/oidc/ship">SHIP's provider page</MudLink> if you trust the new one too.
+            </MudAlert>
+        }
         @LinkButton(OidcPresets.Ship)
     }
 
@@ -80,6 +86,8 @@ else
                 </li>
                 <li>Add an app with client ID <code id="ship-client-id">@ShipSignIn.SuggestedClientId</code><CopyButton For="ship-client-id" What="the client ID" />, name <code>HomePort</code> and
                     this redirect URI: <code id="ship-redirect-uri" class="hp-copy-value">@RedirectUri</code><CopyButton For="ship-redirect-uri" What="the redirect URI" /></li>
+                <li>If SHIP asks where to go after signing out: <code id="ship-signed-out" class="hp-copy-value">@SignedOutUri</code><CopyButton For="ship-signed-out" What="the address after signing out" />.
+                    Signing out of HomePort then signs out of SHIP too.</li>
                 <li>Under <strong>Who may sign in</strong>, name your groups (or <code>everyone</code>).</li>
                 <li>Under <strong>Scopes</strong>, allow <code>@(_groupsScope ? "openid, profile, email, groups" : "openid, profile, email")</code>.</li>
                 @if (_groupsScope)
@@ -105,9 +113,14 @@ else
                 <MudAlert Severity="Severity.Info" Class="mt-2">Single sign-on is off now. Turning it on also turns @string.Join(", ", _resumes) back on.</MudAlert>
             }
         </MudCardContent>
+        @if (WouldForget is { Count: > 0 } off)
+        {
+            <MudAlert Severity="Severity.Info" Class="mx-4 mb-2" id="hp-ship-will-forget">
+                This is another address or client ID than the one you trusted. Saving switches off @OidcAdminRights.Listed(off). You can turn that on again afterwards.
+            </MudAlert>
+        }
         <MudCardActions>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change single sign-on" Class="mr-4" OnEnter="SaveAsync" CanEnter="!_busy" />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy || !_confirmReady">Turn on SHIP sign-in</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Turn on SHIP sign-in</MudButton>
         </MudCardActions>
     </MudCard>
 }
@@ -129,16 +142,24 @@ else
     private string _address = string.Empty;
     private string _clientId = string.Empty;
     private string? _secret;
-    private StepUpField? _field;
-    private bool _confirmReady;
     private bool _groupsScope;
     private bool _linkByUsername;
+    private IReadOnlyList<string> _forgotten = [];
+    private OidcProviderSettings _stored = new();
     private bool _adminsSecondStep;
     private List<string> _mappedGroups = [];
     private List<string> _resumes = [];
     private (bool Ok, string Message)? _check;
 
-    private string RedirectUri => OidcFlow.RedirectUri(string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl, OidcPresets.Ship);
+    private string BaseUrl => string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl;
+
+    private string RedirectUri => OidcFlow.RedirectUri(BaseUrl, OidcPresets.Ship);
+
+    private string SignedOutUri => OidcLogout.SignedOutUrl(BaseUrl);
+
+    private ShipSetupRequest Request => new(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
+
+    private IReadOnlyList<string> WouldForget => ShipSignIn.WouldForget(_stored, Request);
 
     private string LayoutNote => _layout == SigninSettings.LayoutClassic
         ? "The sign-in page shows the password form first; choose single sign-on first in the sign-in page settings to make SHIP the main button."
@@ -173,7 +194,7 @@ else
         _linked = await db.ExternalLogins.AnyAsync(l => l.UserId == _caller.Id && l.Provider == linkedTo);
         _layout = (await store.GetAsync<SigninSettings>(SigninSettings.Section)).Layout;
 
-        var ship = config.GetProvider(OidcPresets.Ship);
+        var ship = _stored = config.GetProvider(OidcPresets.Ship);
         var configured = ship.ClientId.Length > 0;
         var saved = ShipSignIn.Origin(ship.DiscoveryUrl);
         _address = configured && saved is not null ? saved : ShipSignIn.Suggest(addresses);
@@ -224,17 +245,17 @@ else
     private async Task SaveAsync()
     {
         _busy = true;
+        _forgotten = [];
         try
         {
-            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
+            var request = Request;
             if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => ShipSignIn.After(now, request), CancellationToken.None) is { } question &&
                 !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
             {
                 return;
             }
 
-            var code = _field is null ? null : await _field.TakeCodeAsync();
-            if (await ShipSignIn.SaveAsync(Scopes, _caller, request with { Code = code }, CancellationToken.None) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off, _stored)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 return;

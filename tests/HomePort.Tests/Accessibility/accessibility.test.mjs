@@ -36,7 +36,22 @@ class Element {
   querySelectorAll() { return []; }
 }
 
-const page = () => {
+// The template QuickSwitcher.razor gives Co-Admins: one row.
+const peopleTemplate = () => {
+  const row = () => {
+    const li = new Element();
+    const parts = { a: new Element(), '.hp-palette-name': new Element(), '.hp-palette-detail': new Element() };
+    parts.a.querySelector = selector => parts[selector];
+    parts.a.parentElement = li;
+    li.children = [parts.a];
+    li.querySelector = selector => parts[selector];
+    li.cloneNode = () => row();
+    return li;
+  };
+  return { dataset: { hpPeople: '/people', hpPeopleLabel: 'People' }, content: { querySelector: () => row() } };
+};
+
+const page = ({ people, names = ['Alpha', 'Beta'] } = {}) => {
   const document = new Element();
   const palette = new Element();
   const box = new Element();
@@ -55,7 +70,7 @@ const page = () => {
   opener.isConnected = true;
   document.activeElement = opener;
   document.body = new Element();
-  const rows = ['Alpha', 'Beta'].map((name, index) => {
+  const rows = names.map((name, index) => {
     const row = new Element();
     const option = new Element();
     option.id = `option-${index}`;
@@ -70,15 +85,32 @@ const page = () => {
   palette.querySelector = selector => selector === 'input' ? input : selector === '.hp-palette-empty' ? empty
     : selector === '.hp-palette-box' ? box : selector === '[data-hp-palette-count]' ? count : selector === '[role="listbox"]' ? list : null;
   palette.querySelectorAll = selector => selector.startsWith('button') ? [close] : selector === '[role="option"]' ? options
-    : list.children.filter(row => !row.hidden).map(row => row.children[0]);
+    : list.children.filter(row => !row.hidden).map(row => row.children[0]).filter(option => option.id);
   document.getElementById = id => id === 'hp-palette' ? palette : id === 'hp-admin-main' ? main : null;
   document.querySelector = selector => selector === '[data-hp-palette-open]' ? opener : selector === '[data-hp-shell]' ? palette : null;
   document.querySelectorAll = selector => selector === '[data-hp-palette-open]' ? [opener] : [];
+  const template = people ? peopleTemplate() : null;
+  const find = palette.querySelector;
+  palette.querySelector = selector => selector === 'template[data-hp-people]' ? template : find(selector);
+  list.insertBefore = (row, before) => {
+    row.remove = () => { list.children = list.children.filter(item => item !== row); };
+    list.children.splice(before ? list.children.indexOf(before) : list.children.length, 0, row);
+  };
+  list.querySelector = () => null;
+  const asked = [];
+  const fetch = (url, options) => {
+    const { query } = JSON.parse(options.body);
+    // Goes on after an abort, as an answer does that was already in when the next key was pressed.
+    return new Promise(resolve => {
+      asked.push({ query, answer: () => resolve({ ok: true, json: () => Promise.resolve({ people: people(query) }) }) });
+    });
+  };
   const window = { HomePortHeader: { closeLauncher() {} }, addEventListener() {} };
   const timers = new Map();
   let timer = 0;
   const context = vm.createContext({ document, window, navigator: { platform: 'Linux' }, HTMLElement: Element, Element,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+    fetch, AbortController,
     setTimeout: (callback, delay) => { timers.set(++timer, { callback, delay }); return timer; },
     clearTimeout: id => timers.delete(id), setInterval: () => 0, clearInterval() {},
     MutationObserver: class { observe() {} disconnect() {} } });
@@ -88,8 +120,87 @@ const page = () => {
     timers.delete(id);
     entry.callback();
   });
-  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key, tick };
+  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key, tick, asked };
 };
+
+const settle = () => new Promise(resolve => { setImmediate(resolve); });
+const openPeople = (people, names) => {
+  const p = page({ people, names });
+  p.run('palette.js');
+  p.opener.closest = selector => selector === '[data-hp-palette-open]' ? p.opener : null;
+  p.document.dispatch('click', { target: p.opener });
+  return { ...p, type: value => { p.input.value = value; p.input.dispatch('input'); }, people: () => p.list.children.filter(row => row.children[0].href).map(row => row.children[0].href) };
+};
+
+test('people are asked for after a pause, and a late answer to an earlier query shows nobody', async () => {
+  const p = openPeople(query => [{ name: query, detail: null, href: `/person/${query}` }]);
+  p.type('a');
+  p.tick(200);
+  assert.equal(p.asked.length, 0);
+  p.type('zo');
+  p.type('zoe');
+  p.tick(200);
+  p.type('zoey');
+  p.tick(200);
+  assert.deepEqual(p.asked.map(a => a.query), ['zoe', 'zoey']);
+  p.asked[1].answer();
+  p.asked[0].answer();
+  await settle();
+  assert.deepEqual(p.people(), ['/person/zoey']);
+  assert.equal(p.empty.hidden, true);
+  p.key(p.input, 'Escape');
+  // Still there while the click that closed it goes on to the page's other listeners.
+  assert.deepEqual(p.people(), ['/person/zoey']);
+  p.tick(undefined);
+  assert.deepEqual(p.people(), []);
+});
+
+// What the list shows from top to bottom, once the people are in.
+const order = async (names, people, query, before = () => {}) => {
+  const p = openPeople(() => people.map(([name, starts], index) => ({ name, starts, detail: null, href: `/person/${index}` })), names);
+  p.type(query);
+  before(p);
+  p.tick(200);
+  p.asked[0].answer();
+  await settle();
+  const rows = p.list.children.filter(row => !row.hidden).map(row => row.children[0]);
+  const name = row => row.dataset.hpName ?? row.querySelector('.hp-palette-name').textContent;
+  return { shown: rows.map(name), active: name(rows.find(row => row.id === p.input.attributes['aria-activedescendant'])) };
+};
+
+test('pages and people in one order: starting with it, then containing it, then only its letters', async () => {
+  assert.deepEqual(await order(['Malibu dashboard', 'Alice tools'], [['Alicia Example', true]], 'ali'),
+    { shown: ['Alice tools', 'Alicia Example', 'Malibu dashboard'], active: 'Alice tools' });
+  assert.deepEqual(await order(['A long list', 'Malibu dashboard', 'Alice tools'], [['Alicia Example', true], ['Rosalind Example', false]], 'ali'),
+    { shown: ['Alice tools', 'Alicia Example', 'Malibu dashboard', 'Rosalind Example', 'A long list'], active: 'Alice tools' });
+  assert.deepEqual(await order(['A long list', 'Malibu dashboard'], [['Alicia Example', true]], 'ali'),
+    { shown: ['Alicia Example', 'Malibu dashboard', 'A long list'], active: 'Alicia Example' });
+});
+
+test('people never go above a row that was chosen or has the mouse on it', async () => {
+  const names = ['Malibu dashboard', 'Alice tools', 'Mali guide'];
+  const found = [['Alicia Example', true]];
+  assert.deepEqual(await order(names, found, 'ali', p => p.key(p.input, 'ArrowDown')),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Malibu dashboard' });
+  assert.deepEqual(await order(names, found, 'ali', p => { p.list.querySelector = selector => selector.endsWith(':hover') ? p.options[0] : null; }),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Alice tools' });
+  // One chosen with the arrows, the mouse on another: below the lower of the two, whichever that is.
+  const both = (steps, hovered) => p => {
+    for (let step = 0; step < steps; step++) { p.key(p.input, 'ArrowDown'); }
+    p.list.querySelector = selector => selector.endsWith(':hover') ? p.options[hovered] : null;
+  };
+  assert.deepEqual(await order(names, found, 'ali', both(1, 2)),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Mali guide', 'Alicia Example'], active: 'Malibu dashboard' });
+  assert.deepEqual(await order(names, found, 'ali', both(2, 0)),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Mali guide', 'Alicia Example'], active: 'Mali guide' });
+});
+
+test('without the template nobody is asked for', () => {
+  const p = openPeople(undefined);
+  p.type('zoe');
+  p.tick(200);
+  assert.equal(p.asked.length, 0);
+});
 
 test('opening, arrows, result counts, Escape and reopening keep combobox and opener in sync', () => {
   const p = page();
@@ -229,6 +340,131 @@ test('a tab without the dot shows one only while its app is off, also when a che
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
 });
 
+
+// One docked tab, with dock-host.js and portal.js as the portal loads them. Only the timers a test runs go off.
+const APP = 'https://ship.example.test';
+const dockedTab = ({ known = 'unknown', up = 'up', src = APP + '/', ...dataset } = {}) => {
+  const document = new Element();
+  const window = new Element();
+  document.documentElement = Object.assign(new Element(), { classList: { contains: () => false } });
+  const frame = new Element();
+  const pane = new Element();
+  const shell = new Element();
+  const sent = [];
+  let loads = 0;
+  pane.dataset = { tab: 'SHIP', tabId: '7', ...(dataset.dockPause ? {} : { dockOrigin: APP }), ...dataset };
+  pane.classList = { contains: () => false };
+  pane.toggleAttribute = () => {};
+  frame.dataset = { src };
+  frame.getAttribute = () => frame.address ?? null;
+  Object.defineProperty(frame, 'src', { get: () => frame.address, set: value => { frame.address = value; loads += 1; } });
+  frame.contentWindow = { postMessage: message => sent.push(message), location: { replace: () => { loads += 1; } } };
+  frame.closest = () => pane;
+  shell.dataset = { hpInitial: 'SHIP' };
+  shell.closest = () => pane;
+  const answers = { known, up };
+  const timers = new Map();
+  let id = 0;
+  let reload = () => {};
+  pane.querySelector = selector => selector === 'iframe.hp-frame' ? frame : null;
+  pane.closest = selector => selector === '.hp-pane' || selector === '[data-hp-retry]' ? pane : null;
+  shell.querySelectorAll = selector => selector === '.hp-pane[data-tab]' ? [pane] : [];
+  document.getElementById = () => null;
+  const portal = Object.assign(new Element(), { classList: { toggle() {}, contains: () => false } });
+  document.querySelector = selector => selector === '.hp-portal' ? portal : selector === '[data-hp-shell]' ? shell : null;
+  document.querySelectorAll = selector => selector === '.hp-pane[data-dock-origin]' && pane.dataset.dockOrigin ? [pane] : [];
+  Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+  const realm = vm.createContext({ document, window, location: { pathname: '/', hash: '', href: 'https://home.example.test/', protocol: 'https:' }, URL, TextEncoder, performance, crypto,
+    history: { replaceState() {}, pushState() {} }, localStorage: { getItem: () => null, setItem() {} }, HTMLElement: Element, Element, HTMLIFrameElement: Element,
+    getComputedStyle: () => ({ getPropertyValue: () => '' }), CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+    setTimeout: (callback, wait) => { timers.set(++id, [callback, wait]); return id; }, clearTimeout: key => timers.delete(key), setInterval: callback => { reload = callback; return 1; },
+    fetch: async url => ({ ok: true, json: async () => ({ state: url.includes('/known') ? answers.known : answers.up }) }) });
+  vm.runInContext(source('dock-host.js'), realm);
+  vm.runInContext(source('portal.js'), realm);
+  // The timers that wait this long.
+  const after = async wait => {
+    for (const [key, [callback, waits]] of [...timers]) {
+      if (waits === wait && timers.delete(key)) { callback(); }
+    }
+    await settle();
+  };
+  const frameLoads = async () => {
+    document.dispatch('load', { target: frame });
+    frame.dispatch('load');
+    await settle();
+  };
+  const events = {
+    'its frame loads': frameLoads,
+    'the scheduled reload': () => reload(),
+    'coming back to the window': () => window.dispatch('focus'),
+    'the network is back': () => window.dispatch('online'),
+    'the tab is shown again': () => window.dispatch('hashchange'),
+    'Try again': () => shell.dispatch('click', { target: pane }),
+    hello: () => window.dispatch('message', { source: frame.contentWindow, origin: APP,
+      data: { dock: 1, type: 'dock:hello', supportedVersions: [1], app: { id: 'test.fake.ship', name: 'Fake SHIP' }, capabilities: [] } }),
+    // Its frame loads, and nothing said hello for 4 seconds.
+    'no hello, and it forgot HomePort': async () => { answers.known = 'forgotten'; await frameLoads(); await after(4000); },
+    'no hello, and no clear answer': async () => { answers.known = 'unknown'; await frameLoads(); await after(4000); },
+  };
+  return { pane, frame, answers, sent, after, loads: () => loads, event: async name => { await events[name](); await settle(); },
+    // What covers the app, if anything, and what is known against it.
+    now: () => [pane.dataset.state === 'failed' ? pane.dataset.reason : 'open', pane.dataset.frameHint ?? null].join('/') };
+};
+
+// Every event against every state: what the tab shows then / what it keeps, and a * when the app was loaded (again).
+const STATES = {
+  fine: async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000' }); await tab.event('hello'); await tab.event('its frame loads'); return tab; },
+  down: async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000', up: 'down' }); await tab.after(8000); return tab; },
+  forgotten: async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000' }); await tab.event('no hello, and it forgot HomePort'); return tab; },
+  'forgotten before this page': async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000', frameHint: 'forgotten', known: 'forgotten' }); await settle(); return tab; },
+  paused: async () => dockedTab({ timeout: 'reload', timeoutMs: '1000', dockPause: 'Paused' }),
+  insecure: async () => dockedTab({ timeout: 'reload', timeoutMs: '1000', src: 'http://ship.example.test/' }),
+};
+const EVENTS = {
+  '(at first)': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'the scheduled reload': ['open/*', 'open/*', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'coming back to the window': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'the network is back': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'the tab is shown again': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'Try again': ['open/*', 'open/*', 'open/forgotten*', 'open/forgotten*', 'paused/', 'open/*'],
+  hello: ['open/', 'open/', 'open/', null, 'paused/', null],
+  'no hello, and it forgot HomePort': ['forgotten/forgotten', 'forgotten/forgotten', 'forgotten/forgotten', null, 'paused/', null],
+  'no hello, and no clear answer': ['open/', 'down/', 'forgotten/forgotten', null, 'paused/', null],
+};
+for (const [event, expected] of Object.entries(EVENTS)) {
+  test(`what a docked tab shows: ${event}`, async () => {
+    for (const [index, [state, make]] of Object.entries(STATES).entries()) {
+      // null: its frame has no page, so this can't happen.
+      if (expected[index] === null) {
+        continue;
+      }
+      const tab = await make();
+      const before = tab.loads();
+      if (event !== '(at first)') {
+        await tab.event(event);
+      }
+      assert.equal(tab.now() + (tab.loads() > before ? '*' : ''), expected[index], `${state}: ${event}`);
+    }
+  });
+}
+
+test('a forgotten app that works again after Try again stays open, and one that still says no gets its card back', async () => {
+  const back = await STATES.forgotten();
+  for (const event of ['Try again', 'hello', 'the scheduled reload']) { await back.event(event); }
+  assert.equal(back.now(), 'open/');
+
+  const gone = await STATES['forgotten before this page']();
+  for (const event of ['Try again', 'no hello, and it forgot HomePort', 'the scheduled reload']) { await gone.event(event); }
+  assert.equal(gone.now(), 'forgotten/forgotten');
+});
+
+test('a fresh page asks whether the app knows HomePort again, and loads it when it does', async () => {
+  const back = dockedTab({ frameHint: 'forgotten', known: 'known' });
+  assert.equal(back.now(), 'forgotten/forgotten');
+  await settle();
+  assert.deepEqual([back.now(), back.loads()], ['open/', 1]);
+});
+
 test('the error bar takes the focus itself, so typing on and Enter keep the page, and one Tab gets to Reload', () => {
   const document = new Element();
   const make = () => Object.assign(new Element(), { document, isConnected: true, matches: () => false });
@@ -284,7 +520,7 @@ test('the error bar takes the focus itself, so typing on and Enter keep the page
   }
 });
 
-test('confirming in a new tab: a double click opens one, and a form only hears its own bad news', async () => {
+test('confirming in a window: a double click opens one, and a box only hears its own bad news', async () => {
   const channels = [];
   globalThis.BroadcastChannel = class { constructor() { channels.push(this); } close() {} };
   globalThis.document = Object.assign(new Element(), { removeEventListener() {} });
@@ -292,8 +528,8 @@ test('confirming in a new tab: a double click opens one, and a form only hears i
   const form = page => {
     const heard = [];
     const root = Object.assign(new Element(), { removeEventListener() {} });
-    listen(root, page, { invokeMethodAsync: async (_, result) => { heard.push(result); } });
-    const link = { closest: () => link };
+    listen(root, page, { invokeMethodAsync: async (method, result) => { if (method === 'ConfirmedElsewhereAsync') { heard.push(result); } } });
+    const link = { dataset: {}, closest: () => link };
     const click = detail => { const event = { target: link, detail }; root.dispatch('click', event); return event.prevented === true; };
     return { heard, click };
   };

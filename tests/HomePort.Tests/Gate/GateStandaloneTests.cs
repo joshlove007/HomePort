@@ -549,6 +549,8 @@ public sealed class GateRulesTests
     [InlineData("/admin\\x", true)]
     [InlineData("/admin;a=b", true)]
     [InlineData("/admin. ", true)]
+    [InlineData("/a\tb", true)]
+    [InlineData("/a%09b", true)]
     [InlineData("/settings/a", true)]
     public void Path_prefixes_match_whole_segments_and_anything_ambiguous_is_protected(string path, bool expected) =>
         Assert.Equal(expected, GateRules.IsProtectedPath(new PathString(path), ["/admin", "/settings/"]));
@@ -640,15 +642,14 @@ public sealed class GateRulesTests
     }
 
     [Theory]
-    [InlineData("sonarr.example.com", "example.com")]
-    [InlineData("a.b.example.com", "example.com")]
-    [InlineData("example.com", "example.com")]
-    [InlineData("nas.example.co.uk", "example.co.uk")]
-    [InlineData("NAS.Example.COM.", "example.com")]
-    [InlineData("192.168.1.10", "192.168.1.10")]
-    [InlineData("localhost", "localhost")]
-    public void Registrable_domains_are_a_best_effort_site(string host, string expected) =>
-        Assert.Equal(expected, GateRules.RegistrableDomain(host));
+    [InlineData("sonarr.example.com", "a.b.example.com", true)]
+    [InlineData("example.com", "NAS.Example.COM.", true)]
+    [InlineData("nas.example.co.uk", "other.co.uk", false)]
+    [InlineData("example-nas.synology.me", "example-portal.synology.me", false)]
+    [InlineData("192.168.1.10", "192.168.1.11", false)]
+    [InlineData("localhost", "localhost", true)]
+    public void Two_gate_hosts_are_one_site_when_browsers_say_so(string host, string other, bool same) =>
+        Assert.Equal(same, GateRules.IsSameSite(host, other));
 
     [Fact]
     public void Host_only_cookie_apps_on_another_site_get_a_warning_naming_their_iframe_tabs()

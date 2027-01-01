@@ -76,6 +76,12 @@ internal static class ConfigUpdate
         return !CoAdminMay(key) && (place is null || !(place.StartsWith(HomepageSections, StringComparison.Ordinal) || OrdinarySections.Contains(place)));
     }
 
+    // Which choice under "Confirm it's you" a key that asks follows.
+    private static ConfirmGroup GroupOf(string key) =>
+        (SettingsMap.FindSecret(key)?.Name ?? SettingsMap.FindSetting(key)?.Section) is { } place && place.StartsWith("sso.", StringComparison.Ordinal)
+            ? ConfirmGroup.Apps
+            : ConfirmGroup.SignIn;
+
     /// <summary>What confirms it's them in the body; never a config key.</summary>
     private const string PasswordField = "current_password";
     private const string CodeField = "code";
@@ -162,8 +168,10 @@ internal static class ConfigUpdate
         var person = CompatCaller.IsPerson(http, caller);
         if (person && values.Any(entry => NeedsProof(entry.Key)))
         {
+            // As the strictest of them asks.
+            var group = (await StepUp.SettingsAsync(services, cancellationToken)).Strictest(values.Select(entry => entry.Key).Where(NeedsProof).Select(GroupOf));
             confirmation = await SignInProof.ForApiAsync(
-                http, caller, Field(body, CodeField), Field(body, PasswordField), "changing sign-in settings", passwordField: PasswordField);
+                http, caller, group, Field(body, CodeField), Field(body, PasswordField), "changing sign-in settings", passwordField: PasswordField);
             db.ChangeTracker.Clear();
         }
 
@@ -191,7 +199,8 @@ internal static class ConfigUpdate
 
             if (plan.Changed.Count > 0)
             {
-                AdminAudit.Add(db, caller, time, "config.update", "Config keys: " + string.Join(", ", plan.Changed));
+                AdminAudit.Add(db, caller, time, "config.update", "Config keys: " + string.Join(", ", plan.Changed) +
+                    (plan.Forgotten.Count > 0 ? "; switched off with it: " + string.Join("; ", plan.Forgotten) : string.Empty));
                 await db.SaveChangesAsync(cancellationToken);
             }
 

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
@@ -37,6 +38,15 @@ internal static partial class SettingsApiEndpoints
     internal interface IWithSecrets
     {
         Dictionary<string, DateTime> SecretsSet { get; }
+    }
+
+    /// <summary>
+    /// An area with settings that have a default of their own until somebody sets them. Which ones were set isn't shown, but it's
+    /// part of the ETag: setting one to the value it has keeps it there, so that's a change.
+    /// </summary>
+    internal interface IWithChoices
+    {
+        IReadOnlyList<string> Choices { get; }
     }
 
     internal class PortalArea
@@ -134,6 +144,19 @@ internal static partial class SettingsApiEndpoints
             ["webhookUrl", "webhookSecret", "ntfyTopic", "ntfyToken"], GroupLevels.Admin);
         Map<BackupsArea, BackupsArea>(settings, "backups", "the backup schedule and how many to keep (High risk to have fewer)", GroupLevels.Admin,
             ReadBackupsAsync, SaveBackupsAsync, readLevel: GroupLevels.Admin);
+        MapSignIn(settings);
+        MapSingleSignOn(settings);
+    }
+
+    /// <summary>What differs between the areas in who may change them and what happens around it.</summary>
+    /// <param name="Write">The scope a token needs.</param>
+    /// <param name="Confirms">What a person confirms it's them for, when the save asks.</param>
+    /// <param name="Secrets">The body's write-only fields. A token needs <c>secrets:write</c> for them too.</param>
+    /// <param name="Saved">Runs once the change is committed.</param>
+    private sealed record Rules(string Write, string? Confirms, string[] Secrets, Func<AdminCall, CancellationToken, Task>? Saved = null)
+    {
+        /// <summary>One of the areas that decide how people sign in (<see cref="SignInChanges"/>).</summary>
+        public bool SignIn => Write == AgentScopes.SigninWrite;
     }
 
     private delegate Task<AdminError?> Save<T, TBody>(AdminCall call, T before, T next, TBody body, CancellationToken cancellationToken);
@@ -149,27 +172,39 @@ internal static partial class SettingsApiEndpoints
         where T : class
         where TBody : class, T
     {
-        settings.MapGet("/" + area, async (AdminCall call, CancellationToken cancellationToken) =>
-            {
-                try
-                {
-                    var view = await read(call, cancellationToken);
-                    return ETags.With(TypedResults.Ok(view), ETagOf(view));
-                }
-                catch (JsonException)
-                {
-                    return Unreadable.ToProblem();
-                }
-            })
-            .RequireAdminApi(AgentScopes.Read, readLevel)
+        var rules = new Rules(AgentScopes.ConfigApply, confirms, secrets ?? []);
+        DescribeGet<T>(settings.MapGet("/" + area, (AdminCall call, CancellationToken cancellationToken) => GetAsync(call, read, cancellationToken)), area, what, readLevel);
+        DescribePatch<T, TBody>(settings.MapPatch("/" + area,
+            (AdminCall call, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken) =>
+                PatchAsync(call, request, ifMatch, area, read, save, rules, cancellationToken)), area, what, rules.Write, level);
+    }
+
+    private static async Task<IResult> GetAsync<T>(AdminCall call, Func<AdminCall, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
+        where T : class
+    {
+        try
+        {
+            var view = await read(call, cancellationToken);
+            return ETags.With(TypedResults.Ok(view), ETagOf(view));
+        }
+        catch (JsonException)
+        {
+            return Unreadable.ToProblem();
+        }
+    }
+
+    private static void DescribeGet<T>(RouteHandlerBuilder route, string area, string what, int level)
+        where T : class =>
+        route.RequireAdminApi(AgentScopes.Read, level)
             .WithName($"settings.{area}.get")
             .WithSummary($"Read {what}")
             .Produces<T>()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        settings.MapPatch("/" + area, async (AdminCall call, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken) =>
-                await PatchAsync(call, request, ifMatch, read, save, confirms, secrets ?? [], cancellationToken))
-            .RequireAdminApi(AgentScopes.ConfigApply, level)
+    private static void DescribePatch<T, TBody>(RouteHandlerBuilder route, string area, string what, string scope, int level)
+        where T : class
+        where TBody : class, T =>
+        route.RequireAdminApi(scope, level)
             .WithName($"settings.{area}.update")
             .WithSummary($"Change {what}: only the fields the body gives. Needs If-Match")
             .Accepts<TBody>("application/json")
@@ -179,10 +214,10 @@ internal static partial class SettingsApiEndpoints
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
             .ProducesProblem(StatusCodes.Status428PreconditionRequired)
             .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
-    }
 
-    private static async Task<IResult> PatchAsync<T, TBody>(AdminCall call, HttpRequest request, string? ifMatch,
-        Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save, string? confirms, string[] secrets, CancellationToken cancellationToken)
+    private static async Task<IResult> PatchAsync<T, TBody>(AdminCall call, HttpRequest request, string? ifMatch, string area,
+        Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save, Rules rules, CancellationToken cancellationToken,
+        Func<TBody, HashSet<string>, CancellationToken, Task>? prepare = null)
         where T : class
         where TBody : class, T
     {
@@ -197,7 +232,7 @@ internal static partial class SettingsApiEndpoints
             return problem!;
         }
 
-        if (secrets.Where(sent.Contains).ToList() is { Count: > 0 } given)
+        if (rules.Secrets.Where(sent.Contains).ToList() is { Count: > 0 } given)
         {
             if (!call.Allows(AgentScopes.SecretsWrite))
             {
@@ -210,6 +245,19 @@ internal static partial class SettingsApiEndpoints
             }
         }
 
+        // Also before the transaction, where nobody waits for a provider: this hears from it who it is now.
+        try
+        {
+            if (rules.SignIn && await SignInChanges.CheckOwnerAsync(call, cancellationToken) is { } withoutStep)
+            {
+                return withoutStep.ToProblem();
+            }
+        }
+        catch (JsonException)
+        {
+            return Unreadable.ToProblem();
+        }
+
         T view = null!;
         async Task<AdminError?> TryAsync(AdminCall caller)
         {
@@ -217,30 +265,55 @@ internal static partial class SettingsApiEndpoints
             caller.Db.ChangeTracker.Clear();
             return await AdminWrite.RunAsync(caller.Db, async () =>
             {
+                if (rules.SignIn && await SignInChanges.CheckOwnerAsync(caller, cancellationToken) is { } ownerRefused)
+                {
+                    return ownerRefused;
+                }
+
+                var lastAudit = await AdminAudit.LastIdAsync(caller.Db, cancellationToken);
                 (view, var next, var refused) = await NextAsync(caller, ifMatch, body, sent, read, cancellationToken);
-                var etag = ETagOf(view);
-                if ((refused ?? await save(caller, view, next, body, cancellationToken)) is { } error)
+                var (before, etag) = (view, ETagOf(view));
+                if ((refused ?? (rules.SignIn && caller.IsToken ? TokenFields.Refusal(view, next) : null) ?? await save(caller, view, next, body, cancellationToken)) is { } error)
                 {
                     return error;
                 }
 
                 // Judged by what was saved, so other spaces or the same site twice don't count as a change either.
                 view = await read(caller, cancellationToken);
-                return ETagOf(view) == etag ? NothingChanged : null;
+                if (ETagOf(view) == etag)
+                {
+                    return NothingChanged;
+                }
+
+                if (rules.SignIn)
+                {
+                    SignInChanges.AuditToken(caller, area, Changed(before, view).Concat(rules.Secrets.Where(sent.Contains)).Union(ChoicesOf(view).Except(ChoicesOf(before))));
+                    await caller.Db.SaveChangesAsync(cancellationToken);
+                    // The pages' own code doesn't say what a change came in through.
+                    await AdminAudit.StampViaAsync(caller, lastAudit, cancellationToken);
+                }
+
+                return null;
             }, cancellationToken);
         }
 
         AdminError? error;
         try
         {
+            if (prepare is not null)
+            {
+                await prepare(body, sent, cancellationToken);
+            }
+
             if (body is IConfirmed proof && !call.IsToken)
             {
                 // The save itself says whether it asks, so it asks for the same as the page. Only then is a password or a code
                 // checked, before the transaction, because a directory can be slow.
-                error = await TryAsync(call with { Confirmation = Confirmation.Checked(null, Asks) });
+                var group = ConfirmGroup.SignIn;
+                error = await TryAsync(call with { Confirmation = Confirmation.Refusing(Asks, asked => group = asked) });
                 if (error == Asks)
                 {
-                    error = await TryAsync(await SignInProof.ForCallAsync(call, request.HttpContext, proof.Code, proof.CurrentPassword, confirms!));
+                    error = await TryAsync(await SignInProof.ForCallAsync(call, request.HttpContext, group, proof.Code, proof.CurrentPassword, rules.Confirms!));
                 }
             }
             else
@@ -251,6 +324,12 @@ internal static partial class SettingsApiEndpoints
         catch (JsonException)
         {
             error = Unreadable;
+        }
+
+        if (error is null && rules.Saved is { } saved)
+        {
+            // It's committed: a caller that hangs up now mustn't leave HomePort working with the old settings.
+            await saved(call, CancellationToken.None);
         }
 
         // Without read, only what the token sent itself: no other settings, and no ETag, which is made of them.
@@ -307,7 +386,15 @@ internal static partial class SettingsApiEndpoints
 
     private static string ETagOf<T>(T view)
         where T : class =>
-        view is IWithSecrets { SecretsSet: var set } ? ETags.For(new { view, set = set.OrderBy(secret => secret.Key, StringComparer.Ordinal) }) : ETags.For(view);
+        view is IWithSecrets { SecretsSet: var set } ? ETags.For(new { view, set = set.OrderBy(secret => secret.Key, StringComparer.Ordinal), choices = ChoicesOf(view) }) : ETags.For(view);
+
+    private static IReadOnlyList<string> ChoicesOf<T>(T view) => view is IWithChoices { Choices: var choices } ? choices : [];
+
+    /// <summary>The names of the fields that differ, never what's in them.</summary>
+    private static IEnumerable<string> Changed<T>(T before, T after) =>
+        typeof(T).GetProperties().Where(field => !field.IsDefined(typeof(JsonIgnoreAttribute), inherit: false) && !field.IsDefined(typeof(ReadOnlyAttribute), inherit: false) &&
+                JsonSerializer.Serialize(field.GetValue(before)) != JsonSerializer.Serialize(field.GetValue(after)))
+            .Select(field => JsonNamingPolicy.CamelCase.ConvertName(field.Name));
 
     private static Dictionary<string, object?> OnlySent<T>(T view, HashSet<string> sent) =>
         typeof(T).GetProperties().Where(field => sent.Contains(field.Name) && !field.IsDefined(typeof(ReadOnlyAttribute), inherit: false))

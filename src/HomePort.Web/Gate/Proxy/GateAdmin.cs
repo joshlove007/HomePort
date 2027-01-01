@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
@@ -127,7 +129,7 @@ public enum GateBarChoice
 /// caller re-read) and only for full Admins: the gate decides who reaches other apps. Callers reload
 /// <see cref="GateConfig"/> after a successful change.
 /// </summary>
-internal static class GateAdmin
+internal static partial class GateAdmin
 {
     public const int MaxFrameAncestors = 20;
 
@@ -226,7 +228,7 @@ internal static class GateAdmin
 
     public static async Task<AdminError?> SaveAppAsync(
         HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, GateAppForm form,
-        Func<CancellationToken, Task<AdminError?>> confirm, SecretStore? secrets = null)
+        Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, SecretStore? secrets = null)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -239,18 +241,18 @@ internal static class GateAdmin
             return error;
         }
 
-        if (NeedsProof(db, app!) && await confirm(CancellationToken.None) is { } unconfirmed)
+        var opening = Opening(db, app!);
+        if (await ConfirmAsync(db, app!, opening, confirm, CancellationToken.None) is { } unconfirmed)
         {
             return unconfirmed;
         }
 
-        var opening = await OpeningAsync(db, app!);
         await db.SaveChangesAsync();
         await GateHeaderRules.SaveSecretsAsync(secrets, form.NewHeaderSecrets);
         AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-        if (opening is not null)
+        foreach (var (action, detail) in opening?.Entries ?? [])
         {
-            AdminAudit.Add(db, caller, time, opening.Action, opening.Detail(app));
+            AdminAudit.Add(db, caller, time, action, detail(app));
         }
 
         await db.SaveChangesAsync();
@@ -258,10 +260,52 @@ internal static class GateAdmin
     }
 
     /// <summary>
+    /// Has the person confirm it's them for each group that saving the tracked <paramref name="app"/> asks for
+    /// (<see cref="Asks"/>): null when it may be saved.
+    /// </summary>
+    internal static async Task<AdminError?> ConfirmAsync(
+        HomePortDb db, GatedApp app, GateOpening? opening, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
+    {
+        foreach (var group in Asks(db, app, opening))
+        {
+            if (await confirm(group, cancellationToken) is { } unconfirmed)
+            {
+                return unconfirmed;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>What saving the tracked <paramref name="app"/>, which opens <paramref name="opening"/>, has a person confirm.</summary>
+    internal static IEnumerable<ConfirmGroup> Asks(HomePortDb db, GatedApp app, GateOpening? opening)
+    {
+        if (NeedsProof(db, app))
+        {
+            yield return ConfirmGroup.Addresses;
+        }
+
+        if (opening is not null || ChangesWhoSkipsSignIn(db, app))
+        {
+            yield return ConfirmGroup.AppAccess;
+        }
+    }
+
+    // Another mode, other LAN networks of its own, or any path somebody now reaches without signing in and didn't before,
+    // also because the app was off.
+    private static bool ChangesWhoSkipsSignIn(HomePortDb db, GatedApp app)
+    {
+        var before = Before(db, app);
+        return (before is not null && (before.Mode != app.Mode || !before.LanCidrs.ToHashSet(StringComparer.Ordinal).SetEquals(app.LanCidrs))) ||
+            GateReach.Compare(before, app).Asks;
+    }
+
+    /// <summary>
     /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
     /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
     /// visitors' cookies, learns who they are or stops checking the server's certificate. Every change to its header rules
-    /// asks too, their order included. Who gets in, how it looks and turning things off don't ask.
+    /// asks too, their order included. How it looks and turning things off
+    /// don't ask; who gets in without signing in is asked for on its own (<see cref="Asks"/>).
     /// </summary>
     internal static bool NeedsProof(HomePortDb db, GatedApp app)
     {
@@ -294,6 +338,15 @@ internal static class GateAdmin
     public const string PublicPathsAction = "gate.app.public-paths";
 
     /// <summary>
+    /// Written instead of <see cref="PublicPathsAction"/> when it can't be told whether paths opened, since names differ
+    /// only in capitals or have letters whose capitals aren't plain; the security alerts raise "… may now open without signing in" from it.
+    /// </summary>
+    public const string MaybePublicPathsAction = "gate.app.maybe-public-paths";
+
+    /// <summary>Written when a changed rule or path opens something on the LAN only. It raises no alert.</summary>
+    public const string LanPathsAction = "gate.app.lan-paths";
+
+    /// <summary>
     /// Whether an app in <paramref name="mode"/> lets anyone open its front page without signing in to HomePort: No
     /// sign-in mode, or sign-in on some paths unless one of them is <c>/</c> (which covers every path).
     /// </summary>
@@ -301,95 +354,134 @@ internal static class GateAdmin
         mode == GateMode.Open || (mode == GateMode.Paths && !pathPrefixes.Contains("/"));
 
     /// <summary>
-    /// What saving the tracked <paramref name="app"/> opens to anyone that wasn't open before, or null: the whole app
-    /// when it becomes public (<see cref="IsPublic"/>), or else the paths the gate now lets anyone reach and didn't before
-    /// (a rule added or changed to <c>public</c>, a sign-in rule or path dropped), asked of the gate's own rules
-    /// (<see cref="GatePathRules.Access"/>) for each path a rule or the paths mode names, in other cases and with a page
-    /// below it too, then and now. So a rule under a
-    /// path that was already public, or on a LAN-only app, opens nothing. Call it before the save, while the database
-    /// still holds the app as it was; then add the opening's action and detail after it, once per save.
+    /// What saving the tracked <paramref name="app"/> opens without signing in that wasn't open before
+    /// (<see cref="GateReach"/>), or null. The question before the save and the entries after it both come from this, so
+    /// call it once, before the save.
     /// </summary>
-    internal static async Task<GateOpening?> OpeningAsync(HomePortDb db, GatedApp app)
+    internal static GateOpening? Opening(HomePortDb db, GatedApp app)
     {
-        var before = db.Entry(app).State == EntityState.Added ? null : await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == app.Id);
-        if (IsPublic(app.Mode, app.PathPrefixes) && (before is null || !IsPublic(before.Mode, before.PathPrefixes)))
+        var before = Before(db, app);
+        var reached = GateReach.Compare(before, app);
+        if (!reached.Asks)
         {
-            return new GateOpening([]);
+            return null;
         }
 
-        var now = GateConfig.ToRoute(app, [], null, [], 0);
-        var then = before is null ? null : GateConfig.ToRoute(before, [], null, [], 0);
-        IEnumerable<string> named = [.. app.PathRules.Select(rule => rule.Prefix), .. before?.PathRules.Select(rule => rule.Prefix) ?? [], .. before?.PathPrefixes ?? []];
-        List<string> opened =
-        [
-            .. named.Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal)
-                .SelectMany(Spellings)
-                .Where(spelling => IsOpen(now, spelling.Probe) && !IsOpen(then, spelling.Probe))
-                .Select(spelling => spelling.Shown)
-                .Distinct(StringComparer.OrdinalIgnoreCase),
-        ];
-        return opened.Count > 0 ? new GateOpening(opened) : null;
-
-        static bool IsOpen(GateRoute? route, string path) => route is not null && GatePathRules.Access(route, new PathString(path)).IsPublic;
-
-        // Each path as written, in lower and upper case and with a page below it: rules match case-sensitively and sign-in
-        // paths don't, and a page below may be covered only by a shorter rule or path. Any of them can open on its own.
-        static IEnumerable<(string Shown, string Probe)> Spellings(string path)
+        if (reached.Everything && IsPublic(app.Mode, app.PathPrefixes))
         {
-            var parts = path.Split('/');
-            var spellings = new HashSet<string>(StringComparer.Ordinal) { path, path.ToLowerInvariant(), path.ToUpperInvariant() };
-            for (var index = 1; index < parts.Length; index++)
-            {
-                var part = parts[index];
-                if (part.Length == 0 || !part.Any(char.IsAsciiLetter))
-                {
-                    continue;
-                }
+            return new GateOpening([(PublicAction, PublicDetail)]);
+        }
 
-                foreach (var variant in new[] { TitleCase(part), InverseTitleCase(part) })
-                {
-                    var copy = (string[])parts.Clone();
-                    copy[index] = variant;
-                    spellings.Add(string.Join('/', copy));
-                }
+        var entries = new List<(string Action, Func<GatedApp, string> Detail)>();
+        // What's sure and what isn't go in one entry, and so in one alert.
+        string[] may = [.. reached.MayOpen.Except(reached.Anyone, StringComparer.OrdinalIgnoreCase)];
+        if (reached.Anyone.Count > 0)
+        {
+            entries.Add((PublicPathsAction, saved => PathsDetail(saved, reached.Anyone, MadePublic) + AndMaybe(may, MayOpen)));
+        }
+        else if (may.Length > 0)
+        {
+            entries.Add((MaybePublicPathsAction, saved => PathsDetail(saved, may, MayOpen)));
+        }
+
+        // A new app, one that's turned on or another mode says so in the save's own entry.
+        if (before is not null && before.Mode == app.Mode && (before.Enabled || !app.Enabled))
+        {
+            // What may have opened to anyone is named above already.
+            string[] mayOnLan = [.. reached.MayOpenOnLan.Except([.. reached.Anyone, .. reached.MayOpen, .. reached.Lan], StringComparer.OrdinalIgnoreCase)];
+            if (reached.Lan.Count > 0)
+            {
+                entries.Add((LanPathsAction, saved => PathsDetail(saved, reached.Lan, OpenOnLan) + AndMaybe(mayOnLan, MayOpenOnLan)));
             }
-
-            spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : TitleCase(part))));
-            spellings.Add(string.Join('/', parts.Select((part, index) => index == 0 ? part : InverseTitleCase(part))));
-            return spellings.SelectMany(spelling => new[]
+            else if (mayOnLan.Length > 0)
             {
-                (AuditRedaction.LooksSecret(path) ? path : spelling, spelling),
-                (AuditRedaction.LooksSecret(path) ? path : spelling, spelling.TrimEnd('/') + "/homeport-check"),
-            });
+                entries.Add((LanPathsAction, saved => PathsDetail(saved, mayOnLan, MayOpenOnLan)));
+            }
         }
 
-        static string TitleCase(string part) => part.Length == 0 ? part : char.ToUpperInvariant(part[0]) + part[1..].ToLowerInvariant();
-
-        static string InverseTitleCase(string part) => part.Length == 0 ? part : char.ToLowerInvariant(part[0]) + part[1..].ToUpperInvariant();
+        return new GateOpening(entries);
     }
+
+    private static GatedApp? Before(HomePortDb db, GatedApp app) =>
+        db.Entry(app) is { State: not EntityState.Added } entry ? (GatedApp)entry.OriginalValues.ToObject() : null;
 
     /// <summary>The <see cref="PublicAction"/> entry's detail: the app by id and address (the alert reads the address).</summary>
     internal static string PublicDetail(GatedApp app) =>
         AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": anyone who finds it can reach it without signing in to HomePort";
 
+    // What PathsDetail says about the paths, and ReadPaths reads.
+    internal const string MadePublic = "made public, open without signing in to HomePort";
+    internal const string MayOpen = "may now open without signing in to HomePort";
+    private const string OpenOnLan = "now open on the LAN without signing in to HomePort";
+    private const string MayOpenOnLan = "may now open on the LAN without signing in to HomePort";
+
     /// <summary>
-    /// The <see cref="PublicPathsAction"/> entry's detail: the app by id and address, how many paths, and up to three of
-    /// them, so a long list can't be cut short in the log. A path that looks like it holds a secret (a webhook token) is
-    /// only counted, never written.
+    /// A <see cref="PublicPathsAction"/>, <see cref="MaybePublicPathsAction"/> or <see cref="LanPathsAction"/> entry's
+    /// detail: the app by id and address, how many paths, what happened to them and up to three of them, so a long list
+    /// can't be cut short in the log. A path that looks like it holds a secret (a webhook token) is only counted, never
+    /// written.
     /// </summary>
-    internal static string PublicPathsDetail(GatedApp app, IReadOnlyList<string> paths)
+    internal static string PathsDetail(GatedApp app, IReadOnlyList<string> paths, string happened) =>
+        AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": " + Listed(paths, happened);
+
+    /// <summary>After <see cref="PathsDetail"/>: the paths it can't be told of, or nothing.</summary>
+    internal static string AndMaybe(IReadOnlyList<string> paths, string happened) => paths.Count == 0 ? string.Empty : "; " + Listed(paths, happened);
+
+    private static string Listed(IReadOnlyList<string> paths, string happened)
     {
         List<string> shown = [.. paths.Where(path => !AuditRedaction.LooksSecret(path)).Take(3).Select(Quoted)];
         var rest = paths.Count - shown.Count;
         var list = shown.Count == 0 ? string.Empty : ": " + string.Join(", ", shown) + (rest > 0 ? $" and {rest} more" : string.Empty);
-        return AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) +
-               string.Create(CultureInfo.InvariantCulture, $": {paths.Count} {(paths.Count == 1 ? "path" : "paths")} made public, open without signing in to HomePort{list}");
+        return string.Create(CultureInfo.InvariantCulture, $"{paths.Count} {(paths.Count == 1 ? "path" : "paths")} {happened}{list}");
     }
 
-    // A path with anything but letters, digits and ._~-/ in it (a space, a comma) is quoted, so ", " or " and 2 more"
-    // inside it never reads as the list's own separators: the alert then gives the count instead of a wrong path.
-    private static string Quoted(string path) =>
-        path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '~' or '-') ? path : "\"" + path + "\"";
+    // A path with anything but letters, digits and ._~-/ in it (a space, a comma) is quoted, with a backslash before a quote
+    // or a backslash inside it, so nothing in it reads as the list's own words (ReadPaths).
+    private static string Quoted(string path)
+    {
+        if (path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '~' or '-'))
+        {
+            return path;
+        }
+
+        var quoted = new StringBuilder("\"");
+        foreach (var c in path)
+        {
+            _ = c is '"' or '\\' ? quoted.Append('\\').Append(c)
+                : char.IsControl(c) ? quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}")
+                : quoted.Append(c);
+        }
+
+        return quoted.Append('"').ToString();
+    }
+
+    /// <summary>
+    /// Reads what <see cref="PathsDetail"/> and <see cref="AndMaybe"/> wrote, for the security alerts. Null when it can't
+    /// read all of it, as with an entry that was cut short: then there may be more in it.
+    /// </summary>
+    internal static (GateListed First, GateListed? Maybe)? ReadPaths(string? detail)
+    {
+        if (detail is null || WrittenPaths().Match(detail) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        return (Read("n", "path"), match.Groups["n2"].Success ? Read("n2", "path2") : null);
+
+        GateListed Read(string count, string path) => new(int.Parse(match.Groups[count].Value, CultureInfo.InvariantCulture), [.. match.Groups[path].Captures.Select(capture => Unquoted(capture.Value))]);
+
+        static string Unquoted(string path) => path[0] != '"' ? path
+            : Escaped().Replace(path[1..^1], m => m.Groups[1].Success ? ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString() : m.Value[1..]);
+    }
+
+    private const string WrittenPath = @"/[A-Za-z0-9._~/-]*|""(?:[^""\\]|\\.)*""";
+
+    [GeneratedRegex(@"\A[^']*'[^']*': (?<n>[0-9]{1,6}) paths? (?:" + MadePublic + "|" + MayOpen + "|" + OpenOnLan + "|" + MayOpenOnLan + @")(?:: (?<path>" + WrittenPath + @")(?:, (?<path>" + WrittenPath + @")){0,2}(?: and [0-9]{1,6} more)?)?" +
+        @"(?:; (?<n2>[0-9]{1,6}) paths? (?:" + MayOpen + "|" + MayOpenOnLan + @")(?:: (?<path2>" + WrittenPath + @")(?:, (?<path2>" + WrittenPath + @")){0,2}(?: and [0-9]{1,6} more)?)?)?(?:; asked for by token '.*)?\z", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex WrittenPaths();
+
+    [GeneratedRegex(@"\\(?:u([0-9a-f]{4})|.)", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex Escaped();
 
     /// <summary>
     /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and
@@ -805,13 +897,12 @@ internal static class GateAdmin
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 }
 
-/// <summary>
-/// What one save opens to anyone without HomePort's sign-in (<see cref="GateAdmin.OpeningAsync"/>): the whole app when
-/// <see cref="Paths"/> is empty, else those paths. One audit entry, so one security alert, however many paths.
-/// </summary>
-internal sealed record GateOpening(IReadOnlyList<string> Paths)
-{
-    public string Action => Paths.Count == 0 ? GateAdmin.PublicAction : GateAdmin.PublicPathsAction;
+/// <summary>How many paths an audit entry speaks of, and the ones it names (<see cref="GateAdmin.ReadPaths"/>).</summary>
+internal sealed record GateListed(int Count, IReadOnlyList<string> Paths);
 
-    public string Detail(GatedApp app) => Paths.Count == 0 ? GateAdmin.PublicDetail(app) : GateAdmin.PublicPathsDetail(app, Paths);
-}
+/// <summary>
+/// What one save opens without HomePort's sign-in (<see cref="GateAdmin.Opening"/>): the audit entries to write after it,
+/// one for what anyone reaches, so one security alert however many paths, and one for the LAN. There are none when the
+/// save only has to be confirmed.
+/// </summary>
+internal sealed record GateOpening(IReadOnlyList<(string Action, Func<GatedApp, string> Detail)> Entries);

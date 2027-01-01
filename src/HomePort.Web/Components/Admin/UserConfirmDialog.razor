@@ -4,6 +4,19 @@
 <MudDialog>
     <DialogContent>
         <MudText>@Message</MudText>
+        @if (Points.Count > 0)
+        {
+            <ul class="hp-confirm-points">
+                @foreach (var point in Points)
+                {
+                    <li>@point</li>
+                }
+            </ul>
+        }
+        @if (Afterwards is { } afterwards)
+        {
+            <MudText>@afterwards</MudText>
+        }
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
@@ -22,11 +35,19 @@
     [Parameter, EditorRequired]
     public string Yes { get; set; } = string.Empty;
 
+    /// <inheritdoc cref="UserConfirmation.Points" />
+    [Parameter]
+    public IReadOnlyList<string> Points { get; set; } = [];
+
+    /// <inheritdoc cref="UserConfirmation.Afterwards" />
+    [Parameter]
+    public string? Afterwards { get; set; }
+
     /// <summary>True when the person confirmed.</summary>
     internal static async Task<bool> AskAsync(IDialogService dialogs, UserConfirmation question)
     {
-        var parameters = new DialogParameters<UserConfirmDialog> { { d => d.Message, question.Message }, { d => d.Yes, question.Yes } };
-        var dialog = await dialogs.ShowAsync<UserConfirmDialog>(question.Title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        var parameters = new DialogParameters<UserConfirmDialog> { { d => d.Message, question.Message }, { d => d.Yes, question.Yes }, { d => d.Points, question.Points }, { d => d.Afterwards, question.Afterwards } };
+        var dialog = await dialogs.ShowAsync<UserConfirmDialog>(question.Title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnNavigation = true });
         var result = await dialog.Result;
         return result is { Canceled: false };
     }

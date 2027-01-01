@@ -26,12 +26,18 @@ internal sealed record GateAccessEntry(
 /// Only time, host, method, the path without its query string, status, bytes sent, duration, client address, whether
 /// it counts as the LAN, the user name (or <c>guest</c>) and the app's id; never cookies, query strings or other
 /// headers. Lines are queued and written by one background task, so a request never waits for the console; when the
-/// queue is full, lines are dropped and counted. Nothing goes to the database.
+/// queue is full, lines are dropped and counted. What's queued when HomePort stops is still written, within
+/// <see cref="StopWithin"/>. Nothing goes to the database.
 /// </summary>
 internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvider time, ILogger<GateAccessLog> logger) : BackgroundService
 {
     public const int MaxQueued = 10_000;
     private const int BatchSize = 1_000;
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long a stop waits for standard output to take what's queued: the apps behind the gate are waiting for the next start.</summary>
+    public static readonly TimeSpan StopWithin = TimeSpan.FromSeconds(2);
+
     public const string Guest = "guest";
 
     private const string LoggedItem = "homeport:gate-access-logged";
@@ -46,6 +52,8 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
         new BoundedChannelOptions(MaxQueued) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true });
 
     private long _dropped;
+    private int _writing;
+    private readonly TaskCompletionSource _givenUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public bool Enabled => options.GateAccessLog;
 
@@ -181,33 +189,92 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!Enabled)
+        if (Enabled)
         {
-            return;
+            // Writing to the console blocks its thread. The host waits for this method too, so it ends when the stop gives up.
+            await Task.WhenAny(Task.Run(() => WriteAsync(stoppingToken), CancellationToken.None), _givenUp.Task);
         }
+    }
 
+    private async Task WriteAsync(CancellationToken stoppingToken)
+    {
         var reader = _queue.Reader;
         try
         {
             while (await reader.WaitToReadAsync(stoppingToken))
             {
-                // A batch at a time, so a queue that never empties still gets flushed and its drops reported.
-                var output = Output;
-                for (var written = 0; written < BatchSize && reader.TryRead(out var entry); written++)
+                try
                 {
-                    await output.WriteLineAsync(Format(entry).AsMemory(), stoppingToken);
+                    await WriteBatchAsync(reader, stoppingToken);
                 }
-
-                await output.FlushAsync(stoppingToken);
-                if (Interlocked.Exchange(ref _dropped, 0) is > 0 and var dropped)
+                catch (Exception exception)
                 {
-                    LogDropped(logger, dropped);
+                    // Standard output is gone or full. Lines queue up meanwhile, and what doesn't fit is counted as dropped.
+                    LogWriteFailed(logger, exception.GetType().Name);
+                    await Task.Delay(RetryAfter, time, stoppingToken);
                 }
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Shutting down: lines still queued are lost.
+            // HomePort is stopping, and the web server already has: no more lines come in.
+        }
+
+        // Writing to the console blocks, and a cancelled wait can go on right inside StopAsync, which must be able to give up.
+        await Task.Yield();
+        try
+        {
+            while (!_givenUp.Task.IsCompleted && reader.Count > 0)
+            {
+                await WriteBatchAsync(reader, stoppingToken);
+            }
+        }
+        catch (Exception exception)
+        {
+            LogWriteFailedAtStop(logger, exception.GetType().Name);
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(StopWithin);
+        await base.StopAsync(limit.Token);
+        _givenUp.TrySetResult();
+        if (_queue.Reader.Count + Volatile.Read(ref _writing) + Interlocked.Exchange(ref _dropped, 0) is > 0 and var lost)
+        {
+            LogLost(logger, lost);
+        }
+    }
+
+    private async Task WriteBatchAsync(ChannelReader<GateAccessEntry> reader, CancellationToken stoppingToken)
+    {
+        // A batch at a time, so a queue that never empties still gets flushed and its drops reported.
+        var output = Output;
+        for (var written = 0; !_givenUp.Task.IsCompleted && written < BatchSize && reader.TryRead(out var entry); written++)
+        {
+            // Not cancelled by a stop: the line would be lost halfway.
+            Volatile.Write(ref _writing, 1);
+            try
+            {
+                await output.WriteLineAsync(Format(entry).AsMemory(), CancellationToken.None);
+            }
+            catch
+            {
+                Interlocked.Increment(ref _dropped);
+                throw;
+            }
+            finally
+            {
+                Volatile.Write(ref _writing, 0);
+            }
+        }
+
+        await output.FlushAsync(CancellationToken.None);
+        // A stop says in one line what was lost in all.
+        if (!stoppingToken.IsCancellationRequested && Interlocked.Exchange(ref _dropped, 0) is > 0 and var dropped)
+        {
+            LogDropped(logger, dropped);
         }
     }
 
@@ -215,6 +282,15 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
 
     [LoggerMessage(EventId = 920, Level = LogLevel.Warning, Message = "The gate's access log dropped {Count} line(s): standard output couldn't keep up")]
     private static partial void LogDropped(ILogger logger, long count);
+
+    [LoggerMessage(EventId = 915, Level = LogLevel.Warning, Message = "The gate's access log couldn't write to standard output ({Reason}); trying again in a minute")]
+    private static partial void LogWriteFailed(ILogger logger, string reason);
+
+    [LoggerMessage(EventId = 916, Level = LogLevel.Warning, Message = "The gate's access log couldn't write to standard output ({Reason}) while HomePort was stopping")]
+    private static partial void LogWriteFailedAtStop(ILogger logger, string reason);
+
+    [LoggerMessage(EventId = 917, Level = LogLevel.Warning, Message = "The gate's access log lost {Count} line(s) when HomePort stopped: standard output couldn't keep up")]
+    private static partial void LogLost(ILogger logger, long count);
 
     /// <summary>A request being measured: the original response body, the counter in its place, when it started.</summary>
     internal sealed record Measure(IHttpResponseBodyFeature Body, CountingBody Counter, DateTimeOffset Started, long Timestamp);

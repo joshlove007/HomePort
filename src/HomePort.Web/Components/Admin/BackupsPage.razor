@@ -437,9 +437,14 @@
         _download = null;
         await ConfirmYouDialog.AskAsync(Dialogs, "Download this backup?",
             $"{row.Name} holds everyone's password hashes and HomePort's data; only the stored secrets in it are encrypted. After this, the row has a Download button that works once, for {(int)BackupExports.Lifetime.TotalMinutes} minutes.",
-            "Get the download", async code =>
+            "Get the download", async () =>
             {
-                var (ticket, error) = await InScopeAsync(services => BackupsAdmin.DownloadBackupAsync(services, Caller, row.Name, code, CancellationToken.None));
+                string? ticket = null;
+                var error = await ConfirmBox.RunAsync(Dialogs, async () =>
+                {
+                    (ticket, var refused) = await InScopeAsync(services => BackupsAdmin.DownloadBackupAsync(services, Caller, row.Name, null, CancellationToken.None));
+                    return refused;
+                });
                 await ReportAsync(error, null);
                 _download = ticket is null ? null : (row.Name, ticket);
                 return ticket is not null;
@@ -488,9 +493,10 @@
             IReadOnlyList<RestoreEffect> all = staged is null
                 ? effects
                 : [new($"Another restore is staged already: {PendingRestore.Describe(staged)}. This one replaces it.", Warn: true), .. effects];
-            var done = await ConfirmYouDialog.AskAsync(Dialogs, title, message, "Restore at next start", async code =>
+            var done = await ConfirmYouDialog.AskAsync(Dialogs, title, message, "Restore at next start", async () =>
             {
-                var (_, error) = await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, upload, code, CancellationToken.None, PendingRestore.KeyOf(staged)));
+                var error = await ConfirmBox.RunAsync(Dialogs, async () =>
+                    (await InScopeAsync(services => BackupsAdmin.StageAsync(services, Caller, upload, null, CancellationToken.None, PendingRestore.KeyOf(staged)))).Error);
                 changed = error?.Code == BackupsAdmin.StagedChangedCode;
                 await ReportAsync(error, "Restore staged: restart HomePort to finish");
                 return error is null || changed || upload.Ended;
@@ -573,13 +579,18 @@
             "Create export", CreateExportAsync);
     });
 
-    private async Task<bool> CreateExportAsync(string? code)
+    private async Task<bool> CreateExportAsync()
     {
         _exporting = true;
         try
         {
-            var (export, error) = await InScopeAsync(services =>
-                BackupsAdmin.ExportAsync(services, Caller, _exportPassphrase, _exportConfirmation, _includeKeyRing, code, CancellationToken.None));
+            ExportReady? export = null;
+            var error = await ConfirmBox.RunAsync(Dialogs, async () =>
+            {
+                (export, var refused) = await InScopeAsync(services =>
+                    BackupsAdmin.ExportAsync(services, Caller, _exportPassphrase, _exportConfirmation, _includeKeyRing, null, CancellationToken.None));
+                return refused;
+            });
             await ReportAsync(error, null);
             if (error is not null)
             {

@@ -2,11 +2,13 @@
 @using HomePort.Web.Dock
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Identity
+@inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 
 @implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
+        <NavigationLock OnBeforeInternalNavigation="LeavingAsync" />
         <MudStack Spacing="3">
             @if (_managedLabels.Count > 0)
             {
@@ -44,20 +46,32 @@
                               HelperText="@($"At least {PasswordDialog.MinimumLength} characters")" />
             }
             <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(IsSelf || LevelFromShip)"
-                       HelperText="@(LevelFromShip ? "From their groups in SHIP" : IsSelf ? "You can't change your own group" : null)">
+                       HelperText="@(LevelFromShip ? "From their groups" : IsSelf ? "You can't change your own group" : null)">
                 @foreach (var group in Groups.Where(g => CallerIsAdmin || g.Id != GroupLevels.Admin || g.Id == Form.GroupId))
                 {
                     <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
                 }
             </MudSelect>
-            @if (NeedsProof)
+            @if (Promoting)
             {
-                <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="@(Promoting ? "Yes, give them admin rights" : "Yes, change how they sign in")" Why="@Why" OnEnter="SaveAsync" CanEnter="!_saving" />
+                <MudAlert Severity="Severity.Warning" Dense="true">Making someone @(_form.GroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin") gives them admin rights.</MudAlert>
             }
             @if (!IsNew)
             {
-                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (can't sign in until an admin unlocks it)" Color="Color.Warning" Disabled="IsSelf" />
-                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(BlockedReason is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {Auth.ShipDirectory.ShipMode.Describe(BlockedReason)}")" Color="Color.Error" Disabled="@(IsSelf || (BlockedReason is not null && Form.Disabled))" />
+                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="@(ShipLocked ? "Locked in HomePort too" : "Locked (can't sign in until an admin unlocks it)")" Color="Color.Warning" Disabled="IsSelf" aria-describedby="@(LockNote is null ? null : "user-lock-note")" />
+                @if (LockNote is { } lockNote)
+                {
+                    <MudText id="user-lock-note" Typo="Typo.body2" Class="ml-10 mud-text-secondary">@lockNote</MudText>
+                }
+                @if (ShipLocked)
+                {
+                    <ShipLockNote Unlock="ShipUnlock" />
+                }
+                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(NoEnable is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {NoEnable}")" Color="Color.Error" Disabled="@(IsSelf || (NoEnable is not null && Form.Disabled))" aria-describedby="@(DisableNote is null ? null : "user-disable-note")" />
+                @if (DisableNote is { } disableNote)
+                {
+                    <MudText id="user-disable-note" Typo="Typo.body2" Class="ml-10 mud-text-secondary">@disableNote</MudText>
+                }
             }
             @if (_surface is { } surface && _subject is not null)
             {
@@ -77,11 +91,16 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_saving || (NeedsProof && !_confirmReady))" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
     </DialogActions>
 </MudDialog>
 
 @code {
+    // A link in here was followed, and what was edited may go.
+    private bool _leaving;
+
+    private async Task LeavingAsync(LocationChangingContext context) => _leaving = await UnsavedDialogs.MayLeaveAsync(Dialogs, this, context);
+
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -117,9 +136,25 @@
     [Parameter]
     public bool LevelFromShip { get; set; }
 
-    /// <summary>Why SHIP gives this account no access (<c>ShipReasons</c>), or null. It can't be turned on here then.</summary>
+    /// <summary>Why this account can't be enabled here (<c>ShipEnable.Why</c>), or null.</summary>
     [Parameter]
-    public string? BlockedReason { get; set; }
+    public string? NoEnable { get; set; }
+
+    /// <summary>The account's API tokens that haven't ended.</summary>
+    [Parameter]
+    public int Tokens { get; set; }
+
+    /// <summary>It was SHIP that disabled them, so enabling leaves their API tokens as they are.</summary>
+    [Parameter]
+    public bool DisabledByShip { get; set; }
+
+    /// <summary>SHIP has locked them: that's another lock than the one here.</summary>
+    [Parameter]
+    public bool ShipLocked { get; set; }
+
+    /// <summary>Where the caller can unlock them in SHIP, if they may.</summary>
+    [Parameter]
+    public ShipLink? ShipUnlock { get; set; }
 
     /// <summary>The account's <c>User.DirectoryObjectId</c>, shown read-only.</summary>
     [Parameter]
@@ -140,22 +175,17 @@
     private IReadOnlyList<DockManageLink> _manage = [];
     private IReadOnlyList<SkippedValue> _skipped = [];
     private bool _saving;
-    private StepUpField? _field;
-    private bool _confirmReady;
-
-    // Making someone an Admin or Co-Admin, or changing how one signs in, is confirmed (UserFormSave.GuardAsync).
-    private bool NeedsProof => UserFormSave.NeedsProof(IsNew ? null : _before, _form);
-
-    private string Why => Promoting
-        ? $"Making someone {(_form.GroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin")} gives them admin rights, so confirm it's you."
-        : "This changes how an Admin or Co-Admin signs in, so confirm it's you.";
-
-    // The account as it was opened, for NeedsProof.
-    private User _before = new() { Username = string.Empty };
 
     private readonly FormSnapshot _opened = new(emptyIsNull: true);
 
-    public bool HasUnsavedEdits => _opened.IsDirty(_form);
+    public bool HasUnsavedEdits => !_leaving && _opened.IsDirty(_form);
+
+    // What the two switches do, while they can be used.
+    private string? LockNote => IsSelf || Form.Locked ? null : AccountEffects.Lock(Tokens);
+
+    private string? DisableNote => IsSelf ? null
+        : !Form.Disabled ? AccountEffects.Disable(Tokens)
+        : NoEnable is not null || DisabledByShip ? null : AccountEffects.Enable(Tokens);
 
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
@@ -177,7 +207,6 @@
             Locked = Form.Locked,
             Disabled = Form.Disabled,
         };
-        _before = new User { Username = Form.Username, Email = Form.Email, PrincipalName = Form.PrincipalName, OtherEmails = Form.OtherEmails, GroupId = Form.GroupId };
         _opened.Take(_form);
         _managedLabels = [.. Managed.Values.Distinct()];
     }
@@ -192,7 +221,7 @@
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _skipped = await SkippedValues.ForAsync(db, Form.Id, CancellationToken.None);
-        // Following SHIP, its card has a dialog of its own (ShipPersonDialog), and a local account is nobody in SHIP.
+        // Following SHIP, its card has a dialog of its own (ShipCardWindow), and a local account is nobody in SHIP.
         if (AuthenticationState is null || LevelFromShip || await Auth.ShipDirectory.ShipMode.AddressAsync(db, CancellationToken.None) is not null)
         {
             return;
@@ -238,14 +267,9 @@
         _saving = true;
         try
         {
-            _form.ConfirmCode = NeedsProof && _field is not null ? await _field.TakeCodeAsync() : null;
             if (await Save(_form))
             {
                 Dialog.Close(DialogResult.Ok(true));
-            }
-            else if (_field is not null)
-            {
-                await _field.RefreshAsync();
             }
         }
         finally

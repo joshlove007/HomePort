@@ -45,17 +45,17 @@ internal static partial class OidcFlow
     public static async Task<string> StartAsync(
         HttpContext http, OidcPreset preset, OidcProviderSettings provider, string? returnUrl, int? linkUserId, OidcStartOptions? options = null)
     {
-        var discoveryUrl = preset.DiscoveryUrlFor(provider) ?? throw new InvalidOperationException("No discovery URL configured.");
+        var discoveryUrl = preset.DiscoveryUrlFor(provider) ?? throw new OidcConfigurationException("HomePort has no discovery URL for the provider.");
         if (string.IsNullOrWhiteSpace(provider.ClientId))
         {
-            throw new InvalidOperationException("No client id configured.");
+            throw new OidcConfigurationException("HomePort has no client ID for the provider.");
         }
 
         var oidc = http.RequestServices.GetRequiredService<OidcHttp>();
         var discovery = await oidc.GetDiscoveryAsync(discoveryUrl, fresh: false, http.RequestAborted);
         if (discovery.MissingField() is { } missing)
         {
-            throw new InvalidOperationException($"Discovery document missing: {missing}");
+            throw OidcConfigurationException.Missing(missing);
         }
 
         var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
@@ -65,6 +65,8 @@ internal static partial class OidcFlow
             Recheck = options?.Recheck,
             Confirm = options?.Confirm,
             LinkTicket = options?.LinkTicket,
+            ChooseAccount = options?.ChooseAccount == true,
+            StayOnError = options?.StayOnError == true,
             SecondStepFor = options?.SecondStepFor,
             SecondStepKey = options?.SecondStepKey,
         };
@@ -118,14 +120,14 @@ internal static partial class OidcFlow
         }
         catch (OidcSignInException exception)
         {
-            LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.Message);
+            LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.LogText);
             if (OidcShipStep.Answered(http) is { } asked)
             {
                 return OidcShipStep.Failed(http, asked, exception);
             }
 
             // Linking starts again on the account page; signing in is already done.
-            return OidcErrors.Page(http, exception.Message, retry: http.Items.ContainsKey(typeof(AccountLinkEndpoints)) ? AccountLinkEndpoints.Section : null);
+            return OidcErrors.Page(exception, retry: http.Items.ContainsKey(typeof(AccountLinkEndpoints)) ? AccountLinkEndpoints.Section : null);
         }
     }
 
@@ -179,25 +181,44 @@ internal static partial class OidcFlow
             return Results.Redirect(await AccountLinkEndpoints.ToProviderAsync(http, linkPreset, linkConfig.GetProvider(providerId), retryTicket, chooseAccount: false));
         }
 
+        // An older SHIP has no page that shows who's signing in: it asks for the password instead, once.
+        if (firstUse && pending is { ChooseAccount: true } && query["error"].ToString() is "invalid_request" or "account_selection_required" &&
+            OidcPresets.Find(providerId) is { } chooserPreset)
+        {
+            var chooserConfig = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+            var chooser = chooserConfig.GetProvider(providerId);
+            if (chooserConfig.IsUsable(providerId))
+            {
+                try
+                {
+                    var discovery = await Client(http).GetDiscoveryAsync(chooserPreset.DiscoveryUrlFor(chooser) ?? string.Empty, fresh: false, cancellationToken);
+                    return Results.Redirect(await StartAsync(http, chooserPreset, chooser, pending.ReturnUrl, linkUserId: null, OidcChooser.Instead(discovery)));
+                }
+                catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new OidcProviderUnreachableException($"{chooserPreset.NameFor(chooser)} can't be reached right now. Try again in a moment.");
+                }
+            }
+        }
+
         if (!string.IsNullOrEmpty(query["error"]))
         {
+            if (firstUse && pending!.StayOnError)
+            {
+                // They cancelled: "Try again" shows the sign-in page, also when it normally goes to SHIP by itself.
+                OidcSetup.StayOnSignInPage(http);
+            }
+
             if (firstUse && pending!.SecondStepFor is not null)
             {
                 return OidcShipStep.Refused(http, pending, query["error_description"]);
             }
 
-            if (firstUse && pending is { Retried: true, LinkTicket: null } && query["error"] == "access_denied" &&
-                (await ShipMode.ProviderIdsAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)).Contains(providerId))
-            {
-                // HomePort asked SHIP for a second step (a link is retried for another reason, above), and this person has none there.
-                throw new OidcSignInException(OidcAssurance.NoSecondStepInShip(query["error_description"]));
-            }
-
-            // Only show the provider's own words for a sign-in this browser started, so a crafted link can't put
-            // arbitrary text on HomePort's page.
-            throw new OidcSignInException(firstUse
-                ? OidcErrors.ForAuthorizeError(query["error"].ToString(), query["error_description"])
-                : OidcErrors.ForAuthorizeError(query["error"].ToString(), null));
+            // This person has no second step at SHIP: HomePort asked for one (a link is retried for another reason, above), or
+            // SHIP wants one itself, the only time it gives a reason.
+            var noSecondStep = firstUse && query["error"] == "access_denied" &&
+                               (pending is { Retried: true, LinkTicket: null } || !string.IsNullOrWhiteSpace(query["error_description"]));
+            throw await OidcRefusals.ForAnswerAsync(http, providerId, noSecondStep, firstUse ? pending : null);
         }
 
         if (code.Length == 0 || state.Length == 0)
@@ -381,16 +402,16 @@ internal static partial class OidcFlow
         var step = OidcAssurance.Decide(provider, group, proved, pending.Retried, retryAcr is not null, hasCode, linkingAdmin);
         var info = OidcSessionInfo.From(
             providerId, redeemed.IdClaims, step == TwoFactorStep.Continue && provider.TrustProviderTwoFactor && proved ? OidcAssurance.ByProvider : null,
-            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null, now);
+            provider.KeepsIdTokenHint(await ShipSignIn.IsShipAsync(services, preset, cancellationToken)) ? OidcSessionInfo.ProtectIdToken(services, tokens.IdToken) : null, now);
         await services.GetRequiredService<OidcSignInTimes>().NoteAsync(preset, provider, info.TimeFault, pending.SecondStepFor is null ? OidcAnswer.SignIn : OidcAnswer.Confirmed, cancellationToken);
         switch (step)
         {
             case TwoFactorStep.RetryAtProvider:
-                return Results.Redirect(await StartAsync(http, preset, provider, pending.ReturnUrl, null, new OidcStartOptions(Prompt: redeemed.Discovery.SupportsPrompt("login") ? "login" : null, AcrValues: retryAcr, Retried: true)));
+                return Results.Redirect(await StartAsync(http, preset, provider, pending.ReturnUrl, null, new OidcStartOptions(Prompt: redeemed.Discovery.SupportsPrompt("login") ? "login" : null, AcrValues: retryAcr, Retried: true, StayOnError: pending.StayOnError)));
             case TwoFactorStep.Refuse:
                 await AuditAsync(db, now, user?.Id, user?.Username ?? newAccount!.Username, "signin.oidc-refused",
                     $"{providerId} didn't confirm a second sign-in step{(user is null ? "; no account was made" : null)}", cancellationToken);
-                throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, following));
+                throw await OidcRefusals.ForSecondStepAsync(http, preset, provider, following, pending.ReturnUrl);
             case TwoFactorStep.AskHomePortCode:
                 // Only an account with a code gets here, so never a new one.
                 return Results.Redirect(OidcTwoStep.Begin(http, user!, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
@@ -439,8 +460,9 @@ internal static partial class OidcFlow
     /// <see cref="OidcSignInException"/> when the account can't sign in any more, or the group it lands in needs a second
     /// step this sign-in didn't have.
     /// </summary>
+    /// <param name="code">HomePort's own code, when that was the second step.</param>
     internal static async Task<bool> FinishSignInAsync(
-        HttpContext http, User user, OidcSessionInfo info, Dictionary<string, string> providerTokens, OidcAccountUpdate account, string expectedStamp, CancellationToken cancellationToken)
+        HttpContext http, User user, OidcSessionInfo info, Dictionary<string, string> providerTokens, OidcAccountUpdate account, string expectedStamp, CancellationToken cancellationToken, string? code = null)
     {
         var services = http.RequestServices;
         var now = Now(http).UtcDateTime;
@@ -468,14 +490,19 @@ internal static partial class OidcFlow
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
-            throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, await ShipMode.IsOnAsync(db, cancellationToken)));
+            throw await OidcRefusals.ForSecondStepAsync(http, OidcPresets.Find(info.ProviderId)!, provider, await ShipMode.IsOnAsync(db, cancellationToken), returnUrl: null);
         }
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
+        await ShipMode.UseSecondStepAcrAsync(db, info.ProviderId, provider, cancellationToken);
         // The session and its sign-in entry are saved together, so the entry can name the session.
         var session = await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
             new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {info.ProviderId}" },
-            describe: session => info.ApplyTo(session, now));
+            describe: session =>
+            {
+                info.ApplyTo(session, now);
+                SignInProof.Began(session, user, now, code, provider.TwoFactorAcr);
+            });
         // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that ran meanwhile
         // can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
@@ -520,25 +547,21 @@ internal static partial class OidcFlow
     internal static async Task<Redeemed> RedeemAsync(HttpContext http, OidcConfig config, OidcPreset preset, OidcProviderSettings provider, OidcPending pending, string code)
     {
         var cancellationToken = http.RequestAborted;
-        var name = preset.NameFor(provider);
+        Task<OidcSender> WhoAsync() => OidcRefusals.WhoAsync(http, config, preset, provider);
         var client = Client(http);
         OidcDiscovery discovery;
         try
         {
             discovery = await client.GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, cancellationToken);
         }
-        catch (OidcConfigurationException exception)
-        {
-            throw new OidcSignInException(exception.Message);
-        }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            throw new OidcProviderUnreachableException($"{name}'s discovery document couldn't be read. Try again in a moment.");
+            throw OidcErrors.NoAnswer(exception, await WhoAsync());
         }
 
         if (discovery.MissingField() is { } missing)
         {
-            throw new OidcSignInException($"Discovery document missing: {missing}");
+            throw OidcErrors.NoAnswer(OidcConfigurationException.Missing(missing), await WhoAsync());
         }
 
         var clientId = provider.ClientId.Trim();
@@ -552,8 +575,9 @@ internal static partial class OidcFlow
         };
         await AddClientAuthenticationAsync(http, preset, provider, discovery, form);
 
-        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, cancellationToken);
+        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
+        await KnownIssuers.RememberAsync(http.RequestServices, http.RequestServices.GetRequiredService<HomePortDb>(), preset, provider, discovery.Issuer, cancellationToken);
         var claims = idClaims;
         // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone. So does a provider with
         // pinned keys: userinfo isn't signed, and a taken-over website could answer it with any groups or email it likes.
@@ -615,7 +639,7 @@ internal static partial class OidcFlow
     }
 
     /// <summary>Userinfo wins (§6.2 step 3), except for the claims that say who issued the token to whom.</summary>
-    private static JsonElement Merge(JsonElement idToken, JsonElement userInfo)
+    internal static JsonElement Merge(JsonElement idToken, JsonElement userInfo)
     {
         if (OidcHttp.StringOf(userInfo, "sub") != OidcHttp.StringOf(idToken, "sub"))
         {
@@ -662,7 +686,7 @@ internal static partial class OidcFlow
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
 internal sealed record OidcStartOptions(
     string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
-    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false, string? LinkTicket = null, int? SecondStepFor = null, string? SecondStepKey = null)
+    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false, string? LinkTicket = null, int? SecondStepFor = null, string? SecondStepKey = null, bool ChooseAccount = false, bool StayOnError = false)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";

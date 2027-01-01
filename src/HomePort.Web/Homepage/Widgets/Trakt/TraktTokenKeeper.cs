@@ -114,16 +114,17 @@ internal sealed partial class TraktTokenKeeper(IServiceScopeFactory scopes, Time
     /// <summary>
     /// Stores a new token pair and its expiry. With <paramref name="replacing"/>, only while the stored refresh token is
     /// still that one, so a renewal racing an admin linking another account never overwrites the new link. With
-    /// <paramref name="redirectUri"/> (linking), also the redirect URI they were issued for.
+    /// <paramref name="redirectUri"/> (linking), also the redirect URI they were issued for. Linking is somebody's change, so
+    /// it can be refused; a renewal is HomePort's own.
     /// </summary>
-    public async Task StoreAsync(TraktTokens tokens, string? replacing, string? redirectUri, CancellationToken cancellationToken, Func<HomePortDb, Task>? alsoInTransaction = null)
+    public async Task<AdminError?> StoreAsync(TraktTokens tokens, string? replacing, string? redirectUri, CancellationToken cancellationToken, Func<HomePortDb, Task>? alsoInTransaction = null)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
         var secrets = services.GetRequiredService<SecretStore>();
         var settings = services.GetRequiredService<SettingsStore>();
-        await AdminWrite.RunAsync(db, async () =>
+        async Task<AdminError?> SaveAsync()
         {
             if (replacing is not null && await secrets.GetAsync(TraktSettings.RefreshTokenSecret, cancellationToken) != replacing)
             {
@@ -146,7 +147,9 @@ internal sealed partial class TraktTokenKeeper(IServiceScopeFactory scopes, Time
             }
 
             return null;
-        }, cancellationToken);
+        }
+
+        return replacing is null ? await AdminWrite.RunAsync(db, SaveAsync, cancellationToken) : await AdminWrite.RunUpkeepAsync(db, SaveAsync, cancellationToken);
     }
 
     public void Dispose() => _renewing.Dispose();

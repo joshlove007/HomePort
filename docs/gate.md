@@ -85,8 +85,8 @@ the panel closes it, asking first if something changed; focus goes back to the b
   `/.homeport/` paths or the maintenance page. The app or the gate needs at least one LAN network.
 - **paths** (Sign-in only on some paths): only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
-  encoded slash, a backslash, `//`, a `;` parameter, `.` or `..` segments, trailing dots or spaces) counts as
-  protected.
+  encoded slash, a backslash, `//`, a `;` parameter, a control character, `.` or `..` segments, trailing dots or
+  spaces) counts as protected.
 - **open** (Anyone on the internet, no sign-in): everyone reaches the app, signed in or not, on the LAN or off it. For
   apps with a sign-in of their own that you want behind HomePort's address anyway (Jellyfin, Immich, Plex, a camera
   page). The app is never told who someone is: no `Remote-*` headers, even for someone signed in to HomePort. Everything
@@ -138,11 +138,11 @@ other changes still works; only adding a new entry like them is refused.
 ### Security alerts
 
 Changing who can reach an app without signing in raises a [security alert](development.md#security-alerts), whatever
-made the change: the gate page, the tab editor, the admin API, an import or an approved plan (those don't ask first;
-an API has no dialog). Both follow the "An app or a path of one was made public" switch on Admin > Security alerts.
+made the change: the gate page, the tab editor, the admin API, an import or an approved plan. The alert and the question
+before saving use the same comparison. All of them follow the "An app or a path of one was made public" switch on Admin > Security alerts.
 
 - **An app was made public: tv.example.com** (audited as `gate.app.public`): a new app that is public, or an app that
-  becomes so: Anyone on the internet, no sign-in, or Sign-in only on some paths without `/`.
+  becomes so, also by being turned on: Anyone on the internet, no sign-in, or Sign-in only on some paths without `/`.
 - **A path on tv.example.com was made public: /api** (audited as `gate.app.public-paths`): a save that leaves a path
   reachable without signing in that wasn't before, while the app as a whole doesn't become public: a
   [path rule](#path-rules) added or changed to **Public**, or a sign-in rule or **Sign-in only on some paths** entry
@@ -151,6 +151,14 @@ an API has no dialog). Both follow the "An app or a path of one was made public"
   app that already was public everywhere, and rules on a `lan-only` app (they never reach past the LAN) don't alert.
   Several paths opened in one save are one alert ("Paths on tv.example.com were made public: /api, /media"), naming
   up to three; a path that looks like it holds a secret (a webhook token) is counted but never named.
+- **A path on tv.example.com may now open without signing in: /api** (audited as `gate.app.maybe-public-paths`): some of
+  the app's rules differ only in capitals (`/Feed` and `/feed/admin`), or have letters whose capitals HomePort can't
+  compare (`/über`), so it can't tell whether the change opened anything. It stays quiet when the rules show that nothing
+  did. Writing each path the same way everywhere, in plain letters where you can, avoids it. When the same save surely
+  opened another path, it's one alert and one `gate.app.public-paths` entry that names both, apart.
+
+A changed rule or path that opens something on the LAN only raises no alert. The audit log names the path
+(`gate.app.lan-paths`). One that was open on the LAN already and now opens to everyone does alert.
 
 ### Path rules
 
@@ -261,6 +269,18 @@ server could otherwise replace or plant HomePort's session for the whole domain 
 once an hour per app, naming the kind of cookie, never its value. This only covers apps behind the gate: an app your
 reverse proxy serves directly can still set cookies for the whole domain, so keep the
 [host-only cookie](#host-only-cookie) in mind for apps you don't trust.
+
+### The address the app gets
+
+The app gets the path the browser asked for, with `.` and `..` parts resolved first, as browsers and servers do. An encoded
+slash stays encoded (`/api/queues/%2F/orders` in RabbitMQ, `/@scope%2Fname` in an npm registry, project paths in GitLab's
+API). For [path rules](#path-rules) and **Sign-in only on some paths** such a path can be read in more than one way, so it
+needs everything any of them asks for.
+
+When the app is a folder on its server (the backend address has a path, like `http://server/books`) or keeps its path on
+HomePort's address, its paths have to stay in there. A path that still has a `..` part however a server reads it, such as
+`/..%2Fadmin`, gets a `400` and never reaches the app. Dots inside a name (`/a..b`) are fine. A
+[forward-auth check](forward-auth.md#one-apps-rules) for such an app answers `403` for it.
 
 Gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them. That includes open `paths` pages asked for by someone signed in (the app gets their
@@ -1037,11 +1057,25 @@ stricter access mode, allow list or path rule, and an app that was turned off, r
   when the app is off or in maintenance. If the browser doesn't answer, the connection is cut after 5 seconds. Anything
   else is cut off, so a download shows as failed, never as complete. Ordinary requests less than 5 seconds old get
   to finish first. A reconnect is checked like any new request.
+- **When HomePort itself stops,** for an update or a restart: see [Updates and restarts](#updates-and-restarts).
 - **When HomePort can't read its database**, or it takes longer than 10 seconds, nobody is cut off for their sign-in.
   HomePort logs a warning, tries again about every 5 seconds, and ends what it has to once it can read again. Changes to the
   app's own rules that HomePort already knows about still apply meanwhile.
 - **With forward auth** your own reverse proxy holds the connections, so HomePort can't end them. They stay open until
   either side closes them or the proxy's timeout does.
+
+### Updates and restarts
+
+Apps behind the gate can't be reached while HomePort updates or restarts, so it stops quickly:
+
+- **WebSockets and server-sent events** end at once. A WebSocket gets close code `1001`, "HomePort is restarting", and a
+  second to answer. Most apps connect again by themselves, and so do HomePort's own pages.
+- **Anything else,** a page, an upload, a download or a long poll, gets 5 seconds and is then cut off. A download shows as
+  failed, never as complete.
+- **What HomePort is saving** is saved as a whole or not at all, with its audit entry. The access log gets 2 seconds to write
+  the lines that are still waiting. An email that's still waiting to be sent is lost, as it always was.
+
+With nothing that hangs, HomePort stops in under 10 seconds, the time `docker stop` gives a container by default.
 
 ### Uploads
 
@@ -1087,7 +1121,7 @@ app's prefix) to standard output, where `docker logs homeport` shows it:
   is HomePort's answer (`200`, `401`, `302`, `403`, `503`), `bytes` is `0`. Plain group checks aren't logged.
 - Lines are queued in memory and written by one background task: a request never waits for the console, nothing goes
   to the database. If standard output can't keep up (more than 10,000 lines queued), lines are dropped and a warning
-  says how many.
+  says how many. When HomePort stops, the lines still queued get 2 seconds; a warning says how many didn't make it.
 - Rotation is Docker's (`max-size` in the compose file). Turn it off again by removing the variable.
 
 ## Unknown hosts
@@ -1398,7 +1432,8 @@ What the API refuses, as the editor does:
   the same one, would publish that one); turning an app back on; turning `identityHeaders` on (the app then trusts
   who HomePort says is signed in; turning it off is Normal); any change to `headerRules`; and the gate's own
   settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
-  the page, and [confirms it's them](sso.md#what-else-asks-for-it) for a new app, another host or address, or more passed on to the app. Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
+  the page, and [confirms it's them](sso.md#what-else-asks-for-it) for a new app, another host or address, more passed on to the app, or a change to who
+  opens it without signing in (its mode, a path that somebody now reaches without, its own LAN networks). Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
   needs `gate:write`. Maintenance is read-only through the API; change it on Admin > Gate. A preview tells you up front: `highRisk: true`.
 - **Owners.** A token limited to one owner (Rigging's) only changes that owner's apps (`403` `owner.not-yours`), and
   apps it imports belong to that owner.

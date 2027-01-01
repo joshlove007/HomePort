@@ -89,7 +89,7 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// <summary>What HomePort knows about the account and SHIP about the person, so an Admin can tell whether they're the same.</summary>
     public string? Compare { get; init; }
 
-    /// <summary>An Admin disabled the account by hand, and only its user name is the same. It stays disabled, and nobody gets it.</summary>
+    /// <summary>An Admin disabled the account by hand, and only its user name is the same. It stays disabled, and nobody gets it until an Admin ticks that it's theirs and enables it.</summary>
     public bool IsNobodys { get; init; }
 
     /// <summary>The level an account that gets its access back had before.</summary>

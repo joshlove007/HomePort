@@ -48,6 +48,11 @@ internal static class MaintenanceCompatEndpoints
             return OrganizrResponse.Error("That's a lot of backups. Try again in a few minutes.", StatusCodes.Status429TooManyRequests);
         }
 
+        if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         BackupFile backup;
         try
         {
@@ -70,6 +75,11 @@ internal static class MaintenanceCompatEndpoints
 
     private static async Task<IResult> DeleteBackupAsync(string filename, HttpContext http, HomePortDb db, TimeProvider time)
     {
+        if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         if (!DatabaseBackups.Delete(db, filename))
         {
             return OrganizrResponse.Error("Backup not found", StatusCodes.Status404NotFound);
@@ -86,6 +96,11 @@ internal static class MaintenanceCompatEndpoints
         if (!DatabaseJournal.Modes.Contains(mode, StringComparer.Ordinal))
         {
             return OrganizrResponse.Error("option is invalid, use WAL or DELETE", StatusCodes.Status422UnprocessableEntity);
+        }
+
+        if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
         }
 
         string before, now;

@@ -22,7 +22,7 @@
 
         @if (_linkedSince is { } since)
         {
-            <p>Your Plex account is linked (since @since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)).@(_enabled ? " When you sign in, HomePort signs Plex Web in for you where it can." : "")</p>
+            <p>Your Plex account is linked (since @AccountTime.Day(since)).@(_enabled ? " When you sign in, HomePort signs Plex Web in for you where it can." : "")</p>
             <form method="post" action="@PlexSso.UnlinkPath" class="hp-account-form" data-enhance="false">
                 <AntiforgeryToken />
                 <div class="hp-account-actions">

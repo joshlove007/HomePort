@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Users.Identity;
 
 namespace HomePort.Tests.Oidc;
 
@@ -85,7 +86,62 @@ public sealed class OidcAdminRightsTests
     }
 
     [Fact]
-    public void It_doesnt_ask_when_nobody_gains_anything()
+    public void Every_setting_is_asked_about_or_known_to_give_nobody_rights()
+    {
+        // A new setting makes this fail: decide whether it can change who somebody is, their groups or what those give. If it
+        // can, it belongs in OidcAdminRights; if it can't, here.
+        Assert.Equal(
+            [nameof(OidcSettings.AutoRedirect), nameof(OidcSettings.AutoRedirectLogoutUrl), nameof(OidcSettings.AutoRedirectProvider)],
+            Silent((shared, _) => shared));
+        Assert.Equal(
+            [
+                nameof(OidcProviderSettings.BackChannelChosen), nameof(OidcProviderSettings.BackChannelLogout), nameof(OidcProviderSettings.ClientAuth),
+                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.Name),
+                nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
+                nameof(OidcProviderSettings.TwoFactor), nameof(OidcProviderSettings.TwoFactorAcr),
+            ],
+            Silent((_, provider) => provider));
+
+        static string[] Silent(Func<OidcSettings, OidcProviderSettings, object> which)
+        {
+            var type = which(new(), new()).GetType();
+            return [.. type.GetProperties().Where(p => p.CanWrite).Where(property =>
+            {
+                var before = Linking();
+                var after = Linking((shared, provider) =>
+                {
+                    var target = which(shared, provider);
+                    property.SetValue(target, Other(property.PropertyType, property.GetValue(target), property.Name));
+                });
+                // One way round is enough: a switch may only give rights when it goes on.
+                return Ask(before, after) is null && Ask(after, before) is null;
+            }).Select(p => p.Name).Order(StringComparer.Ordinal)];
+        }
+
+        static object? Other(Type type, object? value, string name) => value switch
+        {
+            _ when type == typeof(int?) => GroupLevels.CoAdmin,
+            bool on => !on,
+            int number => number + 1,
+            Dictionary<string, int> => new Dictionary<string, int> { ["Staff"] = GroupLevels.Admin },
+            IdentityMapping => new IdentityMapping { Email = "other" },
+            _ when name == nameof(OidcProviderSettings.UpdateGroupsOnLogin) => OidcProviderSettings.UpdateOn,
+            _ when type == typeof(string) => "other",
+            _ when type == typeof(List<string>) => new List<string> { "other" },
+            _ when type == typeof(DateOnly?) => new DateOnly(2030, 1, 1),
+            _ when type == typeof(DateTime?) => new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            _ => throw new InvalidOperationException($"{name} is a {type}: say here what to change it to."),
+        };
+
+        static OidcConfig Linking(Action<OidcSettings, OidcProviderSettings>? edit = null) => Config((shared, provider) =>
+        {
+            (shared.GroupMappings, provider.LinkAdmins) = (Owners, true);
+            edit?.Invoke(shared, provider);
+        });
+    }
+
+    [Fact]
+    public void It_doesnt_ask_about_the_few_changes_that_raise_nobody()
     {
         var owners = Config((shared, _) => shared.GroupMappings = Owners);
 
@@ -112,7 +168,185 @@ public sealed class OidcAdminRightsTests
         var lowest = Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode) = (two, OidcSettings.ModeLowest));
         var highest = Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode) = (two, OidcSettings.ModeHighest));
         Assert.NotNull(Ask(lowest, highest));
-        Assert.Null(Ask(highest, lowest));
+        // Also where it happens to give less: only the short list goes without the question.
+        Assert.NotNull(Ask(highest, lowest));
+    }
+
+    [Theory]
+    [InlineData(OidcSettings.ModeLowest)]
+    [InlineData(OidcSettings.ModeFirst)]
+    [InlineData(OidcSettings.ModeHighest)]
+    public void Taking_away_an_ordinary_mapping_asks_while_another_gives_admin_rights(string mode)
+    {
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode, shared.UpdateGroupsOnLogin) = (mappings, mode, true));
+        var both = With(new() { ["Owners"] = GroupLevels.Admin, ["Friends"] = GroupLevels.User });
+
+        Assert.NotNull(Ask(both, With(Owners)));
+        Assert.NotNull(Ask(both, With(new() { ["Owners"] = GroupLevels.Admin, ["Family"] = GroupLevels.User })));
+        // The other way round it only gets less.
+        Assert.Null(Ask(With(Owners), both));
+        Assert.Null(Ask(both, both));
+    }
+
+    [Fact]
+    public void Taking_away_a_co_admin_mapping_can_make_somebody_an_admin()
+    {
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode) = (mappings, OidcSettings.ModeLowest));
+
+        Assert.Contains("starts as an Admin", Ask(With(new() { ["Owners"] = GroupLevels.Admin, ["Staff"] = GroupLevels.CoAdmin }), With(Owners)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Taking_away_a_mapping_asks_when_everybody_else_gets_admin_rights()
+    {
+        OidcConfig With(Dictionary<string, int> mappings, string claim = "groups") =>
+            Config((shared, _) => (shared.GroupMappings, shared.DefaultGroupId, shared.GroupClaim) = (mappings, GroupLevels.CoAdmin, claim));
+        Dictionary<string, int> friends = new() { ["Friends"] = GroupLevels.User };
+
+        Assert.Contains("no mapping matches starts as a Co-Admin", Ask(With(friends), With([])), StringComparison.Ordinal);
+        Assert.NotNull(Ask(With(friends), With(friends, "roles")));
+        Assert.Null(Ask(With([]), With(friends)));
+    }
+
+    [Theory]
+    [InlineData("/guests/admins")]
+    [InlineData("guests/admins")]
+    [InlineData("DOMAIN\\admins")]
+    [InlineData("admins@example.com")]
+    [InlineData("/guests/DOMAIN\\admins@example.com")]
+    public void Taking_away_a_more_specific_name_asks_in_every_mode(string specific)
+    {
+        foreach (var mode in new[] { OidcSettings.ModeHighest, OidcSettings.ModeLowest, OidcSettings.ModeFirst })
+        {
+            OidcConfig With(Dictionary<string, int> mappings) =>
+                Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode, shared.UpdateGroupsOnLogin) = (mappings, mode, true));
+            var both = With(new() { [specific] = GroupLevels.User, ["admins"] = GroupLevels.Admin });
+            var one = With(new() { ["admins"] = GroupLevels.Admin });
+
+            Assert.Contains("everyone in \"admins\" becomes an Admin", Ask(both, one), StringComparison.Ordinal);
+            Assert.Null(Ask(one, both));
+            Assert.Null(Ask(both, both));
+        }
+    }
+
+    [Fact]
+    public void Taking_away_a_name_asks_however_a_value_was_read()
+    {
+        // "/owners@example.com/staff" is looked up as its last part, and then as what comes before the @.
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode) = (mappings, OidcSettings.ModeHighest));
+        Dictionary<string, int> owners = new() { ["/owners"] = GroupLevels.Admin };
+        Dictionary<string, int> both = new(owners) { ["staff"] = GroupLevels.User };
+        Assert.Equal(GroupLevels.User, GroupMapper.Map(["/owners@example.com/staff"], both, OidcSettings.ModeHighest));
+        Assert.Equal(GroupLevels.Admin, GroupMapper.Map(["/owners@example.com/staff"], owners, OidcSettings.ModeHighest));
+
+        Assert.Contains("\"/owners\" starts as an Admin", Ask(With(both), With(owners)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_mapping_to_a_group_thats_gone_only_goes_without_the_question_unchanged()
+    {
+        // Its number still counts when the highest is picked, and then it gives the default group.
+        static OidcConfig With(int owners) => Config((shared, _) =>
+            (shared.GroupMappings, shared.GroupMappingMode, shared.DefaultGroupId) = (new() { ["Owners"] = owners, ["Friends"] = 77 }, OidcSettings.ModeHighest, GroupLevels.Admin));
+
+        Assert.Null(Ask(With(GroupLevels.CoAdmin), With(GroupLevels.CoAdmin)));
+        Assert.NotNull(Ask(With(GroupLevels.CoAdmin), With(GroupLevels.User)));
+    }
+
+    [Fact]
+    public void While_a_provider_links_admins_anything_that_kept_one_out_or_lowered_them_asks()
+    {
+        static OidcConfig With(Action<OidcSettings, OidcProviderSettings>? edit = null) => Config((shared, provider) =>
+        {
+            (shared.GroupMappings, shared.UpdateGroupsOnLogin, provider.LinkAdmins, provider.TrustUsernames) = (new() { ["Friends"] = GroupLevels.User }, true, true, true);
+            edit?.Invoke(shared, provider);
+        });
+
+        Assert.Null(Ask(With(), With()));
+        Assert.Null(Ask(With(), With((_, provider) => provider.Name = "Our sign-in")));
+        Assert.Null(Ask(With(), With((_, provider) => provider.LinkAdmins = false)));
+        Assert.NotNull(Ask(With(), With((shared, _) => shared.GroupMappings = [])));
+        Assert.NotNull(Ask(With(), With((shared, _) => shared.UpdateGroupsOnLogin = false)));
+        Assert.NotNull(Ask(With(), With((_, provider) => provider.TrustUsernames = false)));
+        Assert.NotNull(Ask(With(), With((_, provider) => provider.Scopes = ["openid", "email"])));
+    }
+
+    [Fact]
+    public void Names_that_only_meet_in_one_value_ask_too()
+    {
+        // DOMAIN\admins@example.com is looked up as admins@example.com before DOMAIN\admins.
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, _) => (shared.GroupMappings, shared.GroupMappingMode) = (mappings, OidcSettings.ModeHighest));
+        Dictionary<string, int> one = new() { ["DOMAIN\\admins"] = GroupLevels.Admin };
+
+        Assert.NotNull(Ask(With(new(one) { ["admins@example.com"] = GroupLevels.User }), With(one)));
+    }
+
+    [Fact]
+    public void Letting_a_provider_link_admins_by_itself_asks()
+    {
+        OidcConfig With(bool link, bool trust = false, bool on = true) =>
+            Config((shared, provider) => (shared.Enabled, provider.LinkAdmins, provider.TrustUsernames) = (on, link, trust));
+
+        Assert.StartsWith("With these settings, whoever has an Admin's or Co-Admin's user name or email at Single sign-on can sign in as them. Admins control",
+            Ask(With(false), With(true)), StringComparison.Ordinal);
+        Assert.NotNull(Ask(With(true), With(true, trust: true)));
+        Assert.NotNull(Ask(With(true, on: false), With(true)));
+        Assert.NotNull(Ask(With(true, trust: true), With(true)));
+        Assert.Null(Ask(With(false), With(true, on: false)));
+    }
+
+    [Fact]
+    public void Finding_admins_by_their_email_asks_when_a_provider_links_them()
+    {
+        OidcConfig With(bool email, bool link = true) => Config((shared, provider) => (shared.LinkExistingUsers, provider.LinkAdmins) = (email, link));
+
+        Assert.Contains("can sign in as them", Ask(With(false), With(true)), StringComparison.Ordinal);
+        Assert.Null(Ask(With(true), With(false)));
+        Assert.Null(Ask(With(false, link: false), With(true, link: false)));
+    }
+
+    [Fact]
+    public void Another_client_or_another_way_to_hear_of_groups_is_asked_about_as_other_people()
+    {
+        OidcConfig With(Action<OidcProviderSettings>? edit = null, string preset = Generic)
+        {
+            var provider = new OidcProviderSettings { Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration" };
+            edit?.Invoke(provider);
+            return new(new OidcSettings { Enabled = true, GroupMappings = Owners }, new Dictionary<string, OidcProviderSettings> { [preset] = provider });
+        }
+
+        Assert.Contains("\"Owners\"", Ask(With(), With(p => p.ClientId = "other")), StringComparison.Ordinal);
+        Assert.Null(Ask(With(), With(p => p.ClientId = " homeport ")));
+        Assert.NotNull(Ask(With(), With(p => p.Scopes = ["openid", "profile", "email", "memberships"])));
+        Assert.NotNull(Ask(With(), With(p => p.Scopes = ["openid", "profile"])));
+        Assert.Null(Ask(With(), With(p => p.Scopes = ["email", "profile", "openid"])));
+        // With pinned keys only the signed token counts, without them the unsigned answer wins: either may name other groups.
+        Assert.NotNull(Ask(With(p => p.PinnedKeys = ["key"]), With()));
+        Assert.NotNull(Ask(With(), With(p => p.PinnedKeys = ["key"])));
+        Assert.NotNull(Ask(With(p => p.PinnedKeys = ["key"]), With(p => p.PinnedKeys = ["key", "another"])));
+        Assert.Null(Ask(With(p => p.PinnedKeys = ["key", "another"]), With(p => p.PinnedKeys = ["key"])));
+        Assert.NotNull(Ask(With(p => p.IdTokenOnly = true, OidcPresets.Entra), With(preset: OidcPresets.Entra)));
+        Assert.NotNull(Ask(With(preset: OidcPresets.Entra), With(p => p.IdTokenOnly = true, OidcPresets.Entra)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Pinning_keys_or_not_asks_when_a_provider_links_admins(bool pin)
+    {
+        static OidcConfig With(bool pinned, bool link = true) => Config((_, provider) => (provider.LinkAdmins, provider.PinnedKeys) = (link, pinned ? ["key"] : []));
+
+        Assert.Contains("can sign in as them", Ask(With(!pin), With(pin)), StringComparison.Ordinal);
+        Assert.Null(Ask(With(!pin, link: false), With(pin, link: false)));
+    }
+
+    [Fact]
+    public void Asking_for_the_email_or_not_asks_when_a_provider_links_admins()
+    {
+        static OidcConfig With(params string[] scopes) => Config((_, provider) => (provider.LinkAdmins, provider.Scopes) = (true, [.. scopes]));
+
+        Assert.Contains("can sign in as them", Ask(With("openid"), With("openid", "email")), StringComparison.Ordinal);
+        Assert.NotNull(Ask(With("openid", "email"), With("openid")));
     }
 
     [Fact]

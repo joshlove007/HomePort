@@ -208,7 +208,7 @@ with **Link my account** and **Unlink**. The buttons on the admin pages lead the
   linked before this session. An Admin or Co-Admin whose single sign-on confirms sensitive actions needs that, with its
   second step, or a HomePort code; a password alone isn't enough. Someone with none of these (Plex only) signs out and in
   again and has 10 minutes. A code or a fresh sign-in at a provider counts for one
-  link or unlink. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
+  link or unlink. **Confirm it's you** (Admin > Sign-in) doesn't turn this off, and its hours don't count here.
 - **HomePort asks the provider which account to use** (`prompt=select_account`, else `login`) and then shows the name and
   address it found. Nothing is linked before **Link this account**. A provider may ignore the prompt and use the account
   the browser is signed in with; then cancel, sign out there and start again.
@@ -296,9 +296,16 @@ The last Admin from SHIP never stops being one without an Admin's yes either. Ea
 
 **Somebody who was shut out and comes back** gets what SHIP gives them now, not what they had.
 
-**An account you disable by hand** stays disabled, whatever SHIP says. **An old account that was nobody's in SHIP** may
+**An account you disable by hand** stays disabled, whatever SHIP says. When SHIP disables or deletes them too, their
+sessions end, and it can only be enabled again once SHIP lets them in. **Enabling** goes by what SHIP last said, and says no,
+with the reason, when that isn't clear: SHIP gives them no access, only the user name ties them to somebody there, or a
+linked group is missing. They sign in again, with SHIP's level if it's lower now. A better level and new names come with the
+next read. **An old account that was nobody's in SHIP** may
 have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
-person. Until then nobody gets in with it.
+person. Until then nobody gets in with it. **A disabled account** that only its user name ties to somebody in SHIP is
+listed there too. Ticking it only links the two: it stays disabled, with the level it has, until you enable it. A
+tick stands for the account and the SHIP person shown with it. When somebody on the list changed in SHIP meanwhile, HomePort
+asks you to look again.
 
 ### SHIP's pages and cards in HomePort
 
@@ -307,19 +314,27 @@ do there happens in SHIP:
 
 - Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
   card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
+- SHIP and HomePort each have a lock of their own. The menu's **Unlock…** takes away SHIP's, and **Unlock in HomePort…** and
+  **Enable in HomePort…** take away what an Admin set in HomePort; they show only when there's something to take away.
+  Without SHIP the menu has them too, as **Unlock…** and **Enable…**. Somebody SHIP gives no
+  access, or no clear answer about, can't be enabled in HomePort, whichever of the two disabled them first, and also not
+  while SHIP is down. The menu says why.
 - Press a SHIP group's name to see it in SHIP's card. This needs the **Group editor card** (SHIP 1.5.5 or newer).
-- **Edit**, **Add user**, a group's **Edit and members** and **Add group in SHIP** open SHIP's own page in its tab, with
+- **Edit**, **Add user**, a group's **Edit and members** and **Add a group of people** open SHIP's own page in its tab, with
   a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
-- People in SHIP who have no HomePort account are listed below the accounts, and SHIP's groups with their members below
-  HomePort's own.
-- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to SHIP's own page. When
-  SHIP's admin hasn't allowed **Account and password pages** in HomePort, passwords are changed in SHIP's own window.
+- People in SHIP who have no HomePort account are listed below the accounts (**People without a HomePort account**), and
+  SHIP's groups with their members below HomePort's own (**Groups of people**).
+- Somebody without these buttons gets a quiet line instead that says where it's done, and what to do to get them.
+- Everybody's own **Account** page shows SHIP's profile and password cards, always with a link to the whole page (**View
+  your full profile**, **Open the full password page**). When SHIP's admin hasn't allowed **Account and password pages**
+  in HomePort, passwords are changed in SHIP's own window.
 
 When you come back, HomePort asks SHIP again at once and once more after about 10 seconds, because SHIP keeps an answer
-for that long. You only see **Checking with SHIP** when SHIP takes longer than a second to answer. A newer SHIP that may tell HomePort about changes (**News
-of changes** when you dock it) makes HomePort ask right after something was saved there. While SHIP can't be reached the
-lists stay as they were, and HomePort tries again after longer and longer waits, or when an admin comes back to the page.
-The reason is above the list until a read works again (on a phone, **More** shows all of it).
+for that long. You only see **Checking for changes** when SHIP takes longer than a second to answer. A newer SHIP that
+may tell HomePort about changes (**News of changes** when you dock it) makes HomePort ask right after something was
+saved there. While SHIP can't be reached the lists stay as they were, and HomePort tries again after longer and longer
+waits, or when an admin comes back to the page. The reason is above the list until a read works again (on a phone,
+**More** shows all of it).
 
 Who sees what:
 
@@ -403,7 +418,11 @@ reads again, up to three times.
   two-factor** says. When somebody needs one and SHIP didn't confirm it, whoever has a HomePort code is asked for that.
   Somebody who lost their authenticator app can choose **Use SHIP's second step instead** there: SHIP asks them to sign
   in again with it, and only that same person with a second step gets in. Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
-  Somebody who has no second step in SHIP either is told to set one up there.
+  Somebody who has no second step in SHIP either gets a page with two buttons: **Set it up in SHIP** opens their profile
+  on SHIP's saved address in a new tab (by itself, so "Always open SHIP inside HomePort" doesn't send them back), and
+  **Sign in again** goes on to the page they were after.
+- When SHIP can't be reached, can't reach its directory or doesn't accept HomePort, the page says so and links to the
+  Local account.
 - A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
   names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.
 - When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
@@ -517,13 +536,21 @@ it has passed its second step: one refused or sent back to the provider leaves n
    more with `acr_values` and `prompt=login` (left out when the provider's `prompt_values_supported` lacks `login`).
 2. Otherwise, or if the second answer still proves nothing, HomePort asks for the person's own HomePort two-factor code
    if they set one up (Account › Security).
-3. Otherwise the sign-in is refused with a message saying what to do. No session is created. The audit log records
+3. Otherwise the sign-in is refused with a message saying what to do, with a link to SHIP's security page when it was
+   SHIP. No session is created. The audit log records
    `signin.oidc-refused`.
 
 **Trust the provider's two-factor** (on by default): when the provider proved a second step, HomePort doesn't ask for
 its own code for that sign-in. When it's off, only HomePort's own code counts, and people who set one up are asked for
 it after every sign-in with that provider. Before this setting existed, HomePort never asked for its own code after a
 single sign-on; with the defaults it still doesn't.
+
+**With another address, tenant or client** for a provider, HomePort switches off what you trusted the old one with: this
+switch, linking admins automatically, linking people by user name, and the `acr` value that means multi-factor (SHIP's `mfa`
+stays). The page says so before and after saving; a change through `PUT /api/v2/config` names it in the audit log, and an Organizr
+import in its report. Turn them on again if you trust the new one too. Pinned keys stay. Another way
+to write the same address isn't a move, and neither is a first setup, from no address or no client ID. When that
+second step is the only thing that lets any Admin in, the move is refused until there's another way, such as the Local account.
 
 When the provider did the second step, **Account › Security** says *Two-step verification: done at {provider}* for
 that session.
@@ -547,34 +574,59 @@ Provider notes:
 
 ## Confirming sensitive actions
 
-Some actions ask a signed-in Admin to confirm it's them, however old their session is: turning on
-[Apply without approval](admin-api.md#apply-without-approval), making or extending an
-[`admin:high`](admin-api.md#adminhigh) token, letting a token [never expire](api-tokens.md#tokens-that-never-expire), [approving a High-risk plan](admin-api.md#approving-an-agents-plan), and
-loosening these settings, and the sign-in changes [below](#what-else-asks-for-it). **Admin > Sign-in > Confirming
-sensitive actions** (Admins only) sets how:
+**Admin > Sign-in > Confirm it's you** (Admins only) decides when HomePort asks a signed-in Admin or Co-Admin to confirm
+it's them. It's one setting for the whole install:
 
-- **Ask for a second factor** (on by default). Off: approving a High-risk plan, HomePort's address, its https and its
-  certificates take your password or a fresh sign-in instead of a second step, like everything [below](#what-else-asks-for-it).
-- **Accept single sign-on MFA instead of a HomePort code** (on by default), and how long it **counts for**: 15 minutes,
-  1 hour (default), 12 hours or the whole session.
+- **Confirm it's you before sensitive changes** (on by default). On, you confirm once and then not again for 8 hours. Set
+  the hours from 1 to 24. They count from that moment and using HomePort doesn't make them longer. Off, HomePort never asks:
+  **anybody using a browser where an Admin is signed in can then change everything, including making new Admins.**
+- **What asks**: each group of changes [below](#what-else-asks-for-it) has its own choice. **Follow the setting** is the
+  default. **Every time** asks each time, also within the hours; *API tokens that may do a lot* and *Changes other apps ask
+  for* start there. **Don't ask** never asks for that group.
+- **A password isn't enough for what can do most** (on by default): addresses, https, certificates, API tokens that may do
+  a lot and High-risk plans then take a HomePort code or single sign-on with a second step.
+- **Single sign-on's second step counts, instead of a HomePort code** (on by default).
 
-A HomePort two-factor code always works for someone who has one. Save stays off until you've confirmed, and a refused
-confirmation (a mistyped code, say) keeps what you typed so you can confirm again.
+After an update from a version without this setting it's on, every 8 hours, with each group at its default.
 
-Single sign-on counts only when all of these hold:
+**The question is a box on the page.** You give your code or password there, or confirm at your provider in a small
+window, and what you were doing goes on by itself. Nothing you typed is lost, and several steps in a row ask once. If the
+window is blocked or scripts are off, HomePort's own page (`/account/confirm`) does the same.
+
+**The hours belong to one session** and are kept on the server. They end when you sign out or are signed out, when your
+password or second factor changes, when your level changes, and when you're locked or disabled: let back in, you confirm
+again. Another browser asks for itself. API tokens and the Organizr
+API key never have them.
+
+**Signing in with a second step counts as confirming**, from the moment of that sign-in: a HomePort code you entered, or a
+provider that says it asked for one. A password alone doesn't, nor does a remembered device that skipped the code.
+
+What the setting never changes: the second factor at sign-in, who may do what, and the audit log.
+
+A provider's second step counts only when all of these hold:
 
 - the session is live and yours, and its second step was done at the provider (at sign-in, or confirmed since);
 - the provider is enabled, has **Trust the provider's two-factor** on, its settings haven't been saved since the session
   began (sign out and back in after changing them), and your identity there was linked before the session began;
-- you signed in there within the window: the ID token's `auth_time`, or when it has none, the moment you signed in to
-  HomePort (or confirmed). A re-check that comes back without a second step doesn't move it.
+- HomePort knows that your link there is to this provider as it's set up now. It remembers who the provider is, so an outage
+  doesn't matter unless its address, tenant or client was changed just before;
+- the provider says so itself: `mfa` in the ID token's `amr`, or the **acr value** set on the provider's page. For signing in
+  HomePort also takes `pwd` with `otp`, `hwk`, `swk`, `fido` or `sms` as a second step, but not here. When a provider only
+  sends that, the box says so and offers a HomePort code (set one up at Account > Security). While that
+  provider is your only second step, it offers your password too. Setting up the code always works there: for your own account,
+  a sign-in at that provider is enough;
+- you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
 
-When it doesn't count, the page offers **Confirm with {provider}**. On admin pages it opens in a new tab, so what you
-filled in stays; close that tab when it says it's you, and tick the box. Setting up a HomePort code at Account >
-Security does it in the same tab. You're sent there with `prompt=login` and `max_age=0` (and the acr value, if one is
-set). Confirming to link or unlink a sign-in is separate: neither one ever counts for the other. Only this session is updated, only when the answer is for an identity already yours, proves a second step, and
-(when the provider reports `auth_time`) is from this sign-in. It never signs anyone in, links an account or changes
-groups. It's recorded as `stepup.confirm`. You have 10 minutes; after that, start again.
+While a provider's second step can't be used (it, or whether it counts, was changed or switched off after you signed in, or it can't be reached or doesn't answer as it should), it's still your second
+step: an Admin or Co-Admin isn't offered the password instead. That goes for a linked provider whose second
+step wasn't trusted too, because HomePort can't tell afterwards: after saving one, Admins and Co-Admins linked to it sign in again. HomePort says what helps: signing out and in again, or
+trying again later. A HomePort code, a recovery code and the Local account always work.
+
+**Confirm with {provider}** in the box sends you there with `prompt=login` and `max_age=0` (and the acr value, if one is
+set). Only this session is updated, only when the answer is for an identity already yours and (when the provider reports
+`auth_time`) is from this sign-in. It never signs anyone in, links an account or changes groups. It's recorded as
+`stepup.confirm`. You have 10 minutes; after that, start again. Confirming to link or unlink a sign-in, or for new recovery
+codes, is separate: what you confirm for an admin page doesn't count there.
 Up to four can be waiting in one browser, sign-ins and links included; a fifth takes the oldest one's place.
 
 `auth_time` is asked for but not required, because not every provider sends it (Entra only as an optional claim, and
@@ -585,9 +637,12 @@ provider didn't say when they signed in. To close that gap, make the provider se
 A time more than 60 seconds in the future counts as none, because then one of the two clocks is wrong.
 While HomePort follows SHIP it is required: SHIP always sends it, so an answer without it confirms nothing.
 
-Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,
-is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
-them. On the server, `admin approve-plan` can't use single sign-on: it takes a code unless asking is off.
+**Loosening the setting** (off, more hours, a group that asks less, a password where a second step was needed) and
+changing whether single sign-on's second step counts, on or off, always ask once, also within the hours. You confirm with what
+counted before the change. It's recorded as `stepup.weaken` and raises a security alert. Only
+an Admin in a session can: tokens and the Organizr-compatible API can't. Restoring a backup keeps the stronger of the
+backup's choices and this install's, and says so. On the server, `admin approve-plan` can't use single sign-on: it takes a
+code, unless the setting is off, plans are set to **Don't ask**, or a password is enough for what can do most.
 
 ### When a provider doesn't say when people signed in
 
@@ -612,30 +667,27 @@ is shown while the provider is switched off.
 
 ### What else asks for it
 
-What changes who can sign in asks for this whether **Ask for a second factor** is on or off. **What asks** under Admin ›
-Sign-in › Confirming sensitive actions is the short list. You confirm with:
+You confirm with:
 
-- a HomePort code if you have one, or single sign-on with a second step that counts;
-- else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session.
-  **Confirm with your password** and **Confirm with {provider}** open a new tab, so what you filled in stays. It counts for
-  10 minutes, in that session only;
-- a code given for a setting counts for the same 10 minutes in that session, so adding several tabs takes one code.
-  A new code each time: approving a High-risk plan, and what takes a second step on an [API token](api-tokens.md)
-  (`admin:high`, `certificates:write`, never expiring, Apply without approval). In the APIs every call sends its own;
-- with none of these (you only ever signed in with Plex, say) you can't go on. Sign out and in again, then set up a
-  HomePort code at Account › Security within 10 minutes, or use the [`admin` command](admin-cli.md) on the server. While
-  **Ask for a second factor** is off, a sign-in of the last 10 minutes is enough for the sign-in settings.
+- a HomePort code if you have one (a recovery code works too, but not for new recovery codes), or single sign-on with a
+  second step that counts;
+- else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session;
+- with none of these (you only ever signed in with Plex, say), a sign-in of the last 10 minutes does for the settings pages while
+  **A password isn't enough for what can do most** is off. Otherwise HomePort refuses the change. Set up a HomePort code
+  at Account › Security, or use the
+  [`admin` command](admin-cli.md) on the server.
+
+In the APIs a session's call sends `currentPassword` or `code` along when it has to confirm. A code works once.
 
 While HomePort follows SHIP, only SHIP counts, not a password. The [Local account](#the-local-account) uses its HomePort
 code. When the directory that checks your password doesn't answer, HomePort says so: a HomePort code or a sign-in at a
 linked provider still works, and so does the [`admin` command](admin-cli.md) on the server.
 
-**The settings.** Single sign-on counts for as long as you set above, and one confirmation covers every save within
-its 10 minutes:
+The page lists what's in each group. In more detail:
 
 - **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
   asks for nothing. HomePort tries an enabled provider right after saving and says so when it can't be used: if that's how
-  you sign in, correct it while your confirmation still counts. After that, `admin set-password` on the server lets you in.
+  you sign in, correct it while your confirmation still counts. Without one, `admin set-password` on the server lets you in.
 - **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
   the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
   so a page opened before someone else's change doesn't undo it.
@@ -649,7 +701,14 @@ its 10 minutes:
 - **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
   address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending
   it the identity headers, accepting any certificate from it, or any change to its header rules (a new one, one changed,
-  taken away or moved). Its name, icon, order and who gets in don't ask, nor does turning something off.
+  taken away or moved). Its name, icon, order and which
+  people or groups get in don't ask, nor does turning something off.
+- **Who opens a gate app without signing in**: making it or some of its paths public, any switch of how people sign in to
+  it, its own LAN networks, and any change to its path rules after which somebody at home or away reaches a path without
+  signing in who couldn't before (taking a *Sign in* rule away counts, and so does turning on an app that somebody
+  opens without signing in). Where paths are written with different capitals (`/app/a` and `/App/b`) or have letters
+  outside a to z, any change to the rules asks. That goes for Admin › Gate, the tab editor, the API, an import and a
+  plan. It's a group of its own, *Who opens an app without signing in*.
 - **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
   listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead
   of `https`. HomePort's own address, a gated app's and what another tab already leads to don't ask, whatever the path. A
@@ -659,6 +718,8 @@ its 10 minutes:
   sends people on, or when many people share one host.
 - **Connecting an app through the Dock**, and **Approve again**, before the app is asked; and taking an update that moves
   the app's page. **Check for updates** doesn't ask.
+- **SHIP's homepage card**: another SHIP URL, another metrics token or another file it's read from. **Test connection** asks
+  too when the form's URL or token file isn't the saved one. The link and the refresh time don't ask.
 - **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for
   **Forward auth**, another **LAN network** for the gate (who's on it gets in without signing in), a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
 - **Recovery & sign-up** when it lets more people do something, and **Admin or Co-Admin as the group new accounts start in**.
@@ -669,14 +730,16 @@ its 10 minutes:
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
   on the error page repeats the link.
 
-**Accounts and tokens.** Single sign-on counts for 10 minutes at most, or as long as you set if that's shorter, and a
-password, a code or a fresh sign-in covers one change:
+**Accounts and tokens:**
 
-- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). While **Ask for a
-  second factor** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use
+- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). While **A
+  password isn't enough for what can do most** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use
   the Users page; tokens still need [`admin:high`](admin-api.md#adminhigh).
 - **An Admin's or Co-Admin's user name, email addresses or principal name**, your own included, and **setting another
-  one's password, resetting their two-factor sign-in or removing their sign-ins** (single sign-on or the directory). Helping anyone else asks for nothing more. In the
+  one's password, resetting their two-factor sign-in or removing their sign-ins** (single sign-on or the directory). Helping anyone else asks for nothing more.
+- **Taking another Admin's or Co-Admin's level away**, locking, disabling or deleting them, letting them back in, and ending
+  their sessions, on the Users page, the sessions page and in both APIs. What SHIP or the directory changes by itself, and
+  the [`admin` command](admin-cli.md), never ask. In the
   [admin API](admin-api.md#people-and-groups) and the Organizr-compatible one, a session sends its password or code along.
 - **The [Local account](#the-local-account)**: making, changing or deleting it, and its new recovery codes.
 - **Linking an Admin or Co-Admin to the directory** on the Users page.
@@ -684,10 +747,13 @@ password, a code or a fresh sign-in covers one change:
 - **Backup & restore**: downloading a backup, making an export and restoring one.
 - **Import from Organizr**, when it's applied. An import that stops with something to agree to doesn't ask for a password twice.
 - **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
-  `certificates:write`, never expiring and Apply without approval take a second step while one is asked for.
+  `certificates:write`, `signin:write`, never expiring and Apply without approval are a group of their own, which asks
+  every time unless you change that. `signin:write` needs you to have a second step in any case.
+- **How people sign in through the [admin API](admin-api.md#how-people-sign-in)**: the same changes as on the pages. A session
+  sends its password or code along, a token needs `admin:high`. This setting itself can't be changed there.
   Revoking a token or taking something away never asks.
 - **Setting up a HomePort two-factor code**, for everyone: you confirm it's you first on Account › Security, whatever
-  **Confirm sensitive actions** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider
+  **Confirm it's you** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider
   that was linked before this session (**Confirm with {provider}**). An Admin or Co-Admin whose single sign-on confirms
   sensitive actions needs that, with its second step. Someone with neither a password nor a linked provider signs out and
   in again and has 10 minutes. While HomePort follows SHIP, only SHIP counts here.
@@ -701,7 +767,7 @@ The sign-in settings are recorded in the audit log like this. All but `oidc.glob
 
 | Audit action | When |
 |---|---|
-| `oidc.provider` | A provider's settings or client secret were saved. |
+| `oidc.provider` | A provider's settings or client secret were saved. Names the old and new address and the secret's file when they changed. |
 | `oidc.global` | Who may sign in with single sign-on, or which group they get, changed. |
 | `oidc.admin-groups` | Single sign-on may now make people Admins or Co-Admins in a new way. |
 | `oidc.link` | A sign-in was linked to an account (the alert is only for Admins and Co-Admins). |
@@ -713,12 +779,12 @@ their own identity or make a second admin to get past it.
 
 ### Signing out together with the provider
 
-All three are off by default.
+All three are off by default, except with SHIP ([below](#signing-out-with-ship)), where the first two are on.
 
 **Sign out at the provider too.** When someone whose session came from this provider signs out of HomePort, HomePort
 ends its own session first, then sends the browser to the provider's `end_session_endpoint` (from its discovery
 document) with `id_token_hint`, `client_id` and `post_logout_redirect_uri`. The ID token for the hint is kept on the
-session only while this or re-checking is on, encrypted with HomePort's data protection keys. Register the **post-logout redirect
+session only while this (also by default, with SHIP) or re-checking is on, encrypted with HomePort's data protection keys. Register the **post-logout redirect
 URI** the card shows (`https://<homeport>/signed-out`) at the provider; it leads to HomePort's sign-in page. The audit
 log records `signout.oidc-provider`. The Organizr-compatible logout API (`/api/v2/logout`) only ends the HomePort
 session.
@@ -770,12 +836,39 @@ Provider notes:
 - **Keycloak** and **Authentik** document RP-initiated and back-channel logout; register the addresses in the client's
   logout settings.
 
+#### Signing out with SHIP
+
+Signing out covers both apps. When sign-in goes through SHIP, **Sign out at the provider too** and **back-channel
+logout** are on until an Admin uses the switch, on installs from before this too. (An older HomePort saved "off" the same
+way whether somebody chose it or not, so turn it off once more if you want it off.)
+
+- Signing out of HomePort ends HomePort's session first, whatever SHIP does. Then HomePort's server asks SHIP's sign-out
+  address whether it would send the browser back to `https://<homeport>/signed-out`, and only then sends the browser
+  there. If SHIP is down, takes longer than a few seconds or doesn't know that address, the sign-in page says that you may
+  still be signed in to SHIP, with a link to it, and the log names the address to register. A SHIP that's paired with
+  HomePort and up to date registers both addresses by itself.
+- Signing out from behind the lock screen asks once, then ends the locked session and SHIP's the same way.
+- HomePort's server can't see who is signed in to SHIP in the browser. If that's somebody else than the person who signed
+  in to HomePort, an older SHIP answers with one line of text and no way back: open HomePort again, which is signed out.
+  SHIP versions that send back-channel logouts ask "Sign out of SHIP?" there instead.
+- A session from before this has no ID token to send. An up-to-date SHIP then asks "Sign out of SHIP?"; with an older one
+  the sign-in page shows the note above. Signing in once more fixes it.
+- Somebody who signed in to HomePort with a password or the Local account may have SHIP open too. HomePort has nothing to
+  end that with, so after signing out the sign-in page shows the same note.
+- After a sign-out, however they had signed in, the next **Sign in with SHIP** in that browser asks SHIP to show who's
+  signing in (`prompt=select_account`), also when SHIP couldn't be reached while signing out. The same goes after an
+  Admin ended the session, after "sign out everywhere" and behind the lock screen, but not after a session that only timed
+  out. An older SHIP without that page asks for the password instead. The browser keeps a cookie for this,
+  `homeport_sso_choose`: which session was last here, encrypted, sent only to the sign-in addresses. A session that
+  began any other way than with SHIP has one of its own, `homeport_sso_choose_other`.
+- The Organizr-compatible logout API and a sign-out inside a frame only end HomePort's session.
+
 ### Re-checking sign-ins
 
 **Re-check sign-in every N hours** (0, the default, is off; 4 is a good start). On the first top-level page load of a
 HomePort page after N hours, HomePort sends the browser to the provider with `prompt=none` (and, as `id_token_hint`,
-the ID token of the sign-in, which SHIP requires) and straight back. A session started before re-checks were on has no
-ID token kept: with SHIP, which refuses `prompt=none` without one, that session ends at its first re-check and the person
+the ID token of the sign-in, which SHIP requires) and straight back. A session started before re-checks (or signing
+out at the provider too) were on has no ID token kept: with SHIP, which refuses `prompt=none` without one, that session ends at its first re-check and the person
 signs in again.
 
 - the provider still knows the person: the session goes on, with a fresh `auth_time`, and the group mapping is applied
@@ -785,7 +878,7 @@ signs in again.
 - the provider answers `login_required`, `interaction_required`, `consent_required` or another error, the account can't
   sign in any more, or a different person comes back: the HomePort session ends, and the sign-in page says *You were
   signed out because your identity provider asked you to sign in again.* The audit log records `signout.oidc-recheck`;
-- the provider can't be reached, or answers `server_error` or `temporarily_unavailable`: the session goes on, and the
+- the provider can't be reached, answers `server_error` or `temporarily_unavailable`, or gives no verdict (an empty answer, say): the session goes on, and the
   check is tried again 15 minutes later.
 
 The trade-off of the last case: while the provider is down, a session it would refuse keeps working. Being locked out

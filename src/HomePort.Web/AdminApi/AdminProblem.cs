@@ -17,6 +17,7 @@ internal static class AdminProblem
         StatusCodes.Status401Unauthorized => "auth.required",
         StatusCodes.Status403Forbidden => "auth.forbidden",
         StatusCodes.Status404NotFound => "not-found",
+        StatusCodes.Status408RequestTimeout => "request.timeout",
         StatusCodes.Status409Conflict => "conflict",
         StatusCodes.Status412PreconditionFailed => "precondition-failed",
         StatusCodes.Status413PayloadTooLarge => "request.too-large",

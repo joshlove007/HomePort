@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.Components.Endpoints;
 using Microsoft.EntityFrameworkCore;
@@ -70,12 +71,9 @@ internal static partial class OidcRecheck
         return http.GetEndpoint()?.Metadata.GetMetadata<ComponentTypeMetadata>() is not null;
     }
 
-    /// <summary>Whether a session last confirmed at <paramref name="checkedAt"/> is due a re-check.</summary>
+    /// <summary>Whether a session last confirmed at <paramref name="checkedAt"/> is due a re-check. A time ahead (<see cref="ClockAhead"/>) is due now.</summary>
     internal static bool IsDue(DateTime checkedAt, int hours, DateTime now) =>
-        hours > 0 && now - checkedAt >= TimeSpan.FromHours(Math.Min(hours, OidcProviderSettings.MaxRecheckHours));
-
-    /// <summary>Whether the provider's <c>error</c> keeps the session (it's having trouble) rather than ending it.</summary>
-    internal static bool KeepsSession(string error) => error is "server_error" or "temporarily_unavailable";
+        hours > 0 && ClockAhead.HasPassed(TimeSpan.FromHours(Math.Min(hours, OidcProviderSettings.MaxRecheckHours)), checkedAt, now);
 
     private static async Task<string?> StartIfDueAsync(HttpContext http)
     {
@@ -118,7 +116,7 @@ internal static partial class OidcRecheck
         var hint = OidcSessionInfo.UnprotectIdToken(services, row.IdTokenHint) is { Length: <= MaxHintLength } token ? token : null;
         // SHIP refuses prompt=none without it, on an error page of its own that never comes back: sign in again instead,
         // which keeps the token.
-        if (hint is null && await IsShipAsync(services, db, store, preset, cancellationToken))
+        if (hint is null && await ShipSignIn.IsShipAsync(services, preset, cancellationToken))
         {
             return await EndSessionAsync(http, providerId, sessionId, CurrentUser.From(http).Id!.Value, "there's no ID token to ask SHIP about", returnUrl);
         }
@@ -162,9 +160,15 @@ internal static partial class OidcRecheck
         var provider = config.GetProvider(providerId);
         if (query["error"].ToString() is { Length: > 0 } error)
         {
-            return KeepsSession(error)
-                ? Results.Redirect(returnUrl)
-                : await EndAsync(http, providerId, sessionId, userId, $"the provider answered {Sanitize(error)}", returnUrl);
+            var refused = OidcErrors.Answered(OidcErrorPlace.Callback, await OidcRefusals.WhoAsync(http, config, preset, provider), error, query["error_description"]);
+            if (refused is OidcProviderUnreachableException)
+            {
+                LogKept(Logger(http), providerId, refused.LogText);
+                return Results.Redirect(returnUrl);
+            }
+
+            LogRefused(Logger(http), providerId, refused.LogText);
+            return await EndAsync(http, providerId, sessionId, userId, $"the provider answered {Sanitize(error)}", returnUrl);
         }
 
         if (query["code"].ToString() is not { Length: > 0 } code)
@@ -182,12 +186,13 @@ internal static partial class OidcRecheck
         }
         catch (OidcProviderUnreachableException exception)
         {
-            LogKept(Logger(http), providerId, exception.Message);
+            LogKept(Logger(http), providerId, exception.LogText);
             return Results.Redirect(returnUrl);
         }
         catch (OidcSignInException exception)
         {
-            return await EndAsync(http, providerId, sessionId, userId, exception.Message, returnUrl);
+            LogRefused(Logger(http), providerId, exception.LogText);
+            return await EndAsync(http, providerId, sessionId, userId, exception.ProviderSaid is { Length: > 0 } said ? $"the provider answered {said}" : exception.LogText, returnUrl);
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -217,7 +222,7 @@ internal static partial class OidcRecheck
         }
 
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, null,
-            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null, now);
+            provider.KeepsIdTokenHint(await ShipSignIn.IsShipAsync(services, preset, cancellationToken)) ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null, now);
         var logouts = services.GetRequiredService<OidcRecentLogouts>();
         int landedIn;
         try
@@ -285,10 +290,6 @@ internal static partial class OidcRecheck
         return $"{http.Request.PathBase}{AuthSetup.SignInPath}?ended={EndedNote}&{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}";
     }
 
-    private static async Task<bool> IsShipAsync(IServiceProvider services, HomePortDb db, SettingsStore store, OidcPreset preset, CancellationToken cancellationToken) =>
-        preset.Id == OidcPresets.Ship ||
-        ShipSignIn.Find(await OidcConfig.LoadAsync(store, cancellationToken), await ShipSignIn.AddressesAsync(db, store, cancellationToken)) == preset;
-
     // The provider's error code only (its words are the provider's own), kept to what an error code looks like.
     private static string Sanitize(string error) => new([.. error.Where(c => char.IsAsciiLetterOrDigit(c) || c == '_').Take(40)]);
 
@@ -304,6 +305,9 @@ internal static partial class OidcRecheck
 
     [LoggerMessage(EventId = 415, Level = LogLevel.Information, Message = "OIDC: the re-check with {Provider} ended a session of user {UserId}")]
     private static partial void LogEnded(ILogger logger, string provider, int userId);
+
+    [LoggerMessage(EventId = 421, Level = LogLevel.Warning, Message = "OIDC: the re-check with {Provider} was refused: {Reason}")]
+    private static partial void LogRefused(ILogger logger, string provider, string reason);
 }
 
 /// <summary>When each session's last re-check started, so one that didn't come back isn't started again on every page load.</summary>
@@ -317,14 +321,14 @@ internal sealed class OidcRecheckAttempts(int capacity = 10_000)
     {
         lock (_lock)
         {
-            if (_started.TryGetValue(sessionId, out var started) && now - started < OidcRecheck.RetryAfter)
+            if (_started.TryGetValue(sessionId, out var started) && !ClockAhead.HasPassed(OidcRecheck.RetryAfter, started, now))
             {
                 return false;
             }
 
             if (_started.Count >= capacity)
             {
-                foreach (var old in _started.Where(pair => now - pair.Value >= OidcRecheck.RetryAfter).Select(pair => pair.Key).ToList())
+                foreach (var old in _started.Where(pair => ClockAhead.HasPassed(OidcRecheck.RetryAfter, pair.Value, now)).Select(pair => pair.Key).ToList())
                 {
                     _started.Remove(old);
                 }

@@ -90,8 +90,7 @@ else
                     }
                     else if (_owns)
                     {
-                        <StepUpField SecondStep="true" @key="@($"trust-{_attempt}")" @bind-Code="_trustCode" @bind-Ready="_trustReady" ConfirmLabel="Yes, let it apply without approval" Class="hp-token-code" OnEnter="() => TrustAsync(true)" CanEnter="!_busy" />
-                        <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="() => TrustAsync(true)" Disabled="@(_busy || !_trustReady)">Turn on</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Warning" OnClick="() => TrustAsync(true)" Disabled="@(_busy)">Turn on</MudButton>
                     }
                 </section>
             }
@@ -146,15 +145,7 @@ else
 
             @if (_owns)
             {
-                @if (Widening(token))
-                {
-                    <section class="hp-token-setting" aria-labelledby="token-code">
-                        <MudText Typo="Typo.h6" HtmlTag="h2" id="token-code">Confirm wider access</MudText>
-                        <MudAlert Severity="Severity.Warning" Dense="true">Adding permissions or removing or widening the network restriction asks you to confirm it's you.</MudAlert>
-                        <StepUpField SignIn="@(!NeedsSecondStep(token))" SecondStep="@NeedsSecondStep(token)" @key="@($"update-{_attempt}-{NeedsSecondStep(token)}")" @bind-Code="_updateCode" @bind-Ready="_updateReady" ConfirmLabel="Yes, widen its access" Class="hp-token-code" OnEnter="SaveAsync" CanEnter="!_busy" />
-                    </section>
-                }
-                <div><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_busy || !Changed(token) || (Widening(token) && !_updateReady))">Save permissions and networks</MudButton></div>
+                <div><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_busy || !Changed(token))">Save permissions and networks</MudButton></div>
             }
 
             <section class="hp-token-setting" aria-labelledby="token-expiry">
@@ -173,11 +164,7 @@ else
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true">admin:high makes High-risk changes without asking you, for another 24 hours.</MudAlert>
                     }
-                    @if (high || token.Expires is not null)
-                    {
-                        <StepUpField SignIn="@(!high)" SecondStep="@high" @key="@($"extend-{_attempt}")" @bind-Code="_extendCode" @bind-Ready="_extendReady" ConfirmLabel="Yes, extend it" Class="hp-token-code" OnEnter="ExtendAsync" CanEnter="!_busy" />
-                    }
-                    <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="@(_busy || ((high || token.Expires is not null) && !_extendReady))">@(token.Expires is null ? "Set end date" : "Extend")</MudButton></div>
+                    <div><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ExtendAsync" Disabled="_busy">@(token.Expires is null ? "Set end date" : "Extend")</MudButton></div>
                     @if (token.Expires is not null && token.Kind == ApiToken.KindService)
                     {
                         <MudText Typo="Typo.subtitle1" HtmlTag="h3">Never expire</MudText>
@@ -188,8 +175,7 @@ else
                         else
                         {
                             <MudText Class="mud-text-secondary">It then works from its allowed networks until someone revokes it, and can't have Apply without approval. This raises a security alert.</MudText>
-                            <StepUpField SecondStep="true" @key="@($"never-{_attempt}")" @bind-Code="_neverCode" @bind-Ready="_neverReady" ConfirmLabel="Yes, let it never expire" Class="hp-token-code" OnEnter="NeverExpireAsync" CanEnter="!_busy" />
-                            <div><MudButton Variant="Variant.Outlined" Color="Color.Warning" OnClick="NeverExpireAsync" Disabled="@(_busy || !_neverReady)">Never expire</MudButton></div>
+                            <div><MudButton Variant="Variant.Outlined" Color="Color.Warning" OnClick="NeverExpireAsync" Disabled="@(_busy)">Never expire</MudButton></div>
                         }
                     }
                 }
@@ -220,17 +206,8 @@ else
     private bool _loading = true;
     private bool _owns;
     private bool _busy;
-    private int _attempt;
-    private bool _trustReady;
-    private bool _updateReady;
-    private bool _extendReady;
-    private bool _neverReady;
     private HashSet<string> _scopes = [];
     private string? _networks;
-    private string? _trustCode;
-    private string? _updateCode;
-    private string? _extendCode;
-    private string? _neverCode;
     private int _days;
     private DateTime _now;
 
@@ -243,8 +220,6 @@ else
         {
             _token = null;
             _loading = true;
-            (_trustCode, _updateCode, _extendCode, _neverCode) = (null, null, null, null);
-            NewAttempt();
         }
         var now = Time.GetUtcNow().UtcDateTime;
         var (token, owner) = await ReadAsync(async db => (await ApiTokensAdmin.FindAsync(db, id, now, CancellationToken.None),
@@ -279,6 +254,7 @@ else
         AgentScopes.All.Where(scope => (token.Kind == ApiToken.KindScript || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
             !(token.Kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
             !(scope.Name == AgentScopes.LogbookWrite && token.Kind != ApiToken.KindService) &&
+            !(scope.Name == AgentScopes.SigninWrite && token.Kind != ApiToken.KindScript) &&
             !(scope.Name == AgentScopes.CertificatesWrite && token.OwnerScope != "rigging") &&
             !(scope.Name == AgentScopes.AdminHigh && !token.Scopes.Contains(scope.Name)));
 
@@ -299,11 +275,6 @@ else
     private bool Changed(ApiTokensAdmin.TokenView token) =>
         !token.Scopes.ToHashSet(StringComparer.Ordinal).SetEquals(_scopes) || (token.AllowedNetworks ?? string.Empty) != (ApiTokensAdmin.NormalizeNetworks(_networks) ?? _networks ?? string.Empty);
 
-    private bool NeedsSecondStep(ApiTokensAdmin.TokenView token) => ApiTokensAdmin.NeedsSecondStep(_scopes) && !ApiTokensAdmin.NeedsSecondStep(token.Scopes);
-
-    private bool Widening(ApiTokensAdmin.TokenView token) =>
-        _scopes.Any(scope => !token.Scopes.Contains(scope)) || ApiTokensAdmin.NetworksWidened(token.AllowedNetworks, _networks);
-
     private string ExtendHint(ApiTokensAdmin.TokenView token, bool high) =>
         high ? "admin:high tokens end after 24 hours."
         : _days >= 1 && _days <= ApiTokensAdmin.MaxDaysFor(token.Kind)
@@ -313,59 +284,48 @@ else
     private async Task SaveAsync()
     {
         if (_token is not { } token || !_owns) { return; }
-        var (scopes, networks, code) = (_scopes.ToArray(), _networks, _updateCode);
-        _updateCode = null;
+        var (scopes, networks) = (_scopes.ToArray(), _networks);
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.UpdateAsync(AdminCall.ForPage(services, caller), token.Id, scopes, networks, code, CancellationToken.None), "Token permissions and networks saved");
+            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.UpdateAsync(AdminCall.ForPage(services, caller), token.Id, scopes, networks, null, CancellationToken.None), "Token permissions and networks saved");
         }
-        finally { _busy = false; NewAttempt(); }
-    }    private async Task TrustAsync(bool on)
+        finally { _busy = false; }
+    }
+
+    private async Task TrustAsync(bool on)
     {
         if (_token is not { } token) { return; }
-        var code = _trustCode;
-        _trustCode = null;
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on, code, CancellationToken.None),
+            await ChangeInScopeAsync((services, caller) => ApiTokenTrust.SetAsync(AdminCall.ForPage(services, caller), token.Id, on, null, CancellationToken.None),
                 on ? "Token now applies without approval" : "Token waits for approval again");
         }
-        finally { _busy = false; NewAttempt(); }
+        finally { _busy = false; }
     }
 
     private async Task ExtendAsync()
     {
         if (_token is not { } token || !_owns) { return; }
-        var (days, code) = (_days, _extendCode);
-        _extendCode = null;
+        var days = _days;
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.ExtendAsync(AdminCall.ForPage(services, caller), token.Id, days, code, CancellationToken.None), "Token extended");
+            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.ExtendAsync(AdminCall.ForPage(services, caller), token.Id, days, null, CancellationToken.None), "Token extended");
         }
-        finally { _busy = false; NewAttempt(); }
+        finally { _busy = false; }
     }
 
     private async Task NeverExpireAsync()
     {
         if (_token is not { } token || !_owns) { return; }
-        var code = _neverCode;
-        _neverCode = null;
         _busy = true;
         try
         {
-            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.SetNeverExpiresAsync(AdminCall.ForPage(services, caller), token.Id, code, CancellationToken.None), "Token never expires now");
+            await ChangeInScopeAsync((services, caller) => ApiTokensAdmin.SetNeverExpiresAsync(AdminCall.ForPage(services, caller), token.Id, null, CancellationToken.None), "Token never expires now");
         }
-        finally { _busy = false; NewAttempt(); }
-    }
-
-    // Fresh confirmation fields: a code and a tick each work once.
-    private void NewAttempt()
-    {
-        _attempt++;
-        (_trustReady, _updateReady, _extendReady, _neverReady) = (false, false, false, false);
+        finally { _busy = false; }
     }
 
     private async Task RevokeAsync()

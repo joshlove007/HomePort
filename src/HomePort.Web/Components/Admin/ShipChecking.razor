@@ -14,7 +14,7 @@
     @if (_check?.IsSlow == true)
     {
         <MudProgressCircular Size="Size.Small" Indeterminate="true" aria-hidden="true" />
-        <span aria-hidden="true">Checking with SHIP</span>
+        <span aria-hidden="true">Checking for changes</span>
     }
     <span role="status" class="hp-ship-problem" title="@Problem">@Problem</span>
     @if (Problem is not null)

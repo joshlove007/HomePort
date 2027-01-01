@@ -229,7 +229,7 @@ HomePort may use any state store but must survive the cross-site top-level redir
 * **Auth:** none.
 * Errors (JSON envelope): `oidcEnabled` false -> **403** `"OIDC is not enabled"`; provider not enabled
   -> **404** `"Provider not enabled: <p>"`; discovery/authorization endpoint unavailable -> **500**
-  `"Failed to generate authorization URL"`.
+  `"Failed to generate authorization URL"`, or the HTML error page (HTTP 200) when the caller accepts `text/html`.
 * Success: **302** to the IdP `authorization_endpoint` with query: `response_type=code`, `client_id`,
   `redirect_uri` (= `<organizr base URL>api/v2/oidc/<provider>/callback`), `scope` (config scopes with
   commas turned into spaces), `state` (32 hex chars), `nonce` (32 hex chars), `code_challenge`
@@ -241,11 +241,12 @@ HomePort may use any state store but must survive the cross-site top-level redir
 * Success: session cookie (and SSO cookies) set, **302** `Location: <organizr base URL>` (scheme
   from `X-Forwarded-Proto`/HTTPS, host, path up to `/api`).
 * Failure: an HTML error page (HTTP **200**) with the message and a link back to the base URL.
-  Messages: IdP error -> its `error_description` (or `Unknown error`); missing code/state ->
+  Messages: IdP error -> HomePort's own words for each standard code, with the provider's name and a line for Admins
+  (the error and its `error_description` come from the address, so they only go to the log); missing code/state ->
   `Missing code or state parameter`; state missing/reused -> "already used or session ended";
   state older than 10 min -> "took longer than 10 minutes"; state/provider mismatch -> `Invalid or
   expired state parameter`; token exchange failure -> descriptive text (expired client secret,
-  rejected client id/secret, or `Failed to exchange authorization code. <description>`); no user
+  rejected client id/secret, or HomePort's own words for the code; the provider's text is in the log); no user
   info -> `Failed to get user information`; nonce mismatch -> `Invalid nonce`; user not linkable and
   auto-create off, or DB error -> `Failed to create or link user`.
 * Full flow semantics (claims, linking, groups, avatars, Jellyfin/Seerr SSO): auth-and-sso.md.

@@ -384,7 +384,7 @@ internal static class AppAddresses
     /// </summary>
     public static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request,
-        Func<CancellationToken, Task<AdminError?>> confirm, string? via = null)
+        Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, string? via = null)
     {
         if (tab.Id != 0 && tab.Type == TabType.Iframe &&
             await Dock.DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) is { Gated: true } dock &&
@@ -553,22 +553,22 @@ internal static class AppAddresses
             changed!.Add(nameof(GatedApp.HeaderRules));
         }
 
-        if (GateAdmin.NeedsProof(db, row) && await confirm(CancellationToken.None) is { } unconfirmed)
+        var opening = GateAdmin.Opening(db, row);
+        if (await GateAdmin.ConfirmAsync(db, row, opening, confirm, CancellationToken.None) is { } unconfirmed)
         {
             return (null, unconfirmed);
         }
 
         tab.Url = plan.Address;
-        var opening = await GateAdmin.OpeningAsync(db, row);
         await db.SaveChangesAsync();
         if (created || changed!.Count > 0)
         {
             AdminAudit.Add(db, caller, time, created ? "gate.app.create" : "gate.app.update", Describe(row, tab, changed), via);
         }
 
-        if (opening is not null)
+        foreach (var (action, detail) in opening?.Entries ?? [])
         {
-            AdminAudit.Add(db, caller, time, opening.Action, opening.Detail(row), via);
+            AdminAudit.Add(db, caller, time, action, detail(row), via);
         }
 
         if (trusted)
@@ -683,7 +683,7 @@ internal static class AppAddresses
 
         var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix, OwnAddress = true },
             // The app keeps its server, and HomePort picks the address: nothing here for anybody to choose.
-            _ => Task.FromResult<AdminError?>(null), via);
+            (_, _) => Task.FromResult<AdminError?>(null), via);
         return (outcome is not null, error);
     }
 

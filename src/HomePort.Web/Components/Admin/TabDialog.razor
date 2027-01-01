@@ -4,14 +4,17 @@
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
+@inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
 
 @* Add or edit a tab: the basics first, then who sees it, and everything else under Advanced. Fields say what's missing
    only once they've been left or the form was sent, never as soon as the dialog opens. *@
 @implements IUnsavedEdits
+@implements IDisposable
 <MudDialog Class="hp-tab-dialog">
     <DialogContent>
+        <NavigationLock OnBeforeInternalNavigation="LeavingAsync" />
         @if (_done)
         {
             @* Saved: what happened, and nothing left to edit (Done closes without saving again). *@
@@ -23,22 +26,27 @@
         else
         {
             <div class="hp-dialog-sections">
-                @* "Docked" joins the answers when the address serves a Dock manifest (docs/docking.md); what the app asks
-                   for and pairing with it follow under the cards. *@
+                @* "Docked" is always one of the answers, greyed out until the address turns out to serve a Dock manifest
+                   (docs/docking.md); what the app asks for and pairing with it follow under the cards. *@
                 <TabOpensChoice Tab="Tab" Changed="OpensChanged" Elsewhere="DockedAnswer" Locked="_docked">
                     <MoreChoices>
-                        @if (_docked || _dockFound is not null)
-                        {
-                            <label class="@($"hp-open-card{(DockedAnswer ? " hp-open-card-on" : null)}")" data-hp-open-docked>
-                                <input type="radio" name="tab-opens" value="docked" checked="@DockedAnswer" @onchange="ChooseDocked" />
-                                <span class="hp-open-card-title">Docked</span>
+                        <label class="@($"hp-open-card{(DockedAnswer ? " hp-open-card-on" : null)}")" data-hp-open-docked>
+                            <input type="radio" name="tab-opens" value="docked" checked="@DockedAnswer" disabled="@(!_docked && _dockFound is null)" @onchange="ChooseDocked" />
+                            <span class="hp-open-card-title">Docked</span>
+                            @if (_docked || _dockFound is not null)
+                            {
                                 <span class="hp-open-card-hint">Inside HomePort and part of it: @(_dockFound?.Name ?? Tab.Name)'s pages in HomePort's top bar, its results in search, HomePort's theme.</span>
-                            </label>
-                        }
+                            }
+                            else
+                            {
+                                <span class="hp-open-card-hint">Part of HomePort, for apps that can, such as SHIP. <strong>@WhyNotDocked</strong></span>
+                            }
+                        </label>
                     </MoreChoices>
                 </TabOpensChoice>
                 <DockSection @ref="_dockSection" Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="docked => _docked = docked"
-                             Changed="StateHasChanged" Saved="DockSavedAsync" ActionChanged="action => _dockAction = action" Fixed="ChooseDocked" />
+                             Changed="StateHasChanged" Saved="DockSavedAsync" ActionChanged="action => _dockAction = action" Fixed="ChooseDocked"
+                             LookChanged="look => _look = look" Returning="Returning" PairAgain="PairAgain" />
 
                 <section aria-labelledby="tab-basics">
                     <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
@@ -70,6 +78,21 @@
                                 <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
                                               Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError" ReadOnly="ManagedAddress || _docked"
                                               HelperText="@AddressHelp" />
+                                @if (IsAdmin && !_docked)
+                                {
+                                    @* Next to the address it's about: what looking for an app that can dock found. *@
+                                    <div class="hp-dock-look" data-hp-dock-look>
+                                        <span role="status">@LookText</span>
+                                        @if (_look is { CanRetry: true })
+                                        {
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="LookAgainAsync">Try again</MudButton>
+                                        }
+                                        else if (_dockFound is not null && !_dockChosen)
+                                        {
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="ChooseDocked">Dock it</MudButton>
+                                        }
+                                    </div>
+                                }
                                 @if (MixedContent)
                                 {
                                     <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
@@ -312,6 +335,11 @@
 </MudDialog>
 
 @code {
+    // A link in here was followed, and what was edited may go.
+    private bool _leaving;
+
+    private async Task LeavingAsync(LocationChangingContext context) => _leaving = await UnsavedDialogs.MayLeaveAsync(Dialogs, this, context);
+
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -357,6 +385,14 @@
     [Parameter]
     public Func<Task>? Reload { get; set; }
 
+    /// <summary>Back from a pairing that wasn't finished: the editor starts as it was filled in then.</summary>
+    [Parameter]
+    public HomePort.Web.Dock.PendingDock? Returning { get; set; }
+
+    /// <summary>The app no longer knows HomePort: opens with the pairing screen of a docked tab.</summary>
+    [Parameter]
+    public bool PairAgain { get; set; }
+
     // Docked tabs keep the app's address and Dock's own frame security (DockSection).
     private bool _docked;
 
@@ -371,9 +407,37 @@
 
     private DockSection? _dockSection;
     private DockSection.DockAction? _dockAction;
+    private DockSection.DockLook? _look;
+
+    // "Add tab" was pressed before HomePort knew whether the app can dock: it waits for that, and if so says it once.
+    private bool _waitingForLook;
+    private bool _offered;
+    private TaskCompletionSource? _stopWaiting;
+    private bool _closed;
+
+    private string WhyNotDocked =>
+        !IsAdmin ? "Only an Admin can dock an app."
+        : _look switch
+        {
+            null or { State: DockSection.LookState.NoAddress } => "Fill in the app's address first.",
+            { State: DockSection.LookState.Looking } look => look.Message!,
+            { State: DockSection.LookState.CantDock } look => look.Message!,
+            _ => "Not yet: see under the address.",
+        };
+
+    private string? LookText => _look switch
+    {
+        { State: DockSection.LookState.Looking or DockSection.LookState.Problem } look => look.Message,
+        _ when _dockFound is { } found && !_dockChosen => $"{found.Name} can be docked: its pages become part of HomePort.",
+        _ => null,
+    };
+
+    private Task LookAgainAsync() => _dockSection?.LookAgainAsync() ?? Task.CompletedTask;
 
     // What docking still needs, and once the button was pressed, what the form lacks.
-    private string? Missing => NotPairedYet && _dockAction?.Missing is { } missing ? missing
+    private string? Missing => _waitingForLook ? "HomePort is still looking whether this app can be docked."
+        : _offered && _dockFound is { } offer && !_dockChosen ? $"{offer.Name} can be docked. Pick Docked for that, or press Add tab again for an ordinary tab."
+        : NotPairedYet && _dockAction?.Missing is { } missing ? missing
         : _submitted && FormError is { } error ? $"First: {char.ToLowerInvariant(error[0])}{error[1..]}."
         : null;
 
@@ -503,7 +567,8 @@
         }
     }
 
-    public bool HasUnsavedEdits => !_done && _opened.IsDirty(Edits);
+    // What was filled in before pairing isn't saved anywhere else.
+    public bool HasUnsavedEdits => !_leaving && !_done && (Returning is not null || _opened.IsDirty(Edits));
 
     private IReadOnlyList<(int Id, string Label)> Choices => GroupLabels.Choices(Groups);
 
@@ -566,6 +631,11 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (Returning is { } returning)
+        {
+            (_dockFound, _dockChosen) = (returning.Manifest, true);
+        }
+
         if (IsNew && IsAdmin)
         {
             await using var scope = Scopes.CreateAsyncScope();
@@ -626,6 +696,8 @@
 
     private void SetUrl(string? url)
     {
+        // Another address is another app: it gets its own look and its own offer.
+        _offered &= url == Tab.Url;
         Tab.Url = url;
         _edited.Add(nameof(Tab.Url));
         _frame = null;
@@ -749,6 +821,15 @@
 
     private Task DockAsync() => Submit() && _dockSection is { } dock ? dock.DockAsync() : Task.CompletedTask;
 
+    // Cancel, X or Escape while "Add tab" waits: nothing is saved then, also when they go on editing.
+    void IUnsavedEdits.Closing() => _stopWaiting?.TrySetResult();
+
+    public void Dispose()
+    {
+        _closed = true;
+        _stopWaiting?.TrySetResult();
+    }
+
     private async Task SaveAsync()
     {
         if (!Submit() || NotPairedYet)
@@ -759,6 +840,30 @@
         _saving = true;
         try
         {
+            if (IsNew && !_offered && _dockSection is { Looking: true } section)
+            {
+                _waitingForLook = true;
+                var stop = _stopWaiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await Task.WhenAny(section.LookedAsync(), stop.Task);
+                _waitingForLook = false;
+                if (_closed || stop.Task.IsCompleted)
+                {
+                    return;
+                }
+
+                if (_dockFound is not null)
+                {
+                    _offered = true;
+                    return;
+                }
+
+                // The form could be changed meanwhile.
+                if (!Submit())
+                {
+                    return;
+                }
+            }
+
             if (await Save())
             {
                 await RecordFrameHintAsync();
@@ -776,6 +881,7 @@
         }
         finally
         {
+            _waitingForLook = false;
             _saving = false;
         }
     }

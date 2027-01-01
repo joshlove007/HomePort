@@ -44,7 +44,9 @@ token in use already has the name you type.
 On a token's page, only the Admin it acts for can edit it. **Permissions** uses the same scopes and rules as making
 it: agent and service tokens get only admin API scopes; service tokens never get `admin:high`; `logbook:write` goes
 alone on Rigging's or SHIP's service token; `certificates:write` only goes on Rigging's, and only on these pages.
-`admin:high` can't be added here: make a new token. Any added permission
+`signin:write` ([how people sign in](admin-api.md#how-people-sign-in)) only goes on a script's token, only here, and takes a
+second step: your HomePort code or single sign-on with one. You need to have one, also while HomePort doesn't ask for a second
+factor elsewhere. `admin:high` can't be added here: make a new token. Any added permission
 asks you to [confirm it's you](sso.md#confirming-sensitive-actions); removing permissions doesn't. **Allowed
 networks** accepts up to 10 CIDRs, or single addresses; removing or widening the restriction also asks you to confirm.
 Narrowing to fewer addresses doesn't.
@@ -209,11 +211,17 @@ as it did with Organizr.
 ## When a token stops working
 
 - It ended (**Works for** ran out) or was revoked.
-- The admin who made it is no longer an Admin, or their account was locked or disabled (as for their sessions). Deleting the account deletes its tokens.
+- The admin who made it is no longer an Admin, or their account is locked (they work again after that). Disabling the
+  account on the Users page or with the API revokes its tokens for good: make new ones after enabling it again. Enabling
+  revokes any that are still there. When SHIP disabled the account, its tokens are only paused. Deleting the account
+  deletes them.
 - It has **Only from** networks and the request came from elsewhere.
 - The address it comes from sent 10 tokens HomePort didn't accept in 15 minutes; tokens from that address are then
   refused until the window has passed. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks__0` so HomePort sees
   the real client address ([development.md](development.md#bootstrap-settings)).
+
+A token is checked when a request arrives and again when its change is saved, so the same answer can come for a request that
+was already under way; nothing was changed then. A body sent to `/api/v2` has two minutes to arrive, else the answer is `408`.
 
 A known token that's refused (ended, revoked, owner locked, disabled or no longer an admin) leaves an `apitoken.refused` entry in the audit
 log: a script to update, or a token someone else has. Unknown tokens are only logged, with the client address.
