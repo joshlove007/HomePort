@@ -155,9 +155,11 @@
     };
     const shown = [...list.children];
     const ranks = new Map(entries.filter(entry => !entry.option.parentElement.hidden).map(entry => [entry.option.parentElement, score(entry, query)]));
-    // Nothing above a row that somebody chose, or has the mouse on, is added to: it would move away under them.
-    const kept = (chosen ? active : list.querySelector('[role="option"]:hover'))?.parentElement;
-    const from = shown.indexOf(kept) + 1;
+    // Nothing is added above a row that somebody chose or has the mouse on: it would move away under them. Those can be
+    // two rows, and then it's the lower one that counts.
+    const held = [chosen ? active : null, list.querySelector('[role="option"]:hover')];
+    const from = Math.max(...held.map(option => shown.indexOf(option?.parentElement))) + 1;
+    const kept = shown[from - 1];
     const after = rank => shown.find((item, index) => index >= from && ((ranks.get(item) ?? 0) > rank || (!kept || ranks.has(kept)) && item.dataset.hpDockRow !== undefined)) ?? null;
     const places = [after(2), after(4)];
     const rows = found.map(row);

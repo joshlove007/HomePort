@@ -186,6 +186,64 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         await db.SaveChangesAsync(Ct);
     });
 
+    [Fact]
+    public async Task A_link_to_somebody_deleted_elsewhere_opens_nobody()
+    {
+        var gone = await _factory.AddUserAsync("refresh-gone", GroupLevels.User);
+        var stays = await _factory.AddUserAsync("refresh-stays", GroupLevels.User);
+        await using var open = await OpenAsync<PeoplePage>("refresh-people");
+        var shown = 0;
+        open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown++;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == gone.Id).ExecuteDeleteAsync(Ct));
+
+        await open.RunAsync(page => page.FollowAsync(gone.Id));
+        Assert.Equal(0, shown);
+        Assert.Equal("That person isn't in this list.", Assert.Single(open.Snackbar.ShownSnackbars).Message);
+
+        await open.RunAsync(page => page.FollowAsync(stays.Id));
+        Assert.Equal(1, shown);
+
+        // A second link while the first one's list is still being read: only the last one's person.
+        await open.RunAsync(page =>
+        {
+            page.Meanwhile = () => page.FollowAsync(stays.Id);
+            return page.FollowAsync(open.User.Id);
+        });
+        Assert.Equal(2, shown);
+    }
+
+    private sealed class PeoplePage : UsersPage
+    {
+        /// <summary>Happens once, during the next read.</summary>
+        public Func<Task>? Meanwhile { get; set; }
+
+        private protected override async Task LoadAsync()
+        {
+            if (Meanwhile is { } happens)
+            {
+                Meanwhile = null;
+                await happens();
+            }
+
+            await base.LoadAsync();
+        }
+
+        // As the browser does it: the link, and then the list's own address again.
+        public async Task<AdminError?> FollowAsync(int id)
+        {
+            PersonQuery = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OnParametersSet();
+            PersonQuery = null;
+            await OnAfterRenderAsync(firstRender: false);
+            return null;
+        }
+    }
+
     private Task<OpenPage<ListPage>> OpenAsync(string username) => OpenAsync<ListPage>(username);
 
     private async Task<OpenPage<T>> OpenAsync<T>(string username, int group = GroupLevels.CoAdmin)

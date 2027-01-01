@@ -121,6 +121,56 @@ public sealed class UnsavedDialogsTests
         });
     }
 
+    /// <summary>"Reset two-factor sign-in?" about one person goes when another is opened, but not while it's working.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_question_that_asks_who_you_are_closes_for_such_a_link_once_it_isnt_working(bool working, bool worked)
+    {
+        var navigation = new TestNavigation();
+        var dialogs = new UnsavedDialogs(navigation);
+        await using var services = new ServiceCollection().AddLogging().AddMudServices()
+            .AddSingleton<IJSRuntime, NoBrowser>().AddSingleton<NavigationManager>(navigation).AddSingleton<IDialogService>(dialogs).BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        IDialogReference? open = null;
+        dialogs.DialogInstanceAddedAsync += dialog =>
+        {
+            open = dialog;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            await renderer.RenderComponentAsync<MudDialogProvider>();
+            navigation.Go("/admin/users?person=1");
+            var work = new TaskCompletionSource<bool>();
+            var answer = ConfirmYouDialog.AskAsync(dialogs, "Reset?", "Reset this?", "Reset", () => work.Task);
+            var saving = working ? Assert.IsType<ConfirmYouDialog>(open!.Dialog).SaveAsync() : Task.CompletedTask;
+
+            navigation.Go("/admin/users?person=2");
+            Assert.Equal(!working, open!.Result.IsCompleted);
+            work.SetResult(worked);
+            await saving;
+
+            Assert.Equal(worked, await answer.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        });
+    }
+
+    [Theory]
+    [InlineData("_password")]
+    [InlineData("_confirm")]
+    public void A_typed_password_is_an_edit(string field)
+    {
+        var dialog = new PasswordDialog();
+        Assert.False(((IUnsavedEdits)dialog).HasUnsavedEdits);
+
+        typeof(PasswordDialog).GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(dialog, "x");
+
+        Assert.True(((IUnsavedEdits)dialog).HasUnsavedEdits);
+    }
+
     [Theory]
     [InlineData("UsersPage.razor")]
     [InlineData("TabsPage.razor")]
@@ -132,7 +182,19 @@ public sealed class UnsavedDialogsTests
             folder = folder.Parent;
         }
 
-        var options = File.ReadAllLines(Path.Combine(folder.FullName, "src", "HomePort.Web", "Components", "Admin", page)).Where(line => line.Contains("new DialogOptions", StringComparison.Ordinal)).ToList();
+        var pages = Path.Combine(folder.FullName, "src", "HomePort.Web", "Components", "Admin");
+        var source = File.ReadAllLines(Path.Combine(pages, page));
+        var options = source.Where(line => line.Contains("new DialogOptions", StringComparison.Ordinal)).ToList();
+        // And one that's typed in asks before such a link takes that away.
+        foreach (var dialog in source.SelectMany(line => System.Text.RegularExpressions.Regex.Matches(line, @"ShowAsync<(\w+)>")).Select(m => m.Groups[1].Value))
+        {
+            var markup = File.ReadAllText(Path.Combine(pages, dialog + ".razor"));
+            if (markup.Contains("<MudTextField", StringComparison.Ordinal))
+            {
+                Assert.Contains("@implements IUnsavedEdits", markup, StringComparison.Ordinal);
+                Assert.Contains("<NavigationLock OnBeforeInternalNavigation=\"LeavingAsync\" />", markup, StringComparison.Ordinal);
+            }
+        }
 
         Assert.NotEmpty(options);
         Assert.All(options, line => Assert.Contains("CloseOnNavigation = true", line, StringComparison.Ordinal));

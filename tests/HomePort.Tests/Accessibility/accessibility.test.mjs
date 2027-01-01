@@ -184,6 +184,15 @@ test('people never go above a row that was chosen or has the mouse on it', async
     { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Malibu dashboard' });
   assert.deepEqual(await order(names, found, 'ali', p => { p.list.querySelector = selector => selector.endsWith(':hover') ? p.options[0] : null; }),
     { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Alice tools' });
+  // One chosen with the arrows, the mouse on another: below the lower of the two, whichever that is.
+  const both = (steps, hovered) => p => {
+    for (let step = 0; step < steps; step++) { p.key(p.input, 'ArrowDown'); }
+    p.list.querySelector = selector => selector.endsWith(':hover') ? p.options[hovered] : null;
+  };
+  assert.deepEqual(await order(names, found, 'ali', both(1, 2)),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Mali guide', 'Alicia Example'], active: 'Malibu dashboard' });
+  assert.deepEqual(await order(names, found, 'ali', both(2, 0)),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Mali guide', 'Alicia Example'], active: 'Mali guide' });
 });
 
 test('without the template nobody is asked for', () => {

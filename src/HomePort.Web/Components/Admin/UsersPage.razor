@@ -419,7 +419,11 @@
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        _pendingPerson = PersonQuery ?? _pendingPerson;
+        if (PersonQuery is { } person)
+        {
+            _pendingPerson = person;
+            _personLinks++;
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -444,10 +448,16 @@
         (_pendingPerson, _leavingAddress) = (null, null);
         // Anything can stand in an address: text that isn't an id is nobody, like an id that nobody has.
         var id = QueryNumber.Read(wanted);
-        if (id is not null && !_rows.Any(r => r.User.Id == id))
+        if (id is not null)
         {
-            // Added since this list was read.
+            // Added, changed or deleted since this list was read.
+            var link = _personLinks;
             await ReloadIfAdminAsync();
+            if (link != _personLinks)
+            {
+                // Somebody else was picked meanwhile.
+                return;
+            }
         }
 
         if (_rows.FirstOrDefault(r => r.User.Id == id) is { } row)
@@ -461,6 +471,7 @@
     }
 
     private string? _leavingAddress;
+    private int _personLinks;
 
     // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open. SHIP's list
     // is only read for whoever may see it (ShipAccess).
