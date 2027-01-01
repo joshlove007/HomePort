@@ -127,6 +127,7 @@ app.MapHomePortMcp();
 app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
 app.MapDockChanged();
+HomePort.Web.Components.Portal.PeopleSearch.Map(app);
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapSigninBackgroundEndpoints();

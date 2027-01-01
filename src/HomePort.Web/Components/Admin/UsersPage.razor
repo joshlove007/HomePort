@@ -289,6 +289,14 @@
         public override int GetHashCode() => User.Id;
     }
 
+    /// <summary>Opens that person over the list (<c>/admin/users?person=12</c>), for a hit in Ctrl+K (<see cref="Portal.PeopleSearch"/>).</summary>
+    [SupplyParameterFromQuery(Name = "person")]
+    public int? PersonId { get; set; }
+
+    // The person to open, once the address is the list's own again: a dialog closes when the address changes, and the
+    // same person can be picked again later.
+    private int? _pendingPerson;
+
     private List<UserRow> _rows = [];
     private List<Group> _groups = [];
     private bool _gravatar;
@@ -406,6 +414,50 @@
         })];
     }
 
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        _pendingPerson = PersonId ?? _pendingPerson;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (_pendingPerson is not { } id || _groups.Count == 0)
+        {
+            return;
+        }
+
+        if (PersonId is not null)
+        {
+            if (_leavingAddress != id)
+            {
+                _leavingAddress = id;
+                Navigation.NavigateTo("/admin/users", replace: true);
+            }
+
+            return;
+        }
+
+        (_pendingPerson, _leavingAddress) = (null, null);
+        if (!_rows.Any(r => r.User.Id == id))
+        {
+            // Added since this list was read.
+            await ReloadIfAdminAsync();
+        }
+
+        if (_rows.FirstOrDefault(r => r.User.Id == id) is { } row)
+        {
+            await OpenAsync(row);
+        }
+        else
+        {
+            Snackbar.Add("That person isn't in the list any more.", Severity.Warning);
+        }
+    }
+
+    private int? _leavingAddress;
+
     // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open. SHIP's list
     // is only read for whoever may see it (ShipAccess).
     private async Task<Dictionary<int, ShipPersonRow>> LoadShipAsync(IServiceProvider services, List<User> users)
@@ -498,11 +550,14 @@
     // A row opens its person: the edit dialog, or their sessions when the caller may only look.
     private async Task OpenAsync(TableRowClickEventArgs<UserRow> click)
     {
-        if (click.Item is not { } row)
+        if (click.Item is { } row)
         {
-            return;
+            await OpenAsync(row);
         }
+    }
 
+    private async Task OpenAsync(UserRow row)
+    {
         if (EditInShip(row) is not null && _ship?.UserCard is { } card)
         {
             await OpenShipAsync(row, card);

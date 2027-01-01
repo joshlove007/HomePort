@@ -36,7 +36,22 @@ class Element {
   querySelectorAll() { return []; }
 }
 
-const page = () => {
+// The template QuickSwitcher.razor gives Co-Admins: a heading and one row.
+const peopleTemplate = () => {
+  const row = name => {
+    const li = new Element();
+    const parts = { a: new Element(), '.hp-palette-name': new Element(), '.hp-palette-detail': new Element() };
+    parts.a.querySelector = selector => parts[selector];
+    parts.a.parentElement = li;
+    li.children = [parts.a];
+    li.querySelector = selector => parts[selector];
+    li.cloneNode = () => row(name);
+    return li;
+  };
+  return { dataset: { hpPeople: '/people' }, content: { querySelectorAll: () => [row('heading'), row('row')] } };
+};
+
+const page = ({ people } = {}) => {
   const document = new Element();
   const palette = new Element();
   const box = new Element();
@@ -70,15 +85,33 @@ const page = () => {
   palette.querySelector = selector => selector === 'input' ? input : selector === '.hp-palette-empty' ? empty
     : selector === '.hp-palette-box' ? box : selector === '[data-hp-palette-count]' ? count : selector === '[role="listbox"]' ? list : null;
   palette.querySelectorAll = selector => selector.startsWith('button') ? [close] : selector === '[role="option"]' ? options
-    : list.children.filter(row => !row.hidden).map(row => row.children[0]);
+    : list.children.filter(row => !row.hidden).map(row => row.children[0]).filter(option => option.id);
   document.getElementById = id => id === 'hp-palette' ? palette : id === 'hp-admin-main' ? main : null;
   document.querySelector = selector => selector === '[data-hp-palette-open]' ? opener : selector === '[data-hp-shell]' ? palette : null;
   document.querySelectorAll = selector => selector === '[data-hp-palette-open]' ? [opener] : [];
+  const template = people ? peopleTemplate() : null;
+  const find = palette.querySelector;
+  palette.querySelector = selector => selector === 'template[data-hp-people]' ? template : find(selector);
+  list.insertBefore = (row, before) => {
+    row.remove = () => { list.children = list.children.filter(item => item !== row); };
+    list.children.splice(before ? list.children.indexOf(before) : list.children.length, 0, row);
+  };
+  list.querySelector = () => null;
+  Object.defineProperty(list, 'firstElementChild', { get: () => list.children[0] });
+  const asked = [];
+  const fetch = (url, options) => {
+    const { query } = JSON.parse(options.body);
+    return new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new Error('aborted')));
+      asked.push({ query, answer: () => resolve({ ok: true, json: () => Promise.resolve({ people: people(query) }) }) });
+    });
+  };
   const window = { HomePortHeader: { closeLauncher() {} }, addEventListener() {} };
   const timers = new Map();
   let timer = 0;
   const context = vm.createContext({ document, window, navigator: { platform: 'Linux' }, HTMLElement: Element, Element,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+    fetch, AbortController,
     setTimeout: (callback, delay) => { timers.set(++timer, { callback, delay }); return timer; },
     clearTimeout: id => timers.delete(id), setInterval: () => 0, clearInterval() {},
     MutationObserver: class { observe() {} disconnect() {} } });
@@ -88,8 +121,75 @@ const page = () => {
     timers.delete(id);
     entry.callback();
   });
-  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key, tick };
+  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key, tick, asked };
 };
+
+const settle = () => new Promise(resolve => { setImmediate(resolve); });
+const openPeople = people => {
+  const p = page({ people });
+  p.run('palette.js');
+  p.opener.closest = selector => selector === '[data-hp-palette-open]' ? p.opener : null;
+  p.document.dispatch('click', { target: p.opener });
+  return { ...p, type: value => { p.input.value = value; p.input.dispatch('input'); }, people: () => p.list.children.filter(row => row.children[0].href).map(row => row.children[0].href) };
+};
+
+test('people are asked for after a pause, and a late answer to an earlier query shows nobody', async () => {
+  const p = openPeople(query => [{ name: query, detail: null, href: `/person/${query}` }]);
+  p.type('a');
+  p.tick(200);
+  assert.equal(p.asked.length, 0);
+  p.type('zo');
+  p.type('zoe');
+  p.tick(200);
+  p.type('zoey');
+  p.tick(200);
+  assert.deepEqual(p.asked.map(a => a.query), ['zoe', 'zoey']);
+  p.asked[1].answer();
+  p.asked[0].answer();
+  await settle();
+  assert.deepEqual(p.people(), ['/person/zoey']);
+  assert.equal(p.empty.hidden, true);
+  p.key(p.input, 'Escape');
+  // Still there while the click that closed it goes on to the page's other listeners.
+  assert.deepEqual(p.people(), ['/person/zoey']);
+  p.tick(undefined);
+  assert.deepEqual(p.people(), []);
+});
+
+test('a person goes before a row that only has the letters somewhere, unless that row was chosen', async () => {
+  for (const chosen of [false, true]) {
+    const p = openPeople(() => [{ name: 'Alma', detail: 'alma', href: '/person/1' }]);
+    p.type('apa');
+    assert.equal(p.options[0].parentElement.hidden, false);
+    if (chosen) {
+      p.key(p.input, 'ArrowDown');
+    }
+    p.tick(200);
+    p.asked[0].answer();
+    await settle();
+    assert.equal(p.options[0].parentElement.hidden, !chosen);
+    assert.equal(p.input.attributes['aria-activedescendant'], chosen ? 'option-0' : 'hp-palette-person-0');
+  }
+});
+
+test('a person whose name starts with it goes before a row that only has it in the middle, not before one that starts with it', async () => {
+  for (const [query, first] of [['lph', true], ['alp', false]]) {
+    const p = openPeople(() => [{ name: `${query}ie Example`, detail: null, href: '/person/1' }]);
+    p.type(query);
+    p.tick(200);
+    p.asked[0].answer();
+    await settle();
+    assert.equal(p.input.attributes['aria-activedescendant'], first ? 'hp-palette-person-0' : 'option-0');
+    assert.equal(p.list.children.findIndex(row => row.children[0].href) < p.list.children.indexOf(p.options[0].parentElement), first);
+  }
+});
+
+test('without the template nobody is asked for', () => {
+  const p = openPeople(undefined);
+  p.type('zoe');
+  p.tick(200);
+  assert.equal(p.asked.length, 0);
+});
 
 test('opening, arrows, result counts, Escape and reopening keep combobox and opener in sync', () => {
   const p = page();

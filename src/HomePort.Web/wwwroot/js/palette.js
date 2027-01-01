@@ -86,6 +86,9 @@
     }
   };
 
+  // Somebody chose a row themselves since the last key, so it stays.
+  let chosen = false;
+
   const setActive = option => {
     active?.setAttribute('aria-selected', 'false');
     active = option;
@@ -100,6 +103,8 @@
 
   const filter = () => {
     const query = fold(input.value.trim());
+    chosen = false;
+    clearPeople().forEach(row => row.remove());
     const matches = entries
       .map(entry => ({ entry, rank: score(entry, query) }))
       // Admin sub-pages (a plugin's settings, a widget's) wait for a query, so the empty list is the menu.
@@ -116,6 +121,76 @@
     empty.hidden = matches.length > 0;
     setActive(matches[0]?.entry.option ?? null);
     announceCount();
+  };
+
+  // --- People (Components/Portal/PeopleSearch.cs) --------------------------------------------------------------------
+  // For Co-Admins and up, who get the template: asked of HomePort only, after a 200 ms pause. They show after HomePort's own
+  // rows and before what docked apps find; or first, when a person's name starts with what was typed and no row of
+  // HomePort's own does as much. Rows that only have the letters somewhere give way to a person who was found.
+  const template = palette.querySelector('template[data-hp-people]');
+  let asking = null;
+  let pause = 0;
+  let people = [];
+
+  const clearPeople = () => {
+    clearTimeout(pause);
+    asking?.abort();
+    asking = null;
+    const gone = people;
+    people = [];
+    return gone;
+  };
+
+  const showPeople = (found, query) => {
+    const [heading, sample] = template.content.querySelectorAll('li');
+    people = [heading.cloneNode(true), ...found.map((person, index) => {
+      const row = sample.cloneNode(true);
+      const option = row.querySelector('a');
+      option.id = `hp-palette-person-${index}`;
+      option.href = person.href;
+      option.querySelector('.hp-palette-name').textContent = person.name;
+      option.querySelector('.hp-palette-detail').textContent = person.detail ?? '';
+      return row;
+    })];
+    const list = palette.querySelector('[role="listbox"]');
+    const own = Math.min(...entries.map(entry => score(entry, query)).filter(rank => rank > 0));
+    const first = !chosen && own > 2 && found.some(person => score({ name: fold(person.name), detail: '' }, query) <= 2 && score({ name: fold(person.name), detail: '' }, query) > 0);
+    if (!chosen) {
+      entries.filter(entry => score(entry, query) === 5).forEach(entry => {
+        entry.option.parentElement.hidden = true;
+      });
+    }
+    const before = first ? list.firstElementChild : list.querySelector('li[data-hp-dock-row]');
+    people.forEach(row => list.insertBefore(row, before));
+    if (first) {
+      setActive(people[1].querySelector('a'));
+    }
+    document.dispatchEvent(new CustomEvent('hp:paletterows'));
+  };
+
+  const findPeople = () => {
+    const query = input.value.trim();
+    if (!template || query.length < 2) {
+      return;
+    }
+    pause = setTimeout(() => {
+      const mine = new AbortController();
+      asking = mine;
+      fetch(template.dataset.hpPeople, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+        signal: mine.signal,
+      })
+        .then(response => (response.ok ? response.json() : null))
+        .then(body => {
+          if (asking === mine && body?.people?.length > 0) {
+            showPeople(body.people, fold(query));
+          }
+        })
+        .catch(() => {});
+    }, 200);
   };
 
   const isOpen = () => !palette.hidden;
@@ -184,6 +259,9 @@
       return;
     }
     palette.hidden = true;
+    // Closing can come from a click on one of them, which Blazor still has to see in its place (data-enhance-nav).
+    const gone = clearPeople();
+    setTimeout(() => gone.forEach(row => row.remove()));
     setExpanded(false);
     clearTimeout(openingAnnouncement);
     ready = false;
@@ -203,6 +281,7 @@
       return;
     }
     const index = shown.indexOf(active);
+    chosen = true;
     setActive(shown[(index + step + shown.length) % shown.length]);
   };
 
@@ -212,6 +291,7 @@
   input.addEventListener('input', () => {
     filter();
     announce();
+    findPeople();
   });
   document.addEventListener('hp:paletterows', () => {
     const shown = visible();
@@ -269,6 +349,7 @@
   palette.addEventListener('mousemove', event => {
     const option = event.target instanceof Element ? event.target.closest('[role="option"]') : null;
     if (option && option !== active) {
+      chosen = true;
       setActive(option);
     }
   });
