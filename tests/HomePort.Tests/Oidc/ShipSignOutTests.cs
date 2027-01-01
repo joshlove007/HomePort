@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -172,7 +173,8 @@ public sealed partial class ShipSignOutTests : IDisposable
     [InlineData("timed out, then the bar's sign-out link", "select_account")]
     public async Task The_next_sign_in_with_ship_shows_who_is_signing_in_unless_the_session_only_timed_out(string ended, string? prompt)
     {
-        using var client = await SignedInAsync();
+        var cookies = new CookieContainer();
+        using var client = await SignedInAsync(cookies: cookies);
         using var open = await FormAsync(client);
         switch (ended)
         {
@@ -208,8 +210,14 @@ public sealed partial class ShipSignOutTests : IDisposable
 
         if (ended == "ended, and its cookie gone too")
         {
+            Remove(cookies, AuthSetup.CookieName);
             Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
             return;
+        }
+
+        if (ended == "from before the update")
+        {
+            Remove(cookies, OidcChooser.Cookie);
         }
 
         // The page that finds the session gone, as in a second tab.
@@ -222,6 +230,36 @@ public sealed partial class ShipSignOutTests : IDisposable
         var again = await OidcTestApp.StartAsync(client, "ship");
 
         Assert.Equal(prompt, Prompt(again));
+    }
+
+    [Theory]
+    [InlineData("a password session", true, "select_account")]
+    [InlineData("from before the update", true, "select_account")]
+    [InlineData("a password session", false, null)]
+    [InlineData("from before the update", false, null)]
+    public async Task Going_straight_to_ship_with_an_ended_session_and_no_note_of_it_shows_who_is_signing_in_too(string session, bool ended, string? prompt)
+    {
+        var cookies = new CookieContainer();
+        await _test.ConfigureAsync("ship");
+        using var client = session == "a password session"
+            ? await _test.SignedInClientAsync(await _test.AddUserAsync("root", HomePort.Data.GroupLevels.Admin), cookies)
+            : await SignedInAsync(cookies: cookies);
+        if (session == "from before the update")
+        {
+            Remove(cookies, OidcChooser.Cookie);
+        }
+
+        Assert.Equal([AuthSetup.CookieName], cookies.GetAllCookies().Where(c => !c.Expired && (c.Name is AuthSetup.CookieName or OidcChooser.Cookie)).Select(c => c.Name));
+        if (ended)
+        {
+            await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        }
+        else
+        {
+            _test.Time.Offset = TimeSpan.FromDays(30);
+        }
+
+        Assert.Equal(prompt, Prompt(await OidcTestApp.StartAsync(client, "ship")));
     }
 
     [Theory]
@@ -322,17 +360,19 @@ public sealed partial class ShipSignOutTests : IDisposable
         Assert.Equal(!chosenOff, await RevokedAsync());
     }
 
-    private async Task<HttpClient> SignedInAsync(string provider = "ship", Action<OidcProviderSettings>? change = null, Action<OidcSettings>? global = null)
+    private async Task<HttpClient> SignedInAsync(string provider = "ship", Action<OidcProviderSettings>? change = null, Action<OidcSettings>? global = null, CookieContainer? cookies = null)
     {
         await _test.ConfigureAsync(provider, global, change);
         _test.Idp.Discovery["end_session_endpoint"] = FakeIdp.Issuer + "/logout";
         _test.Idp.EndSession ??= (url, _) => Task.FromResult(Redirect(QueryHelpers.ParseQuery(url.Query)["post_logout_redirect_uri"].ToString()));
         _test.Idp.Claims["sid"] = "sid-1";
-        var client = _test.Client();
+        var client = cookies is null ? _test.Client() : _test.Client(cookies);
         using var response = await _test.SignInAsync(client, provider);
         Assert.Equal("http://localhost/", response.Headers.Location?.ToString());
         return client;
     }
+
+    private static void Remove(CookieContainer cookies, string name) => Assert.Single(cookies.GetAllCookies(), c => c.Name == name).Expired = true;
 
     private static HttpResponseMessage Redirect(string to) => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(to) } };
 

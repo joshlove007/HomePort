@@ -20,6 +20,9 @@ internal static class OidcChooser
 
     private const string Ask = "1";
 
+    // Found to be ended while this same request is served: it came without the cookie that says so.
+    private static readonly object EndedNow = new();
+
     // The longest a browser keeps a cookie.
     private static readonly TimeSpan Lifetime = TimeSpan.FromDays(400);
 
@@ -27,7 +30,11 @@ internal static class OidcChooser
     public static void Started(HttpContext http, string sessionId) => Set(http, Protector(http).Protect(sessionId));
 
     /// <summary>Somebody signed out here, or their session turned out to be ended.</summary>
-    public static void Ended(HttpContext http) => Set(http, Ask);
+    public static void Ended(HttpContext http)
+    {
+        http.Items[EndedNow] = true;
+        Set(http, Ask);
+    }
 
     /// <summary>
     /// For a session this browser still has and that isn't usable: <see cref="Ended"/> unless it only timed out. An app's
@@ -61,7 +68,7 @@ internal static class OidcChooser
 
     private static async Task<bool> ShouldAskAsync(HttpContext http)
     {
-        if (ScreenLock.LockedSessionId(http) is not null)
+        if (ScreenLock.LockedSessionId(http) is not null || http.Items.ContainsKey(EndedNow))
         {
             return true;
         }
