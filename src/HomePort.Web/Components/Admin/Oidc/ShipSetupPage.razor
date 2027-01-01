@@ -41,6 +41,12 @@ else
                 <text>Link your own account now, or turn on automatic admin linking on SHIP's provider page.</text>
             }
         </MudAlert>
+        @if (_forgotten.Count > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-4" id="hp-ship-forgotten">
+                Switched off @OidcAdminRights.Listed(_forgotten). You trusted that at SHIP's old address or client ID. Turn it on again on <MudLink Href="/admin/oidc/ship">SHIP's provider page</MudLink> if you trust the new one too.
+            </MudAlert>
+        }
         @LinkButton(OidcPresets.Ship)
     }
 
@@ -130,6 +136,7 @@ else
     private string? _secret;
     private bool _groupsScope;
     private bool _linkByUsername;
+    private IReadOnlyList<string> _forgotten = [];
     private bool _adminsSecondStep;
     private List<string> _mappedGroups = [];
     private List<string> _resumes = [];
@@ -221,6 +228,7 @@ else
     private async Task SaveAsync()
     {
         _busy = true;
+        _forgotten = [];
         try
         {
             var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
@@ -230,7 +238,7 @@ else
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 return;

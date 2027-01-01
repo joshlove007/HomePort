@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Admin.Oidc;
 using HomePort.Web.Homepage;
 using Microsoft.EntityFrameworkCore;
@@ -63,6 +64,62 @@ internal static class OidcAdminRights
         var others = gained.Any(g => g.Existing) ? string.Empty : " People who already have an account keep their group.";
         return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
     }
+
+    private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider) =>
+        (preset.DiscoveryUrlFor(provider), provider.TenantId.Trim(), provider.ClientId.Trim());
+
+    /// <summary>
+    /// What an Admin trusted <paramref name="stored"/> with goes off when <paramref name="next"/> has another address, tenant or
+    /// client: that was about the provider there. What the same save turns on anew stays on. Pinned keys stay too, they only refuse.
+    /// </summary>
+    /// <returns>What went off, in the page's words.</returns>
+    public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next)
+    {
+        // Nobody could sign in with half a provider, so that's still being set up.
+        if (Target(preset, stored) == Target(preset, next) || preset.DiscoveryUrlFor(stored) is null || stored.ClientId.Trim().Length == 0)
+        {
+            return [];
+        }
+
+        var off = new List<string>();
+        if (stored.TrustProviderTwoFactor && next.TrustProviderTwoFactor)
+        {
+            next.TrustProviderTwoFactor = false;
+            off.Add("trusting its two-factor");
+        }
+
+        if (stored.LinkAdmins && next.LinkAdmins)
+        {
+            next.LinkAdmins = false;
+            off.Add("linking Admin and Co-Admin accounts automatically");
+        }
+
+        if (stored.TrustUsernames && next.TrustUsernames)
+        {
+            next.TrustUsernames = false;
+            // These providers have a claim of their own for it, and no switch.
+            if (preset.LoginClaim is null)
+            {
+                off.Add("linking people by their user name");
+            }
+        }
+
+        // SHIP's is the suite's own, the same for every SHIP.
+        if ((stored.TwoFactorAcr ?? string.Empty).Trim() is { Length: > 0 } acr && next.TwoFactorAcr?.Trim() == acr && !(preset.Id == OidcPresets.Ship && acr == ShipMode.SecondStepAcr))
+        {
+            next.TwoFactorAcr = string.Empty;
+            off.Add("the acr value that means multi-factor");
+        }
+
+        return off;
+    }
+
+    /// <summary>What saving <paramref name="form"/> over <paramref name="stored"/> would switch off (<see cref="ForgetTrust"/>).</summary>
+    public static IReadOnlyList<string> WouldForget(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form) =>
+        Target(preset, stored) == Target(preset, form) ? [] : ForgetTrust(preset, stored, FormSnapshot.Copy(form));
+
+    /// <summary>The names from <see cref="ForgetTrust"/> as a list in a sentence.</summary>
+    public static string Listed(IReadOnlyList<string> off) => Join([.. off], "and");
 
     /// <summary>One way to admin rights: a provider's group, or no group for whoever no mapping matches.</summary>
     /// <param name="Source">The provider, where it's found and the claim: the same group name elsewhere is other people.</param>

@@ -92,6 +92,21 @@ public sealed class ShipSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task Setup_with_another_client_switches_off_what_was_trusted_and_says_so()
+    {
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin, change: u => u.PasswordHash = "x"));
+        IReadOnlyList<string>? heard = null;
+        Assert.Null(await ShipSignIn.SaveAsync(_test.Scopes, admin, Request(), Ct, Confirmed.Passed, off => heard = off));
+        Assert.Empty(heard!);
+
+        Assert.Null(await ShipSignIn.SaveAsync(_test.Scopes, admin, Request() with { ClientId = "other" }, Ct, Confirmed.Passed, off => heard = off));
+
+        Assert.Equal(["trusting its two-factor", "linking people by their user name"], heard!);
+        var ship = await _test.WithDbAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct));
+        Assert.Equal((false, false, "mfa"), (ship.TrustProviderTwoFactor, ship.TrustUsernames, ship.TwoFactorAcr));
+    }
+
+    [Fact]
     public async Task Setup_is_refused_for_co_admins_a_wrong_address_or_no_secret()
     {
         var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
