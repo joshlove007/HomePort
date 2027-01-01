@@ -7,7 +7,7 @@
   </Target>
 
   <!-- The shared accounts code is used everywhere but in the integrations, which know nothing of HomePort's data. -->
-  <ItemGroup Condition="'$(ImplicitUsings)' == 'enable' And '$(MSBuildProjectName)' != 'HomePort.Integrations'">
+  <ItemGroup Condition="'$(ImplicitUsings)' == 'enable' And $(MSBuildProjectName.StartsWith('HomePort.')) And '$(MSBuildProjectName)' != 'HomePort.Integrations'">
     <Using Include="OwnWaters" />
     <Using Include="OwnWaters.Identity" />
   </ItemGroup>

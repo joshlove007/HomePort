@@ -102,6 +102,9 @@ which secret files may be read (`SecretFileRule`).
 - **It builds by its own rules** (its `Directory.Build.props`, `Directory.Packages.props` and `.editorconfig`). HomePort may
   use a newer package than the library does, never an older one. App settings such as `InvariantGlobalization` are
   HomePort's own: CI's `--check-text` checks the image.
+- **The Docker image copies the library's build files by name:** when the library gets another one at its root, add it to the
+  `cp --parents` line in `docker/Dockerfile`, next to `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`,
+  `global.json` and `.editorconfig`, or HomePort's own file applies to the library there.
 - **Which commit an image has:** its label `io.github.joshlove007.ownwaters.revision`
   (`docker inspect`); HomePort's own commit is in its version.
 
