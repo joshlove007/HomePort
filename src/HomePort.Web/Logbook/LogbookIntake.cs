@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
@@ -25,6 +26,11 @@ internal static class LogbookIntake
         DateTime received, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        if (await SaveCheck.RefusalAsync(db, cancellationToken) is not null)
+        {
+            return Refused(StatusCodes.Status401Unauthorized, "auth.token-refused", "The token was refused.");
+        }
+
         var source = await db.LogbookSources.FirstOrDefaultAsync(s => s.Id == sourceId, cancellationToken);
         if (source is not { State: LogbookSourceState.Approved })
         {

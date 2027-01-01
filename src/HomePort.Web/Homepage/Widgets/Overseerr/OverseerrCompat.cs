@@ -2,6 +2,7 @@ using System.Globalization;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Seerr;
+using HomePort.Web.Admin;
 using HomePort.Web.Compat;
 using HomePort.Web.Homepage.Widgets.Requests;
 
@@ -127,6 +128,11 @@ internal static class OverseerrCompat
         var type = RequestGate.MediaType(kind)!;
         var tmdbId = RequestGate.Id(id)!.Value;
         var connection = await OverseerrSource.OpenAsync(context!);
+        if (await SaveCheck.RefusalAsync(http.RequestServices.GetRequiredService<HomePortDb>(), http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         var result = await OverseerrSource.CreateAsync(connection, who!, type, tmdbId, wanted, http.RequestAborted);
         if (result.Ok)
         {
@@ -151,6 +157,11 @@ internal static class OverseerrCompat
 
         var requestId = RequestGate.Id(id)!.Value;
         var connection = await OverseerrSource.OpenAsync(context!);
+        if (await SaveCheck.RefusalAsync(http.RequestServices.GetRequiredService<HomePortDb>(), http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         var result = await OverseerrSource.ManageAsync(connection, action, requestId, http.RequestAborted);
         if (result.Ok)
         {

@@ -19,11 +19,12 @@ internal sealed class ShipTies
     private readonly Dictionary<int, Account> _accounts;
     private readonly HashSet<Guid> _listed;
     private readonly HashSet<Guid> _allowed;
+    private readonly Dictionary<Guid, string> _out;
     private readonly ILookup<Guid, int> _byPerson;
 
-    private ShipTies(Dictionary<int, Account> accounts, HashSet<Guid> listed, HashSet<Guid> allowed)
+    private ShipTies(Dictionary<int, Account> accounts, HashSet<Guid> listed, HashSet<Guid> allowed, Dictionary<Guid, string> shutOut)
     {
-        (_accounts, _listed, _allowed) = (accounts, listed, allowed);
+        (_accounts, _listed, _allowed, _out) = (accounts, listed, allowed, shutOut);
         _byPerson = accounts.Where(a => !a.Value.IsLocal)
             .SelectMany(a => a.Value.Ties.Select(t => t.Person).OfType<Guid>().Distinct().Select(person => (Person: person, UserId: a.Key)))
             .ToLookup(t => t.Person, t => t.UserId);
@@ -45,7 +46,8 @@ internal sealed class ShipTies
                 .. new[] { followed.GetValueOrDefault(u.Id) }.OfType<Guid>().Select(person => new Tie(person, null, false, false)),
             ])),
             [.. people.Where(p => p.RemovedReason != ShipReasons.Missing).Select(p => p.Id)],
-            [.. people.Where(p => p.RemovedReason is null && p.Enabled).Select(p => p.Id)]);
+            [.. people.Where(p => p.RemovedReason is null && p.Enabled).Select(p => p.Id)],
+            people.Where(p => p.RemovedReason is not null || !p.Enabled).ToDictionary(p => p.Id, p => p.RemovedReason ?? ShipReasons.Disabled));
     }
 
     /// <summary>How it would be without some of an account's links, and without its directory id.</summary>
@@ -57,7 +59,7 @@ internal sealed class ShipTies
         }
 
         var left = account.Ties.Where(t => !(t.LinkId is { } link && linkIds.Contains(link)) && !(t.IsDirectoryId && directoryId)).ToList();
-        return new ShipTies(new(_accounts) { [userId] = account with { Ties = left } }, _listed, _allowed);
+        return new ShipTies(new(_accounts) { [userId] = account with { Ties = left } }, _listed, _allowed, _out);
     }
 
     /// <summary>
@@ -77,6 +79,21 @@ internal sealed class ShipTies
     public bool CanSignIn(int userId) =>
         _accounts.TryGetValue(userId, out var account) &&
         account.Ties.Select(t => t.Person).OfType<Guid>().Any(person => _allowed.Contains(person) && AccountOf(person).UserId == userId);
+
+    /// <summary>
+    /// Why SHIP itself keeps the account's person out (<see cref="ShipReasons"/>), by what it last said: disabled, deleted or
+    /// not listed any more. Null when it doesn't, also for an account SHIP never knew, or when one of several people still gets in.
+    /// </summary>
+    public string? OutReason(int userId)
+    {
+        if (!_accounts.TryGetValue(userId, out var account) || account.IsLocal)
+        {
+            return null;
+        }
+
+        var people = account.Ties.Select(t => t.Person).OfType<Guid>().ToList();
+        return people.Any(_allowed.Contains) ? null : people.Select(person => _out.GetValueOrDefault(person)).FirstOrDefault(reason => reason is not null);
+    }
 
     /// <summary>
     /// Why this person's SHIP sign-in can't be linked to the account, or null. For Admins: it names the accounts.

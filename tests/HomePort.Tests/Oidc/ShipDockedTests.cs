@@ -75,6 +75,54 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.DoesNotContain("hp-pane-back", await GetAsync(client, "/tab/SHIP?back=https%3A%2F%2Fevil.example"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Who_is_in_a_group_is_explained_only_when_no_group_opens_here()
+    {
+        const string hint = "Who is in a group is changed in SHIP";
+        await FollowAsync();
+        using var client = await ShipAdminAsync();
+
+        // A group can be opened, though none can be added.
+        await DockAsync("""{"group":"/admin/objects/{id}"}""");
+        Assert.DoesNotContain(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        // The other way round.
+        await DockAsync("""{"groups/new":"/admin/new/group"}""");
+        Assert.Contains(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        // The card alone is enough.
+        await DockAsync(null, surfaces: "admin.group");
+        Assert.DoesNotContain(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Another_apps_status_keeps_its_name_while_homeport_follows_ship()
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        await _test.WithDbAsync(async db =>
+        {
+            var tab = new Tab { Name = "Other app", Url = "https://other.example.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            var store = new SettingsStore(db, TimeProvider.System);
+            var apps = await DockApps.LoadAsync(store, Ct);
+            var manifest = JsonNode.Parse(FakeDockApp.DefaultManifest)!.AsObject();
+            manifest["capabilities"]!.AsArray().Add("status");
+            manifest["status"] = JsonNode.Parse("""{ "path": "/api/dock/v1/status" }""");
+            apps.Apps[tab.Id] = new DockApp { Origin = "https://other.example.test", Manifest = manifest.ToJsonString(), Grants = "theme status" };
+            await store.SaveAsync(DockApps.Section, apps, Ct);
+            return true;
+        });
+        using var ship = await ShipAdminAsync();
+        // Browsers only let the page ask another site over https.
+        using var client = _test.App.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://home.example.test"), AllowAutoRedirect = false });
+        using var signedIn = await client.GetAsync(new Uri($"/test/signin?user={_alexHere.Id}", UriKind.Relative), Ct);
+
+        Assert.Contains("Status in Other app", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        var own = new DockStatusSource("SHIP", FakeIdp.Issuer, FakeIdp.Issuer + "/status", FakeIdp.Issuer);
+        Assert.Equal("Status", own.Title(FakeIdp.Issuer));
+        Assert.Equal("Status in SHIP", own.Title(null));
+    }
+
     private const string WithConnect = """{"user":"/admin/users/{id}","group":"/admin/objects/{id}","apps/connect":"/admin/apps/connect"}""";
 
     [Fact]
@@ -83,13 +131,13 @@ public sealed class ShipDockedTests : IAsyncLifetime
         await FollowAsync();
         await DockAsync(AllPages);
         using var client = await ShipAdminAsync();
-        Assert.DoesNotContain("Show Family in SHIP", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Show Family", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
 
         await DockAsync(AllPages, surfaces: "admin.user admin.group");
-        Assert.Contains("Show Family in SHIP", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        Assert.Contains("Show Family", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
 
         using var helpdesk = await SignInAsync(["helpdesk"]);
-        Assert.DoesNotContain("Show Family in SHIP", await GetAsync(helpdesk, "/admin/groups"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Show Family", await GetAsync(helpdesk, "/admin/groups"), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -164,12 +212,12 @@ public sealed class ShipDockedTests : IAsyncLifetime
         using var client = await ShipAdminAsync();
 
         var users = await GetAsync(client, "/admin/users");
-        Assert.Contains("Edit robin in SHIP", users, StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of robin", users, StringComparison.Ordinal);
         Assert.DoesNotContain("Add user", users, StringComparison.Ordinal);
         var groups = await GetAsync(client, "/admin/groups");
         Assert.Contains("Family", groups, StringComparison.Ordinal);
         Assert.DoesNotContain("Edit and members", groups, StringComparison.Ordinal);
-        Assert.DoesNotContain("Add group in SHIP", groups, StringComparison.Ordinal);
+        Assert.DoesNotContain("Add a group of people", groups, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -187,7 +235,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         using var client = await ShipAdminAsync();
 
         var users = await GetAsync(client, "/admin/users");
-        Assert.DoesNotContain("in SHIP\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the profile of", users, StringComparison.Ordinal);
         Assert.Contains("Open SHIP", users, StringComparison.Ordinal);
         Assert.Equal(docked, users.Contains("check for updates", StringComparison.Ordinal));
     }
@@ -200,13 +248,13 @@ public sealed class ShipDockedTests : IAsyncLifetime
         await FollowAsync();
         await DockAsync(AllPages);
         using var admin = await ShipAdminAsync();
-        Assert.Contains("Edit robin in SHIP", await GetAsync(admin, "/admin/users"), StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of robin", await GetAsync(admin, "/admin/users"), StringComparison.Ordinal);
 
         using var client = await SignInAsync(role is null ? [] : [role]);
 
         var users = await GetAsync(client, "/admin/users");
         Assert.Contains("robin", users, StringComparison.Ordinal);
-        Assert.DoesNotContain("Edit robin in SHIP", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the profile of robin", users, StringComparison.Ordinal);
         Assert.DoesNotContain("Edit and members", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
     }
 
@@ -220,7 +268,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         var users = await GetAsync(client, "/admin/users");
 
         Assert.Contains("sign in to HomePort with SHIP again", users, StringComparison.Ordinal);
-        Assert.DoesNotContain("Edit robin in SHIP", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the profile of robin", users, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -233,8 +281,8 @@ public sealed class ShipDockedTests : IAsyncLifetime
         using var admin = await ShipAdminAsync();
         // Somebody in SHIP who happens to have its name and id is another person, below the accounts.
         var users = (await GetAsync(admin, "/admin/users")).Split("id=\"ship-without-account\"");
-        Assert.DoesNotContain("Edit spare-key in SHIP", users[0], StringComparison.Ordinal);
-        Assert.Contains("Edit spare-key in SHIP", users[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the profile of spare-key", users[0], StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of spare-key", users[1], StringComparison.Ordinal);
 
         using var client = await _test.SignedInClientAsync(local);
         foreach (var page in new[] { "/account", "/account/security" })
@@ -261,6 +309,12 @@ public sealed class ShipDockedTests : IAsyncLifetime
         await DockAsync(AllPages);
         Assert.Contains("data-dock-surface=\"account.profile\"", await GetAsync(client, "/account"), StringComparison.Ordinal);
         Assert.Contains("data-dock-surface=\"account.security\"", await GetAsync(client, "/account/security"), StringComparison.Ordinal);
+        foreach (var page in new[] { "/account", "/account/security" })
+        {
+            Assert.DoesNotContain("From SHIP", await GetAsync(client, page), StringComparison.Ordinal);
+            Assert.DoesNotContain("SHIP's own page", System.Net.WebUtility.HtmlDecode(await GetAsync(client, page)), StringComparison.Ordinal);
+        }
+
         // Whatever the cards can do there, SHIP's own pages stay one click away.
         Assert.Contains("/tab/SHIP?at=%2Fme", await GetAsync(client, "/account"), StringComparison.Ordinal);
         Assert.Contains("/tab/SHIP?at=%2Fpassword", await GetAsync(client, "/account/security"), StringComparison.Ordinal);
@@ -294,7 +348,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         foreach (var page in new[] { "/admin/users", "/admin/groups", "/account", "/account/security" })
         {
             var html = await GetAsync(client, page);
-            foreach (var mark in new[] { "/tab/SHIP?at", "hp-ship-", "ship-lists", "data-hp-ship", "Checking with SHIP", "in SHIP", "not-here" })
+            foreach (var mark in new[] { "/tab/SHIP?at", "hp-ship-", "ship-lists", "data-hp-ship", "Checking for changes", "in SHIP", "Groups of people", "View your full profile", "not-here" })
             {
                 Assert.False(html.Contains(mark, StringComparison.Ordinal), $"{page}: {mark}");
             }
@@ -460,18 +514,20 @@ public sealed class ShipDockedTests : IAsyncLifetime
         var groups = await GetAsync(client, "/admin/groups");
 
         Assert.Contains("robin", users, StringComparison.Ordinal);
-        Assert.Contains("People, their names and their level come from SHIP", users, StringComparison.Ordinal);
+        // Only whoever has no button for it is told where people are added.
+        Assert.Equal(!buttons, users.Contains("New people are added in SHIP", StringComparison.Ordinal));
+        Assert.Equal(!buttons, groups.Contains("Who is in a group is changed in SHIP", StringComparison.Ordinal));
         foreach (var mark in new[] { "not-here", "ship-without-account", "css/ship-lists", $"data-hp-ship-row=\"{_robin}\"" })
         {
             Assert.Equal(sees, users.Contains(mark, StringComparison.Ordinal));
         }
 
-        foreach (var mark in new[] { "Family", "2 people", "Groups in SHIP", _family.ToString() })
+        foreach (var mark in new[] { "Family", "2 people", "Groups of people", _family.ToString() })
         {
             Assert.Equal(sees, groups.Contains(mark, StringComparison.Ordinal));
         }
 
-        Assert.Equal(buttons, users.Contains("Edit robin in SHIP", StringComparison.Ordinal));
+        Assert.Equal(buttons, users.Contains("Edit the profile of robin", StringComparison.Ordinal));
         Assert.Equal(buttons, groups.Contains("Edit and members", StringComparison.Ordinal));
     }
 
@@ -523,12 +579,12 @@ public sealed class ShipDockedTests : IAsyncLifetime
         using var client = await SignInAsync([], GroupLevels.CoAdmin);
 
         var users = await GetAsync(client, "/admin/users");
-        Assert.DoesNotContain("Edit robin in SHIP", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the profile of robin", users, StringComparison.Ordinal);
         Assert.DoesNotContain("not-here", users, StringComparison.Ordinal);
 
         _test.Saves.Before = null;
         using var again = await SignInAsync(["admin"], GroupLevels.CoAdmin);
-        Assert.Contains("Edit robin in SHIP", await GetAsync(again, "/admin/users"), StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of robin", await GetAsync(again, "/admin/users"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -567,7 +623,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         var users = await GetAsync(client, "/admin/users");
 
         Assert.Contains("not-here", users, StringComparison.Ordinal);
-        Assert.DoesNotContain("Edit robin in SHIP", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the profile of robin", users, StringComparison.Ordinal);
         Assert.DoesNotContain("Edit and members", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
         Assert.Empty(_ship.Requests);
         // Their own pages there are still theirs.
@@ -583,7 +639,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         _test.DockApp = hang;
 
         // Nothing known yet: the list comes without buttons while SHIP is asked behind it.
-        Assert.DoesNotContain("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the profile of robin", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
         await hang.Asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var manifests = _test.App.Services.GetRequiredService<ShipManifests>();
         var learned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -593,17 +649,17 @@ public sealed class ShipDockedTests : IAsyncLifetime
         hang.Answer.SetResult(Manifest(AllPages));
         await learned.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         Assert.True(manifests.IsNewer(shown));
-        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of robin", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
 
         // Much later it hangs again, and then fails. What it said before still holds, and it isn't asked for each page.
         hang.Reset();
         _test.Time.Offset += TimeSpan.FromMinutes(11);
-        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of robin", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
         await hang.Asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of robin", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
         Assert.Equal(1, hang.Count);
         hang.Answer.SetResult("not json");
-        Assert.Contains("Edit robin in SHIP", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        Assert.Contains("Edit the profile of robin", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
     }
 
     // Answers with a manifest once the test says which.

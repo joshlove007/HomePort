@@ -65,8 +65,8 @@ internal static class ShipRuleCases
             [new("new without a group", null, true), new("off, keep", null), new("in Family", null), new("on", null, true), new("read again", null, true), new("ticked", GroupLevels.User)]),
         ["put back and on again while it waits"] = new(false, GroupLevels.Admin,
             [new("new without a group", null, true), new("off, put back", GroupLevels.Admin), new("in Family", GroupLevels.Admin), new("on", null, true), new("without a group", null, true), new("in Admins", null, true)]),
-        ["disabled by hand before, and enabled by hand while nobody said whose it is"] = new(false, GroupLevels.User,
-            [new("off, put back", GroupLevels.User), new("disabled by hand", null), new("new without a group", null), new("on, not named", null), new("in Family", null), new("enabled by hand", null, true), new("ticked", GroupLevels.User)]),
+        ["disabled by hand before, and not enabled by hand while nobody said whose it is"] = new(false, GroupLevels.User,
+            [new("off, put back", GroupLevels.User), new("disabled by hand", null), new("new without a group", null), new("on, not named", null), new("in Family", null), new("not enabled by hand", null), new("read again", null)]),
 
         // Whoever was shut out gets what SHIP gives now, and never what they had.
         ["an Admin shut out with others comes back as a User"] = new(true, GroupLevels.Admin,

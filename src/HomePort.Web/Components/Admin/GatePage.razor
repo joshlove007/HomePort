@@ -523,7 +523,7 @@
             GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, true, lan, token => call.ConfirmAsync(ConfirmGroup.Addresses, token)), "The gate is on"));
     }
 
-    private const string ConfirmWords = "People open the app at this address, and what they type and send there goes to its server.";
+    private const string ConfirmWords = "This can change which server gets what people type and send at this address, or who opens it without signing in.";
 
     private async Task SaveAppAsync()
     {
@@ -547,7 +547,7 @@
         await RunAsync(async () =>
         {
             var error = await ChangeConfirmedAsync(ConfirmWords, call =>
-                GateAdmin.SaveAppAsync(call.Db, call.Caller, Time, Options, form, token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call.Services.GetRequiredService<SecretStore>()), $"Saved {form.Host}");
+                GateAdmin.SaveAppAsync(call.Db, call.Caller, Time, Options, form, (group, token) => call.ConfirmAsync(group, token), call.Services.GetRequiredService<SecretStore>()), $"Saved {form.Host}");
             if (error is null)
             {
                 CloseEditor();

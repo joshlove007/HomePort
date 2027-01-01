@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
@@ -141,18 +142,22 @@ internal static class AuthCompatEndpoints
 
     private static async Task<IResult> RevokeAsync(string id, HttpContext http, HomePortDb db, CancellationToken cancellationToken)
     {
-        if (CurrentUser.From(http).Id is { } userId)
+        var gone = await AdminWrite.RunAsync(db, async () =>
         {
-            var sessionIds = await db.Sessions.Where(s => s.UserId == userId && !s.Revoked).Select(s => s.Id).ToListAsync(cancellationToken);
-            var match = sessionIds.FirstOrDefault(s => CompatUserObject.PublicSessionId(s).ToString(CultureInfo.InvariantCulture) == id);
-            if (match is not null)
+            if (CurrentUser.From(http).Id is { } userId)
             {
-                await db.Sessions.Where(s => s.Id == match).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
-                db.AccessChanged();
+                var sessionIds = await db.Sessions.Where(s => s.UserId == userId && !s.Revoked).Select(s => s.Id).ToListAsync(cancellationToken);
+                var match = sessionIds.FirstOrDefault(s => CompatUserObject.PublicSessionId(s).ToString(CultureInfo.InvariantCulture) == id);
+                if (match is not null)
+                {
+                    await db.Sessions.Where(s => s.Id == match).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+                    db.AccessChanged();
+                }
             }
-        }
 
-        return OrganizrResponse.Success(message: "Token revoked", statusCode: StatusCodes.Status204NoContent);
+            return null;
+        }, cancellationToken);
+        return gone is not null ? gone.ToCompatResult() : OrganizrResponse.Success(message: "Token revoked", statusCode: StatusCodes.Status204NoContent);
     }
 }
 

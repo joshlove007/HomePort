@@ -22,11 +22,27 @@ public sealed class OidcRecheckTests : IDisposable
     [InlineData(4, 3.9, false)]
     [InlineData(4, 4, true)]
     [InlineData(4, 30, true)]
+    // The clock ran ahead and was put right: due now. A few minutes are only the clock being set.
+    [InlineData(4, -1, true)]
+    [InlineData(4, -0.05, false)]
+    [InlineData(0, -1, false)]
     public void A_session_is_due_after_the_set_hours(int hours, double hoursSince, bool due)
     {
         var now = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
 
         Assert.Equal(due, OidcRecheck.IsDue(now.AddHours(-hoursSince), hours, now));
+    }
+
+    [Fact]
+    public void A_try_noted_ahead_does_not_hold_up_the_next_one()
+    {
+        var now = new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+        var attempts = new OidcRecheckAttempts();
+
+        Assert.True(attempts.TryStart("one", now.AddDays(1)));
+        Assert.True(attempts.TryStart("one", now));
+        Assert.False(attempts.TryStart("one", now.AddMinutes(14)));
+        Assert.True(attempts.TryStart("one", now.AddMinutes(15)));
     }
 
     [Theory]
