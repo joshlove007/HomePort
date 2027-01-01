@@ -5,6 +5,7 @@ using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Admin.Oidc;
 using HomePort.Web.Homepage;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -93,7 +94,7 @@ internal static class OidcAdminRights
     {
         next.ConnectionChanged = Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged
             // Never the same twice, so whoever compares two of them sees every change.
-            : stored.ConnectionChanged is { } last && last >= now ? last.AddTicks(1) : now;
+            : stored.ConnectionChanged is { } last && last >= now && !ClockAhead.IsAhead(last, now) ? last.AddTicks(1) : now;
         var moved = Moved(stored);
         var stale = loaded is not null && Moved(loaded);
         if (!moved && !stale)

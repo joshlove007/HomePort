@@ -360,6 +360,27 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
     }
 
+    /// <summary>The sessions from then are refused and ended, so they can't keep everybody else out until the clock gets there.</summary>
+    [Fact]
+    public async Task A_clock_that_was_far_ahead_doesnt_stop_it_for_good()
+    {
+        _test.Time.ClockSet += TimeSpan.FromDays(400);
+        using var client = await SignedInAsync();
+        await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
+        _test.Time.ClockSet -= TimeSpan.FromDays(400);
+        await OidcConnection.StartAsync(_test.App.Services, Ct);
+        await ProviderAsync(p => p.DiscoveryUrl = FakeIdp.DiscoveryUrl);
+
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        using var again = _test.Client();
+        using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        await ClickAsync(client);
+        await ClickAsync(again);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
+    }
+
     [Fact]
     public void Two_changes_at_the_same_instant_have_two_times()
     {

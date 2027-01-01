@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -26,7 +27,7 @@ internal static class OidcConnection
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var sections = OidcPresets.All.Select(p => OidcProviderSettings.SectionFor(p.Id)).ToList();
-        if ((await db.Settings.AsNoTracking().Where(s => sections.Contains(s.Name)).ToListAsync(cancellationToken)).All(row => Without(row) is null))
+        if ((await db.Settings.AsNoTracking().Where(s => sections.Contains(s.Name)).ToListAsync(cancellationToken)).All(row => Without(row, now) is null))
         {
             return;
         }
@@ -35,7 +36,7 @@ internal static class OidcConnection
         {
             foreach (var row in await db.Settings.Where(s => sections.Contains(s.Name)).ToListAsync(cancellationToken))
             {
-                if (Without(row) is { } settings)
+                if (Without(row, now) is { } settings)
                 {
                     settings[Property] = await ProviderConnection.ChangedAtAsync(db, row.Name, now, cancellationToken);
                     // Not Updated: nobody saved the provider, and a confirmed second step only counts until somebody does.
@@ -48,12 +49,13 @@ internal static class OidcConnection
         }, cancellationToken);
     }
 
-    // The settings when they have no time yet; null when they do, or can't be read.
-    private static JsonObject? Without(SettingsSection row)
+    // The settings when they have no time yet, or one from a clock that ran ahead; null when theirs is fine, or they can't be read.
+    private static JsonObject? Without(SettingsSection row, DateTime now)
     {
         try
         {
-            return JsonNode.Parse(row.Json) is JsonObject settings && settings[Property] is null ? settings : null;
+            return JsonNode.Parse(row.Json) is JsonObject settings &&
+                (settings[Property] is not JsonValue saved || (saved.TryGetValue<DateTime>(out var time) && ClockAhead.IsAhead(time, now))) ? settings : null;
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
