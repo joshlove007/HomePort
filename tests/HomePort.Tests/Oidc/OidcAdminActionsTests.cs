@@ -639,6 +639,16 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
+    public void The_order_of_two_spellings_of_a_group_is_a_change()
+    {
+        static OidcSettings With(params (string, int)[] rows) => new() { GroupMappings = rows.ToDictionary(row => row.Item1, row => row.Item2) };
+        var stored = With(("owners", GroupLevels.User), ("OWNERS", GroupLevels.Admin), ("staff", GroupLevels.User));
+
+        Assert.True(OidcAdminActions.PrivilegeChanged(stored, With(("OWNERS", GroupLevels.Admin), ("owners", GroupLevels.User), ("staff", GroupLevels.User))));
+        Assert.False(OidcAdminActions.PrivilegeChanged(stored, With(("staff", GroupLevels.User), ("owners", GroupLevels.User), ("OWNERS", GroupLevels.Admin))));
+    }
+
+    [Fact]
     public async Task A_page_refused_after_someone_else_moved_the_provider_sees_the_move()
     {
         await _test.ConfigureAsync();

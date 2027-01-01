@@ -269,6 +269,7 @@ public sealed partial class SettingsApiTests
             (Sso, """{"defaultGroupId":1}""", "Co-Admin"),
             (Generic, """{"groupMappings":{"others":0}}""", "\"others\""),
             (Generic, """{"linkAdmins":true}""", "can sign in as them"),
+            (Generic, """{"clientId":"other","changesWhoSignsIn":true}""", "\"owners\""),
             ("directory-groups", """{"mappings":{"Staff":0}}""", "\"Staff\""),
             ("directory-groups", """{"defaultGroupId":1}""", "no mapping matches"),
             // The mapping was there already, and counts now.
@@ -479,6 +480,67 @@ public sealed partial class SettingsApiTests
         using var on = await PatchAsync(Generic, token, """{"enabled":true,"changesWhoSignsIn":true}""", (await GetAsync(Generic, token)).ETag);
         Assert.Equal(HttpStatusCode.OK, on.StatusCode);
         Assert.False((await GetAsync(Generic, token)).View.GetProperty("trustProviderTwoFactor").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Turning_single_sign_on_on_doesnt_let_a_token_bring_second_steps_along()
+    {
+        const string Trusted = """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","trustProviderTwoFactor":true}""";
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":false}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), Trusted);
+        await SaveRawAsync(OidcProviderSettings.SectionFor("keycloak"), Trusted.Replace("\"enabled\":true", "\"enabled\":false", StringComparison.Ordinal));
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        using var on = await PatchAsync(Sso, token, """{"enabled":true,"changesWhoSignsIn":true}""", (await GetAsync(Sso, token)).ETag);
+
+        Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+        Assert.False((await GetAsync(Generic, token)).View.GetProperty("trustProviderTwoFactor").GetBoolean());
+        // One that's off gets there when it's turned on.
+        Assert.True((await GetAsync("single-sign-on/keycloak", token)).View.GetProperty("trustProviderTwoFactor").GetBoolean());
+        Assert.StartsWith("generic: its second step doesn't count", Assert.Single(await _factory.AuditAsync(OidcAdminActions.ProviderAction)).Detail, StringComparison.Ordinal);
+
+        // It was on already, and a person had turned the second step on again.
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), Trusted);
+        using var again = await PatchAsync(Sso, token, """{"enabled":true,"autoCreateUsers":false}""", (await GetAsync(Sso, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.True((await GetAsync(Generic, token)).View.GetProperty("trustProviderTwoFactor").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Two_spellings_of_a_group_keep_their_order()
+    {
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappings":{"owners":4,"OWNERS":0,"staff":4}}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
+        var (low, _, _) = await SignInTokenAsync(high: false);
+        var (high, _, _) = await SignInTokenAsync(high: true);
+        var (_, etag) = await GetAsync(Sso, low);
+
+        foreach (var token in new[] { low, high })
+        {
+            using var turned = await PatchAsync(Sso, token, """{"groupMappings":{"OWNERS":0,"owners":4,"staff":4},"giveAdminRights":true}""", etag);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, turned.StatusCode);
+        }
+
+        // Leaving out the one that counted makes the other count.
+        const string One = """{"groupMappings":{"OWNERS":0,"staff":4},"giveAdminRights":true}""";
+        using var refused = await PatchAsync(Sso, low, One, etag);
+        await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.high-risk");
+        using var others = await PatchAsync(Sso, high, """{"groupMappings":{"staff":4,"owners":4,"OWNERS":0}}""", etag);
+        Assert.Equal(HttpStatusCode.OK, others.StatusCode);
+        using var allowed = await PatchAsync(Sso, high, One, (await GetAsync(Sso, high)).ETag);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [Fact]
+    public async Task Somebody_in_two_directory_groups_doesnt_lose_admin_rights_unnoticed()
+    {
+        // No group for everyone else: whoever no mapping matches keeps theirs.
+        await SaveRawAsync(LdapSettings.Section, """{"hosts":["ldaps://dc.example.com"],"groups":{"enabled":true,"mappings":{"Bosses":0,"Staff":4}}}""");
+        var (low, _, _) = await SignInTokenAsync(high: false);
+
+        using var refused = await PatchAsync("directory-groups", low, """{"mappings":{"Staff":4}}""", (await GetAsync("directory-groups", low)).ETag);
+
+        await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.high-risk");
     }
 
     [Fact]

@@ -128,9 +128,9 @@ internal static class DirectoryGroupsAdmin
 
     /// <summary>
     /// Whether <paramref name="after"/> can take admin rights or the sign-in from somebody <paramref name="before"/> left them:
-    /// for a token that's as much as changing an Admin's account. Compared for each mapped group on its own and for people
-    /// in none; being in more groups never gives less. Without a mapping people keep their group, which only matters when a
-    /// directory account is an Admin or Co-Admin.
+    /// for a token that's as much as changing an Admin's account. Compared for people in none, one or two of the mapped
+    /// groups: whoever one mapping made an Admin may be left with the other. Without a mapping people keep their group, which
+    /// only matters when a directory account is an Admin or Co-Admin.
     /// </summary>
     internal static async Task<bool> TakesRightsAsync(HomePortDb db, DirectoryGroupSettings before, DirectoryGroupSettings after, CancellationToken cancellationToken)
     {
@@ -143,14 +143,13 @@ internal static class DirectoryGroupsAdmin
 
         var ids = (await db.Groups.AsNoTracking().Select(g => g.Id).ToListAsync(cancellationToken)).ToHashSet();
         var (old, next) = (Table(before), Table(after));
-        var people = old.Keys.Concat(next.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Select(key => (Was: Gives(before, old, key), Is: Gives(after, next, key))).ToList();
-        var nobody = (Was: Gives(before, old, null), Is: Gives(after, next, null));
-        people.Add(nobody);
-        if (before.NestedGroups != after.NestedGroups)
-        {
-            // Through other groups a mapping can start or stop to match.
-            people.AddRange([.. people.SelectMany(p => new[] { (p.Was, nobody.Is), (nobody.Was, p.Is) })]);
-        }
+        // Two groups are enough to show any loss: the one that decided before, and the one that decides now. Somebody in only one is in there as a pair with none.
+        var groups = old.Keys.Concat(next.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Select(key => (Was: Of(old, key), Is: Of(next, key))).Append((Was: null, Is: null)).Distinct().ToList();
+        // Through other groups a mapping can start or stop to match.
+        var (starts, stops) = (after.NestedGroups && !before.NestedGroups, before.NestedGroups && !after.NestedGroups);
+        var people = (from one in groups
+                      from other in groups
+                      select (Was: Gives(before, starts ? one.Was : Least(one.Was, other.Was)), Is: Gives(after, stops ? other.Is : Least(one.Is, other.Is)))).ToList();
 
         if (people.Exists(p => p.Is == Refused ? p.Was != Refused : p.Was != Keeps && Privileged(p.Was) && p.Is > p.Was))
         {
@@ -160,6 +159,10 @@ internal static class DirectoryGroupsAdmin
         return people.Exists(p => p.Was == Keeps && p.Is > GroupLevels.Admin) &&
             await db.Users.AnyAsync(u => u.GroupId <= GroupLevels.CoAdmin && u.AuthSource == DirectoryIdentity.Provider && !u.IsLocalAccount, cancellationToken);
 
+        static int? Of(Dictionary<string, int> table, string key) => table.TryGetValue(key, out var id) ? id : null;
+
+        static int? Least(int? one, int? other) => one is null || other < one ? other ?? one : one;
+
         static ILookup<string, int> Lookup(DirectoryGroupSettings settings) => settings.Mappings.ToLookup(m => NameOf(m.Key), m => m.Value, StringComparer.OrdinalIgnoreCase);
 
         static Dictionary<string, int> Table(DirectoryGroupSettings settings) => Lookup(settings).ToDictionary(same => same.Key, same => same.Min(), StringComparer.OrdinalIgnoreCase);
@@ -168,14 +171,13 @@ internal static class DirectoryGroupsAdmin
         static string NameOf(string key) => LdapNames.IsDn(key.Trim()) ? LdapNames.NormalizeDn(key.Trim()) : key[(key.LastIndexOf('\\') + 1)..].Trim();
 
         // As DirectoryGroupMapper.Decide and DirectoryGroupSync.TargetAsync do.
-        int Gives(DirectoryGroupSettings settings, Dictionary<string, int> table, string? key)
+        int Gives(DirectoryGroupSettings settings, int? mapped)
         {
             if (!settings.Enabled)
             {
                 return Keeps;
             }
 
-            var mapped = key is not null && table.TryGetValue(key, out var id) ? id : (int?)null;
             return mapped is null && settings.DenyWhenNoMatch ? Refused
                 : mapped is { } group && ids.Contains(group) ? group
                 : settings.DefaultGroupId is { } fallback && ids.Contains(fallback) ? fallback

@@ -243,8 +243,39 @@ internal static partial class SettingsApiEndpoints
         saved.GroupMappings = mappings;
         saved.GroupMappingMode = next.GroupMappingMode!;
         saved.UpdateGroupsOnLogin = next.UpdateGroupsOnLogin;
-        return await SaveSsoAsync(call, now => now with { Global = saved }, body, SecretFiles.UnknownCount,
-            () => OidcAdminActions.SaveGlobalAsync(call, stored, saved, null, cancellationToken), cancellationToken);
+        // A token doesn't bring a provider's second step back with the switch for all of them, as it can't for one (SaveProviderAsync).
+        var untrusted = new Dictionary<OidcPreset, OidcProviderSettings>();
+        if (call.IsToken && saved.Enabled && !stored.Enabled)
+        {
+            foreach (var preset in OidcPresets.All)
+            {
+                var provider = await store.GetCheckedAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), cancellationToken);
+                if (provider is { Enabled: true, TrustProviderTwoFactor: true })
+                {
+                    provider.TrustProviderTwoFactor = false;
+                    untrusted[preset] = provider;
+                }
+            }
+        }
+
+        return await SaveSsoAsync(call, now => untrusted.Aggregate(now with { Global = saved }, (config, p) => config.With(p.Key.Id, p.Value)), body, SecretFiles.UnknownCount,
+            async () =>
+            {
+                if (await OidcAdminActions.SaveGlobalAsync(call, stored, saved, null, cancellationToken) is { } refused)
+                {
+                    return refused;
+                }
+
+                foreach (var (preset, provider) in untrusted)
+                {
+                    await store.SaveAsync(OidcProviderSettings.SectionFor(preset.Id), provider, cancellationToken);
+                    AdminAudit.Add(call.Db, call.Caller, call.Time, OidcAdminActions.ProviderAction,
+                        $"{preset.Id}: its second step doesn't count until a person says so, because an API token turned single sign-on on");
+                }
+
+                await call.Db.SaveChangesAsync(cancellationToken);
+                return null;
+            }, cancellationToken);
     }
 
     private static async Task<SingleSignOnProviderArea> ReadProviderAsync(AdminCall call, OidcPreset preset, CancellationToken cancellationToken)
@@ -439,6 +470,15 @@ internal static partial class SettingsApiEndpoints
         if (!GroupMappingRows.TryBuild(rows, out var mappings, out var error))
         {
             return (null, ApiBody.FieldError("groupMappings", error));
+        }
+
+        // New ones were refused above. Two from before stay as they are, in their order: the first one counts.
+        foreach (var same in mappings.Keys.GroupBy(key => key.Trim(), StringComparer.OrdinalIgnoreCase).Where(same => same.Count() > 1))
+        {
+            if (!same.SequenceEqual(before.Keys.Where(same.Contains)))
+            {
+                return (null, ApiBody.FieldError("groupMappings", $"\"{same.Key}\" is mapped more than once, and the first one counts. Keep one of them, or leave their order as it was."));
+            }
         }
 
         var groups = await call.Db.Groups.AsNoTracking().Select(g => g.Id).ToListAsync(cancellationToken);

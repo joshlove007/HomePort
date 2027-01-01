@@ -466,14 +466,19 @@ token needs **`signin:write`** instead of `config:apply`.
   person confirms with `currentPassword` or `code`, when [Confirm it's you](sso.md#confirming-sensitive-actions) asks for
   **Sign-in settings**. That setting changes nothing for a token, and what a token sends there doesn't count.
 - **Admin rights:** a change that may give people admin rights is `409` `signin.gives-admin-rights` and says who gets them,
-  where the page asks "Give admin rights?". Send `"giveAdminRights": true` if it's meant.
+  where the page asks "Give admin rights?". Send `"giveAdminRights": true` if it's meant. A token needs `admin:high` for it
+  too. Another client counts as other people, and so does anything that can bring in more groups: another scope, or a provider
+  without pinned keys.
+- **One spelling:** a single sign-on group is mapped once, whatever its capitals. Two from an import may stay, in the order they
+  were: the first one counts.
 - **Who signs in:** a new provider, turning one on, or another address, tenant or client for it is `409`
   `signin.changes-who-signs-in`. So is a directory that starts to check passwords, or one in use that gets other servers, another
   port, `baseDn`, `userPrefix` or `userSuffix`. Send `"changesWhoSignsIn": true` if it's meant. Moving a directory in use needs
   `giveAdminRights` as well: it decides whose password counts for Admins too.
 - **Trust stays with the old address:** when a provider's address, tenant or client changes, `trustProviderTwoFactor`,
   `linkAdmins` and `trustUsernames` go off and `twoFactorAcr` is emptied. `pinnedKeys` stay. `trustProviderTwoFactor` is also off
-  after a token sets up a provider or turns one on. A person turns it on again.
+  after a token sets up a provider or turns one on, and for every provider that's on when a token turns on single sign-on as a
+  whole (the audit log names them). A person turns it on again.
 - **A way in stays:** `409` `signin.no-admin-left` when no Admin could sign in any more, `signin.redirect-depends` when the
   sign-in page goes straight to a provider nobody could use then, and `signin.ship-depends` when HomePort takes its people
   from SHIP and they couldn't sign in with it.

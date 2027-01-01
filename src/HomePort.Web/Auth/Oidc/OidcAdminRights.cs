@@ -80,14 +80,16 @@ internal static class OidcAdminRights
     private sealed record Gain(string? Group, int Level, bool Existing, bool New);
 
     /// <summary>What a provider makes of somebody's groups, as sign-in does.</summary>
-    private sealed record Rules(string Where, string Claim, Dictionary<string, int> Table, string Mode, bool Updates, bool Creates, Func<int?, int> Level)
+    private sealed record Rules(
+        (string, string?, string, string) Where, string Claim, Dictionary<string, int> Table, string Mode, bool Updates, bool Creates, bool ByName, bool ByEmail, bool ByAnyEmail, Func<int?, int> Level)
     {
         public static Rules Of(OidcPreset preset, OidcProviderSettings provider, OidcSettings shared, IReadOnlyList<Group> groups) => new(
             Place(preset, provider), preset.GroupClaimFor(provider, shared),
-            // The provider's own mappings, else the shared ones. SHIP only sends groups when they're asked for.
-            preset.Id == OidcPresets.Ship && !preset.ScopesFor(provider).Contains("groups") ? []
+            // The provider's own mappings, else the shared ones. SHIP only sends its groups when they're asked for; another claim has nothing to do with that.
+            preset.Id == OidcPresets.Ship && preset.GroupClaimFor(provider, shared) == "groups" && !preset.ScopesFor(provider).Contains("groups") ? []
                 : GroupMapper.Table(provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? []),
             shared.GroupMappingMode, provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers,
+            Names(preset, provider), shared.LinkExistingUsers, shared.LinkExistingUsers && TrustsNames(preset, provider),
             mapped => GroupMappingRows.GroupSignInGives(mapped, shared.DefaultGroupId, groups));
 
         /// <summary>The level an account that's there gets, or null when it keeps its own.</summary>
@@ -95,7 +97,30 @@ internal static class OidcAdminRights
 
         /// <summary>The level a new account starts at, or null when nobody gets one.</summary>
         public int? ForNew(int? mapped) => Creates ? Level(mapped) : null;
+
+        /// <summary>A first sign-in finds accounts here that it doesn't find under <paramref name="other"/>, by user name or email.</summary>
+        public bool FindsMoreThan(Rules other) => (ByName && !other.ByName) || FindsMoreByEmailThan(other);
+
+        public bool FindsMoreByEmailThan(Rules other) => (ByEmail && !other.ByEmail) || (ByAnyEmail && !other.ByAnyEmail);
     }
+
+    // What a first sign-in finds an account by, as OidcIdentity.From trusts it.
+    private static bool Names(OidcPreset preset, OidcProviderSettings provider) => preset.LoginClaim is not null || provider.TrustUsernames;
+
+    private static bool TrustsNames(OidcPreset preset, OidcProviderSettings provider) => preset.LoginClaim is null && provider.TrustUsernames;
+
+    // Scopes that by their own definition say nothing about groups.
+    private static readonly string[] PlainScopes = ["openid", "profile", "email", "address", "phone", "offline_access"];
+
+    /// <summary>
+    /// Whether <paramref name="next"/> can hear of groups that <paramref name="old"/> didn't: without pinned keys the
+    /// provider's unsigned answer counts too, Entra can be asked for groups the sign-in left out, and another scope can bring
+    /// some.
+    /// </summary>
+    private static bool HearsMore(OidcPreset preset, OidcProviderSettings next, OidcProviderSettings old) =>
+        (!preset.IsEntra && old.PinnedKeys.Count > 0 && next.PinnedKeys.Count == 0) ||
+        (preset.IsEntra && old.IdTokenOnly && !next.IdTokenOnly) ||
+        preset.ScopesFor(next).Except(preset.ScopesFor(old), StringComparer.Ordinal).Except(PlainScopes, StringComparer.Ordinal).Any();
 
     /// <summary>
     /// Compares what everybody would become before and after, with sign-in's own mapping. One or two groups are enough to
@@ -108,9 +133,13 @@ internal static class OidcAdminRights
         {
             var next = Rules.Of(preset, provider, after.Global, groups);
             // Another address is other people. So are the same group names in another claim, whose groups there can be anything.
-            var old = before.IsUsable(preset.Id) ? Rules.Of(preset, before.GetProvider(preset.Id), before.Global, groups) : null;
+            var was = before.GetProvider(preset.Id);
+            var old = before.IsUsable(preset.Id) ? Rules.Of(preset, was, before.Global, groups) : null;
             old = old?.Where == next.Where ? old : null;
-            var sameClaim = old is not null && string.Equals(old.Claim, next.Claim, StringComparison.Ordinal);
+            var sameClaim = old is not null && string.Equals(old.Claim, next.Claim, StringComparison.Ordinal) && !HearsMore(preset, provider, was);
+            // The other way round nobody's groups may be heard any more, and then they're one of "everybody else".
+            var mayLose = sameClaim && HearsMore(preset, was, provider);
+            var (findsMore, foundMore) = (old is not null && next.FindsMoreThan(old), old is not null && old.FindsMoreByEmailThan(next));
             var worstNew = old is null || !old.Creates ? (int?)null : old.Table.Values.Select(id => old.Level(id)).Append(old.Level(null)).Max();
 
             var values = Values(next.Table.Keys.Concat(sameClaim ? old!.Table.Keys : []));
@@ -125,6 +154,11 @@ internal static class OidcAdminRights
             foreach (var one in each)
             {
                 Compare(one.Key, one.Is, one.Was);
+                if (mayLose)
+                {
+                    Compare(null, null, one.Was);
+                }
+
                 if (one.Is is not { } decides || !Privileged(next.Level(decides)))
                 {
                     continue;
@@ -142,11 +176,14 @@ internal static class OidcAdminRights
                 }
             }
 
-            void Compare(string? group, int? mapped, int? was)
+            void Compare(string? group, int? mapped, int? had)
             {
-                var hadExisting = known && sameClaim ? old!.ForExisting(was) : null;
-                var hadNew = known && sameClaim ? old!.ForNew(was) : known ? worstNew : null;
-                var (existing, fresh) = (Gained(next.ForExisting(mapped), hadExisting), Gained(next.ForNew(mapped), hadNew));
+                var hadExisting = known && sameClaim ? old!.ForExisting(had) : null;
+                var hadNew = known && sameClaim ? old!.ForNew(had) : known ? worstNew : null;
+                // An account that a first sign-in starts to find had nothing of this. One it stops to find gives way to a new
+                // account, and that one may have been an Admin's, which refuses the sign-in.
+                var existing = Gained(next.ForExisting(mapped), findsMore ? null : hadExisting);
+                var fresh = Gained(next.ForNew(mapped), hadNew) || (foundMore && Gained(next.ForNew(mapped), null));
                 if (existing || fresh)
                 {
                     gains.Add(new(mapped is null ? null : group, next.Level(mapped), existing, fresh));
@@ -202,18 +239,24 @@ internal static class OidcAdminRights
     }
 
     /// <summary>
-    /// The providers that link Admin and Co-Admin accounts by themselves (<see cref="OidcProviderSettings.LinkAdmins"/>), and
-    /// whether by what an unverified user name or email says too.
+    /// The providers that link Admin and Co-Admin accounts by themselves (<see cref="OidcProviderSettings.LinkAdmins"/>), once
+    /// for each thing they're found by: the user name, a verified email, and an email nobody verified.
     /// </summary>
-    private static HashSet<(string Place, bool AnyName, string Name)> LinksAdmins(OidcConfig config)
+    private static HashSet<((string, string?, string, string) Place, string By, string Name)> LinksAdmins(OidcConfig config)
     {
-        var links = new HashSet<(string Place, bool AnyName, string Name)>();
+        var links = new HashSet<((string, string?, string, string) Place, string By, string Name)>();
         foreach (var (preset, provider) in config.UsableProviders().Where(p => p.Settings.LinkAdmins))
         {
-            links.Add((Place(preset, provider), false, preset.DefaultName));
-            if (provider.TrustUsernames && preset.LoginClaim is null)
+            foreach (var (by, on) in new[]
             {
-                links.Add((Place(preset, provider), true, preset.DefaultName));
+                ("name", Names(preset, provider)), ("email", config.Global.LinkExistingUsers),
+                ("any email", config.Global.LinkExistingUsers && TrustsNames(preset, provider)),
+            })
+            {
+                if (on)
+                {
+                    links.Add((Place(preset, provider), by, preset.DefaultName));
+                }
             }
         }
 
@@ -265,7 +308,12 @@ internal static class OidcAdminRights
         }
     }
 
-    private static string Place(OidcPreset preset, OidcProviderSettings provider) => $"{preset.Id}\n{provider.DiscoveryUrl.Trim()}\n{provider.TenantId.Trim()}";
+    // Somewhere else there are other people. The client counts too: a provider may let others in there, with other groups.
+    private static (string, string?, string, string) Place(OidcPreset preset, OidcProviderSettings provider)
+    {
+        var (url, tenant, client) = Target(preset, provider);
+        return (preset.Id, url, tenant, client);
+    }
 
     private static string? Names(IEnumerable<Gain> gains)
     {

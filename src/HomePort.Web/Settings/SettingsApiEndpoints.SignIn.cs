@@ -245,20 +245,20 @@ internal static partial class SettingsApiEndpoints
 
     /// <summary>
     /// Refuses a change that gives people admin rights (<paramref name="question"/> says who, as the page asks it) unless the
-    /// caller says that's meant. A token without <c>admin:high</c> hears that first.
+    /// caller says that's meant. A token needs <c>admin:high</c> either way, and hears that first.
     /// </summary>
     private static AdminError? AdminRights(AdminCall call, string? question, IGivesAdminRights body) =>
-        question is null || body.GiveAdminRights ? null
-            : HighRiskSignIn(call) ?? new AdminError(StatusCodes.Status409Conflict,
+        question is null ? null
+            : HighRiskSignIn(call) ?? (body.GiveAdminRights ? null : new AdminError(StatusCodes.Status409Conflict,
                 (call.Allows(AgentScopes.Read) ? question.TrimEnd('.') + "." : "This gives people admin rights.") + " Send giveAdminRights: true with the change if that's meant.",
-                Code: "signin.gives-admin-rights");
+                Code: "signin.gives-admin-rights"));
 
     /// <summary>The same for a change to who says who somebody is: <paramref name="names"/>, where a sign-in is checked.</summary>
     private static AdminError? WhoSignsIn(AdminCall call, List<string> names, IChangesWhoSignsIn body) =>
-        names.Count == 0 || body.ChangesWhoSignsIn ? null
-            : HighRiskSignIn(call) ?? new AdminError(StatusCodes.Status409Conflict,
+        names.Count == 0 ? null
+            : HighRiskSignIn(call) ?? (body.ChangesWhoSignsIn ? null : new AdminError(StatusCodes.Status409Conflict,
                 (call.Allows(AgentScopes.Read) ? $"This changes who says who somebody is at sign-in: {string.Join(", ", names)}." : "This changes who says who somebody is at sign-in.") +
-                " Send changesWhoSignsIn: true with the change if that's meant.", Code: "signin.changes-who-signs-in");
+                " Send changesWhoSignsIn: true with the change if that's meant.", Code: "signin.changes-who-signs-in"));
 
     private static AdminError? HighRiskSignIn(AdminCall call) =>
         call.HighRisk("Changing how people sign in", "This change to how people sign in is High risk: it needs a token with admin:high, or a person.");

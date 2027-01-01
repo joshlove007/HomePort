@@ -210,6 +210,37 @@ public sealed class OidcAdminRightsTests
     }
 
     [Fact]
+    public void Finding_admins_by_their_email_asks_when_a_provider_links_them()
+    {
+        OidcConfig With(bool email, bool link = true) => Config((shared, provider) => (shared.LinkExistingUsers, provider.LinkAdmins) = (email, link));
+
+        Assert.Contains("can sign in as them", Ask(With(false), With(true)), StringComparison.Ordinal);
+        Assert.Null(Ask(With(true), With(false)));
+        Assert.Null(Ask(With(false, link: false), With(true, link: false)));
+    }
+
+    [Fact]
+    public void Another_client_or_more_that_can_name_groups_is_asked_about_as_other_people()
+    {
+        OidcConfig With(Action<OidcProviderSettings>? edit = null, string preset = Generic)
+        {
+            var provider = new OidcProviderSettings { Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration" };
+            edit?.Invoke(provider);
+            return new(new OidcSettings { Enabled = true, GroupMappings = Owners }, new Dictionary<string, OidcProviderSettings> { [preset] = provider });
+        }
+
+        Assert.Contains("\"Owners\"", Ask(With(), With(p => p.ClientId = "other")), StringComparison.Ordinal);
+        Assert.Null(Ask(With(), With(p => p.ClientId = " homeport ")));
+        Assert.NotNull(Ask(With(), With(p => p.Scopes = ["openid", "profile", "email", "memberships"])));
+        Assert.Null(Ask(With(), With(p => p.Scopes = ["openid", "profile", "email", "phone"])));
+        // Without pinned keys the unsigned answer counts too.
+        Assert.NotNull(Ask(With(p => p.PinnedKeys = ["key"]), With()));
+        Assert.Null(Ask(With(), With(p => p.PinnedKeys = ["key"])));
+        Assert.NotNull(Ask(With(p => p.IdTokenOnly = true, OidcPresets.Entra), With(preset: OidcPresets.Entra)));
+        Assert.Null(Ask(With(preset: OidcPresets.Entra), With(p => p.IdTokenOnly = true, OidcPresets.Entra)));
+    }
+
+    [Fact]
     public void A_missing_group_counts_as_the_default_one()
     {
         // The group flagged default, which an Admin can make Co-Admin.

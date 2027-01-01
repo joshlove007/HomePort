@@ -430,6 +430,8 @@ internal static class OidcAdminActions
     {
         a ??= [];
         b ??= [];
-        return a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var id) && id == pair.Value);
+        // Of two spellings of one name the first counts, so their order does too.
+        return a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var id) && id == pair.Value) &&
+            GroupMapper.Table(a) is var counts && GroupMapper.Table(b).All(pair => counts[pair.Key] == pair.Value);
     }
 }
