@@ -75,6 +75,54 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.DoesNotContain("hp-pane-back", await GetAsync(client, "/tab/SHIP?back=https%3A%2F%2Fevil.example"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Who_is_in_a_group_is_explained_only_when_no_group_opens_here()
+    {
+        const string hint = "Who is in a group is changed in SHIP";
+        await FollowAsync();
+        using var client = await ShipAdminAsync();
+
+        // A group can be opened, though none can be added.
+        await DockAsync("""{"group":"/admin/objects/{id}"}""");
+        Assert.DoesNotContain(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        // The other way round.
+        await DockAsync("""{"groups/new":"/admin/new/group"}""");
+        Assert.Contains(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        // The card alone is enough.
+        await DockAsync(null, surfaces: "admin.group");
+        Assert.DoesNotContain(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Another_apps_status_keeps_its_name_while_homeport_follows_ship()
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        await _test.WithDbAsync(async db =>
+        {
+            var tab = new Tab { Name = "Other app", Url = "https://other.example.test/", Image = "dashboard-icons::ship", Enabled = true, GroupId = GroupLevels.User, Type = TabType.Iframe };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            var store = new SettingsStore(db, TimeProvider.System);
+            var apps = await DockApps.LoadAsync(store, Ct);
+            var manifest = JsonNode.Parse(FakeDockApp.DefaultManifest)!.AsObject();
+            manifest["capabilities"]!.AsArray().Add("status");
+            manifest["status"] = JsonNode.Parse("""{ "path": "/api/dock/v1/status" }""");
+            apps.Apps[tab.Id] = new DockApp { Origin = "https://other.example.test", Manifest = manifest.ToJsonString(), Grants = "theme status" };
+            await store.SaveAsync(DockApps.Section, apps, Ct);
+            return true;
+        });
+        using var ship = await ShipAdminAsync();
+        // Browsers only let the page ask another site over https.
+        using var client = _test.App.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://home.example.test"), AllowAutoRedirect = false });
+        using var signedIn = await client.GetAsync(new Uri($"/test/signin?user={_alexHere.Id}", UriKind.Relative), Ct);
+
+        Assert.Contains("Status in Other app", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        var own = new DockStatusSource("SHIP", FakeIdp.Issuer, FakeIdp.Issuer + "/status", FakeIdp.Issuer);
+        Assert.Equal("Status", own.Title(FakeIdp.Issuer));
+        Assert.Equal("Status in SHIP", own.Title(null));
+    }
+
     private const string WithConnect = """{"user":"/admin/users/{id}","group":"/admin/objects/{id}","apps/connect":"/admin/apps/connect"}""";
 
     [Fact]

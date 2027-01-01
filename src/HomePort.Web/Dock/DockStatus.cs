@@ -8,7 +8,14 @@ namespace HomePort.Web.Dock;
 /// Where a page's script reads account status from a docked app (protocol §8.4): the app's origin (for the page's
 /// <c>connect-src</c>), the endpoint, and where its sign-in is, for the "Sign in to see status" prompt.
 /// </summary>
-public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl);
+public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl)
+{
+    /// <summary>
+    /// What a list calls it. Only the SHIP that HomePort follows, at <paramref name="followed"/>, has the same accounts;
+    /// any other app has its own, so its name stays.
+    /// </summary>
+    public string Title(string? followed) => string.Equals(Origin, followed, StringComparison.Ordinal) ? "Status" : $"Status in {TabName}";
+}
 
 internal static class DockStatus
 {

@@ -307,6 +307,9 @@ do there happens in SHIP:
 
 - Click a person to reset their password, disable, enable or unlock them, or reset their authenticator, in SHIP's own
   card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
+- SHIP and HomePort each have a lock of their own. The menu's **Unlock…** takes away SHIP's, and **Unlock in HomePort…** and
+  **Enable in HomePort…** take away what an Admin set in HomePort; they show only when there's something to take away.
+  Without SHIP the menu has them too, as **Unlock…** and **Enable…**. What SHIP blocks can't be enabled in HomePort.
 - Press a SHIP group's name to see it in SHIP's card. This needs the **Group editor card** (SHIP 1.5.5 or newer).
 - **Edit**, **Add user**, a group's **Edit and members** and **Add a group of people** open SHIP's own page in its tab, with
   a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.

@@ -175,6 +175,39 @@ public sealed partial class ShipModeTests : IDisposable
     }
 
     [Fact]
+    public async Task Letting_somebody_in_changes_only_that()
+    {
+        var id = Ship.Person("alex");
+        var root = await _test.AddUserAsync("root", GroupLevels.Admin);
+        // The second address became the primary one in SHIP, and is still kept as another one too.
+        const string others = "alex@example.com\nhome@example.com";
+        var alex = await _test.AddUserAsync("alex", GroupLevels.User, change: u => (u.DirectoryObjectId, u.Email, u.OtherEmails, u.Locked, u.Disabled) = (id, "alex@example.com", others, true, true));
+        var blocked = await _test.AddUserAsync("robin", GroupLevels.User, change: u => (u.Disabled, u.Locked) = (true, true));
+        var admin = await _test.AddUserAsync("sam", GroupLevels.Admin, change: u => u.Locked = true);
+        await StartAsync();
+        var caller = new CurrentUser(root.Id, root.Username, root.GroupId, null);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        db.ShipAccounts.Add(new ShipAccount { UserId = blocked.Id, BlockedReason = ShipReasons.Unmatched });
+        await db.SaveChangesAsync(Ct);
+
+        Assert.Null(await UserFormSave.LetInAsync(db, caller, alex.Id, unlock: true, _test.Time, Ct));
+        var now = await db.Users.AsNoTracking().SingleAsync(u => u.Id == alex.Id, Ct);
+        Assert.Equal((false, true, "alex@example.com", others), (now.Locked, now.Disabled, now.Email, now.OtherEmails));
+        Assert.Null(await UserFormSave.LetInAsync(db, caller, alex.Id, unlock: false, _test.Time, Ct));
+        now = await db.Users.AsNoTracking().SingleAsync(u => u.Id == alex.Id, Ct);
+        Assert.Equal((false, false, "alex@example.com", others), (now.Locked, now.Disabled, now.Email, now.OtherEmails));
+        Assert.Equal(2, await db.AuditLog.CountAsync(a => a.Action == "user.update" && a.Detail!.Contains("alex"), Ct));
+
+        // What SHIP blocks stays blocked, and a Co-Admin can't let an Admin in.
+        Assert.Equal(ShipMode.BlockedInShip, await UserFormSave.LetInAsync(db, caller, blocked.Id, unlock: false, _test.Time, Ct));
+        var helper = new CurrentUser(alex.Id, alex.Username, GroupLevels.CoAdmin, null);
+        Assert.NotNull(await UserFormSave.LetInAsync(db, helper, admin.Id, unlock: true, _test.Time, Ct));
+        Assert.True(await db.Users.AsNoTracking().Where(u => u.Id == blocked.Id).Select(u => u.Disabled).SingleAsync(Ct));
+        Assert.True(await db.Users.AsNoTracking().Where(u => u.Id == admin.Id).Select(u => u.Locked).SingleAsync(Ct));
+    }
+
+    [Fact]
     public async Task Admins_cant_add_change_or_delete_what_ship_decides()
     {
         var id = Ship.Person("alex");
