@@ -229,6 +229,132 @@ test('a tab without the dot shows one only while its app is off, also when a che
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
 });
 
+const settle = () => new Promise(resolve => { setImmediate(resolve); });
+
+// One docked tab, with dock-host.js and portal.js as the portal loads them. Only the timers a test runs go off.
+const APP = 'https://ship.example.test';
+const dockedTab = ({ known = 'unknown', up = 'up', src = APP + '/', ...dataset } = {}) => {
+  const document = new Element();
+  const window = new Element();
+  document.documentElement = Object.assign(new Element(), { classList: { contains: () => false } });
+  const frame = new Element();
+  const pane = new Element();
+  const shell = new Element();
+  const sent = [];
+  let loads = 0;
+  pane.dataset = { tab: 'SHIP', tabId: '7', ...(dataset.dockPause ? {} : { dockOrigin: APP }), ...dataset };
+  pane.classList = { contains: () => false };
+  pane.toggleAttribute = () => {};
+  frame.dataset = { src };
+  frame.getAttribute = () => frame.address ?? null;
+  Object.defineProperty(frame, 'src', { get: () => frame.address, set: value => { frame.address = value; loads += 1; } });
+  frame.contentWindow = { postMessage: message => sent.push(message), location: { replace: () => { loads += 1; } } };
+  frame.closest = () => pane;
+  shell.dataset = { hpInitial: 'SHIP' };
+  shell.closest = () => pane;
+  const answers = { known, up };
+  const timers = new Map();
+  let id = 0;
+  let reload = () => {};
+  pane.querySelector = selector => selector === 'iframe.hp-frame' ? frame : null;
+  pane.closest = selector => selector === '.hp-pane' || selector === '[data-hp-retry]' ? pane : null;
+  shell.querySelectorAll = selector => selector === '.hp-pane[data-tab]' ? [pane] : [];
+  document.getElementById = () => null;
+  const portal = Object.assign(new Element(), { classList: { toggle() {}, contains: () => false } });
+  document.querySelector = selector => selector === '.hp-portal' ? portal : selector === '[data-hp-shell]' ? shell : null;
+  document.querySelectorAll = selector => selector === '.hp-pane[data-dock-origin]' && pane.dataset.dockOrigin ? [pane] : [];
+  Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+  const realm = vm.createContext({ document, window, location: { pathname: '/', hash: '', href: 'https://home.example.test/', protocol: 'https:' }, URL, TextEncoder, performance, crypto,
+    history: { replaceState() {}, pushState() {} }, localStorage: { getItem: () => null, setItem() {} }, HTMLElement: Element, Element, HTMLIFrameElement: Element,
+    getComputedStyle: () => ({ getPropertyValue: () => '' }), CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+    setTimeout: (callback, wait) => { timers.set(++id, [callback, wait]); return id; }, clearTimeout: key => timers.delete(key), setInterval: callback => { reload = callback; return 1; },
+    fetch: async url => ({ ok: true, json: async () => ({ state: url.includes('/known') ? answers.known : answers.up }) }) });
+  vm.runInContext(source('dock-host.js'), realm);
+  vm.runInContext(source('portal.js'), realm);
+  // The timers that wait this long.
+  const after = async wait => {
+    for (const [key, [callback, waits]] of [...timers]) {
+      if (waits === wait && timers.delete(key)) { callback(); }
+    }
+    await settle();
+  };
+  const frameLoads = async () => {
+    document.dispatch('load', { target: frame });
+    frame.dispatch('load');
+    await settle();
+  };
+  const events = {
+    'its frame loads': frameLoads,
+    'the scheduled reload': () => reload(),
+    'coming back to the window': () => window.dispatch('focus'),
+    'the network is back': () => window.dispatch('online'),
+    'the tab is shown again': () => window.dispatch('hashchange'),
+    'Try again': () => shell.dispatch('click', { target: pane }),
+    hello: () => window.dispatch('message', { source: frame.contentWindow, origin: APP,
+      data: { dock: 1, type: 'dock:hello', supportedVersions: [1], app: { id: 'test.fake.ship', name: 'Fake SHIP' }, capabilities: [] } }),
+    // Its frame loads, and nothing said hello for 4 seconds.
+    'no hello, and it forgot HomePort': async () => { answers.known = 'forgotten'; await frameLoads(); await after(4000); },
+    'no hello, and no clear answer': async () => { answers.known = 'unknown'; await frameLoads(); await after(4000); },
+  };
+  return { pane, frame, answers, sent, after, loads: () => loads, event: async name => { await events[name](); await settle(); },
+    // What covers the app, if anything, and what is known against it.
+    now: () => [pane.dataset.state === 'failed' ? pane.dataset.reason : 'open', pane.dataset.frameHint ?? null].join('/') };
+};
+
+// Every event against every state: what the tab shows then / what it keeps, and a * when the app was loaded (again).
+const STATES = {
+  fine: async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000' }); await tab.event('hello'); await tab.event('its frame loads'); return tab; },
+  down: async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000', up: 'down' }); await tab.after(8000); return tab; },
+  forgotten: async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000' }); await tab.event('no hello, and it forgot HomePort'); return tab; },
+  'forgotten before this page': async () => { const tab = dockedTab({ timeout: 'reload', timeoutMs: '1000', frameHint: 'forgotten', known: 'forgotten' }); await settle(); return tab; },
+  paused: async () => dockedTab({ timeout: 'reload', timeoutMs: '1000', dockPause: 'Paused' }),
+  insecure: async () => dockedTab({ timeout: 'reload', timeoutMs: '1000', src: 'http://ship.example.test/' }),
+};
+const EVENTS = {
+  '(at first)': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'the scheduled reload': ['open/*', 'open/*', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'coming back to the window': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'the network is back': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'the tab is shown again': ['open/', 'down/', 'forgotten/forgotten', 'forgotten/forgotten', 'paused/', 'insecure/'],
+  'Try again': ['open/*', 'open/*', 'open/forgotten*', 'open/forgotten*', 'paused/', 'open/*'],
+  hello: ['open/', 'open/', 'open/', null, 'paused/', null],
+  'no hello, and it forgot HomePort': ['forgotten/forgotten', 'forgotten/forgotten', 'forgotten/forgotten', null, 'paused/', null],
+  'no hello, and no clear answer': ['open/', 'down/', 'forgotten/forgotten', null, 'paused/', null],
+};
+for (const [event, expected] of Object.entries(EVENTS)) {
+  test(`what a docked tab shows: ${event}`, async () => {
+    for (const [index, [state, make]] of Object.entries(STATES).entries()) {
+      // null: its frame has no page, so this can't happen.
+      if (expected[index] === null) {
+        continue;
+      }
+      const tab = await make();
+      const before = tab.loads();
+      if (event !== '(at first)') {
+        await tab.event(event);
+      }
+      assert.equal(tab.now() + (tab.loads() > before ? '*' : ''), expected[index], `${state}: ${event}`);
+    }
+  });
+}
+
+test('a forgotten app that works again after Try again stays open, and one that still says no gets its card back', async () => {
+  const back = await STATES.forgotten();
+  for (const event of ['Try again', 'hello', 'the scheduled reload']) { await back.event(event); }
+  assert.equal(back.now(), 'open/');
+
+  const gone = await STATES['forgotten before this page']();
+  for (const event of ['Try again', 'no hello, and it forgot HomePort', 'the scheduled reload']) { await gone.event(event); }
+  assert.equal(gone.now(), 'forgotten/forgotten');
+});
+
+test('a fresh page asks whether the app knows HomePort again, and loads it when it does', async () => {
+  const back = dockedTab({ frameHint: 'forgotten', known: 'known' });
+  assert.equal(back.now(), 'forgotten/forgotten');
+  await settle();
+  assert.deepEqual([back.now(), back.loads()], ['open/', 1]);
+});
+
 test('the error bar takes the focus itself, so typing on and Enter keep the page, and one Tab gets to Reload', () => {
   const document = new Element();
   const make = () => Object.assign(new Element(), { document, isConnected: true, matches: () => false });
