@@ -74,7 +74,8 @@ public sealed class ShipFollowerTests : IDisposable
         // First without a tick. Then twice: the second time must change nothing.
         for (var i = 0; i < 3; i++)
         {
-            int[] ticks = [.. ids.Where(id => i > 0 || rules.Expected.GetValueOrDefault(id.Key)?.Tick != true).Select(id => id.Value)];
+            int[] users = [.. ids.Where(id => i > 0 || rules.Expected.GetValueOrDefault(id.Key)?.Tick != true).Select(id => id.Value)];
+            var ticks = await ShownAsync(users);
             await _test.WithDbAsync(async db =>
             {
                 await AdminWrite.RunAsync(db, async () =>
@@ -1422,6 +1423,129 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Equal((old.Id, GroupLevels.User), await SignInAsync(jamie, "jamie"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_tick_stands_for_the_account_and_the_person_shown_with_it(bool disabledByHand)
+    {
+        var (boss, jamie, old) = await WaitingAsync(disabledByHand);
+        var robin = Family("robin", "robin@example.com");
+        var second = await _test.AddUserAsync("robin", GroupLevels.User, "old.robin@example.com", u => u.Disabled = true);
+        Members(_familyGroup, _family);
+        await ReadAsync();
+        var shown = await ShownAsync(old.Id, second.Id);
+        Assert.Equal([jamie, robin], shown.Select(t => t.ShipId));
+
+        Item(jamie)["username"] = "jamie.former";
+        var other = Family("jamie", "other.jamie@example.com");
+        Members(_familyGroup, _family);
+        await ReadAsync();
+        await ReadAsync();
+
+        // One that changed stops the whole list.
+        Assert.Equal(ShipSwitch.SomebodyChanged, (await ApproveShownAsync(boss, [], shown))?.Message);
+        int[] both = [old.Id, second.Id];
+        Assert.Empty(await _test.WithDbAsync(db => db.ShipAccounts.Where(a => both.Contains(a.UserId) && a.ShipId != null).ToListAsync(Ct)));
+        Assert.True((await UserAsync(old.Id)).Disabled);
+        Assert.Null(await SignInAsync(other, "jamie"));
+        Assert.Empty(await AuditAsync(ShipSwitch.ApprovedAction));
+        // Applying it goes by the person too, whoever asks.
+        await _test.WithDbAsync(async db =>
+        {
+            await AdminWrite.RunAsync(db, async () =>
+            {
+                await ShipFollower.ApplyAsync(db, new SettingsStore(db, _test.Time), Now, new ShipApproval([], [shown[0]]), Ct);
+                return null;
+            }, Ct);
+            return true;
+        });
+        Assert.Null(await _test.WithDbAsync(db => db.ShipAccounts.Where(a => a.UserId == old.Id).Select(a => a.ShipId).SingleOrDefaultAsync(Ct)));
+
+        var again = await ShownAsync(old.Id);
+        Assert.Equal(other, again[0].ShipId);
+        Assert.Null(await ApproveShownAsync(boss, [], again));
+        Assert.Equal(other, await _test.WithDbAsync(db => db.ShipAccounts.Where(a => a.UserId == old.Id).Select(a => a.ShipId).SingleAsync(Ct)));
+        Assert.Contains($"'jamie' is {other} in SHIP", Assert.Single(await AuditAsync(ShipSwitch.ApprovedAction)).Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_display_name_doesnt_undo_a_tick(bool disabledByHand)
+    {
+        var (boss, jamie, old) = await WaitingAsync(disabledByHand);
+        var shown = await ShownAsync(old.Id);
+        Item(jamie)["displayName"] = "Jamie Example";
+        await ReadAsync();
+
+        var row = (await _test.WithDbAsync(db => ShipFollower.LookAsync(db, new SettingsStore(db, _test.Time), Now, ShipApproval.None, Ct))).Matches.Single();
+        Assert.Contains("Jamie Example (jamie), new.jamie@example.com", row.Compare, StringComparison.Ordinal);
+        Assert.Null(await ApproveShownAsync(boss, [], shown));
+        Assert.Equal(jamie, await _test.WithDbAsync(db => db.ShipAccounts.Where(a => a.UserId == old.Id).Select(a => a.ShipId).SingleAsync(Ct)));
+        Assert.Single(await AuditAsync(ShipFollower.MatchAction));
+    }
+
+    [Fact]
+    public async Task Turning_it_on_goes_by_the_person_on_the_page_too()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var jamie = Ship.Person("jamie", email: "new.jamie@example.com");
+        _admins.Add(jamie);
+        var old = await _test.AddUserAsync("jamie", GroupLevels.Admin, "old.jamie@example.com");
+        await ReadyAsync(boss);
+        Assert.Equal(jamie, Assert.Single((await PlanAsync()).Rows, r => r.MustTick).ShipId);
+        var seen = ShipSwitch.Fingerprint(await PlanAsync());
+
+        Item(jamie)["username"] = "jamie.former";
+        Members(_adminGroup, [_bossId, jamie, Ship.Person("jamie", email: "other.jamie@example.com")]);
+
+        Assert.Equal(ShipSwitch.LooksDifferent, (await TurnOnAsync(boss, seen, ticks: [old.Id]))?.Message);
+        Assert.Empty(await _test.WithDbAsync(db => db.ShipAccounts.ToListAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task What_an_earlier_version_noted_still_counts_and_another_person_is_new()
+    {
+        var (_, jamie, old) = await WaitingAsync(true);
+        Assert.Single(await AuditAsync(ShipFollower.MatchAction));
+        var state = await StateAsync();
+        Assert.Equal([new ShipTick(old.Id, jamie)], state.MatchedPeople);
+        // As it was saved before: only the accounts.
+        await _test.WithDbAsync(async db =>
+        {
+            await new SettingsStore(db, _test.Time).SaveAsync(ShipDirectoryState.Section, new { state.Issuer, state.Cursor, state.CursorAt, state.SnapshotAt, state.Held, state.Matches, state.Frozen }, Ct);
+            return await db.SaveChangesAsync(Ct);
+        });
+        state = await StateAsync();
+        Assert.Equal([old.Id], state.Matches);
+        Assert.Empty(state.MatchedPeople);
+
+        await ReadAsync();
+        Assert.Equal([new ShipTick(old.Id, jamie)], (await StateAsync()).MatchedPeople);
+        Assert.Single(await AuditAsync(ShipFollower.MatchAction));
+
+        Item(jamie)["username"] = "jamie.former";
+        var other = Family("jamie", "other.jamie@example.com");
+        await ReadAsync();
+        await ReadAsync();
+        Assert.Equal([new ShipTick(old.Id, other)], (await StateAsync()).MatchedPeople);
+        Assert.Equal(2, (await AuditAsync(ShipFollower.MatchAction)).Count);
+    }
+
+    // An account that waits for an Admin: disabled by hand, or nobody's in SHIP when it was turned on.
+    private async Task<(User Boss, Guid Jamie, User Old)> WaitingAsync(bool disabledByHand)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var old = await _test.AddUserAsync("jamie", GroupLevels.User, "old.jamie@example.com", u => u.Disabled = disabledByHand);
+        Assert.Null(await TurnOnAsync(boss));
+        var jamie = Family("jamie", "new.jamie@example.com");
+        Members(_familyGroup, _family);
+        await ReadAsync();
+        await ReadAsync();
+        Assert.Equal([old.Id], (await StateAsync()).Matches);
+        return (boss, jamie, old);
+    }
+
     [Fact]
     public async Task Names_homeport_cant_take_arent_tried_again_every_minute()
     {
@@ -1734,12 +1858,22 @@ public sealed class ShipFollowerTests : IDisposable
         return await AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, scope.ServiceProvider.GetRequiredService<MailOutbox>(), new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, form, _test.Time, Ct), Ct);
     }
 
-    private async Task<AdminError?> ApproveAsync(User user, ShipHeldLoss[] losses, int[]? matches = null)
+    // What the page shows for these accounts now.
+    private async Task<List<ShipTick>> ShownAsync(params int[] users)
+    {
+        var waiting = (await _test.WithDbAsync(db => ShipFollower.LookAsync(db, new SettingsStore(db, _test.Time), Now, ShipApproval.None, Ct))).Matches;
+        return [.. users.Select(id => new ShipTick(id, waiting.FirstOrDefault(r => r.AccountId == id)?.ShipId ?? Guid.Empty))];
+    }
+
+    private async Task<AdminError?> ApproveAsync(User user, ShipHeldLoss[] losses, int[]? matches = null) =>
+        await ApproveShownAsync(user, losses, await ShownAsync(matches ?? []));
+
+    private async Task<AdminError?> ApproveShownAsync(User user, ShipHeldLoss[] losses, List<ShipTick> ticks)
     {
         var caller = await CallerAsync(user);
         await using var scope = _test.App.Services.CreateAsyncScope();
         return await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
-            () => ShipSwitch.ApproveAsync(scope.ServiceProvider, caller, _test.Time, new ShipApproval(losses, matches ?? []), null, Ct), Ct);
+            () => ShipSwitch.ApproveAsync(scope.ServiceProvider, caller, _test.Time, new ShipApproval(losses, ticks), null, Ct), Ct);
     }
 
     private Task<List<ShipUndoRow>> UndoRowsAsync() => _test.WithDbAsync(async db =>

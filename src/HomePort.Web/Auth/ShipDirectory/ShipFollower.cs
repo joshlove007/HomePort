@@ -7,9 +7,18 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.ShipDirectory;
 
-/// <summary>What an Admin looked at and said yes to: losses beyond the limits, and Admins matched by user name only.</summary>
-internal sealed record ShipApproval(IReadOnlyCollection<ShipHeldLoss> Losses, IReadOnlyCollection<int> Matches)
+/// <summary>An account and the person in SHIP shown with it. A tick stands for both.</summary>
+internal sealed record ShipTick(int UserId, Guid ShipId)
 {
+    public static ShipTick? Of(ShipPlanRow row) => row is { AccountId: { } user, ShipId: { } person } ? new(user, person) : null;
+}
+
+/// <summary>What an Admin looked at and said yes to: losses beyond the limits, and accounts matched by user name only.</summary>
+internal sealed record ShipApproval(IReadOnlyCollection<ShipHeldLoss> Losses, IReadOnlyCollection<ShipTick> Matches)
+{
+    /// <summary>Whether this account was ticked as this person's.</summary>
+    public bool IsTicked(ShipPlanRow row) => ShipTick.Of(row) is { } tick && Matches.Contains(tick);
+
     public static ShipApproval None { get; } = new([], []);
 
     /// <summary>Turning it on: the whole preview was on the page.</summary>
@@ -177,7 +186,7 @@ internal static class ShipFollower
         List<ShipPlanRow> matches = [.. plan.Rows.Where(r => !Applies(r, approval))];
         // An old account that works again, while nobody said whose it is, is nobody's in SHIP like any other.
         var unclaimed = matches.Where(r => r is { IsOldAccount: true, Before: not null }).Select(r => r with { Outcome = ShipOutcome.LosesAccess, ShipId = null, After = null });
-        var losses = plan.Rows.Except(matches).Where(r => r.IsLoss && !approval.AllLosses && !approval.Matches.Contains(r.AccountId!.Value) &&
+        var losses = plan.Rows.Except(matches).Where(r => r.IsLoss && !approval.AllLosses && !approval.IsTicked(r) &&
             !approval.Losses.Contains(new ShipHeldLoss(r.AccountId!.Value, r.After))).ToList();
         // Only the new ones count against the limits. What already waits is looked at one by one.
         var fresh = losses.Where(r => !waiting.Contains(r.AccountId!.Value)).ToList();
@@ -190,7 +199,7 @@ internal static class ShipFollower
         {
             // A disabled account somebody ticked is theirs now. It stays disabled: that was an Admin's, and so is enabling it.
             Work = await WorkAsync(db, plan.Rows.Except(kept).Except(matches).Select(r => r.IsNobodys ? r with { IsNobodys = false } : r).Concat(unclaimed), copy, cancellationToken),
-            HeldChanged = !AsNoted(held).SequenceEqual(state.Held) || !Ids(matches).SequenceEqual(state.Matches),
+            HeldChanged = !AsNoted(held).SequenceEqual(state.Held) || !Ids(matches).SequenceEqual(state.Matches) || !Ticks(matches).SequenceEqual(state.MatchedPeople),
         };
     }
 
@@ -272,6 +281,8 @@ internal static class ShipFollower
 
     private static List<int> Ids(IEnumerable<ShipPlanRow> rows) => [.. rows.Select(r => r.AccountId!.Value).Order()];
 
+    private static List<ShipTick> Ticks(IEnumerable<ShipPlanRow> rows) => [.. rows.Select(ShipTick.Of).OfType<ShipTick>().OrderBy(t => t.UserId)];
+
     private static List<ShipHeldLoss> AsNoted(IEnumerable<ShipPlanRow> held) => [.. held.Select(r => new ShipHeldLoss(r.AccountId!.Value, r.After)).OrderBy(h => h.UserId)];
 
     /// <summary>Brings the accounts up to date and returns what waits.</summary>
@@ -280,7 +291,7 @@ internal static class ShipFollower
         var following = await LookAsync(db, store, now, approval, cancellationToken);
         var people = await db.ShipPeople.AsNoTracking().ToDictionaryAsync(p => p.Id, cancellationToken);
         // Somebody looked at these, or is about to, so they don't use up the limits.
-        var seen = approval.Losses.Select(l => l.UserId).Concat(approval.Matches).Concat(Ids(following.Held)).ToHashSet();
+        var seen = approval.Losses.Select(l => l.UserId).Concat(Ids(following.Held)).ToHashSet();
         foreach (var row in following.Work)
         {
             if (row.Outcome == ShipOutcome.NewAccount)
@@ -289,7 +300,7 @@ internal static class ShipFollower
             }
             else if (row.AccountId is { } id)
             {
-                await ApplyAsync(db, id, row, row.ShipId is { } ship ? people.GetValueOrDefault(ship) : null, !approval.AllLosses && !seen.Contains(id), now, cancellationToken);
+                await ApplyAsync(db, id, row, row.ShipId is { } ship ? people.GetValueOrDefault(ship) : null, !approval.AllLosses && !seen.Contains(id) && !approval.IsTicked(row), now, cancellationToken);
             }
         }
 
@@ -298,7 +309,7 @@ internal static class ShipFollower
         return following;
     }
 
-    private static bool Applies(ShipPlanRow row, ShipApproval approval) => !(row.NeedsTick || row.IsNobodys) || approval.Matches.Contains(row.AccountId!.Value);
+    private static bool Applies(ShipPlanRow row, ShipApproval approval) => !(row.NeedsTick || row.IsNobodys) || approval.IsTicked(row);
 
     private static async Task ApplyAsync(HomePortDb db, int userId, ShipPlanRow row, ShipPersonRow? person, bool counts, DateTime now, CancellationToken cancellationToken)
     {
@@ -490,24 +501,26 @@ internal static class ShipFollower
     private static async Task NoteWaitingAsync(HomePortDb db, SettingsStore store, ShipFollowing following, DateTime now, CancellationToken cancellationToken)
     {
         var state = await store.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
-        var (held, matches) = (AsNoted(following.Held), Ids(following.Matches));
-        if (held.SequenceEqual(state.Held) && matches.SequenceEqual(state.Matches))
+        var (held, matches, people) = (AsNoted(following.Held), Ids(following.Matches), Ticks(following.Matches));
+        if (held.SequenceEqual(state.Held) && matches.SequenceEqual(state.Matches) && people.SequenceEqual(state.MatchedPeople))
         {
             return;
         }
 
-        void Note(string action, string what, IReadOnlyList<ShipPlanRow> rows, HashSet<int> before)
+        void Note(string action, string what, IReadOnlyList<ShipPlanRow> rows, Func<ShipPlanRow, bool> isKnown)
         {
-            if (rows.Any(r => !before.Contains(r.AccountId!.Value)))
+            if (!rows.All(isKnown))
             {
                 var more = rows.Count > 10 ? string.Create(CultureInfo.InvariantCulture, $" and {rows.Count - 10} more") : null;
                 db.AuditLog.Add(new AuditEntry { Time = now, Action = action, Detail = $"{what}: {string.Join(", ", rows.Take(10).Select(r => $"'{r.Name}'"))}{more}" });
             }
         }
 
-        Note(HeldAction, "Would lose access or a level", following.Held, [.. state.Held.Select(h => h.UserId)]);
-        Note(MatchAction, "The same user name as somebody in SHIP", following.Matches, [.. state.Matches]);
-        (state.Held, state.Matches) = (held, matches);
+        Note(HeldAction, "Would lose access or a level", following.Held, r => state.Held.Exists(h => h.UserId == r.AccountId));
+        // Another person for the same account is new. What an earlier version noted only has the account.
+        Note(MatchAction, "The same user name as somebody in SHIP", following.Matches, r =>
+            state.MatchedPeople.Find(t => t.UserId == r.AccountId) is { } noted ? noted == ShipTick.Of(r) : state.Matches.Contains(r.AccountId!.Value));
+        (state.Held, state.Matches, state.MatchedPeople) = (held, matches, people);
         await store.SaveAsync(ShipDirectoryState.Section, state, cancellationToken);
     }
 
