@@ -74,8 +74,8 @@ class FakeElement {
 }
 
 /** A page with one status source and the given cells; `answers` is what the app replies, in order. */
-const pageWith = ({ self, ids = [], answers }) => {
-  const sourceElement = new FakeElement({ url: URL_, tab: 'SHIP', signin: 'https://ship.example.test/signin', ...(self ? { self } : {}) });
+const pageWith = ({ self, followed, ids = [], answers }) => {
+  const sourceElement = new FakeElement({ url: URL_, tab: 'SHIP', signin: 'https://ship.example.test/signin', ...(self ? { self } : {}), ...(followed ? { followed: 'true' } : {}) });
   const cells = ids.map(id => new FakeElement({ hpDockStatusId: id }, { hidden: false }));
   const requests = [];
   const observers = [];
@@ -146,11 +146,14 @@ test('a 401 offers to sign in to the app instead', async () => {
 
 test('your own status shows only when it is really yours', async () => {
   const mine = pageWith({ self: ME, answers: [{ body: { users: [{ id: ME, passwordExpiresAt: 'never', mfaEnrolled: false }] } }] });
+  const same = pageWith({ self: ME, followed: true, answers: [{ body: { users: [{ id: ME, passwordExpiresAt: 'never' }] } }] });
   const theirs = pageWith({ self: ME, answers: [{ body: { users: [{ id: ANN, passwordExpiresAt: 'never' }] } }] });
   await settle();
 
   assert.equal(mine.requests[0].url, `${URL_}?ids=self`);
   assert.match(mine.sourceElement.text, /^From SHIP: .*doesn't expire.*No second factor/);
+  // The app HomePort follows has the same account, so its name says nothing.
+  assert.equal(same.sourceElement.text, 'Your password doesn\'t expire.');
   assert.match(theirs.sourceElement.text, /signed in to SHIP as someone else/);
   assert.doesNotMatch(theirs.sourceElement.text, /expire/);
 });

@@ -132,7 +132,7 @@
             {
                 @* The person's own status from a docked app (the Dock spec §8.4), read by js/dock-status.js in the
                    browser with their own sign-in there, and shown only if it's really theirs. *@
-                <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl" data-self="@_self"></div>
+                <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl" data-self="@_self" data-followed="@(status.IsFollowed(_ship?.Origin) ? "true" : null)"></div>
                 <script src="@Assets["js/dock-status.js"]" defer></script>
             }
             @if (_ship is { Password: { } shipPassword })
@@ -261,7 +261,7 @@
         {
             @if (_following)
             {
-                <p>Your second step belongs to the sign-in you use everywhere, so set it up there. HomePort only asks for this code of its own when you signed in without one.</p>
+                <p>Your second step belongs to the sign-in you use everywhere, so set it up in @Auth.ShipDirectory.ShipMode.Label. HomePort only asks for this code of its own when you signed in without one.</p>
             }
             else
             {

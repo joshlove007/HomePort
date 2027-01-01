@@ -361,9 +361,7 @@
         var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None)) : null;
         // Nobody gets in with SHIP while the page says why not.
         var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
-        _blocked = _following
-            ? await ReadAsync(db => db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).ToDictionaryAsync(a => a.UserId, a => a.BlockedReason!))
-            : [];
+        _blocked = await ReadAsync(db => ShipMode.BlockedAsync(db, CancellationToken.None));
         var people = await LoadShipAsync(scope.ServiceProvider, loaded.Users);
         _groups = loaded.Groups;
         _gravatar = loaded.Gravatar;
@@ -528,7 +526,7 @@
     private async Task PickAsync(UserRow row, UserMenuItem item)
     {
         await CloseMenuAsync(row);
-        await RunAsync(row, item);
+        await RunAsync(row.User, item);
     }
 
     private async Task PickShipAsync(UserRow row)
@@ -556,17 +554,17 @@
 
     private Task<bool> AskAsync(UserConfirmation question) => UserConfirmDialog.AskAsync(Dialogs, question);
 
-    private Task RunAsync(UserRow row, UserMenuItem item) => UserMenu.RunAsync(item, AskAsync, () => item.Action switch
+    internal Task RunAsync(User user, UserMenuItem item) => UserMenu.RunAsync(item, AskAsync, () => item.Action switch
     {
-        UserAction.ResetPassword => ResetPasswordAsync(row.User),
-        UserAction.Unlock => LetInAsync(row.User, unlock: true),
-        UserAction.Unblock => LetInAsync(row.User, unlock: false),
-        UserAction.SignOutEverywhere => SignOutEverywhereAsync(row.User),
-        UserAction.ResetTwoFactor => ResetTwoFactorAsync(row.User),
-        UserAction.LinkDirectory => LinkDirectoryAsync(row.User),
-        UserAction.MakeLocal => MakeLocalAsync(row.User),
-        UserAction.RemoveSsoLinks => RemoveSsoLinksAsync(row.User),
-        UserAction.Delete => DeleteAsync(row.User),
+        UserAction.ResetPassword => ResetPasswordAsync(user),
+        UserAction.Unlock => LetInAsync(user, unlock: true),
+        UserAction.Unblock => LetInAsync(user, unlock: false),
+        UserAction.SignOutEverywhere => SignOutEverywhereAsync(user),
+        UserAction.ResetTwoFactor => ResetTwoFactorAsync(user),
+        UserAction.LinkDirectory => LinkDirectoryAsync(user),
+        UserAction.MakeLocal => MakeLocalAsync(user),
+        UserAction.RemoveSsoLinks => RemoveSsoLinksAsync(user),
+        UserAction.Delete => DeleteAsync(user),
         _ => Task.CompletedTask,
     });
 
@@ -615,7 +613,7 @@
                 UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), CancellationToken.None), "Saved");
 
     private Task<AdminError?> LetInAsync(User user, bool unlock) =>
-        ChangeAsync((db, caller) => UserFormSave.LetInAsync(db, caller, user.Id, unlock, Time, CancellationToken.None), $"{(unlock ? "Unlocked" : "Enabled")} {user.Username}");
+        ChangeInScopeAsync((services, caller) => UserFormSave.LetInAsync(services, caller, user.Id, unlock, Time, CancellationToken.None), $"{(unlock ? "Unlocked" : "Enabled")} {user.Username}");
 
     private async Task ResetPasswordAsync(User user)
     {

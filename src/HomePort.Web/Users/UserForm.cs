@@ -265,9 +265,13 @@ internal static class UserFormSave
 
     /// <summary>
     /// Takes away HomePort's lock on an account, or its block, and leaves everything else about it as it is, also what the
-    /// form would tidy up. By the same rules as <see cref="UpdateAsync"/>.
+    /// form would tidy up. By the same rules as the form: for an Admin or Co-Admin the person confirms it's them
+    /// (<see cref="GuardAdminAsync"/>), which this does itself.
     /// </summary>
-    public static async Task<AdminError?> LetInAsync(HomePortDb db, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken)
+    public static Task<AdminError?> LetInAsync(IServiceProvider services, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken) =>
+        GuardAdminAsync(services, caller, id, null, () => LetInNowAsync(services.GetRequiredService<HomePortDb>(), caller, id, unlock, time, cancellationToken), cancellationToken);
+
+    private static async Task<AdminError?> LetInNowAsync(HomePortDb db, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken)
     {
         var user = await db.Users.FindAsync([id], cancellationToken);
         if (user is null)

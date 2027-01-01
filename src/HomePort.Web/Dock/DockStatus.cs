@@ -10,11 +10,14 @@ namespace HomePort.Web.Dock;
 /// </summary>
 public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl)
 {
+    /// <summary>Whether this is the SHIP that HomePort follows, at <paramref name="followed"/>.</summary>
+    public bool IsFollowed(string? followed) => string.Equals(Origin, followed, StringComparison.Ordinal);
+
     /// <summary>
     /// What a list calls it. Only the SHIP that HomePort follows, at <paramref name="followed"/>, has the same accounts;
     /// any other app has its own, so its name stays.
     /// </summary>
-    public string Title(string? followed) => string.Equals(Origin, followed, StringComparison.Ordinal) ? "Status" : $"Status in {TabName}";
+    public string Title(string? followed) => IsFollowed(followed) ? "Status" : $"Status in {TabName}";
 }
 
 internal static class DockStatus

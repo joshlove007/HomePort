@@ -8,10 +8,12 @@ using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using MudBlazor;
 
 namespace HomePort.Tests.Oidc;
 
@@ -594,6 +596,53 @@ public sealed partial class AccountChangesTests : IDisposable
             Assert.Equal(allowed ? HttpStatusCode.OK : HttpStatusCode.Forbidden, await PutAsync(body));
             Assert.Equal(allowed, before != await StateAsync());
         }
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, true)]
+    [InlineData(GroupLevels.CoAdmin, true)]
+    [InlineData(GroupLevels.User, false)]
+    public async Task The_users_menu_lets_an_admin_back_in_only_once_you_confirm_its_you(int level, bool asks)
+    {
+        await SaveAsync(Confirmed.EveryTime(false));
+        var (admin, caller, client) = await SignedInAsync(Password);
+        using var _1 = client;
+        var target = await _test.AddUserAsync("bob", level, change: u => (u.Locked, u.Disabled) = (true, true));
+        await using var open = await AdminPageRefreshTests.OpenPage<UsersPage>.RenderAsync(_test.App.Services, admin, caller.SessionId!);
+        var (asked, questions) = (0, 0);
+        // Says yes to the menu's own question, and closes the box that asks who you are.
+        open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            var box = ++questions > 1;
+            asked += box ? 1 : 0;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            dialog.Dismiss(box ? DialogResult.Cancel() : DialogResult.Ok(true));
+            return Task.CompletedTask;
+        };
+        async Task ChooseAsync(UserAction action) => await open.RunAsync(async page =>
+        {
+            questions = 0;
+            var item = UserMenu.For(new UserMenuFacts("bob", false, true, true, true, false, false, false, false, IsAdmin: level <= GroupLevels.CoAdmin, Locked: true, Blocked: true)).Single(i => i.Action == action);
+            await page.RunAsync(target, item);
+            return null;
+        });
+        Task<(bool, bool)> StandingAsync() => _test.WithDbAsync(async db => await db.Users.Where(u => u.Id == target.Id).Select(u => new ValueTuple<bool, bool>(u.Locked, u.Disabled)).SingleAsync(Ct));
+
+        await ChooseAsync(UserAction.Unlock);
+        await ChooseAsync(UserAction.Unblock);
+        Assert.Equal((asks ? 2 : 0, (asks, asks)), (asked, await StandingAsync()));
+        if (!asks)
+        {
+            return;
+        }
+
+        foreach (var action in new[] { UserAction.Unlock, UserAction.Unblock })
+        {
+            Assert.Null(await GivePasswordAsync(client, Password));
+            await ChooseAsync(action);
+        }
+
+        Assert.Equal((2, (false, false)), (asked, await StandingAsync()));
     }
 
     // Asks also when nothing else does.

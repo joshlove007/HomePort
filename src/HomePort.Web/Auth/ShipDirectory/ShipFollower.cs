@@ -141,6 +141,8 @@ internal static class ShipFollower
             .Select(u => new { u.Id, u.Username, u.DisplayName, u.Email, u.GroupId, u.Disabled }).ToDictionaryAsync(u => u.Id, cancellationToken);
         var followed = await db.ShipAccounts.AsNoTracking().ToDictionaryAsync(a => a.UserId, cancellationToken);
         var removed = await db.ShipPeople.AsNoTracking().Where(p => p.RemovedReason != null).ToDictionaryAsync(p => p.Id, p => p.RemovedReason, cancellationToken);
+        // Disabled by an Admin before SHIP took their access away: only their sessions are left to end.
+        var open = (await db.Sessions.Where(s => !s.Revoked && s.User!.Disabled).Select(s => s.UserId).Distinct().ToListAsync(cancellationToken)).ToHashSet();
         var taken = followed.Values.Where(a => a.ShipId is not null).ToLookup(a => a.ShipId!.Value, a => a.UserId);
         // What can't be done now, such as a name somebody else has, isn't work: it would be tried again every minute.
         async Task<bool> IsWorkAsync(ShipPlanRow row)
@@ -168,7 +170,7 @@ internal static class ShipFollower
 
             if (row.After is null)
             {
-                return !user.Disabled || (known.BlockedReason is not null && row.IsMatched && known.BlockedReason != ReasonFor(known, person?.Enabled, person is null, removed.GetValueOrDefault(row.ShipId!.Value)));
+                return !user.Disabled || (open.Contains(id) && IsOut(row, person?.Enabled, removed.GetValueOrDefault(row.ShipId ?? Guid.Empty))) || (known.BlockedReason is not null && row.IsMatched && known.BlockedReason != ReasonFor(known, person?.Enabled, person is null, removed.GetValueOrDefault(row.ShipId!.Value)));
             }
 
             return user.Disabled ? known.BlockedReason is not null && row.ShipId is not null
@@ -187,6 +189,9 @@ internal static class ShipFollower
 
         return work;
     }
+
+    // SHIP's own word about somebody HomePort knows the account of, not a level they don't have.
+    private static bool IsOut(ShipPlanRow row, bool? enabled, string? removed) => row.IsMatched && (removed is not null || enabled == false);
 
     private static string ReasonFor(ShipAccount followed, bool? enabled, bool nobody, string? removed) =>
         nobody ? followed.ShipId is null ? ShipReasons.Unmatched : ShipReasons.Missing
@@ -262,9 +267,21 @@ internal static class ShipFollower
                 await UserRules.RevokeSessionsAsync(db, userId, now, cancellationToken);
                 await db.Entry(user).ReloadAsync(cancellationToken);
             }
-            else if (followed.BlockedReason is not null && row.IsMatched)
+            else
             {
-                followed.BlockedReason = reason;
+                if (followed.BlockedReason is not null && row.IsMatched)
+                {
+                    followed.BlockedReason = reason;
+                }
+
+                // What an Admin disabled stays theirs (ShipMode.BlockedAsync), but nothing from before comes back with it.
+                if (IsOut(row, person?.Enabled, person?.RemovedReason) && await db.Sessions.AnyAsync(s => s.UserId == userId && !s.Revoked, cancellationToken))
+                {
+                    Audit(db, user, now, $"sessions ended ({ShipMode.Describe(reason)})");
+                    await db.SaveChangesAsync(cancellationToken);
+                    await UserRules.RevokeSessionsAsync(db, userId, now, cancellationToken);
+                    await db.Entry(user).ReloadAsync(cancellationToken);
+                }
             }
 
             return;

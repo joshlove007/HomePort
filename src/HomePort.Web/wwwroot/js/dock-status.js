@@ -144,7 +144,8 @@
 
   // The sentence for a person's own account page.
   const ownStatus = (fact, tab) => {
-    const parts = [`From ${tab}:`];
+    // The SHIP that HomePort follows has this same account, so it needs no name; another app's own account does.
+    const parts = tab ? [`From ${tab}:`] : [];
     if (fact.mustChange) {
       parts.push('You must change your password.');
     } else if (fact.expires instanceof Date) {
@@ -255,7 +256,12 @@
           sources().forEach(signInPrompt);
         } else if (Array.isArray(answer) && answer.length > 0) {
           const own = answer[0];
-          note(source, own.id === self ? ownStatus(own, source.dataset.tab || 'the app') : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`);
+          const text = own.id === self
+            ? ownStatus(own, source.dataset.followed === 'true' ? null : source.dataset.tab || 'the app')
+            : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`;
+          if (text) {
+            note(source, text);
+          }
         }
         continue;
       }
