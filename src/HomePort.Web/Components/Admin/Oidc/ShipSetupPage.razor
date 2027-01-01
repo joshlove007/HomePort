@@ -111,6 +111,12 @@ else
                 <MudAlert Severity="Severity.Info" Class="mt-2">Single sign-on is off now. Turning it on also turns @string.Join(", ", _resumes) back on.</MudAlert>
             }
         </MudCardContent>
+        @if (WouldForget is { Count: > 0 } off)
+        {
+            <MudAlert Severity="Severity.Info" Class="mx-4 mb-2" id="hp-ship-will-forget">
+                This is another address or client ID than the one you trusted. Saving switches off @OidcAdminRights.Listed(off). You can turn that on again afterwards.
+            </MudAlert>
+        }
         <MudCardActions>
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Turn on SHIP sign-in</MudButton>
         </MudCardActions>
@@ -137,12 +143,17 @@ else
     private bool _groupsScope;
     private bool _linkByUsername;
     private IReadOnlyList<string> _forgotten = [];
+    private OidcProviderSettings _stored = new();
     private bool _adminsSecondStep;
     private List<string> _mappedGroups = [];
     private List<string> _resumes = [];
     private (bool Ok, string Message)? _check;
 
     private string RedirectUri => OidcFlow.RedirectUri(string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl, OidcPresets.Ship);
+
+    private ShipSetupRequest Request => new(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
+
+    private IReadOnlyList<string> WouldForget => ShipSignIn.WouldForget(_stored, Request);
 
     private string LayoutNote => _layout == SigninSettings.LayoutClassic
         ? "The sign-in page shows the password form first; choose single sign-on first in the sign-in page settings to make SHIP the main button."
@@ -177,7 +188,7 @@ else
         _linked = await db.ExternalLogins.AnyAsync(l => l.UserId == _caller.Id && l.Provider == linkedTo);
         _layout = (await store.GetAsync<SigninSettings>(SigninSettings.Section)).Layout;
 
-        var ship = config.GetProvider(OidcPresets.Ship);
+        var ship = _stored = config.GetProvider(OidcPresets.Ship);
         var configured = ship.ClientId.Length > 0;
         var saved = ShipSignIn.Origin(ship.DiscoveryUrl);
         _address = configured && saved is not null ? saved : ShipSignIn.Suggest(addresses);
@@ -231,7 +242,7 @@ else
         _forgotten = [];
         try
         {
-            var request = new ShipSetupRequest(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
+            var request = Request;
             if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => ShipSignIn.After(now, request), CancellationToken.None) is { } question &&
                 !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
             {

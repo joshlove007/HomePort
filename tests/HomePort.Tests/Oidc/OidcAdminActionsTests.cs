@@ -696,6 +696,80 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.False(next.TrustUsernames);
     }
 
+    [Theory]
+    [InlineData("https://ID.Example.Test:443/realms/Home?a=B", true)]
+    [InlineData(" https://id.example.test/realms/Home?a=B ", true)]
+    [InlineData("https://id.example.test/realms/home?a=B", false)]
+    [InlineData("https://id.example.test/realms/Home?a=b", false)]
+    [InlineData("https://id.example.test:8443/realms/Home?a=B", false)]
+    [InlineData("http://id.example.test/realms/Home?a=B", false)]
+    [InlineData("https://id.example.test/realms/Home/?a=B", false)]
+    public void Another_way_to_write_the_same_address_is_the_same_provider(string written, bool same)
+    {
+        var stored = new OidcProviderSettings { DiscoveryUrl = "https://id.example.test/realms/Home?a=B", ClientId = "home" };
+        var next = new OidcProviderSettings { DiscoveryUrl = written, ClientId = "home" };
+
+        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("generic")!, stored, next).Count == 0);
+        Assert.Equal(same, next.TrustProviderTwoFactor);
+    }
+
+    [Theory]
+    [InlineData("never had one", true)]
+    [InlineData("never had one, saved again", true)]
+    [InlineData("signed in without one", false)]
+    [InlineData("removed", false)]
+    [InlineData("in a file", false)]
+    [InlineData("public client", false)]
+    [InlineData("from before HomePort kept track", false)]
+    public async Task Only_a_provider_nobody_could_finish_keeps_its_trust_when_it_moves_with_its_first_secret(string secret, bool keeps)
+    {
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin, change: u => u.PasswordHash = "x"));
+        if (secret == "from before HomePort kept track")
+        {
+            await _test.WithDbAsync(async db =>
+            {
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings(), Ct);
+                return true;
+            });
+        }
+
+        var file = Path.Combine(_test.SecretFilesPath, "not-there-now");
+        await SaveAsync(secret == "removed" ? "synthetic-first" : string.Empty, p => (p.Enabled, p.ClientId, p.DiscoveryUrl, p.ClientAuth, p.ClientSecretFile) =
+            (true, FakeIdp.ClientId, FakeIdp.DiscoveryUrl, secret == "public client" ? OidcProviderSettings.AuthNone : OidcProviderSettings.AuthSecret,
+                secret == "in a file" ? SecretStore.FileReferencePrefix + file : string.Empty));
+        if (secret is "removed" or "never had one, saved again")
+        {
+            await SaveAsync(string.Empty, p => p.Name = "Home");
+        }
+        else if (secret == "signed in without one")
+        {
+            await _test.WithDbAsync(async db =>
+            {
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true }, Ct);
+                return true;
+            });
+            _test.Idp.PublicClient = true;
+            using var signedIn = await _test.SignInAsync(_test.Client());
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+
+        // A form can't say it's unfinished.
+        await SaveAsync("synthetic-new", p => (p.DiscoveryUrl, p.ClientAuth, p.ClientSecretFile, p.AwaitsFirstSecret) =
+            ("https://elsewhere.example.test/.well-known/openid-configuration", OidcProviderSettings.AuthSecret, string.Empty, true));
+
+        var saved = await StoredProviderAsync();
+        Assert.Equal(keeps, saved.TrustProviderTwoFactor);
+        // It's finished now: the next move counts.
+        Assert.False(saved.AwaitsFirstSecret);
+
+        async Task SaveAsync(string typed, Action<OidcProviderSettings> change)
+        {
+            var form = await StoredProviderAsync();
+            change(form);
+            Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, typed, Confirmed.Passed, Ct));
+        }
+    }
+
     [Fact]
     public async Task A_page_refused_after_someone_else_moved_the_provider_sees_the_move()
     {

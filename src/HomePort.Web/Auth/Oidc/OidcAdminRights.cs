@@ -66,7 +66,10 @@ internal static class OidcAdminRights
     }
 
     private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider) =>
-        (preset.DiscoveryUrlFor(provider), provider.TenantId.Trim(), provider.ClientId.Trim());
+        (Canonical(preset.DiscoveryUrlFor(provider)), provider.TenantId.Trim(), provider.ClientId.Trim());
+
+    // As it's requested (CredentialBindings compares it so too): the host without case or default port, the path and query as they are.
+    private static string? Canonical(string? address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : address;
 
     /// <summary>
     /// What an Admin trusted <paramref name="stored"/> with goes off when <paramref name="next"/> has another address, tenant or
@@ -76,7 +79,7 @@ internal static class OidcAdminRights
     public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next)
     {
         // Nobody could sign in with half a provider, so that's still being set up.
-        if (Target(preset, stored) == Target(preset, next) || preset.DiscoveryUrlFor(stored) is null || stored.ClientId.Trim().Length == 0)
+        if (Target(preset, stored) == Target(preset, next) || preset.DiscoveryUrlFor(stored) is null || stored.ClientId.Trim().Length == 0 || stored.AwaitsFirstSecret)
         {
             return [];
         }
@@ -117,6 +120,14 @@ internal static class OidcAdminRights
     /// <summary>What saving <paramref name="form"/> over <paramref name="stored"/> would switch off (<see cref="ForgetTrust"/>).</summary>
     public static IReadOnlyList<string> WouldForget(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form) =>
         Target(preset, stored) == Target(preset, form) ? [] : ForgetTrust(preset, stored, FormSnapshot.Copy(form));
+
+    /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it.</summary>
+    public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form)
+    {
+        var saved = FormSnapshot.Copy(form);
+        ForgetTrust(preset, stored, saved);
+        return saved;
+    }
 
     /// <summary>The names from <see cref="ForgetTrust"/> as a list in a sentence.</summary>
     public static string Listed(IReadOnlyList<string> off) => Join([.. off], "and");

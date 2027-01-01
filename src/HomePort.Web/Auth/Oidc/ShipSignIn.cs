@@ -141,12 +141,46 @@ internal static class ShipSignIn
     /// <summary>The settings as <see cref="SaveAsync"/> leaves them, as far as they decide who gets which group (<see cref="OidcAdminRights"/>).</summary>
     public static OidcConfig After(OidcConfig config, ShipSetupRequest request)
     {
-        var (global, provider) = (FormSnapshot.Copy(config.Global), FormSnapshot.Copy(config.GetProvider(OidcPresets.Ship)));
-        (global.Enabled, provider.Enabled) = (true, true);
-        provider.DiscoveryUrl = Origin(request.Address) is { } origin ? DiscoveryUrl(origin) : provider.DiscoveryUrl;
-        provider.Scopes = ScopesFor(request);
-        return (config with { Global = global }).With(OidcPresets.Ship, provider);
+        var (global, stored) = (FormSnapshot.Copy(config.Global), config.GetProvider(OidcPresets.Ship));
+        global.Enabled = true;
+        return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request)));
     }
+
+    private static OidcPreset Ship => OidcPresets.Find(OidcPresets.Ship)!;
+
+    /// <summary>What <see cref="SaveAsync"/> would switch off with this address and client (<see cref="OidcAdminRights.ForgetTrust"/>), for the page to say first.</summary>
+    public static IReadOnlyList<string> WouldForget(OidcProviderSettings stored, ShipSetupRequest request) =>
+        Origin(request.Address) is null || request.ClientId.Trim().Length == 0 ? [] : OidcAdminRights.WouldForget(Ship, stored, Submitted(stored, request));
+
+    /// <summary>The provider's settings as this page saves them over <paramref name="stored"/>: what it doesn't ask about is kept.</summary>
+    private static OidcProviderSettings Submitted(OidcProviderSettings stored, ShipSetupRequest request)
+    {
+        var provider = FormSnapshot.Copy(stored);
+        // A first setup: what the suite's sign-in profile asks for.
+        if (provider.TwoFactorAcr.Length == 0)
+        {
+            provider.TwoFactorAcr = ShipDirectory.ShipMode.SecondStepAcr;
+        }
+
+        provider.TwoFactor = !request.AdminsNeedSecondStep ? OidcProviderSettings.TwoFactorNone
+            : provider.TwoFactor == OidcProviderSettings.TwoFactorEveryone ? provider.TwoFactor
+            : OidcProviderSettings.TwoFactorAdmins;
+        provider.Enabled = true;
+        provider.ClientId = request.ClientId.Trim();
+        provider.DiscoveryUrl = Origin(request.Address) is { } origin ? DiscoveryUrl(origin) : provider.DiscoveryUrl;
+        provider.ClientAuth = OidcProviderSettings.AuthSecret;
+        provider.Scopes = ScopesFor(request);
+        provider.TrustUsernames = request.LinkByUsername;
+        if (Typed(request).Length > 0)
+        {
+            // A secret file would win over the one just typed.
+            provider.ClientSecretFile = string.Empty;
+        }
+
+        return provider;
+    }
+
+    private static string Typed(ShipSetupRequest request) => SecretStore.IsMasked(request.Secret) ? string.Empty : request.Secret?.Trim() ?? string.Empty;
 
     private static List<string> ScopesFor(ShipSetupRequest request) =>
         request.Groups ? ["openid", "profile", "email", "groups"] : ["openid", "profile", "email"];
@@ -168,8 +202,7 @@ internal static class ShipSignIn
             return "Enter SHIP's address, for example https://ship.example.com.";
         }
 
-        var clientId = request.ClientId.Trim();
-        if (clientId.Length == 0)
+        if (request.ClientId.Trim().Length == 0)
         {
             return "Enter the client ID you gave HomePort in SHIP.";
         }
@@ -186,7 +219,7 @@ internal static class ShipSignIn
 
         var provider = config.GetProvider(OidcPresets.Ship);
         var secrets = services.GetRequiredService<SecretStore>();
-        var typed = SecretStore.IsMasked(request.Secret) ? string.Empty : request.Secret?.Trim() ?? string.Empty;
+        var typed = Typed(request);
         if (typed.Length == 0 && provider.ClientSecretFile.Trim().Length == 0 &&
             !await secrets.ExistsAsync(OidcProviderSettings.SecretName(OidcPresets.Ship), cancellationToken))
         {
@@ -198,30 +231,9 @@ internal static class ShipSignIn
             return problem;
         }
 
-        // A first setup: what the suite's sign-in profile asks for.
-        if (provider.TwoFactorAcr.Length == 0)
-        {
-            provider.TwoFactorAcr = ShipDirectory.ShipMode.SecondStepAcr;
-        }
-
-        provider.TwoFactor = !request.AdminsNeedSecondStep ? OidcProviderSettings.TwoFactorNone
-            : provider.TwoFactor == OidcProviderSettings.TwoFactorEveryone ? provider.TwoFactor
-            : OidcProviderSettings.TwoFactorAdmins;
-        provider.Enabled = true;
-        provider.ClientId = clientId;
-        provider.DiscoveryUrl = DiscoveryUrl(origin);
-        provider.ClientAuth = OidcProviderSettings.AuthSecret;
-        provider.Scopes = ScopesFor(request);
-        provider.TrustUsernames = request.LinkByUsername;
-        if (typed.Length > 0)
-        {
-            // A secret file would win over the one just typed.
-            provider.ClientSecretFile = string.Empty;
-        }
-
         confirmation ??= new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
-                scopes, caller, OidcPresets.Ship, provider, typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten) is { } refused)
+                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten) is { } refused)
         {
             // There's no file field here to clear.
             return refused == CredentialBindings.ReenterFile("client secret") ? SecretFileMoved : refused;

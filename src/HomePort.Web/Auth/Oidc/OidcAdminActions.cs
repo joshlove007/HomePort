@@ -207,6 +207,8 @@ internal static class OidcAdminActions
             off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted);
             secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
             var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
+            var canProveItself = submitted.IsPublicClient || submitted.UsesCertificate || submitted.ClientSecretFile.Length > 0 || hadSecret || secretChanged;
+            submitted.AwaitsFirstSecret = !canProveItself && (stored.AwaitsFirstSecret || !await db.Settings.AnyAsync(s => s.Name == section, cancellationToken));
             if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
             {
                 return null;
@@ -239,6 +241,21 @@ internal static class OidcAdminActions
 
         return error;
     }
+
+    /// <summary>Somebody got in without the client secret (the provider asks for none), so <paramref name="providerId"/> isn't being set up any more.</summary>
+    public static Task SetUpWithoutSecretAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>
+        InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
+        {
+            var store = services.GetRequiredService<SettingsStore>();
+            var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken);
+            if (provider.AwaitsFirstSecret)
+            {
+                provider.AwaitsFirstSecret = false;
+                await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), provider, cancellationToken);
+            }
+
+            return (string?)null;
+        }, cancellationToken));
 
     /// <summary>A provider's saved settings and whether it has a stored client secret, read together.</summary>
     public static Task<(OidcProviderSettings Stored, bool HasSecret)> SavedProviderAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>

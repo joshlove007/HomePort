@@ -99,10 +99,18 @@ public sealed class ShipSignInTests : IDisposable
         Assert.Null(await ShipSignIn.SaveAsync(_test.Scopes, admin, Request(), Ct, Confirmed.Passed, off => heard = off));
         Assert.Empty(heard!);
 
-        Assert.Null(await ShipSignIn.SaveAsync(_test.Scopes, admin, Request() with { ClientId = "other" }, Ct, Confirmed.Passed, off => heard = off));
+        // The page says it before: what this very save then does.
+        var other = Request() with { ClientId = "other" };
+        var stored = await StoredAsync();
+        Assert.Equal(["trusting its two-factor", "linking people by their user name"], ShipSignIn.WouldForget(stored, other));
+        Assert.Equal(["trusting its two-factor"], ShipSignIn.WouldForget(stored, other with { LinkByUsername = false }));
+        Assert.Empty(ShipSignIn.WouldForget(stored, Request()));
+        Assert.Empty(ShipSignIn.WouldForget(stored, Request(address: FakeIdp.Issuer.ToUpperInvariant())));
+        Assert.Empty(ShipSignIn.WouldForget(new(), other));
+        Assert.Null(await ShipSignIn.SaveAsync(_test.Scopes, admin, other, Ct, Confirmed.Passed, off => heard = off));
 
         Assert.Equal(["trusting its two-factor", "linking people by their user name"], heard!);
-        var ship = await _test.WithDbAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct));
+        var ship = await StoredAsync();
         Assert.Equal((false, false, "mfa"), (ship.TrustProviderTwoFactor, ship.TrustUsernames, ship.TwoFactorAcr));
     }
 
@@ -202,6 +210,9 @@ public sealed class ShipSignInTests : IDisposable
         request.Headers.Accept.ParseAdd("text/html");
         return await client.SendAsync(request, Ct);
     }
+
+    private Task<OidcProviderSettings> StoredAsync() =>
+        _test.WithDbAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct));
 
     private static ShipSetupRequest Request(string address = FakeIdp.Issuer, string? secret = FakeIdp.ClientSecret, bool groups = false) =>
         new(address, FakeIdp.ClientId, secret, groups, LinkByUsername: true, AdminsNeedSecondStep: true);
