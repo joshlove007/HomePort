@@ -66,6 +66,7 @@ does. Blocked and disabled accounts have no valid session, so they only pass `99
 | `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host (or HomePort's public host); an `X-Forwarded-Host` that isn't one gives a link without `rd`. HomePort reads `X-Forwarded-Host` only here and to check where its own live connection comes from. |
 | `redirect=1` | Answer a `302` to the sign-in page instead of the `401`, for proxies that pass the check's answer to the browser (Traefik, Caddy). |
 | `maintenance=1` | With `app=`: while the app is in **Maintenance** on Admin > Gate, answer `503` with HomePort's maintenance page. Traefik and Caddy only: nginx would turn it into a `500`. Without it, maintenance is ignored here. |
+| `folder=1` | For an app whose address has a path, as the [configuration HomePort writes](#authcheck) sets it: refuse (`403`) a page whose path has a `..` part however a server reads it, one that can't be relied on (with a `#` or a control character), or no page at all. With `app=`, HomePort does that by itself when the app's address on Admin > Gate has a path. |
 
 How each proxy uses the answers:
 
@@ -90,7 +91,8 @@ Traefik or Caddy and an app, and copy the result. An app on Admin > Gate goes by
 for that app, such as the shared cookie or a protected host. The examples below explain each part.
 
 An app whose address has a path, such as `http://192.168.1.20:8080/books`, gets it in front of every page's own path, as the
-gate does it. HomePort checks the path the browser asked for, without `/books`.
+gate does it. HomePort checks the path the browser asked for, without `/books`, and `folder=1` in the check keeps `..` from
+leading out of it.
 
 ### nginx
 
@@ -297,7 +299,8 @@ doesn't proxy anything here.
   The proxy hands the app the path as the browser sent it, so a path with `.` or `..` segments or an encoded slash
   gets every rule at once (the app might read `/admin/../api` as part of `/admin`). So does a check where neither header
   is there, both are there with different values (one may be the browser's own), or the value isn't a path (or has a `#`): sign-in by
-  the most privileged group a rule names, and LAN only if any rule or the mode is.
+  the most privileged group a rule names, and LAN only if any rule or the mode is. For an app whose backend address has a path, one with a `..` part is refused
+  (`403`), as [the gate does](gate.md#the-address-the-app-gets).
 - **Answers:** `200`; `401` with `X-HomePort-Signin` (or `302` with `redirect=1`) for someone who has to sign in; `403`
   for someone signed in but not allowed, and for anyone off the LAN on a LAN-only app or path, signed in or not, with
   no sign-in link.

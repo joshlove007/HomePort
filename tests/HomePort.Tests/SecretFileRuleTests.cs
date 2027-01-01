@@ -282,6 +282,64 @@ public sealed class SecretFileRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task Many_reads_of_one_file_at_once_all_get_it()
+    {
+        var file = Write(_folder, "name");
+
+        Assert.All(await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => SecretFileRule.ReadAsync(file, Ct))), text => Assert.Equal("synthetic", text));
+    }
+
+    [Fact]
+    public async Task What_was_opened_must_be_a_regular_file_at_that_very_path()
+    {
+        // As if it changed after Find: the file is a link by now, or a folder on the way is.
+        var real = Write(_temp.Path, "real", "name");
+        var links = Directory.CreateDirectory(Path.Combine(_temp.Path, "swapped")).FullName;
+        var (file, folder) = (Path.Combine(links, "file"), Path.Combine(links, "folder"));
+        Link(file, real);
+        Link(folder, Path.GetDirectoryName(real)!, folder: true);
+
+        Assert.NotNull(await SecretFileRule.ReadAsync(real, Ct));
+        Assert.Null(await SecretFileRule.ReadAsync(Path.Combine(folder, "name"), Ct));
+        Assert.Null(await SecretFileRule.ReadAsync(file, Ct));
+    }
+
+    [Fact]
+    public async Task A_named_pipe_is_given_up_on_and_keeps_one_thread_at_most()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Needs mkfifo.");
+        var pipe = Path.Combine(_temp.Path, "pipe");
+        using (var make = System.Diagnostics.Process.Start("mkfifo", [pipe]))
+        {
+            await make.WaitForExitAsync(Ct);
+            Assert.Equal(0, make.ExitCode);
+        }
+
+        // A pipe that's there from the start isn't even opened; one swapped in later is.
+        Assert.Null(await SecretFileRule.ReadAsync(pipe, Ct));
+
+        static int Threads() => System.Diagnostics.Process.GetCurrentProcess().Threads.Count;
+        var before = Threads();
+        for (var i = 0; i < 200; i++)
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => SecretFileHandle.OpenAsync(pipe, TimeSpan.FromMilliseconds(10), Ct));
+        }
+
+        // The tests beside this one start threads too, so not exactly one more.
+        Assert.InRange(Threads() - before, int.MinValue, 100);
+
+        // Once a writer lets the open go on, it's seen for what it is, and a real file there is read again.
+        await using (var writer = new FileStream(pipe, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            Assert.Null(await SecretFileHandle.OpenAsync(pipe, TimeSpan.FromSeconds(10), Ct));
+        }
+
+        File.Delete(pipe);
+        await File.WriteAllTextAsync(pipe, "synthetic", Ct);
+        Assert.Equal("synthetic", await SecretFileRule.ReadAsync(pipe, Ct));
+    }
+
+    [Fact]
     public async Task A_refused_setting_counts_as_missing_and_the_log_names_the_folder_only()
     {
         using var factory = new HomePortFactory();
@@ -350,9 +408,7 @@ public sealed class SecretFileRuleTests : IDisposable
         await CheckAsync<ShipSettings>(ShipSettings.Section, (s, file) => s.TokenFile = file, s => s.TokenFile, async s =>
         {
             await using var scope = factory.Services.CreateAsyncScope();
-            var services = scope.ServiceProvider;
-            return (await ShipAdmin.SaveAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(),
-                services.GetRequiredService<SecretStore>(), TimeProvider.System, caller, s, null, Ct))?.Message;
+            return (await ShipAdmin.SaveAsync(Confirmed.Call(scope.ServiceProvider, caller), s, null, Ct))?.Message;
         });
     }
 
@@ -364,7 +420,7 @@ public sealed class SecretFileRuleTests : IDisposable
         await using var scope = factory.Services.CreateAsyncScope();
         var form = new ShipSettings { Url = "https://ship.example.test", TokenFile = "file:" + Write(_temp.Path, "elsewhere", "name") };
 
-        var (ok, message) = await ShipAdmin.TestAsync(scope.ServiceProvider, caller, form, null, Ct);
+        var (ok, message, _) = await ShipAdmin.TestAsync(Confirmed.Call(scope.ServiceProvider, caller), form, null, Ct);
 
         Assert.False(ok);
         Assert.Contains(factory.SecretFilesPath, message, StringComparison.Ordinal);

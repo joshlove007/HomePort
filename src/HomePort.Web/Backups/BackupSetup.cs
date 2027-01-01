@@ -13,6 +13,7 @@ internal static class BackupSetup
     {
         builder.Services.AddSingleton<BackupExports>();
         builder.Services.AddSingleton<RestoreOutcomes>();
+        builder.Services.AddSingleton<UnnotedBackups>();
         builder.Services.AddHostedService<BackupScheduler>();
     }
 

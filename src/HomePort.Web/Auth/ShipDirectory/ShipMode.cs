@@ -44,9 +44,35 @@ internal static class ShipMode
     public static async Task<bool> FollowsAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
         !user.IsLocalAccount && await IsOnAsync(db, cancellationToken);
 
-    /// <summary>Whether SHIP is why account <paramref name="userId"/> is disabled, so nobody turns it on by hand.</summary>
+    /// <summary>Whether SHIP keeps account <paramref name="userId"/> out, so nobody turns it on by hand (<see cref="BlockedAsync"/>).</summary>
     public static async Task<bool> IsBlockedAsync(HomePortDb db, int userId, CancellationToken cancellationToken) =>
-        await IsOnAsync(db, cancellationToken) && await db.ShipAccounts.AnyAsync(a => a.UserId == userId && a.BlockedReason != null, cancellationToken);
+        (await BlockedAsync(db, cancellationToken)).ContainsKey(userId);
+
+    /// <summary>
+    /// The disabled accounts that only SHIP can let in again, and why (<see cref="ShipReasons"/>): those it was the reason for, and
+    /// those an Admin had disabled already when SHIP took their access away. For the second, what SHIP last said counts
+    /// (HomePort's copy, so also while SHIP is down): <see cref="ShipAccount.BlockedReason"/> stays empty for them, or the
+    /// Admin's own block would end as soon as SHIP lets them in. Empty while HomePort doesn't follow SHIP.
+    /// </summary>
+    public static async Task<Dictionary<int, string>> BlockedAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        if (!await IsOnAsync(db, cancellationToken))
+        {
+            return [];
+        }
+
+        var blocked = await db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).ToDictionaryAsync(a => a.UserId, a => a.BlockedReason!, cancellationToken);
+        var ties = await ShipTies.LoadAsync(db, cancellationToken);
+        foreach (var id in await db.Users.Where(u => u.Disabled && !u.IsLocalAccount).Select(u => u.Id).ToListAsync(cancellationToken))
+        {
+            if (ties.OutReason(id) is { } reason)
+            {
+                blocked.TryAdd(id, reason);
+            }
+        }
+
+        return blocked;
+    }
 
     /// <summary>
     /// Why <paramref name="user"/> can't be deleted while HomePort follows SHIP, or null. Somebody SHIP still gives access
@@ -183,11 +209,13 @@ internal static class ShipMode
             : $"HomePort follows SHIP at {await AddressAsync(db, cancellationToken) ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
               "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
 
-    /// <summary>Why SHIP blocked an account, for the Users page: without SHIP's name where the reason is clear without it.</summary>
+    /// <summary>
+    /// Why SHIP blocked an account, for the Users page: without SHIP's name where the reason is clear without it. Deleted
+    /// says where, because the account is still here.
+    /// </summary>
     public static string Shown(string reason) => reason switch
     {
         ShipReasons.Disabled => "Disabled",
-        ShipReasons.Deleted => "Deleted",
         ShipReasons.NoGroup => "Not in a linked group",
         _ => Describe(reason),
     };

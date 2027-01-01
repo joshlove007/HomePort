@@ -29,9 +29,6 @@ public sealed class UserForm
 
     public int GroupId { get; set; }
 
-    /// <summary>The Users page's confirmation, where <see cref="UserFormSave.NeedsProof"/> asks for one; never saved.</summary>
-    public string? ConfirmCode { get; set; }
-
     public bool Locked { get; set; }
 
     public bool Disabled { get; set; }
@@ -64,13 +61,14 @@ internal static class UserFormSave
 
     /// <summary>
     /// Whether saving <paramref name="form"/> (over <paramref name="user"/>; null when adding) changes who can act as an Admin
-    /// or Co-Admin: it makes one, or changes a name one signs in with or an address their password reset goes to. The person
-    /// then confirms it's them (<see cref="SignInProof"/>), since that lasts longer than the session it's done in.
+    /// or Co-Admin: it makes or unmakes one, locks or disables one or lets them back in, or changes a name one signs in with or
+    /// an address their password reset goes to. The person then confirms it's them (<see cref="SignInProof"/>), since that lasts longer than the session it's done in.
     /// </summary>
     public static bool NeedsProof(User? user, UserForm form) =>
         (form.GroupId <= GroupLevels.CoAdmin && (user is null || form.GroupId < user.GroupId)) ||
         (user?.GroupId <= GroupLevels.CoAdmin &&
-            (!string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) || Differs(form.Email, user.Email) ||
+            (form.GroupId != user.GroupId || form.Locked != user.Locked || form.Disabled != user.Disabled ||
+             !string.Equals(form.Username.Trim(), user.Username, StringComparison.Ordinal) || Differs(form.Email, user.Email) ||
              Differs(form.PrincipalName, user.PrincipalName) || OtherEmailChanges.Differ(user, form.OtherEmailList())));
 
     /// <summary>Whether setting this account's password or resetting its two-factor sign-in needs the person to confirm it's them.</summary>
@@ -78,7 +76,7 @@ internal static class UserFormSave
         await db.Users.AnyAsync(u => u.Id == id && u.GroupId <= GroupLevels.CoAdmin, cancellationToken);
 
     /// <summary>
-    /// A save on the Users page, with <see cref="UserForm.ConfirmCode"/> where <see cref="NeedsProof"/> says so.
+    /// A save on the Users page, once they confirmed it's them where <see cref="NeedsProof"/> says so.
     /// </summary>
     /// <param name="userId">The account being edited; null when adding.</param>
     public static async Task<AdminError?> GuardAsync(
@@ -87,7 +85,7 @@ internal static class UserFormSave
         var user = userId is null ? null : await services.GetRequiredService<HomePortDb>().Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
         // No such account is for the save itself to report.
         return (userId is null || user is not null) && NeedsProof(user, form)
-            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), form.ConfirmCode, ProofPurpose, save, cancellationToken)
+            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), ConfirmGroup.People, null, ProofPurpose, save, cancellationToken)
             : await save();
     }
 
@@ -95,8 +93,16 @@ internal static class UserFormSave
     public static async Task<AdminError?> GuardAdminAsync(
         IServiceProvider services, CurrentUser caller, int id, string? code, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
         await IsAdminAsync(services.GetRequiredService<HomePortDb>(), id, cancellationToken)
-            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), code, ProofPurpose, change, cancellationToken)
+            ? await SignInProof.GuardAsync(AdminCall.ForPage(services, caller), ConfirmGroup.People, code, ProofPurpose, change, cancellationToken)
             : await change();
+
+    /// <summary>
+    /// <see cref="GuardAdminAsync"/> for ending an account or its sessions: another Admin's or Co-Admin's asks, as changing it does.
+    /// Signing yourself out never asks.
+    /// </summary>
+    public static Task<AdminError?> GuardOtherAdminAsync(
+        IServiceProvider services, CurrentUser caller, int id, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
+        caller.Id == id ? change() : GuardAdminAsync(services, caller, id, null, change, cancellationToken);
 
     private const string ProofPurpose = "promote-code";
 
@@ -108,7 +114,8 @@ internal static class UserFormSave
     /// <paramref name="groupId"/> outside the Users page is refused: that has nowhere to confirm it's them.
     /// </summary>
     public static async Task<bool> PromotionNeedsPageAsync(IServiceProvider services, int fromGroupId, int groupId, CancellationToken cancellationToken) =>
-        groupId <= GroupLevels.CoAdmin && groupId < fromGroupId && (await StepUp.SettingsAsync(services, cancellationToken)).Required;
+        groupId <= GroupLevels.CoAdmin && groupId < fromGroupId && await StepUp.SettingsAsync(services, cancellationToken) is { Required: true } settings &&
+        settings.ChoiceFor(ConfirmGroup.People) != ConfirmChoice.Never;
 
     public static async Task<AdminError?> CreateAsync(HomePortDb db, CurrentUser caller, UserForm form, TimeProvider time, int minimumPasswordLength, CancellationToken cancellationToken)
     {
@@ -258,9 +265,13 @@ internal static class UserFormSave
 
     /// <summary>
     /// Takes away HomePort's lock on an account, or its block, and leaves everything else about it as it is, also what the
-    /// form would tidy up. By the same rules as <see cref="UpdateAsync"/>.
+    /// form would tidy up. By the same rules as the form: for an Admin or Co-Admin the person confirms it's them
+    /// (<see cref="GuardAdminAsync"/>), which this does itself.
     /// </summary>
-    public static async Task<AdminError?> LetInAsync(HomePortDb db, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken)
+    public static Task<AdminError?> LetInAsync(IServiceProvider services, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken) =>
+        GuardAdminAsync(services, caller, id, null, () => LetInNowAsync(services.GetRequiredService<HomePortDb>(), caller, id, unlock, time, cancellationToken), cancellationToken);
+
+    private static async Task<AdminError?> LetInNowAsync(HomePortDb db, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken)
     {
         var user = await db.Users.FindAsync([id], cancellationToken);
         if (user is null)

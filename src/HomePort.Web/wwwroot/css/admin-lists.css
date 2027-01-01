@@ -703,9 +703,31 @@ a.hp-list-title {
   color: var(--mud-palette-warning-darken);
 }
 
-/* What asks to confirm it's you (Admin > Sign-in). */
+/* When each kind of sensitive change asks to confirm it's you (Admin > Sign-in). */
+.hp-confirm-heading {
+  margin: 20px 0 4px;
+  font-size: .875rem;
+}
+
+.hp-confirm-groups {
+  margin-bottom: 12px;
+}
+
+.hp-confirm-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 4px 16px;
+  align-items: start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-confirm-risk {
+  grid-column: 1 / -1;
+}
+
 .hp-confirm-list {
-  margin-bottom: 16px;
+  padding-top: 8px;
   font-size: .875rem;
 }
 
@@ -715,12 +737,29 @@ a.hp-list-title {
   cursor: pointer;
 }
 
-.hp-confirm-list h3 {
-  margin: 12px 0 4px;
-  font-size: .875rem;
+.hp-confirm-list ul {
+  margin: 4px 0 0;
+  padding-left: 1.25rem;
 }
 
-.hp-confirm-list ul {
-  margin: 0;
-  padding-left: 1.25rem;
+@media (max-width: 599.98px) {
+  .hp-confirm-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* "Confirm it's you", over the page that asked (ConfirmBox). */
+.hp-confirm-body {
+  display: grid;
+  gap: 12px;
+}
+
+.hp-confirm-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hp-confirm-waiting {
+  font-size: .875rem;
 }

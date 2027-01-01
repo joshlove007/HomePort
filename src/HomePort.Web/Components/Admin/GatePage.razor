@@ -325,13 +325,9 @@
         _busy = true;
         try
         {
-            GateImportPlan? plan = null;
-            await ConfirmYouDialog.TryAsync(Dialogs, ConfirmWords, "Import", async confirmation =>
-            {
-                plan = await GateImport.ApplyAsync(Scopes, Caller, Time, Options, () => Config.ReloadAsync(), text, confirmation);
-                return plan.Refusal;
-            }, _ => Task.CompletedTask);
-            if (plan!.Errors.Count == 0)
+            var plan = await ConfirmBox.RunAsync(Dialogs, confirmation =>
+                GateImport.ApplyAsync(Scopes, Caller, Time, Options, () => Config.ReloadAsync(), text, confirmation), ConfirmWords);
+            if (plan.Errors.Count == 0)
             {
                 _ = Health.CheckAllAsync(CancellationToken.None);
                 Changes.Raise(this);
@@ -505,7 +501,7 @@
         {
             await RunAsync(() => ChangeConfirmedAsync("Everyone on a LAN network gets into LAN apps without signing in.", async call =>
             {
-                var error = await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, _settings.ProxyEnabled, _settings.Lan, call.ConfirmAsync);
+                var error = await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, _settings.ProxyEnabled, _settings.Lan, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
                 // The app addresses are written (and audited) only when they changed.
                 return error ?? (_settings.AddressesDirty ? await GateAdmin.SaveAppAddressSettingsAsync(call.Db, call.Caller, Time, _settings.AppDomain, _settings.BarStyle) : null);
             }, "Saved"));
@@ -524,7 +520,7 @@
     {
         var lan = _settings.SavedLan;
         return RunAsync(() => ChangeConfirmedAsync("Everyone on a LAN network gets into LAN apps without signing in.", call =>
-            GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, true, lan, call.ConfirmAsync), "The gate is on"));
+            GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, true, lan, token => call.ConfirmAsync(ConfirmGroup.Addresses, token)), "The gate is on"));
     }
 
     private const string ConfirmWords = "People open the app at this address, and what they type and send there goes to its server.";
@@ -551,7 +547,7 @@
         await RunAsync(async () =>
         {
             var error = await ChangeConfirmedAsync(ConfirmWords, call =>
-                GateAdmin.SaveAppAsync(call.Db, call.Caller, Time, Options, form, call.ConfirmAsync, call.Services.GetRequiredService<SecretStore>()), $"Saved {form.Host}");
+                GateAdmin.SaveAppAsync(call.Db, call.Caller, Time, Options, form, token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call.Services.GetRequiredService<SecretStore>()), $"Saved {form.Host}");
             if (error is null)
             {
                 CloseEditor();

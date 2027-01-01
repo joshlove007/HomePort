@@ -557,6 +557,83 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Equal((true, true), ((await UserAsync(kimId)).Disabled, (await UserAsync(robinUser.Id)).Disabled));
     }
 
+    [Theory]
+    [InlineData("disabled", true)]
+    [InlineData("disabled", false)]
+    [InlineData("deleted", true)]
+    [InlineData("deleted", false)]
+    public async Task Whoever_ship_shuts_out_cant_be_enabled_here_whichever_came_first(string what, bool hereFirst)
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        Assert.Null(await TurnOnAsync(boss));
+        using var client = await _test.SignedInClientAsync(user);
+        if (hereFirst)
+        {
+            await DisableByHandAsync(boss, user.Id, true);
+        }
+
+        await ReadAsync();
+        Assert.Equal(1, await OpenSessionsAsync(user.Id));
+
+        if (what == "disabled")
+        {
+            Item(alex)["enabled"] = false;
+        }
+        else
+        {
+            Ship.Items.Remove(Item(alex));
+            Members(_familyGroup, _family.Where(f => f != alex));
+        }
+
+        await ReadAsync();
+        Ship.Instead = _ => new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+
+        // Only the saved copy is left to ask now, and both ways on the page ask it.
+        Assert.Equal(hereFirst ? [null] : [what], await ReasonsAsync(user.Id));
+        Assert.Equal(0, await OpenSessionsAsync(user.Id));
+        Assert.Equal(ShipMode.BlockedInShip, await LetInAsync(boss, user.Id));
+        Assert.Equal(ShipMode.BlockedInShip, await SaveDisabledAsync(boss, user.Id, false));
+        Assert.Equal(what, (await _test.WithDbAsync(db => ShipMode.BlockedAsync(db, Ct)))[user.Id]);
+        Assert.True((await UserAsync(user.Id)).Disabled);
+
+        // Nothing is left to do for them, so it isn't tried again every minute.
+        Assert.Empty((await _test.WithDbAsync(db => ShipFollower.LookAsync(db, new SettingsStore(db, _test.Time), Now, ShipApproval.None, Ct))).Work);
+    }
+
+    [Fact]
+    public async Task An_admins_own_block_is_theirs_to_end_once_ship_lets_them_in_or_never_knew_them()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        // Also with the id of somebody from another directory.
+        var stranger = await _test.AddUserAsync("stranger", GroupLevels.User, change: u => (u.Disabled, u.DirectoryObjectId) = (true, Guid.NewGuid()));
+        Assert.Null(await TurnOnAsync(boss));
+        await DisableByHandAsync(boss, user.Id, true);
+        Item(alex)["enabled"] = false;
+        await ReadAsync();
+        Assert.Equal(ShipMode.BlockedInShip, await LetInAsync(boss, user.Id));
+
+        Item(alex)["enabled"] = true;
+        await ReadAsync();
+        Assert.True((await UserAsync(user.Id)).Disabled);
+        Assert.Null(await LetInAsync(boss, user.Id));
+        Assert.False((await UserAsync(user.Id)).Disabled);
+
+        Assert.Null(await LetInAsync(boss, stranger.Id));
+        Assert.False((await UserAsync(stranger.Id)).Disabled);
+    }
+
+    private Task<int> OpenSessionsAsync(int id) => _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == id && !s.Revoked, Ct));
+
+    private async Task<AdminError?> LetInAsync(User admin, int id)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await UserFormSave.LetInAsync(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, unlock: false, _test.Time, Ct);
+    }
+
     public static TheoryData<string> Orders => ShipRuleCases.OrderNames;
 
     [Theory]
@@ -1038,9 +1115,21 @@ public sealed class ShipFollowerTests : IDisposable
         var (_, users) = await FamilyOfAsync(1);
         var user = users[0].User;
         await _test.SignedInClientAsync(user);
+        var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        await Confirmed.ForHoursAsync(_test.App.Services, new CurrentUser(user.Id, user.Username, user.GroupId, session), Ct);
         _admins.Add(users[0].Id);
         Members(_adminGroup, _admins);
         await ReadAsync();
+
+        // A change from SHIP ends what they confirmed, also if the session were kept.
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, false), Ct));
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, GroupLevels.Admin, session));
+            Assert.NotNull(await SignInProof.RequireAsync(call, ConfirmGroup.Apps, null, "test-code", Ct));
+        }
+
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
 
         Assert.Equal(GroupLevels.Admin, (await UserAsync(user.Id)).GroupId);
         Assert.Equal(0, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));
@@ -1120,7 +1209,7 @@ public sealed class ShipFollowerTests : IDisposable
         async Task<string?> RefusedAsync()
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
-            return (await SignInProof.RequireForSettingsAsync(AdminCall.ForPage(scope.ServiceProvider, caller), null, "test", Ct))?.Message;
+            return (await SignInProof.RequireAsync(AdminCall.ForPage(scope.ServiceProvider, caller), ConfirmGroup.SignIn, null, "test", Ct))?.Message;
         }
     }
 
@@ -1133,9 +1222,9 @@ public sealed class ShipFollowerTests : IDisposable
         var (caller, local) = (await SessionAsync(boss), await SessionAsync(await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.IsLocalAccount, Ct))));
 
         // Their HomePort password from before doesn't count any more, and the way to go on is SHIP.
-        SignInProof.RememberPassword(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp);
+        Confirmed.WithPassword(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp);
         Assert.Equal(SignInProof.NeedsShip, (await ConfirmAsync(caller, null))?.Message);
-        SignInProof.Remember(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
+        Confirmed.WithProvider(_test.App.Services, caller.SessionId!, (await UserAsync(boss.Id)).SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
         Assert.Null(await ConfirmAsync(caller, null));
 
         // The Local account has its code.
@@ -1147,7 +1236,7 @@ public sealed class ShipFollowerTests : IDisposable
         async Task<AdminError?> ConfirmAsync(CurrentUser who, string? code)
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
-            return await AdminCall.ForPage(scope.ServiceProvider, who).ConfirmAsync(code, Ct);
+            return await AdminCall.ForPage(scope.ServiceProvider, who).ConfirmAsync(ConfirmGroup.SignIn, Ct, code);
         }
 
         async Task<CurrentUser> SessionAsync(User user)
@@ -1286,13 +1375,15 @@ public sealed class ShipFollowerTests : IDisposable
         return (int)response.StatusCode;
     }
 
-    private async Task DisableByHandAsync(User admin, int id, bool disabled)
+    private async Task DisableByHandAsync(User admin, int id, bool disabled) => Assert.Null(await SaveDisabledAsync(admin, id, disabled));
+
+    private async Task<AdminError?> SaveDisabledAsync(User admin, int id, bool disabled)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var form = UserForm.From(await db.Users.AsNoTracking().SingleAsync(u => u.Id == id, Ct));
         form.Disabled = disabled;
-        Assert.Null(await AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, scope.ServiceProvider.GetRequiredService<MailOutbox>(), new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, form, _test.Time, Ct), Ct));
+        return await AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, scope.ServiceProvider.GetRequiredService<MailOutbox>(), new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, form, _test.Time, Ct), Ct);
     }
 
     private async Task<AdminError?> ApproveAsync(User user, ShipHeldLoss[] losses, int[]? matches = null)
@@ -1334,7 +1425,7 @@ public sealed class ShipFollowerTests : IDisposable
             return await db.SaveChangesAsync(Ct);
         });
         // They just signed in at SHIP again to confirm it's them, which counts before and while HomePort follows it.
-        SignInProof.Remember(_test.App.Services, sessionId, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
+        Confirmed.WithProvider(_test.App.Services, sessionId, user.SecurityStamp, OidcPresets.Ship, FakeIdp.Issuer);
         return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
     }
 }

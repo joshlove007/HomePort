@@ -8,10 +8,10 @@ namespace HomePort.Web.Plugins;
 
 /// <summary>
 /// Runs the HealthChecks and ShuckStop plugins on their cron schedules (server time zone), one run at a time each,
-/// and once a day deletes chat messages past the chat's retention. Settings are read every <see cref="Tick"/>, so
+/// and once a day, when <see cref="CleanUpGuard"/> trusts the clock, deletes chat messages past the chat's retention. Settings are read every <see cref="Tick"/>, so
 /// changes apply without a restart. Failures are logged by type only and never stop the host.
 /// </summary>
-internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeProvider time, SchedulerHeartbeat heartbeat, ILogger<PluginScheduler> logger) : BackgroundService
+internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, CleanUpGuard guard, TimeProvider time, SchedulerHeartbeat heartbeat, ILogger<PluginScheduler> logger) : BackgroundService
 {
     internal static readonly TimeSpan Tick = TimeSpan.FromSeconds(30);
 
@@ -19,7 +19,10 @@ internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeP
 
     private readonly CronPlan _healthChecks = new();
     private readonly CronPlan _shuckStop = new();
-    private DateTimeOffset _lastPrune = DateTimeOffset.MinValue;
+
+    // By the time that really passes, not by the clock, which may be set meanwhile.
+    private readonly long _started = time.GetTimestamp();
+    private long? _lastPrune;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -77,9 +80,14 @@ internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeP
             }
         }
 
-        if (ClockAhead.HasPassed(PruneInterval, _lastPrune, time.GetUtcNow()))
+        if (_lastPrune is { } last ? time.GetElapsedTime(last) >= PruneInterval : time.GetElapsedTime(_started) >= CleanUpGuard.FirstRun)
         {
-            _lastPrune = time.GetUtcNow();
+            _lastPrune = time.GetTimestamp();
+            if (!await guard.MayDeleteAsync(cancellationToken))
+            {
+                return;
+            }
+
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             var settings = await ChatSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);

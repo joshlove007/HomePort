@@ -72,6 +72,26 @@ public sealed class ShipSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task Setup_at_another_address_does_not_take_a_secret_file_along()
+    {
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var section = OidcProviderSettings.SectionFor(OidcPresets.Ship);
+        await _test.WithDbAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(section, new OidcProviderSettings
+            {
+                DiscoveryUrl = "https://old.ship.test/.well-known/openid-configuration",
+                ClientSecretFile = "file:" + Path.Combine(_test.SecretFilesPath, "ship"),
+            }, Ct);
+            return true;
+        });
+
+        Assert.Equal(ShipSignIn.SecretFileMoved, await SaveAsync(admin, Request(secret: null)));
+        Assert.Null(await SaveAsync(admin, Request()));
+        Assert.Equal(string.Empty, (await _test.WithDbAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(section, Ct))).ClientSecretFile);
+    }
+
+    [Fact]
     public async Task Setup_is_refused_for_co_admins_a_wrong_address_or_no_secret()
     {
         var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));

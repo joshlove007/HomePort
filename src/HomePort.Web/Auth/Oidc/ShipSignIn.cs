@@ -5,6 +5,7 @@ using HomePort.Integrations.Ship;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Homepage.Widgets.Ship;
 using HomePort.Web.SelfService;
+using HomePort.Web.Settings;
 
 namespace HomePort.Web.Auth.Oidc;
 
@@ -25,6 +26,11 @@ internal static class ShipSignIn
     public const string SuggestedClientId = "homeport";
 
     public const string Logo = "icons/ship.svg";
+
+    /// <summary>For the setup page, which has no file field (<see cref="CredentialBindings.ReenterFile"/>).</summary>
+    public const string SecretFileMoved =
+        "SHIP's client secret is read from a file, set for SHIP's old address. Enter the client secret here, or clear the file on SHIP's page under " +
+        "Admin > Single sign-on, then run this setup.";
 
     private const string DiscoveryPath = "/.well-known/openid-configuration";
 
@@ -149,7 +155,7 @@ internal static class ShipSignIn
     /// Sets up (or updates) the <c>ship</c> provider and turns single sign-on on, or returns why not. Admins only; SHIP
     /// must answer first. Settings this page doesn't ask about are kept.
     /// </summary>
-    public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken)
+    public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken, Confirmation? confirmation = null)
     {
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
         {
@@ -212,11 +218,12 @@ internal static class ShipSignIn
             provider.ClientSecretFile = string.Empty;
         }
 
-        var confirmation = new Confirmation(request.Code);
+        confirmation ??= new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
                 scopes, caller, OidcPresets.Ship, provider, typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken) is { } refused)
         {
-            return refused;
+            // There's no file field here to clear.
+            return refused == CredentialBindings.ReenterFile("client secret") ? SecretFileMoved : refused;
         }
 
         if (config.Global.Enabled)

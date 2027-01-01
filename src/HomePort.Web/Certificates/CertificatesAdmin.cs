@@ -557,7 +557,7 @@ internal static partial class CertificatesAdmin
     private static async Task<AdminError?> RefusedAsync(AdminCall call, string? code, CancellationToken cancellationToken) =>
         call.IsToken || call.Caller.IsScopedToken || call.Via.Kind != AdminVia.Ui || call.Caller.GroupId != GroupLevels.Admin
             ? new AdminError(StatusCodes.Status403Forbidden, "Only an Admin on the Certificates page can change certificates.", Code: "certificates.admin-only")
-            : await call.ConfirmSecondStepAsync(code, cancellationToken);
+            : await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep);
 
     private static (StoredCertificate? Item, AdminError? Error) New(AdminCall call, CertificateSettings settings, string id)
     {

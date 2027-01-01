@@ -95,7 +95,7 @@ internal sealed partial class AddressChanges(
         }
 
         // Last, since a code works once.
-        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep) is { } notThem)
         {
             return (notThem, check);
         }
@@ -143,7 +143,7 @@ internal sealed partial class AddressChanges(
             return refused;
         }
 
-        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep) is { } notThem)
         {
             return notThem;
         }
@@ -376,7 +376,7 @@ internal sealed partial class AddressChanges(
                 {
                     await TickAsync(read: ticks++ % ReadEvery == 0, stoppingToken);
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException)
+                catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     // Tried again at the next tick; the undo itself has already happened in memory.
                     LogFailed(logger, exception);

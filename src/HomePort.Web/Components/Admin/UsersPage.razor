@@ -408,9 +408,7 @@
         var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None)) : null;
         // Nobody gets in with SHIP while the page says why not.
         var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
-        _blocked = _following
-            ? await ReadAsync(db => db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).ToDictionaryAsync(a => a.UserId, a => a.BlockedReason!))
-            : [];
+        _blocked = await ReadAsync(db => ShipMode.BlockedAsync(db, CancellationToken.None));
         var people = await LoadShipAsync(scope.ServiceProvider, loaded.Users);
         _groups = loaded.Groups;
         _gravatar = loaded.Gravatar;
@@ -582,7 +580,7 @@
     private async Task PickAsync(UserRow row, UserMenuItem item)
     {
         await CloseMenuAsync(row);
-        await RunAsync(row, item);
+        await RunAsync(row.User, item);
     }
 
     private async Task PickShipAsync(UserRow row)
@@ -610,17 +608,17 @@
 
     private Task<bool> AskAsync(UserConfirmation question) => UserConfirmDialog.AskAsync(Dialogs, question);
 
-    private Task RunAsync(UserRow row, UserMenuItem item) => UserMenu.RunAsync(item, AskAsync, () => item.Action switch
+    internal Task RunAsync(User user, UserMenuItem item) => UserMenu.RunAsync(item, AskAsync, () => item.Action switch
     {
-        UserAction.ResetPassword => ResetPasswordAsync(row.User),
-        UserAction.Unlock => LetInAsync(row.User, unlock: true),
-        UserAction.Unblock => LetInAsync(row.User, unlock: false),
-        UserAction.SignOutEverywhere => SignOutEverywhereAsync(row.User),
-        UserAction.ResetTwoFactor => ResetTwoFactorAsync(row.User),
-        UserAction.LinkDirectory => LinkDirectoryAsync(row.User),
-        UserAction.MakeLocal => MakeLocalAsync(row.User),
-        UserAction.RemoveSsoLinks => RemoveSsoLinksAsync(row.User),
-        UserAction.Delete => DeleteAsync(row.User),
+        UserAction.ResetPassword => ResetPasswordAsync(user),
+        UserAction.Unlock => LetInAsync(user, unlock: true),
+        UserAction.Unblock => LetInAsync(user, unlock: false),
+        UserAction.SignOutEverywhere => SignOutEverywhereAsync(user),
+        UserAction.ResetTwoFactor => ResetTwoFactorAsync(user),
+        UserAction.LinkDirectory => LinkDirectoryAsync(user),
+        UserAction.MakeLocal => MakeLocalAsync(user),
+        UserAction.RemoveSsoLinks => RemoveSsoLinksAsync(user),
+        UserAction.Delete => DeleteAsync(user),
         _ => Task.CompletedTask,
     });
 
@@ -669,7 +667,7 @@
                 UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), CancellationToken.None), "Saved");
 
     private Task<AdminError?> LetInAsync(User user, bool unlock) =>
-        ChangeAsync((db, caller) => UserFormSave.LetInAsync(db, caller, user.Id, unlock, Time, CancellationToken.None), $"{(unlock ? "Unlocked" : "Enabled")} {user.Username}");
+        ChangeInScopeAsync((services, caller) => UserFormSave.LetInAsync(services, caller, user.Id, unlock, Time, CancellationToken.None), $"{(unlock ? "Unlocked" : "Enabled")} {user.Username}");
 
     private async Task ResetPasswordAsync(User user)
     {
@@ -687,40 +685,40 @@
             { d => d.LinkedSignIns, LinkedSignIns.Names(linked) },
             { d => d.RemoveLinks, !self && Caller.GroupId == GroupLevels.Admin ? () => RemoveSsoLinksAsync(user) : null },
             { d => d.RemoveElsewhere, self ? "Unlink your own under Account > Security." : "An Admin can remove them." },
-            { d => d.IsAdmin, user.GroupId <= GroupLevels.CoAdmin },
-            { d => d.Save, async (password, code) => await SetPasswordAsync(user.Id, password, code) is null },
+            { d => d.Save, async password => await SetPasswordAsync(user.Id, password) is null },
         };
         await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
     }
 
-    private Task<AdminError?> SetPasswordAsync(int id, string password, string? code) =>
-        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, id, code, () =>
+    private Task<AdminError?> SetPasswordAsync(int id, string password) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, id, null, () =>
             UserFormSave.SetPasswordAsync(services.GetRequiredService<HomePortDb>(), caller, id, password, Time, CancellationToken.None), CancellationToken.None), "Password set");
 
     // These run once UserMenu.RunAsync has the person's confirmation.
     private Task SignOutEverywhereAsync(User user) =>
-        ChangeAsync(
-            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardOtherAdminAsync(services, caller, user.Id, () =>
+            SessionActions.SignOutEverywhereAsync(services.GetRequiredService<HomePortDb>(), caller, user.Id, Time, CancellationToken.None), CancellationToken.None),
             $"Signed {user.Username} out everywhere");
 
     private Task DeleteAsync(User user) =>
-        ChangeAsync((db, caller) => UserFormSave.DeleteAsync(db, caller, user.Id, Time, CancellationToken.None), $"Deleted {user.Username}");
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardOtherAdminAsync(services, caller, user.Id, () =>
+            UserFormSave.DeleteAsync(services.GetRequiredService<HomePortDb>(), caller, user.Id, Time, CancellationToken.None), CancellationToken.None), $"Deleted {user.Username}");
 
-    // For an Admin or Co-Admin the dialog that confirms it's you is the question.
+    // For an Admin or Co-Admin the question comes first, then the one to confirm it's you.
     private async Task ResetTwoFactorAsync(User user)
     {
         if (user.GroupId > GroupLevels.CoAdmin)
         {
-            await ResetTwoFactorAsync(user, null);
+            await ResetTwoFactorNowAsync(user);
             return;
         }
 
         await ConfirmYouDialog.AskAsync(Dialogs, "Reset two-factor sign-in", UserMenu.ResetTwoFactorQuestion(user.Username), "Reset",
-            async code => await ResetTwoFactorAsync(user, code) is null);
+            async () => await ResetTwoFactorNowAsync(user) is null);
     }
 
-    private Task<AdminError?> ResetTwoFactorAsync(User user, string? code) =>
-        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+    private Task<AdminError?> ResetTwoFactorNowAsync(User user) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, null, () =>
             UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"Two-factor sign-in turned off for {user.Username}");
 
@@ -728,16 +726,16 @@
     {
         if (user.GroupId > GroupLevels.CoAdmin)
         {
-            await LinkDirectoryAsync(user, null);
+            await LinkDirectoryNowAsync(user);
             return;
         }
 
         await ConfirmYouDialog.AskAsync(Dialogs, "Link to directory", UserMenu.LinkDirectoryQuestion(user.Username), "Link",
-            async code => await LinkDirectoryAsync(user, code) is null);
+            async () => await LinkDirectoryNowAsync(user) is null);
     }
 
-    private Task<AdminError?> LinkDirectoryAsync(User user, string? code) =>
-        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+    private Task<AdminError?> LinkDirectoryNowAsync(User user) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, null, () =>
             UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} now signs in through the directory");
 
@@ -745,30 +743,30 @@
     {
         if (user.GroupId > GroupLevels.CoAdmin)
         {
-            await MakeLocalAsync(user, null);
+            await MakeLocalNowAsync(user);
             return;
         }
 
         await ConfirmYouDialog.AskAsync(Dialogs, "Make this account local", UserMenu.MakeLocalQuestion(user.Username), "Make local",
-            async code => await MakeLocalAsync(user, code) is null);
+            async () => await MakeLocalNowAsync(user) is null);
     }
 
-    private Task<AdminError?> MakeLocalAsync(User user, string? code) =>
-        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, () =>
+    private Task<AdminError?> MakeLocalNowAsync(User user) =>
+        ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, null, () =>
             UserSignIns.MakeLocalAsync(services, caller, user.Id, CancellationToken.None), CancellationToken.None),
             $"{user.Username} is local now; directory sign-in is off");
 
     private Task<bool> RemoveSsoLinksAsync(User user) =>
         user.GroupId > GroupLevels.CoAdmin
-            ? RemoveSsoLinksAsync(user, null)
+            ? RemoveSsoLinksNowAsync(user)
             : ConfirmYouDialog.AskAsync(Dialogs, "Remove single sign-on links", UserMenu.RemoveSsoLinksQuestion(user.Username, _following && !user.IsLocalAccount), "Remove",
-                code => RemoveSsoLinksAsync(user, code));
+                () => RemoveSsoLinksNowAsync(user));
 
-    private async Task<bool> RemoveSsoLinksAsync(User user, string? code)
+    private async Task<bool> RemoveSsoLinksNowAsync(User user)
     {
         // No discovery or secret file read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
-        var error = await ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, code, async () =>
+        var error = await ChangeInScopeAsync((services, caller) => UserFormSave.GuardAdminAsync(services, caller, user.Id, null, async () =>
         {
             (removal, var refused) = await UserSignIns.RemoveLinksAsync(services, caller, user.Id, null, SecretFiles.None, CancellationToken.None);
             return refused;

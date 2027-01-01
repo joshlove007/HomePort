@@ -191,18 +191,18 @@ public sealed partial class ShipModeTests : IDisposable
         db.ShipAccounts.Add(new ShipAccount { UserId = blocked.Id, BlockedReason = ShipReasons.Unmatched });
         await db.SaveChangesAsync(Ct);
 
-        Assert.Null(await UserFormSave.LetInAsync(db, caller, alex.Id, unlock: true, _test.Time, Ct));
+        Assert.Null(await UserFormSave.LetInAsync(scope.ServiceProvider, caller, alex.Id, unlock: true, _test.Time, Ct));
         var now = await db.Users.AsNoTracking().SingleAsync(u => u.Id == alex.Id, Ct);
         Assert.Equal((false, true, "alex@example.com", others), (now.Locked, now.Disabled, now.Email, now.OtherEmails));
-        Assert.Null(await UserFormSave.LetInAsync(db, caller, alex.Id, unlock: false, _test.Time, Ct));
+        Assert.Null(await UserFormSave.LetInAsync(scope.ServiceProvider, caller, alex.Id, unlock: false, _test.Time, Ct));
         now = await db.Users.AsNoTracking().SingleAsync(u => u.Id == alex.Id, Ct);
         Assert.Equal((false, false, "alex@example.com", others), (now.Locked, now.Disabled, now.Email, now.OtherEmails));
         Assert.Equal(2, await db.AuditLog.CountAsync(a => a.Action == "user.update" && a.Detail!.Contains("alex"), Ct));
 
         // What SHIP blocks stays blocked, and a Co-Admin can't let an Admin in.
-        Assert.Equal(ShipMode.BlockedInShip, await UserFormSave.LetInAsync(db, caller, blocked.Id, unlock: false, _test.Time, Ct));
+        Assert.Equal(ShipMode.BlockedInShip, await UserFormSave.LetInAsync(scope.ServiceProvider, caller, blocked.Id, unlock: false, _test.Time, Ct));
         var helper = new CurrentUser(alex.Id, alex.Username, GroupLevels.CoAdmin, null);
-        Assert.NotNull(await UserFormSave.LetInAsync(db, helper, admin.Id, unlock: true, _test.Time, Ct));
+        Assert.NotNull(await UserFormSave.LetInAsync(scope.ServiceProvider, helper, admin.Id, unlock: true, _test.Time, Ct));
         Assert.True(await db.Users.AsNoTracking().Where(u => u.Id == blocked.Id).Select(u => u.Disabled).SingleAsync(Ct));
         Assert.True(await db.Users.AsNoTracking().Where(u => u.Id == admin.Id).Select(u => u.Locked).SingleAsync(Ct));
     }

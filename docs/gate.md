@@ -85,8 +85,8 @@ the panel closes it, asking first if something changed; focus goes back to the b
   `/.homeport/` paths or the maintenance page. The app or the gate needs at least one LAN network.
 - **paths** (Sign-in only on some paths): only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
-  encoded slash, a backslash, `//`, a `;` parameter, `.` or `..` segments, trailing dots or spaces) counts as
-  protected.
+  encoded slash, a backslash, `//`, a `;` parameter, a control character, `.` or `..` segments, trailing dots or
+  spaces) counts as protected.
 - **open** (Anyone on the internet, no sign-in): everyone reaches the app, signed in or not, on the LAN or off it. For
   apps with a sign-in of their own that you want behind HomePort's address anyway (Jellyfin, Immich, Plex, a camera
   page). The app is never told who someone is: no `Remote-*` headers, even for someone signed in to HomePort. Everything
@@ -261,6 +261,18 @@ server could otherwise replace or plant HomePort's session for the whole domain 
 once an hour per app, naming the kind of cookie, never its value. This only covers apps behind the gate: an app your
 reverse proxy serves directly can still set cookies for the whole domain, so keep the
 [host-only cookie](#host-only-cookie) in mind for apps you don't trust.
+
+### The address the app gets
+
+The app gets the path the browser asked for, with `.` and `..` parts resolved first, as browsers and servers do. An encoded
+slash stays encoded (`/api/queues/%2F/orders` in RabbitMQ, `/@scope%2Fname` in an npm registry, project paths in GitLab's
+API). For [path rules](#path-rules) and **Sign-in only on some paths** such a path can be read in more than one way, so it
+needs everything any of them asks for.
+
+When the app is a folder on its server (the backend address has a path, like `http://server/books`) or keeps its path on
+HomePort's address, its paths have to stay in there. A path that still has a `..` part however a server reads it, such as
+`/..%2Fadmin`, gets a `400` and never reaches the app. Dots inside a name (`/a..b`) are fine. A
+[forward-auth check](forward-auth.md#one-apps-rules) for such an app answers `403` for it.
 
 Gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them. That includes open `paths` pages asked for by someone signed in (the app gets their

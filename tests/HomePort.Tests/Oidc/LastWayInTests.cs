@@ -170,14 +170,14 @@ public sealed class LastWayInTests : IDisposable
     {
         var settings = await SettingsAsync<OidcSettings>(OidcSettings.Section);
         change(settings);
-        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, settings, await ConfirmedAsync(caller), Ct);
+        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, settings, Confirmed.Passed, Ct);
     }
 
     private async Task<string?> SaveProviderAsync(CurrentUser caller, Action<OidcProviderSettings> change, string? secret = SecretStore.Masked)
     {
         var settings = await SettingsAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider));
         change(settings);
-        return await OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, Provider, settings, secret, await ConfirmedAsync(caller), Ct);
+        return await OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, Provider, settings, secret, Confirmed.Passed, Ct);
     }
 
     private async Task<AdminError?> SavePageAsync(CurrentUser caller, Action<LdapSettings> change)
@@ -189,9 +189,6 @@ public sealed class LastWayInTests : IDisposable
         return await AdminPage.RunAsCallerAsync(_test.Scopes, caller, TimeProvider.System, (services, current) =>
             SigninSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), signin, ldap, SecretStore.Masked, code, "again", _ => { }, Ct));
     }
-
-    // Confirming it's them passed already: these Admins have nothing to do it with, which isn't what this is about.
-    private async Task<Confirmation> ConfirmedAsync(CurrentUser caller) => Confirmation.Checked(await _test.StampAsync(caller.Id), null);
 
     private Task<CurrentUser> CallerAsync(User user) => _test.WithDbAsync(async db =>
     {
