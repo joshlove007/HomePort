@@ -374,6 +374,11 @@
   margin-top: 1.25rem;
 }
 
+/* What an Admin can do, under what went wrong. */
+.ow-signin-page .hp-signin-error + .hp-signin-hint {
+  margin-top: .75rem;
+}
+
 /* Password with a show/hide button inside the field, and the Caps Lock note under it. */
 .hp-signin-password {
   position: relative;

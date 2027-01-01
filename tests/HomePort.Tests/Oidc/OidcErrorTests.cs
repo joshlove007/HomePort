@@ -61,7 +61,7 @@ public sealed class OidcErrorTests : IDisposable
     }
 
     [Theory]
-    [InlineData("access_denied")]
+    [InlineData("login_required")]
     [InlineData("made_up")]
     [InlineData("<b>made up</b>")]
     public async Task Words_from_the_address_stay_off_the_page(string error)
@@ -101,6 +101,20 @@ public sealed class OidcErrorTests : IDisposable
         // The page they were after comes along.
         Assert.Contains("href=\"/api/v2/oidc/ship/authorize?rd=%2Faccount%3Fa%3D1%26b%3D2\">Sign in again", page, StringComparison.Ordinal);
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+    }
+
+    [Theory]
+    [InlineData("ship", "This app needs a second factor.", true)]
+    [InlineData("ship", null, false)]
+    [InlineData("keycloak", "The user said no.", false)]
+    public async Task Ship_wanting_a_second_step_itself_has_the_way_there(string provider, string? reason, bool setUp)
+    {
+        await _test.ConfigureAsync(provider);
+
+        var page = await AnswerAsync(provider, "access_denied", reason);
+
+        Assert.Equal(setUp, page.Contains("Set it up in SHIP", StringComparison.Ordinal));
+        Assert.Equal(!setUp, page.Contains("Sign-in was cancelled or denied.", StringComparison.Ordinal));
     }
 
     private async Task<string> AnswerAsync(string provider, string error, string? description)

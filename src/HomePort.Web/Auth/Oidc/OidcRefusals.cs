@@ -15,7 +15,7 @@ internal static class OidcRefusals
     /// For the <c>error</c> in the address this request came in on. Its text stays off the page, also for a sign-in this
     /// browser started; only the log has it.
     /// </summary>
-    /// <param name="noSecondStep">HomePort had asked the provider for a second step; from SHIP, that's what the refusal is about.</param>
+    /// <param name="noSecondStep">From SHIP, this refusal is about a missing second step.</param>
     public static async Task<OidcSignInException> ForAnswerAsync(HttpContext http, string providerId, bool noSecondStep, string? returnUrl)
     {
         string error = http.Request.Query["error"].ToString(), description = http.Request.Query["error_description"].ToString();
