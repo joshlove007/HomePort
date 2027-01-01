@@ -47,8 +47,8 @@ internal static class ShipMode
     // Null when what's stored can't be read.
     private static async Task<ShipDirectorySettings?> SettingsAsync(HomePortDb db, CancellationToken cancellationToken)
     {
-        // Stored as null, it reads like settings nobody ever saved.
-        if (await db.Settings.AnyAsync(s => s.Name == ShipDirectorySettings.Section && s.Json.Trim() == "null", cancellationToken))
+        // Stored as null, it reads like settings nobody ever saved. Not in SQL: SQLite's trim() only takes spaces away.
+        if ((await db.Settings.Where(s => s.Name == ShipDirectorySettings.Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken))?.Trim() == "null")
         {
             return null;
         }

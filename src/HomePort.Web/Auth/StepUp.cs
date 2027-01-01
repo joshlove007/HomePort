@@ -110,6 +110,9 @@ internal sealed record StepUpNotNow(string Id, string Name, bool Changed, bool S
 internal sealed record StepUpLinks(IReadOnlyList<StepUpProvider> Counting, IReadOnlyList<StepUpNotNow> NotNow)
 {
     public static StepUpLinks None { get; } = new([], []);
+
+    /// <summary>What the providers answered for this, by address.</summary>
+    internal IReadOnlyDictionary<string, OidcDiscovery?>? Taken { get; init; }
 }
 
 /// <summary>Whether somebody has a second step. Only <see cref="None"/> is like never having had one.</summary>
@@ -174,21 +177,27 @@ internal static class StepUp
     /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SecondStepProvidersAsync"/>,
     /// linked before the session began and not changed since.
     /// </summary>
+    /// <param name="taken">What the providers answered for <see cref="SecondStepLinksAsync"/> just before: nobody waits twice, and both go by the same.</param>
     public static async Task<IReadOnlyList<StepUpProvider>> LinkedProvidersAsync(
-        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken) =>
-        (await LinkedAsync(services, userId, sessionId, secondStep: false, cancellationToken)).Counting;
+        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken, IReadOnlyDictionary<string, OidcDiscovery?>? taken = null) =>
+        (await LinkedAsync(services, userId, sessionId, secondStep: false, cancellationToken, taken: taken)).Counting;
 
-    private static async Task<StepUpLinks> LinkedAsync(IServiceProvider services, int userId, string sessionId, bool secondStep, CancellationToken cancellationToken, bool ask = true)
+    private static async Task<StepUpLinks> LinkedAsync(IServiceProvider services, int userId, string sessionId, bool secondStep, CancellationToken cancellationToken, bool ask = true,
+        IReadOnlyDictionary<string, OidcDiscovery?>? taken = null)
     {
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var created = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
             .Select(s => (DateTime?)s.Created).FirstOrDefaultAsync(cancellationToken);
-        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep, cancellationToken, ask) : StepUpLinks.None;
+        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep, cancellationToken, ask, askAll: true, taken) : StepUpLinks.None;
     }
 
+    /// <param name="askAll">
+    /// Asks those whose second step doesn't count too, in the same wait: when nobody's does, the box looks for them next.
+    /// </param>
     private static async Task<StepUpLinks> LinkedSinceAsync(
-        IServiceProvider services, int userId, DateTime sessionCreated, bool secondStep, CancellationToken cancellationToken, bool ask = true)
+        IServiceProvider services, int userId, DateTime sessionCreated, bool secondStep, CancellationToken cancellationToken, bool ask = true, bool askAll = false,
+        IReadOnlyDictionary<string, OidcDiscovery?>? taken = null)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
@@ -235,8 +244,8 @@ internal static class StepUp
 
         bool WhoDecides(SecondStepFacts facts) => !following && SecondStepRules.Answer(facts) == SecondStep.Has;
         // Everything below goes by these: an answer that comes later counts the next time.
-        var documents = await DocumentsAsync(services, db,
-            [.. found.Where(p => WhoDecides(p.Facts)).Select(p => (Url: p.Preset.DiscoveryUrlFor(p.Provider), p.Saved)).Where(p => p.Url is not null).Select(p => (p.Url!, p.Saved)).Distinct()],
+        var documents = taken ?? await DocumentsAsync(services, db,
+            [.. found.Where(p => WhoDecides(askAll ? p.Facts with { Trusted = true, Sso = enabled ? SsoCounts.Yes : p.Facts.Sso } : p.Facts)).Select(p => (Url: p.Preset.DiscoveryUrlFor(p.Provider), p.Saved)).Where(p => p.Url is not null).Select(p => (p.Url!, p.Saved)).Distinct()],
             ask, cancellationToken);
 
         var (counting, notNow) = (new List<StepUpProvider>(), new List<StepUpNotNow>());
@@ -255,7 +264,7 @@ internal static class StepUp
             }
         }
 
-        return new StepUpLinks(counting, notNow);
+        return new StepUpLinks(counting, notNow) { Taken = documents };
     }
 
     /// <summary>
@@ -338,7 +347,7 @@ internal static class StepUp
     /// link from an address it had before is no way to confirm anything.
     /// </summary>
     private static async Task<SecondStepFacts> WithWhoAsync(
-        IServiceProvider services, HomePortDb db, OidcPreset preset, OidcProviderSettings provider, Dictionary<string, OidcDiscovery?> documents, string issuer, bool linkedSinceSaved,
+        IServiceProvider services, HomePortDb db, OidcPreset preset, OidcProviderSettings provider, IReadOnlyDictionary<string, OidcDiscovery?> documents, string issuer, bool linkedSinceSaved,
         SecondStepFacts facts, CancellationToken cancellationToken)
     {
         // Nobody's until it's shown: whatever goes wrong here ends in "can't tell".
