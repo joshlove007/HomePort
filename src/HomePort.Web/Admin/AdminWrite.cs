@@ -18,13 +18,14 @@ internal static class AdminWrite
     /// Runs <paramref name="change"/> in a transaction and commits it only when it returns no error. Serializable makes
     /// SQLite start with <c>BEGIN IMMEDIATE</c>, which takes the write lock before the first read, so the checks inside
     /// (one default, the last admin) see exactly the data the change is saved against: a second writer waits for this
-    /// one instead of acting on a stale read. An admin API request with an idempotency key has its key marked in the
-    /// same commit (<see cref="AdminApi.Idempotency.NoteChangeAsync"/>).
+    /// one instead of acting on a stale read. Whoever sent the request is checked again there too (<see cref="SaveCheck"/>),
+    /// so one that lost its rights meanwhile, or waited for the lock, changes nothing. An
+    /// admin API request with an idempotency key has its key marked in the same commit (<see cref="AdminApi.Idempotency.NoteChangeAsync"/>).
     /// </summary>
     public static async Task<AdminError?> RunAsync(HomePortDb db, Func<Task<AdminError?>> change, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var error = await change();
+        var error = await SaveCheck.RefusalAsync(db, cancellationToken) ?? await change();
         if (error is null)
         {
             await AdminApi.Idempotency.NoteChangeAsync(db, cancellationToken);

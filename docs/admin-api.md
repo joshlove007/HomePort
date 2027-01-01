@@ -215,6 +215,7 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `owner.not-yours` | 403 | A token limited to one owner reached for someone else's item ([Owners](#owners)). |
 | `request.invalid` | 400 | The body or a query value couldn't be read (not JSON, or a value of the wrong kind). |
 | `not-found`, `*.not-found` | 404 | No such route or resource. |
+| `request.timeout` | 408 | The body took longer than 30 seconds to arrive. Nothing was changed: send the request again. |
 | `conflict` | 409 | The change clashes with what's there (a name already taken, say). |
 | `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
 | `precondition-required` | 428 | The change needs [`If-Match`](#etags), and it was missing or `*`. |
@@ -223,6 +224,11 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
 | `rate-limited` | 429 | Too many requests: wait `Retry-After` seconds. |
 | `server-error` | 500 | Something failed in HomePort. Nothing about it is in the answer; an Admin can read the [diagnostics](#overview-and-diagnostics). |
+
+A change is made for its caller as they are when it's saved. HomePort checks the token (or the session) when the request
+arrives and again in the same write that makes the change, so any `401`, `auth.scope` or `auth.level` above can also be the
+answer to a request that was already under way. Nothing was changed then, and an [idempotency key](#idempotency) doesn't
+keep that answer.
 
 ## ETags
 

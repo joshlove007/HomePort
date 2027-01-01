@@ -42,16 +42,26 @@ internal static partial class AdminApiSetup
     /// <summary>
     /// Before authentication, so a failing bearer check is caught too: problem details for anything that fails under
     /// <c>/api/admin/v1</c> (and for a request it couldn't read, which ASP.NET Core answers with an empty 400 or 415),
-    /// request bodies kept for idempotency keys, and the token read counts.
+    /// request bodies kept for idempotency keys, and the token read counts. Bodies sent anywhere in HomePort go through
+    /// <see cref="RequestBody"/>.
     /// </summary>
     public static void UseHomePortAdminApi(this WebApplication app)
     {
         app.Use(async (http, next) =>
         {
             var openApi = http.Request.Path.StartsWithSegments("/openapi");
+            var body = RequestBody.Attach(http);
             if (!http.Request.Path.StartsWithSegments(AdminApiEndpoints.BasePath) && !openApi)
             {
-                await next(http);
+                try
+                {
+                    await next(http);
+                }
+                catch (Exception) when (body?.Refusal is not null && !http.Response.HasStarted)
+                {
+                    await body.AnswerAsync();
+                }
+
                 return;
             }
 
@@ -71,6 +81,11 @@ internal static partial class AdminApiSetup
             try
             {
                 await next(http);
+            }
+            catch (Exception) when (body?.Refusal is not null && !http.Response.HasStarted)
+            {
+                await body.AnswerAsync();
+                return;
             }
             catch (BadHttpRequestException bad) when (!http.Response.HasStarted)
             {

@@ -48,7 +48,7 @@ internal static class AvatarEndpoints
         {
             form = await http.Request.ReadFormAsync(new FormOptions { MultipartBodyLengthLimit = MaxRequestBytes, ValueCountLimit = 16 }, cancellationToken);
         }
-        catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException)
+        catch (Exception exception) when (exception is InvalidDataException or (BadHttpRequestException and not AdminApi.RequestBody.RefusedException))
         {
             return Back("too-big");
         }
