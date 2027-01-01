@@ -28,10 +28,16 @@ internal static class OidcSetup
         hooks.AddButtons(ButtonsAsync);
         hooks.OnSigningOut((http, _, _) =>
         {
-            FlowCookies.Append(http, NoRedirectCookie, "1", new CookieOptions { Path = "/", HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
+            StayOnSignInPage(http);
+            // However they signed in: somebody may be signed in to SHIP in this browser all the same.
+            OidcChooser.Ended(http);
             return Task.CompletedTask;
         });
     }
+
+    /// <summary>The sign-in page doesn't go on to a provider by itself until the next single sign-on.</summary>
+    internal static void StayOnSignInPage(HttpContext http) =>
+        FlowCookies.Append(http, NoRedirectCookie, "1", new CookieOptions { Path = "/", HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
 
     /// <summary>The identity provider client (and the cache it keeps discovery documents in), also for the admin command.</summary>
     public static void AddOidcHttp(this IServiceCollection services)
@@ -42,6 +48,7 @@ internal static class OidcSetup
             client.Timeout = OidcHttp.Timeout;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("HomePort");
         });
+        OidcSignOutProbe.Add(services);
     }
 
     /// <summary>One button per usable provider. A return URL (<c>rd</c>) on the sign-in page is passed along.</summary>

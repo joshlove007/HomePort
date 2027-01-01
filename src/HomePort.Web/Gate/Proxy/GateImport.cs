@@ -172,7 +172,7 @@ internal static class GateImport
         try
         {
             // Nothing stays, so nobody has to confirm anything.
-            return await ImportAsync(db, caller, time, options, text, _ => Task.FromResult<AdminError?>(null), call);
+            return await ImportAsync(db, caller, time, options, text, (_, _) => Task.FromResult<AdminError?>(null), call);
         }
         finally
         {
@@ -186,10 +186,10 @@ internal static class GateImport
     /// everything back. Returns the plan and, when nothing may be applied, the error. Through the admin API
     /// (<paramref name="call"/>), an app the call may not change (<see cref="AdminCall.MayChange"/>) refuses the whole file,
     /// new apps belong to <see cref="AdminCall.OwnerForNew"/> and the audit entries say which token made them.
-    /// <paramref name="confirm"/> runs once when an app in it asks (<see cref="GateAdmin.NeedsProof"/>).
+    /// <paramref name="confirm"/> runs once for each group that something in it asks for (<see cref="GateAdmin.Asks"/>).
     /// </summary>
     public static async Task<(GateImportPlan Plan, AdminError? Error)> ImportAsync(
-        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, Func<CancellationToken, Task<AdminError?>> confirm, AdminCall? call = null)
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, string? text, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, AdminCall? call = null)
     {
         void Audit(string action, string detail)
         {
@@ -219,7 +219,7 @@ internal static class GateImport
         var changes = new List<GateImportChange>();
         var settings = new SettingsStore(db, time);
         string? lanChange = null;
-        var needsProof = false;
+        var asks = new SortedSet<ConfirmGroup>();
         if (file.LanNetworks is { } lanList)
         {
             var lan = lanList.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
@@ -236,7 +236,11 @@ internal static class GateImport
             {
                 if (!(gate.LanNetworks ?? []).SequenceEqual(lan, StringComparer.Ordinal))
                 {
-                    needsProof = GateRules.AddsNetworks(lan, gate.LanNetworks);
+                    if (GateRules.AddsNetworks(lan, gate.LanNetworks))
+                    {
+                        asks.Add(ConfirmGroup.Addresses);
+                    }
+
                     gate.LanNetworks = lan;
                     await settings.SaveAsync(GateSettings.Section, gate);
                     lanChange = $"The gate's LAN networks become {(lan.Count == 0 ? "none" : string.Join(", ", lan))}.";
@@ -328,8 +332,8 @@ internal static class GateImport
                 app!.Owner = call.OwnerForNew;
             }
 
-            needsProof |= GateAdmin.NeedsProof(db, app!);
             var opening = await GateAdmin.OpeningAsync(db, app!);
+            asks.UnionWith(GateAdmin.Asks(db, app!, opening));
             await db.SaveChangesAsync();
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
             if (opening is not null)
@@ -349,9 +353,12 @@ internal static class GateImport
             return ownerRefusal is null ? failed : (failed.Item1, ownerRefusal);
         }
 
-        if (needsProof && await confirm(CancellationToken.None) is { } unconfirmed)
+        foreach (var group in asks)
         {
-            return (Failed(changes, lanChange, [unconfirmed.Message]).Item1 with { Refusal = unconfirmed }, unconfirmed);
+            if (await confirm(group, CancellationToken.None) is { } unconfirmed)
+            {
+                return (Failed(changes, lanChange, [unconfirmed.Message]).Item1 with { Refusal = unconfirmed }, unconfirmed);
+            }
         }
 
         var added = changes.Count(c => c.Action == "Add");
@@ -396,7 +403,7 @@ internal static class GateImport
             error = await Components.Admin.AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, current) =>
             {
                 var call = AdminCall.ForPage(services, current) with { Confirmation = confirmation };
-                (plan, var importError) = await ImportAsync(call.Db, current, time, options, text, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
+                (plan, var importError) = await ImportAsync(call.Db, current, time, options, text, (group, token) => call.ConfirmAsync(group, token));
                 return importError;
             });
         }

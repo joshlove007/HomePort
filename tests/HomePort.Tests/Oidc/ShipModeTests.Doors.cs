@@ -488,7 +488,7 @@ public sealed partial class ShipModeTests
         Assert.Equal(!on, profile.Contains("a longer name you can sign in with", StringComparison.Ordinal));
         var security = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
         Assert.Equal(!on, security.Contains("to password sign-ins", StringComparison.Ordinal));
-        Assert.Equal(on, security.Contains("set up your second step there", StringComparison.Ordinal));
+        Assert.Equal(on, security.Contains("so set it up in SHIP", StringComparison.Ordinal));
     }
 
     private static OidcIdentity Identity(Guid id) => new(FakeIdp.Issuer, id.ToString(), "x", null, null, []);

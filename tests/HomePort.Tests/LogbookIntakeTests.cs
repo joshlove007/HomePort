@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Tests.AdminApi;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
@@ -17,11 +18,12 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HomePort.Tests.Logbook;
 
 /// <summary>Logbook intake (docs/logbook-events.md §3): signed events from an approved source.</summary>
-public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
+public sealed class LogbookIntakeTests : IClassFixture<HalfwayFixture>
 {
+    private readonly HalfwayFixture _fixture;
     private readonly HomePortFactory _factory;
 
-    public LogbookIntakeTests(HomePortFactory factory) => _factory = factory;
+    public LogbookIntakeTests(HalfwayFixture fixture) => (_fixture, _factory) = (fixture, fixture.Factory);
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -237,7 +239,41 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
     private Task RetiresAsync(string source, DateTime when) => _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == source)
         .ExecuteUpdateAsync(s => s.SetProperty(x => x.PreviousKeyRetires, when), Cancel));
 
-    private async Task<Sender> PairAsync(bool approve = true)
+    [Fact]
+    public async Task A_token_revoked_just_before_the_save_changes_nothing()
+    {
+        using (var registering = await PairAsync(revokedMeanwhile: true))
+        {
+            Assert.False(await _factory.QueryAsync(db => db.LogbookSources.AnyAsync(s => s.Source == registering.Source, Cancel)));
+        }
+
+        using (var sender = await PairAsync())
+        {
+            RevokeBeforeSave(sender.Source);
+            Assert.Equal((HttpStatusCode.Unauthorized, "auth.token-refused"), await sender.SendAsync(sender.Event("io.rigging.plan.applied.v1", "info", new { })));
+            Assert.Null(_fixture.BeforeLock);
+            Assert.False(await _factory.QueryAsync(db => db.LogbookEntries.AnyAsync(e => e.Source == sender.Source, Cancel)));
+        }
+
+        using var rotating = await PairAsync();
+        using var next = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var homeportId = (await rotating.GetStatusAsync()).Body.GetProperty("homeportId").GetString()!;
+        RevokeBeforeSave(rotating.Source);
+
+        var (status, body) = await rotating.RotateAsync(rotating.Rotation(homeportId, next, generation: 1), rotating.Key, rotating.KeyId);
+
+        Assert.Null(_fixture.BeforeLock);
+        Assert.Equal((HttpStatusCode.Unauthorized, "auth.token-refused"), (status, body.GetProperty("code").GetString()));
+        Assert.Null(await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == rotating.Source).Select(s => s.PreviousKey).SingleAsync(Cancel)));
+    }
+
+    private void RevokeBeforeSave(string source) => _fixture.BeforeLock = () => _factory.UpdateAsync(async db =>
+    {
+        var tokenId = await db.LogbookSources.Where(s => s.Source == source).Select(s => s.TokenId).SingleAsync(Cancel);
+        await db.ApiTokens.Where(t => t.Id == tokenId).ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Cancel);
+    });
+
+    private async Task<Sender> PairAsync(bool approve = true, bool revokedMeanwhile = false)
     {
         var owner = await _factory.AddUserAsync("alex-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
@@ -252,10 +288,16 @@ public sealed class LogbookIntakeTests : IClassFixture<HomePortFactory>
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", created!.Token);
         var registration = JsonSerializer.Serialize(new { source, name = "Rigging", publicKey = Convert.ToBase64String(spki), sourceUrl = "https://rigging.example.com" });
+        if (revokedMeanwhile)
+        {
+            _fixture.BeforeLock = () => _factory.UpdateAsync(db => db.ApiTokens.Where(t => t.UserId == owner.Id).ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Cancel));
+        }
+
         using var registered = await client.PostAsync(new Uri("/api/admin/v1/logbook/sources", UriKind.Relative),
             new StringContent(registration, Encoding.UTF8, "application/json"), Cancel);
-        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
-        if (approve)
+        Assert.Null(_fixture.BeforeLock);
+        Assert.Equal(revokedMeanwhile ? HttpStatusCode.Unauthorized : HttpStatusCode.Created, registered.StatusCode);
+        if (approve && !revokedMeanwhile)
         {
             await _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == source)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, LogbookSourceState.Approved), Cancel));

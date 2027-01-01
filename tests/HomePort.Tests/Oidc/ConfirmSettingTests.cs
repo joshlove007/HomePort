@@ -148,6 +148,76 @@ public sealed partial class ConfirmSettingTests : IDisposable
         Assert.Equal(!ends, await PassesAsync(caller, ConfirmGroup.Apps));
     }
 
+    public static TheoryData<string, int> WaysToBlock()
+    {
+        var data = new TheoryData<string, int>();
+        foreach (var way in new[] { "page locked", "page disabled", "api locked", "api disabled", "organizr locked" })
+        {
+            data.Add(way, GroupLevels.Admin);
+            data.Add(way, GroupLevels.CoAdmin);
+        }
+
+        return data;
+    }
+
+    // SHIP's ways are in ShipFollowerTests.
+    [Theory]
+    [MemberData(nameof(WaysToBlock))]
+    public async Task Somebody_locked_or_disabled_confirms_again_once_they_are_let_back_in(string way, int level)
+    {
+        var target = await _test.AddUserAsync("dave", level, change: u => u.PasswordHash = UserRules.HashPassword(u, Password));
+        using var client = await _test.SignedInClientAsync(target);
+        var caller = await CallerAsync(target);
+        var (_, boss, bossClient) = await SignedInAsync();
+        using var _1 = bossClient;
+        var settings = new StepUpSettings { Required = false };
+        settings.Choose(ConfirmGroup.People, ConfirmChoice.Never);
+        await StoreAsync(settings);
+
+        // The hours run, and one more was given for the next change.
+        Assert.True((await AnswerAsync(client, new { password = Password })).Ok);
+        Assert.True(await PassesAsync(caller, ConfirmGroup.Apps));
+        Assert.True(await PassesAsync(caller, ConfirmGroup.Apps));
+        Assert.True((await AnswerAsync(client, new { password = Password })).Ok);
+
+        await BlockAsync(true);
+        Assert.True(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == target.Id && (u.Locked || u.Disabled), Ct)));
+        Assert.False(await PassesAsync(caller, ConfirmGroup.Apps));
+        await BlockAsync(false);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Id == target.Id && (u.Locked || u.Disabled), Ct)));
+
+        // Also where the session was kept.
+        await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == target.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, false), Ct));
+        Assert.False(await PassesAsync(caller, ConfirmGroup.Apps));
+        Assert.False(await PassesAsync(caller, ConfirmGroup.StrongTokens));
+        Assert.True((await AnswerAsync(client, new { password = Password })).Ok);
+        Assert.True(await PassesAsync(caller, ConfirmGroup.Apps));
+
+        async Task BlockAsync(bool block)
+        {
+            var (door, what) = (way.Split(' ')[0], way.Split(' ')[1]);
+            if (door == "page")
+            {
+                Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(_test.Scopes, boss, TimeProvider.System, async (services, current) =>
+                {
+                    var db = services.GetRequiredService<HomePortDb>();
+                    var form = UserForm.From(await db.Users.AsNoTracking().SingleAsync(u => u.Id == target.Id, Ct));
+                    (form.Locked, form.Disabled) = (block && what == "locked", block && what == "disabled");
+                    return await UserFormSave.GuardAsync(services, current, target.Id, form, () => UserFormSave.UpdateAsync(
+                        db, services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), current, target.Id, form, TimeProvider.System, Ct), Ct);
+                }));
+                return;
+            }
+
+            using var request = door == "api"
+                ? new HttpRequestMessage(HttpMethod.Patch, new Uri($"/api/admin/v1/users/{target.Id}", UriKind.Relative)) { Content = JsonContent.Create(new Dictionary<string, bool> { [what] = block }) }
+                : new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v2/users/{target.Id}", UriKind.Relative)) { Content = JsonContent.Create(new { locked = block ? "1" : "0" }) };
+            request.Headers.Add("RequestVerificationToken", FormKey().Match(await bossClient.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct)).Groups[1].Value);
+            using var response = await bossClient.SendAsync(request, Ct);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(Ct));
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -565,4 +635,7 @@ public sealed partial class ConfirmSettingTests : IDisposable
 
     [GeneratedRegex(@"ConfirmGroup\.(\w+)")]
     private static partial Regex GroupName();
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]* value=\"([^\"]+)\"")]
+    private static partial Regex FormKey();
 }

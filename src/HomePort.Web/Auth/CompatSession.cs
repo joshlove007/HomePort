@@ -260,7 +260,7 @@ internal static class CompatSession
         var key = await http.RequestServices.GetRequiredService<CompatKeys>().GetApiKeyAsync(cancellationToken);
         if (key is not null && presented.Any(value => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(value), Encoding.UTF8.GetBytes(key))))
         {
-            http.Items[ApiKeyItem] = true;
+            http.Items[ApiKeyItem] = key;
         }
     }
 
@@ -269,5 +269,11 @@ internal static class CompatSession
     /// (level 0 on compat routes).
     /// </summary>
     public static bool IsApiKey(HttpContext http) =>
-        (http.Items.TryGetValue(ApiKeyItem, out var value) && value is true) || ApiTokens.ApiTokenAuth.Covering(http) is not null;
+        (http.Items.TryGetValue(ApiKeyItem, out var value) && value is string) || ApiTokens.ApiTokenAuth.Covering(http) is not null;
+
+    /// <summary>Whether the install API key the request carried is still the install's.</summary>
+    public static async Task<bool> IsStillApiKeyAsync(HttpContext http, CancellationToken cancellationToken) =>
+        http.Items.TryGetValue(ApiKeyItem, out var value) && value is string sent &&
+        await http.RequestServices.GetRequiredService<CompatKeys>().GetApiKeyAsync(cancellationToken) is { } key &&
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(sent), Encoding.UTF8.GetBytes(key));
 }

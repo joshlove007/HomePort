@@ -93,7 +93,8 @@ internal static partial class OidcEndpoints
 
         try
         {
-            return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd, linkUserId: null));
+            var (preset, settings) = (OidcPresets.Find(provider)!, config.GetProvider(provider));
+            return Results.Redirect(await OidcFlow.StartAsync(http, preset, settings, rd, linkUserId: null, await OidcChooser.OptionsAsync(http, preset, settings)));
         }
         catch (Exception exception) when (IsProviderFailure(exception))
         {
