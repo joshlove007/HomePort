@@ -21,6 +21,7 @@
   const BATCH = 100;
   const SOON_DAYS = 14;
   const MOST_CHIPS = 2;
+  const PAUSE_MS = 10 * 1000;
 
   // What the app said, by objectGUID, for this page only, and for the one source it came from: another source (a
   // different app now docked, after in-app navigation) starts afresh, and late answers to the old one are dropped.
@@ -32,7 +33,11 @@
   // counts: a slow older one must not undo what a change brought.
   let looks = 0;
   const newest = new Map();
-  let mfaLook = 0;
+  // The newest look that got an answer.
+  let answered = 0;
+  // Who got no answer, and from when they're asked again: an app that's down isn't asked at every redraw.
+  const failed = new Map();
+  let retry = 0;
   // Whether the app offers a second factor at all (C12): false only when it says so; undefined from an older app.
   let mfaAvailable;
   const forget = () => {
@@ -40,6 +45,9 @@
     mfaAvailable = undefined;
     drawMfa();
     asked.clear();
+    failed.clear();
+    clearTimeout(retry);
+    retry = 0;
     generation += 1;
     cells().forEach(cell => {
       cell.replaceChildren();
@@ -356,12 +364,13 @@
         forget();
       }
       const round = generation;
-      const wanted = [...new Set(cells().map(cell => cell.dataset.hpDockStatusId).filter(id => GUID.test(id || '') && !asked.has(id)))];
+      const wanted = [...new Set(cells().map(cell => cell.dataset.hpDockStatusId).filter(id => GUID.test(id || '') && !asked.has(id) && !(failed.get(id) > Date.now())))];
       // Marked before asking, so a second refresh while this one waits doesn't ask again.
       looks += 1;
       const look = looks;
       wanted.forEach(id => {
         asked.add(id);
+        failed.delete(id);
         newest.set(id, look);
       });
       for (let start = 0; start < wanted.length; start += BATCH) {
@@ -369,6 +378,18 @@
         const answer = await read(url, ids);
         if (round !== generation) {
           return;
+        }
+        // A reply that a newer one has overtaken doesn't count, whatever it says: not for somebody who was asked about
+        // again since, and a 401 not at all once a newer look got an answer.
+        const mine = ids.filter(id => newest.get(id) === look);
+        if (mine.length === 0) {
+          continue;
+        }
+        if (answer === 'signed-out' && look < answered) {
+          // Whoever only this one asked about is asked again at once: that look is the newest, so its 401 would count.
+          mine.forEach(id => asked.delete(id));
+          refresh();
+          continue;
         }
         if (answer === 'signed-out') {
           signedOut = true;
@@ -379,11 +400,16 @@
           break;
         }
         // Asked again after a change, and no answer, or one without them: what was known is old, and none is better.
-        ids.filter(id => newest.get(id) === look && facts.delete(id) && !answer).forEach(id => asked.delete(id));
-        if (answer) {
-          answer.users.filter(fact => newest.get(fact.id) === look).forEach(fact => facts.set(fact.id, fact));
-          if (look >= mfaLook) {
-            mfaLook = look;
+        mine.forEach(id => facts.delete(id));
+        if (!answer) {
+          mine.forEach(id => {
+            asked.delete(id);
+            failed.set(id, Date.now() + PAUSE_MS);
+          });
+        } else {
+          answer.users.filter(fact => mine.includes(fact.id)).forEach(fact => facts.set(fact.id, fact));
+          if (look >= answered) {
+            answered = look;
             mfaAvailable = answer.mfaAvailable;
           }
           sources().forEach(live => live.querySelector('.hp-dock-status-note')?.remove());
@@ -392,6 +418,20 @@
       drawMfa();
       cells().forEach(drawCell);
       applyFilter();
+    }
+  };
+
+  // The page was redrawn while somebody's pause still lasts: asked once more when it's over. Only a redraw starts this,
+  // never a read that failed, so an app that stays down isn't asked forever.
+  const retryLater = () => {
+    const until = Math.max(0, ...cells().map(cell => failed.get(cell.dataset.hpDockStatusId) ?? 0));
+    if (until > 0 && retry === 0) {
+      retry = setTimeout(() => {
+        retry = 0;
+        if (!signedOut) {
+          refresh();
+        }
+      }, Math.max(0, until - Date.now()));
     }
   };
 
@@ -458,6 +498,7 @@
           sources().filter(source => !source.querySelector('.hp-dock-status-note')).forEach(signInPrompt);
         } else {
           refresh();
+          retryLater();
         }
       }
     }, 150);
@@ -487,7 +528,12 @@
   // A card says somebody changed: their facts are read again. The old ones stay until that read is over.
   document.addEventListener('hp:dock', event => {
     const { kind, what, id } = event.detail ?? {};
-    if (kind === 'changed' && what === 'user' && !signedOut && asked.delete(id)) {
+    if (kind !== 'changed' || what !== 'user' || signedOut) {
+      return;
+    }
+    // Also somebody who got no answer before: something happened, so their pause is over.
+    const known = [asked.delete(id), failed.delete(id)].includes(true);
+    if (known) {
       refresh();
     }
   });
