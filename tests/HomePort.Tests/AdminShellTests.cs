@@ -137,6 +137,23 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.True(style > 0 && live > 0 && style < live, $"admin.css at {style}, live head at {live}");
     }
 
+    [Theory]
+    [InlineData("/admin/users")]
+    [InlineData("/admin/groups")]
+    [InlineData("/admin/audit")]
+    public async Task Shared_styles_are_in_the_head_only_so_the_page_doesnt_jump(string path)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-shared" + path.Replace('/', '-'), GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, path);
+
+        var head = html.IndexOf("</head>", StringComparison.Ordinal);
+        foreach (var name in new[] { "css/admin-access", "css/ship-lists" })
+        {
+            Assert.InRange(Assert.Single(Regex.Matches(html, $"<link rel=\"stylesheet\" href=\"{name}")).Index, 1, head);
+        }
+    }
+
     [Fact]
     public async Task Folded_groups_are_remembered_and_the_open_pages_group_never_folds()
     {
