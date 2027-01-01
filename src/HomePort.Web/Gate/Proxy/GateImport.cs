@@ -332,13 +332,13 @@ internal static class GateImport
                 app!.Owner = call.OwnerForNew;
             }
 
-            var opening = await GateAdmin.OpeningAsync(db, app!);
+            var opening = GateAdmin.Opening(db, app!);
             asks.UnionWith(GateAdmin.Asks(db, app!, opening));
             await db.SaveChangesAsync();
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-            if (opening is not null)
+            foreach (var (action, detail) in opening?.Entries ?? [])
             {
-                Audit(opening.Action, opening.Detail(app));
+                Audit(action, detail(app));
             }
 
             changes.Add(changed is null
