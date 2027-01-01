@@ -631,6 +631,69 @@ public sealed class AddressSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("duckdns.org", true, false)]
+    [InlineData("duckdns.org", false, true)]
+    [InlineData("example.duckdns.org", false, false)]
+    [InlineData("co.uk", true, true)]
+    public void A_shared_cookie_domain_already_in_use_does_not_break_the_other_settings(string domain, bool inUse, bool refused) =>
+        Assert.Equal(refused, AddressRules.CookieDomain(domain, inUse).Error is not null);
+
+    [Fact]
+    public void A_saved_shared_cookie_domain_stays_as_it_was()
+    {
+        var (snapshot, unusable) = AddressSnapshot.From(new AddressValues(), new AddressSettings { Saved = new AddressValues { CookieDomain = ".duckdns.org" } });
+
+        Assert.Empty(unusable);
+        Assert.Equal(".duckdns.org", snapshot.CookieDomain);
+    }
+
+    private HomePortFactory SharedFromCompose() => new()
+    {
+        DataFolder = _data.Path,
+        Settings = [("HomePort:PublicUrl", "https://portal.duckdns.org"), ("HomePort:CookieDomain", ".duckdns.org")],
+        TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start }),
+    };
+
+    [Fact]
+    public async Task A_shared_cookie_domain_from_compose_goes_on_and_the_page_says_so()
+    {
+        using var factory = SharedFromCompose();
+        var admin = await AdminAsync(factory);
+        var user = await factory.AddUserAsync("shared-domain", GroupLevels.Admin);
+        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://portal.duckdns.org"), AllowAutoRedirect = false });
+        using (var signIn = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct))
+        {
+            signIn.EnsureSuccessStatusCode();
+        }
+
+        Assert.Equal(".duckdns.org", Options(factory).CookieDomain);
+        Assert.Contains("The cookie domain .duckdns.org is shared with other people", await client.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+        // Something else can still be changed, without accepting anything.
+        var (error, check) = await SaveAsync(factory, admin, Set(new AddressValues { FrameAncestors = ["https://dash.example.com"] }, accept: false), "portal.duckdns.org");
+        Assert.Null(error);
+        Assert.Contains(check!.Notes, note => note.Contains(".duckdns.org is shared", StringComparison.Ordinal));
+        Assert.Equal(".duckdns.org", Options(factory).CookieDomain);
+    }
+
+    [Fact]
+    public async Task Going_back_to_a_shared_cookie_domain_from_compose_is_refused()
+    {
+        using var factory = SharedFromCompose();
+        var admin = await AdminAsync(factory);
+        // What an Admin saved over Compose's.
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, new AddressSettings { Saved = new AddressValues { CookieDomain = string.Empty } }, Ct));
+        await factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+        Assert.True(string.IsNullOrEmpty(Options(factory).CookieDomain));
+
+        var (error, check) = await SaveAsync(factory, admin, new AddressEdit(new AddressValues(), new HashSet<string> { AddressRules.CookieDomainField }, false, true), "portal.duckdns.org");
+
+        Assert.Equal(422, error?.Status);
+        Assert.Contains("shared with other people", check!.Errors[AddressRules.CookieDomainField], StringComparison.Ordinal);
+        Assert.True(string.IsNullOrEmpty(Options(factory).CookieDomain));
+    }
+
+    [Theory]
     [InlineData("publicUrl", "new.example.com")]
     [InlineData("publicUrl", "https://new.example.com/?a=1")]
     [InlineData("publicUrl", "https://old.example.com/typo")]
@@ -653,6 +716,7 @@ public sealed class AddressSettingsTests : IDisposable
     [InlineData("cookieDomain", "10.0.0.1")]
     [InlineData("cookieDomain", "ddns.net")]
     [InlineData("cookieDomain", "co.uk")]
+    [InlineData("cookieDomain", "duckdns.org")]
     [InlineData("cookieDomain", ".other.com")]
     [InlineData("additionalHosts", "*.example.com")]
     [InlineData("additionalHosts", "https://a.example.com")]

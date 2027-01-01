@@ -1077,7 +1077,11 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   own origin; a host the gate serves needs the manifest's explicit `embed.hostGate: "allowed"` and the admin's
   gated acknowledgement. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
   `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
-  "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
+  "weaker isolation" acceptance. Same site is what browsers make of it, by the public suffix
+  list in `src/HomePort.Web/Hosting/PublicSuffixes` (its README says how to update it). The question before docking and
+  the hint on a docked tab go by the spec's stricter rule (`DockSites.ForDocking`: both https, a domain of somebody's own, a list
+  of at most 365 days); nothing else depends on the list's age. Gated docking and a cookie domain from
+  before HomePort had the list go on.
   The pairing URL also carries the ticked browser features (`permissions`, 1.1). One app per origin
   (`DockApps.ConflictAsync`, checked when the editor looks, at Start, and again inside Finish's transaction): another
   tab docking that origin, or this tab docking another manifest `id` or base there, refuses. **Change what it may do**
