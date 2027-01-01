@@ -88,11 +88,21 @@ public sealed class DockGateTests
         Assert.Contains("same site", (await DockGate.ReadAsync(services, app, host, Ct)).Problem, StringComparison.Ordinal);
 
         var dock = new DockApp { Origin = DockRules.Origin(app), Gated = true };
-        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, new DockApps { Apps = new() { [1] = dock } }, Ct));
+        var tab = new Tab { Name = "SHIP", Url = app.ToString(), Type = TabType.NewWindow };
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, new DockApps { Apps = new() { [tab.Id] = dock } }, Ct);
+        });
 
+        // What a tab left behind when it was set to open in a new window isn't a pairing.
+        Assert.Contains("same site", (await DockGate.ReadAsync(services, app, host, Ct)).Problem, StringComparison.Ordinal);
+
+        await factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == tab.Id).ExecuteUpdateAsync(t => t.SetProperty(x => x.Type, TabType.Iframe), Ct));
         Assert.Null((await DockGate.ReadAsync(services, app, host, Ct)).Problem);
         Assert.Null(await DockGate.CurrentAsync(services, dock, Ct));
-        Assert.Empty(await DockGate.CurrentManyAsync(services, [new(1, dock)], Ct));
+        Assert.Empty(await DockGate.CurrentManyAsync(services, [new(tab.Id, dock)], Ct));
         Assert.Contains("same site", (await DockGate.ReadAsync(services, app, new Uri("https://portal.example.com/"), Ct)).Problem, StringComparison.Ordinal);
     }
 

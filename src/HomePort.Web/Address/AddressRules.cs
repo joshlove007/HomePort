@@ -138,6 +138,14 @@ internal static class AddressRules
     }
 
     /// <summary>
+    /// What an Admin should know about a cookie domain that's in use, from the page or from Compose, when many people share
+    /// it; otherwise null. HomePort goes on with it as before.
+    /// </summary>
+    public static string? SharedCookieDomain(string? domain) => domain?.Trim().Trim('.') is { Length: > 0 } name && PublicSuffixList.Default.IsSuffix(name)
+        ? $"The cookie domain .{name} is shared with other people, so browsers refuse its cookies. Use your own name under it, or leave it empty."
+        : null;
+
+    /// <summary>
     /// Checks <paramref name="next"/> (what would be saved) against what is in use and what else HomePort has set up.
     /// </summary>
     /// <param name="requestHost">The host the Admin is on now; null for the API.</param>
@@ -175,10 +183,11 @@ internal static class AddressRules
             var inUse = AddressSnapshot.SameDomain(typedDomain, now.CookieDomain);
             (next.CookieDomain, var error) = CookieDomain(typedDomain, inUse);
             Note(errors, CookieDomainField, error);
-            if (inUse && error is null && PublicSuffixList.Default.IsSuffix(typedDomain.Trim().Trim('.')))
-            {
-                warnings.Add($"The cookie domain {next.CookieDomain} is shared with other people, so browsers refuse its cookies. Use your own name under it, or leave it empty.");
-            }
+        }
+        else if (options.Compose.CookieDomain is { } composeDomain && !AddressSnapshot.SameDomain(composeDomain, now.CookieDomain))
+        {
+            // Going back to Compose's is a new choice like any other. Only one that's in use already stays as it is.
+            Note(errors, CookieDomainField, CookieDomain(composeDomain).Error);
         }
 
         if (next.AdditionalHosts is { } typedHosts)
@@ -197,6 +206,11 @@ internal static class AddressRules
         var host = url is null ? null : GateSettings.NormalizeHostName(url.HostName());
         var origin = url is null ? null : GateFramingRewrite.Origin(url);
         var domain = string.IsNullOrWhiteSpace(values.CookieDomain) ? null : values.CookieDomain;
+        if (SharedCookieDomain(domain) is { } shared)
+        {
+            // In use already, so a note: nobody has to accept it to change something else.
+            notes.Add(shared);
+        }
 
         var gated = await db.GatedApps.AsNoTracking().Where(app => app.PathPrefix == null).Select(app => new { Name = "a gated app", app.Host }).ToListAsync(cancellationToken);
         var docks = await DockApps.LoadAsync(store, cancellationToken);

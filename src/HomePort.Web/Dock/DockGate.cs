@@ -81,8 +81,11 @@ internal static class DockGate
         var signin = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         var forwardOnly = signin.OrganizrCookieOnlyForForwardAuth(services.GetRequiredService<HomePortOptions>());
         var active = found is { Enabled: true } && gate.ProxyEnabled && services.GetRequiredService<GateConfig>().Enabled;
-        var paired = (await DockApps.LoadAsync(settings, cancellationToken)).Apps.Values.Any(dock => dock is { Gated: true, GatedChanged: false } &&
-            Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) && DockRules.Origin(origin) == DockRules.Origin(app));
+        var pairings = (await DockApps.LoadAsync(settings, cancellationToken)).Apps.Where(dock => dock.Value is { Gated: true, GatedChanged: false } &&
+            Uri.TryCreate(dock.Value.Origin, UriKind.Absolute, out var origin) && DockRules.Origin(origin) == DockRules.Origin(app)).ToDictionary();
+        // Only while its tab still docks it: an entry left behind by a tab that opens another way says nothing.
+        var paired = pairings.Count > 0 && (await db.Tabs.AsNoTracking().Where(tab => pairings.Keys.Contains(tab.Id)).ToListAsync(cancellationToken))
+            .Any(tab => DockApps.Applies(tab, pairings[tab.Id]));
         return Info(app, host, found, entry, active, signin, forwardOnly, paired);
     }
 
