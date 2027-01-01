@@ -427,21 +427,60 @@ internal static partial class SettingsApiEndpoints
 
         if (DeadRedirect(after) is { } provider && DeadRedirect(before) != provider)
         {
-            return new AdminError(StatusCodes.Status409Conflict,
-                $"The sign-in page goes straight to {provider} (autoRedirectProvider), and nobody could sign in with it after this. Change autoRedirect in single-sign-on first.",
-                Code: "signin.redirect-depends");
+            return RedirectDepends(provider);
         }
 
+        var redirectProved = await ProvedAsync(call, before, Redirect(before), files, cancellationToken);
         var shipWorked = await ShipMode.IsOnAsync(call.Db, cancellationToken) && await ShipMode.AddressProblemAsync(call.Db, cancellationToken) is null;
+        var shipProved = shipWorked ? await ShipProvedAsync(before) : null;
         if (await SignInMethods.KeepAnAdminWayInAsync(call.Services, files, SigninSettingsAdmin.NoAdminLeft, save, cancellationToken) is { } refused)
         {
             return refused;
         }
 
-        return shipWorked && await ShipMode.AddressProblemAsync(call.Db, cancellationToken) is not null
+        // Once it's saved, secret included; a refusal takes the save back.
+        if (Redirect(after) is { } redirect &&
+            Stopped(Redirect(before)?.Id == redirect.Id ? redirectProved : null, await ProvedAsync(call, after, redirect, files, cancellationToken)))
+        {
+            return RedirectDepends(redirect.Id);
+        }
+
+        return shipWorked && (await ShipMode.AddressProblemAsync(call.Db, cancellationToken) is not null || Stopped(shipProved, await ShipProvedAsync(after)))
             ? new AdminError(StatusCodes.Status409Conflict,
                 "HomePort takes its people from SHIP, and they couldn't sign in with it after this. A person stops following SHIP first, on the page Users and groups from SHIP.",
                 Code: "signin.ship-depends")
+            : null;
+
+        // It can't be used now, and it wasn't like that already. Without a secret nobody knows about one whose clientAuth nobody chose, unless there was a secret before.
+        static bool Stopped(bool? proved, bool? proves) => proves is false ? proved is not false : proves is null && proved is true;
+
+        static AdminError RedirectDepends(string provider) => new(StatusCodes.Status409Conflict,
+            $"The sign-in page goes straight to {provider} (autoRedirectProvider), and nobody could sign in with it after this. Change autoRedirect in single-sign-on first.",
+            Code: "signin.redirect-depends");
+
+        // The one people sign in to SHIP with.
+        async Task<bool?> ShipProvedAsync(OidcConfig config) =>
+            await ProvedAsync(call, config, OidcPresets.Find((await ShipMode.ProviderIdsAsync(call.Db, cancellationToken)).FirstOrDefault(config.IsUsable)), files, cancellationToken);
+    }
+
+    /// <summary>The provider the sign-in page goes straight to, or null.</summary>
+    private static OidcPreset? Redirect(OidcConfig config) =>
+        config.Global is { Enabled: true, AutoRedirect: true } ? OidcPresets.Find(config.Global.AutoRedirectProvider.Trim()) : null;
+
+    /// <summary>
+    /// Whether HomePort has what it proves itself with to a provider, secret or file, as saved now. Null when that isn't
+    /// known: there's no secret, and nobody said whether it needs one (or there's no provider).
+    /// </summary>
+    private static async Task<bool?> ProvedAsync(AdminCall call, OidcConfig config, OidcPreset? preset, SecretFiles files, CancellationToken cancellationToken)
+    {
+        if (preset is null)
+        {
+            return null;
+        }
+
+        var provider = config.GetProvider(preset.Id);
+        return await SignInMethods.ProvesItselfAsync(preset, provider, call.Services.GetService<EntraCertificate>(), call.Services.GetRequiredService<SecretStore>(), files, cancellationToken) ? true
+            : provider.ClientAuthChosen ? false
             : null;
     }
 

@@ -81,7 +81,8 @@ internal static class OidcAdminRights
 
     /// <summary>What a provider makes of somebody's groups, as sign-in does.</summary>
     private sealed record Rules(
-        (string, string?, string, string) Where, string Claim, Dictionary<string, int> Table, string Mode, bool Updates, bool Creates, bool ByName, bool ByEmail, bool ByAnyEmail, Func<int?, int> Level)
+        (string, string?, string, string, bool) Where, string Claim, Dictionary<string, int> Table, string Mode, bool Updates, bool Creates, bool ByName, bool ByEmail, bool ByAnyEmail,
+        bool AsksName, bool AsksEmail, Func<int?, int> Level)
     {
         public static Rules Of(OidcPreset preset, OidcProviderSettings provider, OidcSettings shared, IReadOnlyList<Group> groups) => new(
             Place(preset, provider), preset.GroupClaimFor(provider, shared),
@@ -90,6 +91,7 @@ internal static class OidcAdminRights
                 : GroupMapper.Table(provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? []),
             shared.GroupMappingMode, provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers,
             Names(preset, provider), shared.LinkExistingUsers, shared.LinkExistingUsers && TrustsNames(preset, provider),
+            preset.ScopesFor(provider).Contains(NameScope), preset.ScopesFor(provider).Contains(EmailScope),
             mapped => GroupMappingRows.GroupSignInGives(mapped, shared.DefaultGroupId, groups));
 
         /// <summary>The level an account that's there gets, or null when it keeps its own.</summary>
@@ -99,9 +101,15 @@ internal static class OidcAdminRights
         public int? ForNew(int? mapped) => Creates ? Level(mapped) : null;
 
         /// <summary>A first sign-in finds accounts here that it doesn't find under <paramref name="other"/>, by user name or email.</summary>
-        public bool FindsMoreThan(Rules other) => (ByName && !other.ByName) || FindsMoreByEmailThan(other);
+        public bool FindsMoreThan(Rules other) => (ByName && (!other.ByName || (AsksName && !other.AsksName))) || FindsMoreByEmailThan(other);
 
-        public bool FindsMoreByEmailThan(Rules other) => (ByEmail && !other.ByEmail) || (ByAnyEmail && !other.ByAnyEmail);
+        private bool FindsMoreByEmailThan(Rules other) => (ByEmail && (!other.ByEmail || (AsksEmail && !other.AsksEmail))) || (ByAnyEmail && !other.ByAnyEmail);
+
+        /// <summary>
+        /// Somebody whose first sign-in found an account under <paramref name="old"/>, or was refused over a name that's taken,
+        /// can get a new account here: an email isn't looked at any more, or the new account's name comes from something else.
+        /// </summary>
+        public bool StartsMoreThan(Rules old) => old.FindsMoreByEmailThan(this) || AsksName != old.AsksName || (old.AsksEmail && !AsksEmail);
     }
 
     // What a first sign-in finds an account by, as OidcIdentity.From trusts it.
@@ -109,18 +117,22 @@ internal static class OidcAdminRights
 
     private static bool TrustsNames(OidcPreset preset, OidcProviderSettings provider) => preset.LoginClaim is null && provider.TrustUsernames;
 
+    private const string NameScope = "profile";
+
+    private const string EmailScope = "email";
+
     // Scopes that by their own definition say nothing about groups.
-    private static readonly string[] PlainScopes = ["openid", "profile", "email", "address", "phone", "offline_access"];
+    private static readonly string[] PlainScopes = ["openid", NameScope, EmailScope, "address", "phone", "offline_access"];
+
+    private static IEnumerable<string> MoreScopes(OidcPreset preset, OidcProviderSettings provider) => preset.ScopesFor(provider).Except(PlainScopes, StringComparer.Ordinal);
 
     /// <summary>
-    /// Whether <paramref name="next"/> can hear of groups that <paramref name="old"/> didn't: without pinned keys the
-    /// provider's unsigned answer counts too, Entra can be asked for groups the sign-in left out, and another scope can bring
-    /// some.
+    /// Whether <paramref name="next"/> can hear of groups that <paramref name="old"/> didn't: Entra can be asked for groups the
+    /// sign-in left out, and another scope can bring some.
     /// </summary>
     private static bool HearsMore(OidcPreset preset, OidcProviderSettings next, OidcProviderSettings old) =>
-        (!preset.IsEntra && old.PinnedKeys.Count > 0 && next.PinnedKeys.Count == 0) ||
         (preset.IsEntra && old.IdTokenOnly && !next.IdTokenOnly) ||
-        preset.ScopesFor(next).Except(preset.ScopesFor(old), StringComparer.Ordinal).Except(PlainScopes, StringComparer.Ordinal).Any();
+        MoreScopes(preset, next).Except(preset.ScopesFor(old), StringComparer.Ordinal).Any();
 
     /// <summary>
     /// Compares what everybody would become before and after, with sign-in's own mapping. One or two groups are enough to
@@ -135,11 +147,12 @@ internal static class OidcAdminRights
             // Another address is other people. So are the same group names in another claim, whose groups there can be anything.
             var was = before.GetProvider(preset.Id);
             var old = before.IsUsable(preset.Id) ? Rules.Of(preset, was, before.Global, groups) : null;
-            old = old?.Where == next.Where ? old : null;
+            // Entra refuses whoever is in more groups than it can list until HomePort can ask for them, so they're new too.
+            old = old?.Where == next.Where && !(preset.IsEntra && HearsMore(preset, provider, was)) ? old : null;
             var sameClaim = old is not null && string.Equals(old.Claim, next.Claim, StringComparison.Ordinal) && !HearsMore(preset, provider, was);
             // The other way round nobody's groups may be heard any more, and then they're one of "everybody else".
             var mayLose = sameClaim && HearsMore(preset, was, provider);
-            var (findsMore, foundMore) = (old is not null && next.FindsMoreThan(old), old is not null && old.FindsMoreByEmailThan(next));
+            var (findsMore, foundMore) = (old is not null && next.FindsMoreThan(old), old is not null && next.StartsMoreThan(old));
             var worstNew = old is null || !old.Creates ? (int?)null : old.Table.Values.Select(id => old.Level(id)).Append(old.Level(null)).Max();
 
             var values = Values(next.Table.Keys.Concat(sameClaim ? old!.Table.Keys : []));
@@ -240,18 +253,22 @@ internal static class OidcAdminRights
 
     /// <summary>
     /// The providers that link Admin and Co-Admin accounts by themselves (<see cref="OidcProviderSettings.LinkAdmins"/>), once
-    /// for each thing they're found by: the user name, a verified email, and an email nobody verified.
+    /// for each thing they're found by: the user name, a verified email, and an email nobody verified. Asking for one of them,
+    /// or asking Entra about people in too many groups, lets in some who weren't found before.
     /// </summary>
-    private static HashSet<((string, string?, string, string) Place, string By, string Name)> LinksAdmins(OidcConfig config)
+    private static HashSet<((string, string?, string, string, bool) Place, string By, string Name)> LinksAdmins(OidcConfig config)
     {
-        var links = new HashSet<((string, string?, string, string) Place, string By, string Name)>();
+        var links = new HashSet<((string, string?, string, string, bool) Place, string By, string Name)>();
         foreach (var (preset, provider) in config.UsableProviders().Where(p => p.Settings.LinkAdmins))
         {
+            var (byName, byEmail, scopes) = (Names(preset, provider), config.Global.LinkExistingUsers, preset.ScopesFor(provider));
+            string[] more = preset.IsEntra && !provider.IdTokenOnly ? [string.Empty, .. MoreScopes(preset, provider)] : [];
             foreach (var (by, on) in new[]
             {
-                ("name", Names(preset, provider)), ("email", config.Global.LinkExistingUsers),
-                ("any email", config.Global.LinkExistingUsers && TrustsNames(preset, provider)),
-            })
+                ("name", byName), ("name asked for", byName && scopes.Contains(NameScope)),
+                ("email", byEmail), ("email asked for", byEmail && scopes.Contains(EmailScope)),
+                ("any email", byEmail && TrustsNames(preset, provider)),
+            }.Concat(more.Select(scope => ("too many groups " + scope, byName || byEmail))))
             {
                 if (on)
                 {
@@ -308,11 +325,12 @@ internal static class OidcAdminRights
         }
     }
 
-    // Somewhere else there are other people. The client counts too: a provider may let others in there, with other groups.
-    private static (string, string?, string, string) Place(OidcPreset preset, OidcProviderSettings provider)
+    // Somewhere else there are other people. The client counts too: a provider may let others in there, with other groups. So
+    // does pinning keys: then only the signed token says who somebody is, and without it the unsigned answer wins.
+    private static (string, string?, string, string, bool) Place(OidcPreset preset, OidcProviderSettings provider)
     {
         var (url, tenant, client) = Target(preset, provider);
-        return (preset.Id, url, tenant, client);
+        return (preset.Id, url, tenant, client, !preset.IsEntra && provider.PinnedKeys.Count > 0);
     }
 
     private static string? Names(IEnumerable<Gain> gains)

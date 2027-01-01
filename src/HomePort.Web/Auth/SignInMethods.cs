@@ -306,11 +306,14 @@ internal static class SignInMethods
                          (OidcHttp.CachedDiscovery(cache, discoveryUrl) is { } discovery
                              ? discovery.MissingField() is null && discovery.Issuer == link.Issuer
                              : files.UnknownCounts);
-        if (!configured)
-        {
-            return false;
-        }
+        // A provider whose mode no Admin chose yet only counts with a secret too.
+        return configured && await ProvesItselfAsync(preset, provider, certificates, secrets, files, cancellationToken);
+    }
 
+    /// <summary>Whether HomePort has what it proves itself with to <paramref name="provider"/> as its settings are now.</summary>
+    public static async Task<bool> ProvesItselfAsync(
+        OidcPreset preset, OidcProviderSettings provider, EntraCertificate? certificates, SecretStore secrets, SecretFiles files, CancellationToken cancellationToken)
+    {
         if (preset.IsEntra && provider.UsesCertificate)
         {
             return certificates?.Current is not null;

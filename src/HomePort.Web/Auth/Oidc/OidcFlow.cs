@@ -621,7 +621,7 @@ internal static partial class OidcFlow
     }
 
     /// <summary>Userinfo wins (§6.2 step 3), except for the claims that say who issued the token to whom.</summary>
-    private static JsonElement Merge(JsonElement idToken, JsonElement userInfo)
+    internal static JsonElement Merge(JsonElement idToken, JsonElement userInfo)
     {
         if (OidcHttp.StringOf(userInfo, "sub") != OidcHttp.StringOf(idToken, "sub"))
         {

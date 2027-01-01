@@ -566,6 +566,69 @@ public sealed partial class SettingsApiTests
         Assert.Equal(HttpStatusCode.OK, then.StatusCode);
     }
 
+    [Theory]
+    [InlineData(Generic, "signin.redirect-depends")]
+    [InlineData("single-sign-on/ship", "signin.ship-depends")]
+    public async Task A_provider_people_are_sent_to_keeps_what_it_proves_itself_with(string area, string code)
+    {
+        var id = area[(area.LastIndexOf('/') + 1)..];
+        await SaveProviderAsync("secret");
+        await SaveRawAsync(OidcSettings.Section, area == Generic ? """{"enabled":true,"autoRedirect":true,"autoRedirectProvider":"generic"}""" : """{"enabled":true}""");
+        if (area != Generic)
+        {
+            await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(
+                ShipDirectorySettings.Section, new ShipDirectorySettings { On = true, Issuer = "https://id.example.com" }, Cancel));
+        }
+
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        // Whether an Admin said it needs a secret or nobody did, it had one and sign-in used it.
+        foreach (var auth in new[] { "secret", "" })
+        {
+            await SaveProviderAsync(auth);
+            await SetSecretAsync("synthetic-client");
+            Assert.Equal((HttpStatusCode.Conflict, code), await SendAsync("""{"clientSecret":""}"""));
+            Assert.Equal("synthetic-client", await SecretAsync());
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync("""{"clientSecret":"synthetic-other"}""")).Status);
+        }
+
+        // One that needs none, and one that never had any as far as HomePort knows.
+        await SaveProviderAsync("none");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync("""{"clientSecret":""}""")).Status);
+        await SaveProviderAsync("");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync("""{"name":"Work"}""")).Status);
+
+        // One in a file doesn't need the stored one.
+        Directory.CreateDirectory(_factory.SecretFilesPath);
+        var file = Path.Combine(_factory.SecretFilesPath, id + "-secret");
+        await File.WriteAllTextAsync(file, "synthetic-file", Cancel);
+        await SaveProviderAsync("secret", "file:" + file.Replace('\\', '/'));
+        await SetSecretAsync("synthetic-client");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync("""{"clientSecret":""}""")).Status);
+        Assert.Null(await SecretAsync());
+
+        Task SaveProviderAsync(string auth, string file = "") => SaveRawAsync(OidcProviderSettings.SectionFor(id),
+            $$"""{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com/.well-known/openid-configuration","clientAuth":"{{auth}}","clientSecretFile":"{{file}}"}""");
+
+        async Task<(HttpStatusCode Status, string? Code)> SendAsync(string body)
+        {
+            using var response = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+            return (response.StatusCode, response.IsSuccessStatusCode ? null : (await ReadAsync(response)).GetProperty("code").GetString());
+        }
+
+        async Task SetSecretAsync(string value)
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(id), value, Cancel);
+        }
+
+        async Task<string?> SecretAsync()
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(OidcProviderSettings.SecretName(id), Cancel);
+        }
+    }
+
     [Fact]
     public async Task The_SHIP_HomePort_follows_stays_a_way_in()
     {

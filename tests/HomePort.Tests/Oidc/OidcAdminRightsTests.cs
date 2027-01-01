@@ -233,11 +233,32 @@ public sealed class OidcAdminRightsTests
         Assert.Null(Ask(With(), With(p => p.ClientId = " homeport ")));
         Assert.NotNull(Ask(With(), With(p => p.Scopes = ["openid", "profile", "email", "memberships"])));
         Assert.Null(Ask(With(), With(p => p.Scopes = ["openid", "profile", "email", "phone"])));
-        // Without pinned keys the unsigned answer counts too.
+        // With pinned keys only the signed token counts, without them the unsigned answer wins: either may name other groups.
         Assert.NotNull(Ask(With(p => p.PinnedKeys = ["key"]), With()));
-        Assert.Null(Ask(With(), With(p => p.PinnedKeys = ["key"])));
+        Assert.NotNull(Ask(With(), With(p => p.PinnedKeys = ["key"])));
+        Assert.Null(Ask(With(p => p.PinnedKeys = ["key"]), With(p => p.PinnedKeys = ["key", "another"])));
         Assert.NotNull(Ask(With(p => p.IdTokenOnly = true, OidcPresets.Entra), With(preset: OidcPresets.Entra)));
         Assert.Null(Ask(With(preset: OidcPresets.Entra), With(p => p.IdTokenOnly = true, OidcPresets.Entra)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Pinning_keys_or_not_asks_when_a_provider_links_admins(bool pin)
+    {
+        static OidcConfig With(bool pinned, bool link = true) => Config((_, provider) => (provider.LinkAdmins, provider.PinnedKeys) = (link, pinned ? ["key"] : []));
+
+        Assert.Contains("can sign in as them", Ask(With(!pin), With(pin)), StringComparison.Ordinal);
+        Assert.Null(Ask(With(!pin, link: false), With(pin, link: false)));
+    }
+
+    [Fact]
+    public void Asking_for_the_email_asks_when_a_provider_links_admins()
+    {
+        static OidcConfig With(params string[] scopes) => Config((_, provider) => (provider.LinkAdmins, provider.Scopes) = (true, [.. scopes]));
+
+        Assert.Contains("can sign in as them", Ask(With("openid"), With("openid", "email")), StringComparison.Ordinal);
+        Assert.Null(Ask(With("openid", "email"), With("openid")));
     }
 
     [Fact]

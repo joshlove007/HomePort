@@ -11,10 +11,19 @@ namespace HomePort.Tests.Oidc;
 /// <summary>
 /// What a save is said to give or take, against what sign-in's own code then does with the same people: made-up settings,
 /// one or two of them changed, and somebody in every kind of group and account.
+/// Every setting of single sign-on that decides who somebody is or which group they get is changed here. Not in it: names,
+/// redirects, the secret and how HomePort proves itself, signing out, rechecks and the attribute mapping (none of them gives a
+/// group), the second step (its own rules), several providers at once (each is compared by itself), and following SHIP (nobody is
+/// asked then, since SHIP decides). Whoever is linked already and only gets in again keeps what the account has: turning a
+/// provider on is asked about as a change to who signs in.
 /// </summary>
 public sealed class RightsComparisonTests : IDisposable
 {
     private const int Missing = 77;
+
+    private const string Tenant = "0a1b2c3d-0000-4000-8000-00000000abcd";
+
+    private const string MoreGroups = "GroupMember.Read.All";
 
     private static readonly int[] Levels = [GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.User, Missing];
 
@@ -28,15 +37,23 @@ public sealed class RightsComparisonTests : IDisposable
 
     public void Dispose() => _test.Dispose();
 
-    private sealed record Person(string Account, int Level, string[] Groups, string[] Unsigned, string[] Roles, bool Verified)
+    /// <summary>What a provider says about somebody in one place: the signed token, or the unsigned answer after it. Null isn't sent.</summary>
+    private sealed record Answer(string[]? Groups, string[]? Roles, string? Name, string? Email, bool? Verified)
     {
-        public override string ToString() => $"{Account} at {Level} in [{string.Join(", ", Groups)}], unsigned [{string.Join(", ", Unsigned)}], roles [{string.Join(", ", Roles)}]{(Verified ? ", verified" : "")}";
+        public override string ToString() => JsonSerializer.Serialize(this);
+    }
+
+    /// <param name="TooMany">Entra leaves the groups out and has to be asked for them: then they're the ones in <paramref name="UserInfo"/>.</param>
+    private sealed record Person(string Account, int Level, Answer Token, Answer? UserInfo, bool TooMany)
+    {
+        public override string ToString() => $"{Account} at {Level}, token {Token}, userinfo {UserInfo}{(TooMany ? ", too many groups" : "")}";
     }
 
     [Theory]
     [InlineData("generic", 11)]
     [InlineData("keycloak", 12)]
     [InlineData("ship", 13)]
+    [InlineData("entra", 14)]
     public async Task Whoever_single_sign_on_gives_admin_rights_is_asked_about(string providerId, int seed)
     {
         var random = new Random(seed);
@@ -46,8 +63,8 @@ public sealed class RightsComparisonTests : IDisposable
         var (gave, silent) = (0, 0);
         for (var round = 0; round < 100; round++)
         {
-            var before = Settings(random);
-            var after = Settings(random, before);
+            var before = Settings(random, preset);
+            var after = Settings(random, preset, before);
             if (OidcAdminRights.Question(Config(before), Config(after), groups) is not null)
             {
                 gave++;
@@ -64,6 +81,11 @@ public sealed class RightsComparisonTests : IDisposable
                 }
 
                 var was = await SignInAsync(preset, before, person);
+                if (person.Account == "linked" && level >= person.Level)
+                {
+                    continue;
+                }
+
                 // Somebody who keeps the rights the account has isn't given any.
                 Assert.False(was is null || (level < was && (person.Account == "none" || level < person.Level)),
                     $"Round {round}: {person} gets {level}, had {(was is null ? "no way in" : $"{was}")}.\n{Text(before)}\n{Text(after)}");
@@ -77,17 +99,17 @@ public sealed class RightsComparisonTests : IDisposable
         OidcConfig Config((OidcSettings Shared, OidcProviderSettings Provider) s) => new(s.Shared, new Dictionary<string, OidcProviderSettings> { [providerId] = s.Provider });
     }
 
-    private static (OidcSettings Shared, OidcProviderSettings Provider) Settings(Random random, (OidcSettings Shared, OidcProviderSettings Provider)? from = null)
+    private static (OidcSettings Shared, OidcProviderSettings Provider) Settings(Random random, OidcPreset preset, (OidcSettings Shared, OidcProviderSettings Provider)? from = null)
     {
         var shared = JsonSerializer.Deserialize<OidcSettings>(JsonSerializer.Serialize(from?.Shared ?? new OidcSettings { Enabled = true }))!;
         var provider = JsonSerializer.Deserialize<OidcProviderSettings>(JsonSerializer.Serialize(from?.Provider ?? new OidcProviderSettings
         {
-            Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration",
+            Enabled = true, ClientId = "homeport", TenantId = preset.IsEntra ? Tenant : string.Empty, DiscoveryUrl = preset.IsEntra ? string.Empty : "https://id.example.com/.well-known/openid-configuration",
         }))!;
         var changes = new Action[]
         {
-            () => shared.Enabled = from is null || random.Next(4) > 0,
-            () => provider.Enabled = from is null || random.Next(4) > 0,
+            () => shared.Enabled = random.Next(6) > 0,
+            () => provider.Enabled = random.Next(6) > 0,
             () => shared.AutoCreateUsers = random.Next(2) > 0,
             () => shared.LinkExistingUsers = random.Next(2) > 0,
             () => shared.DefaultGroupId = random.Next(3) > 0 ? null : Levels[random.Next(4)],
@@ -102,7 +124,10 @@ public sealed class RightsComparisonTests : IDisposable
             () => provider.TrustUsernames = random.Next(2) > 0,
             () => provider.LinkAdmins = random.Next(3) == 0,
             () => provider.PinnedKeys = random.Next(3) > 0 ? [] : ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
-            () => provider.Scopes = random.Next(3) == 0 ? ["openid", "profile"] : ["openid", "profile", "groups"],
+            () => provider.PinnedKeys = provider.PinnedKeys.Count > 0 ? [] : ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+            () => provider.Scopes = [.. new[] { "openid", "profile", "email", "groups", MoreGroups }.Where(_ => random.Next(4) > 0)],
+            () => provider.IdTokenOnly = random.Next(2) > 0,
+            () => provider.ClientId = random.Next(4) > 0 ? "homeport" : "other",
         };
         if (from is null)
         {
@@ -147,12 +172,16 @@ public sealed class RightsComparisonTests : IDisposable
         {
             foreach (var level in account == "none" ? [GroupLevels.User] : new[] { GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.User })
             {
-                for (var i = 0; i < 3; i++)
+                for (var i = 0; i < 5; i++)
                 {
-                    yield return new(account, level, In(random, i), random.Next(3) == 0 ? In(random, 2) : [], random.Next(2) == 0 ? In(random, 1) : [], random.Next(2) == 0);
+                    yield return new(account, level, Says(random, i), random.Next(3) == 0 ? null : Says(random, 2), random.Next(4) == 0);
                 }
             }
         }
+
+        static Answer Says(Random random, int most) => new(
+            random.Next(4) == 0 ? null : In(random, most), random.Next(4) == 0 ? null : In(random, most), Pick(random, "pat", "pat", "sam", null), Pick(random, "pat@example.com", "pat@example.com", "sam@example.com", null),
+            random.Next(3) is var said && said == 0 ? null : said == 1);
 
         static string[] In(Random random, int most) => [.. Enumerable.Range(0, most).Select(_ => Pick(random, "owners", "/guests/owners", "D\\owners", "D\\owners@example.com", "staff", "friends")).Distinct()];
     }
@@ -166,21 +195,27 @@ public sealed class RightsComparisonTests : IDisposable
             return null;
         }
 
-        const string Issuer = "https://id.example.com";
-        var claims = new Dictionary<string, object> { ["iss"] = Issuer, ["sub"] = "s1", ["preferred_username"] = "pat", ["email"] = "pat@example.com", ["roles"] = person.Roles };
-        // As RedeemAsync puts them together: what isn't signed fills in unless keys are pinned. SHIP sends groups when asked.
-        if (preset.Id != OidcPresets.Ship || preset.ScopesFor(provider).Contains("groups"))
+        var (issuer, scopes, claim) = (preset.IsEntra ? $"https://login.microsoftonline.com/{Tenant}/v2.0" : "https://id.example.com", preset.ScopesFor(provider), preset.GroupClaimFor(provider, shared));
+        var claims = Claims(person.Token);
+        // As RedeemAsync puts them together: what isn't signed wins, unless keys are pinned. Entra only answers with groups, when there are too many.
+        if (!preset.IsEntra && provider.PinnedKeys.Count == 0 && person.UserInfo is { } answer)
         {
-            claims["groups"] = provider.PinnedKeys.Count == 0 && person.Groups.Length == 0 ? person.Unsigned : person.Groups;
+            claims = OidcFlow.Merge(claims, Claims(answer));
         }
 
-        if (person.Verified)
+        var identity = OidcIdentity.From(claims, claim, preset, provider);
+        IReadOnlyList<string> groups = identity.Groups;
+        if (preset.IsEntra && OidcIdentity.HasGroupOverage(claims, claim))
         {
-            claims["email_verified"] = true;
+            if (provider.IdTokenOnly || !scopes.Contains(MoreGroups))
+            {
+                return null;
+            }
+
+            groups = person.UserInfo?.Groups ?? [];
         }
 
-        var identity = OidcIdentity.From(JsonSerializer.SerializeToElement(claims), preset.GroupClaimFor(provider, shared), preset, provider);
-        var mapped = GroupMapper.Map(identity.Groups, provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? [], shared.GroupMappingMode);
+        var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? [], shared.GroupMappingMode);
         if (person.Account != "none")
         {
             var user = new User
@@ -191,7 +226,7 @@ public sealed class RightsComparisonTests : IDisposable
             db.Users.Add(user);
             if (person.Account == "linked")
             {
-                db.ExternalLogins.Add(new ExternalLogin { Provider = preset.Id, Issuer = Issuer, Subject = "s1", User = user, Linked = DateTime.UtcNow });
+                db.ExternalLogins.Add(new ExternalLogin { Provider = preset.Id, Issuer = issuer, Subject = "s1", User = user, Linked = DateTime.UtcNow });
             }
 
             await db.SaveChangesAsync(Ct);
@@ -213,6 +248,33 @@ public sealed class RightsComparisonTests : IDisposable
             db.ChangeTracker.Clear();
             await db.ExternalLogins.ExecuteDeleteAsync(Ct);
             await db.Users.Where(u => u.Username != "keeper").ExecuteDeleteAsync(Ct);
+        }
+
+        // SHIP sends groups when asked, and every provider the name and address.
+        JsonElement Claims(Answer says)
+        {
+            var sent = new Dictionary<string, object> { ["iss"] = issuer, ["sub"] = "s1" };
+            Send("tid", preset.IsEntra ? Tenant : null);
+            Send("roles", says.Roles);
+            Send("groups", preset.Id == OidcPresets.Ship && !scopes.Contains("groups") ? null : says.Groups);
+            Send("preferred_username", scopes.Contains("profile") ? says.Name : null);
+            Send("email", scopes.Contains("email") ? says.Email : null);
+            Send("email_verified", scopes.Contains("email") ? says.Verified : null);
+            if (person.TooMany && preset.IsEntra)
+            {
+                sent.Remove(claim);
+                sent["_claim_names"] = new Dictionary<string, string> { [claim] = "src1" };
+            }
+
+            return JsonSerializer.SerializeToElement(sent);
+
+            void Send(string name, object? value)
+            {
+                if (value is not null)
+                {
+                    sent[name] = value;
+                }
+            }
         }
     });
 
@@ -310,5 +372,5 @@ public sealed class RightsComparisonTests : IDisposable
         }
     }
 
-    private static string Pick(Random random, params string[] from) => from[random.Next(from.Length)];
+    private static T Pick<T>(Random random, params T[] from) => from[random.Next(from.Length)];
 }
