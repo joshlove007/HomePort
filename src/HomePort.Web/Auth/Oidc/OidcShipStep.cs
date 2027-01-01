@@ -24,6 +24,8 @@ internal static partial class OidcShipStep
 
     private const string Unreachable = "SHIP can't be reached right now.";
 
+    private const string NotSetUp = "SHIP isn't set up right for HomePort. Ask an Admin to look in HomePort's log.";
+
     private const string CantAsk = "This SHIP can't be asked for a second step. Updating SHIP can fix that.";
 
     /// <summary>Whether SHIP's second step could stand in for the code <paramref name="entry"/> waits for: HomePort follows the SHIP they signed in with.</summary>
@@ -66,7 +68,7 @@ internal static partial class OidcShipStep
             or OidcConfigurationException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogFailed(Logger(http), providerId, exception.Message);
-            return Page(http, Unreachable, key);
+            return Page(http, OidcErrors.NoAnswer(exception, new("SHIP", Ship: true)) is OidcProviderUnreachableException ? Unreachable : NotSetUp, key);
         }
     }
 
@@ -91,17 +93,20 @@ internal static partial class OidcShipStep
             : (false, null);
     }
 
-    /// <summary>SHIP said no, with its own <paramref name="reason"/> when it gave one, or its answer didn't prove it.</summary>
+    /// <summary>SHIP said no, or its answer didn't prove it. Its own <paramref name="reason"/> comes from the address, so only the log has it.</summary>
     /// <param name="clock">Its answer was good, but its clock and HomePort's don't agree.</param>
     public static IResult Refused(HttpContext http, OidcPending pending, string? reason, bool clock = false)
     {
-        LogFailed(Logger(http), pending.Provider, "no second step was confirmed for the person who was asked for their HomePort code");
+        var error = http.Request.Query["error"].ToString();
+        LogFailed(Logger(http), pending.Provider, $"no second step was confirmed for the person who was asked for their HomePort code. {OidcErrors.ForLog(error, reason)}".TrimEnd());
         if (clock)
         {
             return Page(http, "SHIP's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.", pending.SecondStepKey);
         }
 
-        return Page(http, "SHIP didn't confirm a second step for the account you're signing in to." + (string.IsNullOrWhiteSpace(reason) ? null : $" SHIP says: \"{reason.Trim()}\""), pending.SecondStepKey);
+        return Page(http, error is "temporarily_unavailable" or "server_error"
+            ? OidcErrors.Answered(OidcErrorPlace.Callback, new("SHIP", Ship: true), error, null).Message
+            : "SHIP didn't confirm a second step for the account you're signing in to.", pending.SecondStepKey);
     }
 
     /// <summary>Remembers for this request that it's the answer to <paramref name="pending"/>, for <see cref="Failed"/>.</summary>
