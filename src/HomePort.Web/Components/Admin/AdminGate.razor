@@ -1,0 +1,88 @@
+@using System.Data.Common
+@inject NavigationManager Navigation
+@inject IServiceScopeFactory Scopes
+@inject TimeProvider Time
+@inject ILogger<AdminGate> Logger
+
+@* Around every admin page (AdminLayout), also those that aren't an AdminPage. Going from one page to another keeps the
+   connection, and with it who somebody was when it began, which is all the router knows. So each page first needs them to be
+   signed in still, at that same level; a reload starts over with the level they have now. *@
+@if (_standing == AdminStanding.AsOpened)
+{
+    @ChildContent
+}
+else if (_failed || _standing is not null)
+{
+    <div class="hp-admin-page">
+        <div class="hp-page-header">
+            <div class="hp-page-heading">
+                <MudText Typo="Typo.h5" HtmlTag="h1">@Title</MudText>
+                <MudText Class="hp-page-description mud-text-secondary">@Message</MudText>
+            </div>
+        </div>
+        @if (_failed)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CheckAsync">Try again</MudButton>
+        }
+        else if (_standing == AdminStanding.Changed)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Navigation.NavigateTo(Navigation.Uri, forceLoad: true)">Reload</MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Navigation.NavigateTo(AuthSetup.SignInUrl(Navigation), forceLoad: true)">Sign in again</MudButton>
+        }
+    </div>
+}
+
+@code {
+    internal const string FailedMessage = "HomePort couldn't check your access just now, so it shows nothing here. Try again in a moment.";
+    internal const string GoneMessage = "You're no longer signed in as an admin.";
+
+    [Parameter, EditorRequired]
+    public RenderFragment? ChildContent { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private string? _path;
+    private AdminStanding? _standing;
+    private bool _failed;
+
+    private string Title => _failed ? "Something went wrong" : _standing == AdminStanding.Changed ? "Your level has changed" : "You don't have access to this page";
+
+    private string Message => _failed ? FailedMessage : _standing == AdminStanding.Changed ? AdminPage.ChangedMessage : GoneMessage;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The layout also draws again without going anywhere, and a page may change its own query.
+        var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
+        if (path != _path)
+        {
+            _path = path;
+            await CheckAsync();
+        }
+    }
+
+    private protected virtual IServiceScopeFactory ScopesToCheck => Scopes;
+
+    private protected async Task CheckAsync()
+    {
+        (_standing, _failed) = (null, false);
+        var path = _path;
+        AdminStanding? standing = null;
+        try
+        {
+            standing = await AdminPage.StandingAsync(ScopesToCheck, CurrentUser.From((await AuthenticationState).User), Time);
+        }
+        catch (DbException exception)
+        {
+            Logger.LogWarning(exception, "Couldn't check who opened an admin page");
+        }
+
+        if (path == _path)
+        {
+            (_standing, _failed) = (standing, standing is null);
+        }
+    }
+}

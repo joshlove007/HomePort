@@ -186,6 +186,337 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         await db.SaveChangesAsync(Ct);
     });
 
+    [Fact]
+    public async Task A_link_to_somebody_deleted_elsewhere_opens_nobody()
+    {
+        var gone = await _factory.AddUserAsync("refresh-gone", GroupLevels.User);
+        var stays = await _factory.AddUserAsync("refresh-stays", GroupLevels.User);
+        await using var open = await OpenAsync<PeoplePage>("refresh-people");
+        var shown = 0;
+        open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown++;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == gone.Id).ExecuteDeleteAsync(Ct));
+
+        await open.RunAsync(page => page.FollowAsync(gone.Id));
+        Assert.Equal(0, shown);
+        Assert.Equal("That person isn't in this list.", Assert.Single(open.Snackbar.ShownSnackbars).Message);
+
+        await open.RunAsync(page => page.FollowAsync(stays.Id));
+        Assert.Equal(1, shown);
+
+        // A second link while the first one's list is still being read: only the last one's person.
+        await open.RunAsync(page =>
+        {
+            page.Meanwhile = () => page.FollowAsync(stays.Id);
+            return page.FollowAsync(open.User.Id);
+        });
+        Assert.Equal(2, shown);
+    }
+
+    [Theory]
+    [InlineData("people", "link", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("people", "link", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("people", "link", GroupLevels.CoAdmin, GroupLevels.User)]
+    [InlineData("people", "link", GroupLevels.CoAdmin, GroupLevels.Admin)]
+    [InlineData("people", "row", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("people", "row", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("people", "row", GroupLevels.CoAdmin, GroupLevels.User)]
+    [InlineData("tabs", "link", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("tabs", "link", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("tabs", "link", GroupLevels.CoAdmin, GroupLevels.User)]
+    [InlineData("tabs", "row", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("tabs", "row", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("tabs", "row", GroupLevels.CoAdmin, GroupLevels.User)]
+    public async Task With_another_level_than_the_page_was_opened_with_nothing_opens_and_nothing_is_read(string page, string way, int level, int becomes)
+    {
+        var name = $"{page}-{way}-{level}-{becomes}";
+        var target = await _factory.AddUserAsync($"refresh-target-{name}", GroupLevels.User);
+        var tab = await _factory.QueryAsync(async db =>
+        {
+            var added = new Tab { Name = $"Linked {name}", Url = "https://app.example.test", Type = TabType.Iframe, Enabled = true };
+            db.Tabs.Add(added);
+            await db.SaveChangesAsync(Ct);
+            return added;
+        });
+        if (page == "people")
+        {
+            await CheckAsync<PeoplePage>(p => way == "link" ? p.FollowAsync(target.Id) : p.ClickAsync(target.Id), p => p.Reads);
+        }
+        else
+        {
+            await CheckAsync<TabListPage>(p => way == "link" ? p.FollowAsync(tab.Id) : p.ClickAsync(tab), p => p.Reads);
+        }
+
+        async Task CheckAsync<T>(Func<T, Task<AdminError?>> follow, Func<T, int> reads)
+            where T : AdminPage
+        {
+            await using var open = await OpenAsync<T>($"refresh-rights-{name}", level);
+            var shown = 0;
+            open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+            {
+                shown++;
+                dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+            await open.RunAsync(follow);
+            Assert.Equal(1, shown);
+            var before = reads(open.Page);
+            await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == open.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, becomes), Ct));
+
+            await open.RunAsync(follow);
+
+            if (becomes == level)
+            {
+                Assert.Equal(2, shown);
+                Assert.Empty(open.Snackbar.ShownSnackbars);
+                return;
+            }
+
+            Assert.Equal((1, before), (shown, reads(open.Page)));
+            Assert.Equal(becomes == GroupLevels.User ? AdminPage.SignedOutMessage : AdminPage.ChangedMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
+        }
+    }
+
+    /// <summary>A change a Co-Admin may make too: it's saved, and the page doesn't read again what it showed the Admin.</summary>
+    [Fact]
+    public async Task A_change_saved_with_another_level_reads_nothing_new()
+    {
+        await using var open = await OpenAsync<ListPage>("refresh-saved-changed", GroupLevels.Admin);
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == open.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
+
+        Assert.Null(await open.RunAsync(page => page.AddAsync("Saved as a Co-Admin", 950)));
+
+        Assert.Contains("loads: 1 ", await open.HtmlAsync(), StringComparison.Ordinal);
+        Assert.Contains(open.Snackbar.ShownSnackbars, s => s.Message == AdminPage.ChangedMessage);
+    }
+
+    /// <summary>Going from one admin page to another keeps the connection, and with it who they were when it began.</summary>
+    [Theory]
+    [InlineData(GroupLevels.Admin, GroupLevels.Admin, null)]
+    [InlineData(GroupLevels.CoAdmin, GroupLevels.CoAdmin, null)]
+    [InlineData(GroupLevels.Admin, GroupLevels.CoAdmin, AdminPage.ChangedMessage)]
+    [InlineData(GroupLevels.CoAdmin, GroupLevels.Admin, AdminPage.ChangedMessage)]
+    [InlineData(GroupLevels.Admin, GroupLevels.User, AdminGate.GoneMessage)]
+    [InlineData(GroupLevels.CoAdmin, GroupLevels.User, AdminGate.GoneMessage)]
+    [InlineData(GroupLevels.Admin, null, AdminGate.GoneMessage)]
+    public async Task A_page_opened_on_an_older_connection_reads_nothing_for_another_level(int was, int? now, string? says)
+    {
+        var user = await _factory.AddUserAsync($"refresh-moved-{was}-{now}", was);
+        using var client = await _factory.SignedInClientAsync(user);
+        var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == user.Id, Ct));
+        await _factory.UpdateAsync(db => now is { } level
+            ? db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, level), Ct)
+            : db.Sessions.Where(s => s.UserId == user.Id).ExecuteDeleteAsync(Ct));
+
+        await CheckAsync<PeoplePage>(page => page.Reads);
+        await CheckAsync<TabListPage>(page => page.Reads);
+        if (was == GroupLevels.Admin)
+        {
+            await CheckAsync<TokensPage>(page => page.Reads);
+        }
+
+        async Task CheckAsync<T>(Func<T, int> reads)
+            where T : AdminPage
+        {
+            await using (var open = await OpenPage<T>.RenderAsync(_factory.Services, user, session.Id))
+            {
+                Assert.Equal(says is null ? 1 : 0, reads(open.Page));
+            }
+
+            // In the layout the page isn't even made.
+            await using var gated = await OpenPage<T>.RenderAsync(_factory.Services, user, session.Id, gated: true);
+            Assert.Equal(says is null, gated.Page is not null);
+            if (says is not null)
+            {
+                Assert.Contains(says, System.Net.WebUtility.HtmlDecode(await gated.HtmlAsync()), StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>A database that can't answer says nothing about somebody's rights.</summary>
+    [Fact]
+    public async Task A_check_that_fails_shows_no_page_and_says_to_try_again()
+    {
+        var user = await _factory.AddUserAsync("refresh-check-fails", GroupLevels.Admin);
+        using var client = await _factory.SignedInClientAsync(user);
+        var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == user.Id, Ct));
+        var scopes = new FailingScopes(_factory.Services.GetRequiredService<IServiceScopeFactory>()) { Fails = true };
+
+        await using var open = await OpenPage<PeoplePage>.RenderAsync(_factory.Services, user, session.Id, gated: true, scopes);
+
+        Assert.Null(open.Page);
+        var html = System.Net.WebUtility.HtmlDecode(await open.HtmlAsync());
+        Assert.Contains(AdminGate.FailedMessage, html, StringComparison.Ordinal);
+        Assert.Contains("Try again", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sign in again", html, StringComparison.Ordinal);
+
+        scopes.Fails = false;
+        await open.TryAgainAsync();
+        Assert.Equal(1, open.Page!.Reads);
+    }
+
+    private sealed class FailingScopes(IServiceScopeFactory inner) : IServiceScopeFactory
+    {
+        public bool Fails { get; set; }
+
+        public IServiceScope CreateScope() => Fails ? throw new Microsoft.Data.Sqlite.SqliteException("database is locked", 5) : inner.CreateScope();
+    }
+
+    private sealed class TokensPage : ApiTokensPage
+    {
+        public int Reads { get; private set; }
+
+        private protected override Task LoadAsync()
+        {
+            Reads++;
+            return base.LoadAsync();
+        }
+    }
+
+    /// <summary>Two quick clicks on tabs, and then one whose page is left, and come back to, before its editor is read.</summary>
+    [Fact]
+    public async Task Only_the_tab_clicked_last_opens_and_none_once_the_page_was_left()
+    {
+        var (first, second) = await _factory.QueryAsync(async db =>
+        {
+            var (a, b) = (new Tab { Name = "Clicked first", Url = "https://a.example.test", Type = TabType.Iframe }, new Tab { Name = "Clicked second", Url = "https://b.example.test", Type = TabType.Iframe });
+            db.Tabs.AddRange(a, b);
+            await db.SaveChangesAsync(Ct);
+            return (a, b);
+        });
+        await using var open = await OpenAsync<TabListPage>("refresh-quick-tabs", GroupLevels.Admin);
+        var shown = 0;
+        open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown++;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        open.Page.Held = [];
+
+        var clicks = (open.RunAsync(page => page.ClickAsync(first)), open.RunAsync(page => page.ClickAsync(second)));
+        open.Page.Held[second.Id].SetResult(second);
+        await clicks.Item2;
+        Assert.Equal(1, shown);
+        open.Page.Held[first.Id].SetResult(first);
+        await clicks.Item1;
+        Assert.Equal(1, shown);
+
+        var left = open.RunAsync(page => page.ClickAsync(first));
+        await open.GoToAsync("http://localhost/admin/users");
+        await open.GoToAsync("http://localhost/admin/tabs");
+        open.Page.Held[first.Id].SetResult(first);
+        await left;
+        Assert.Equal(1, shown);
+
+        // Another query is still the same page.
+        var stayed = open.RunAsync(page => page.ClickAsync(first));
+        await open.GoToAsync("http://localhost/admin/tabs?other=1");
+        open.Page.Held[first.Id].SetResult(first);
+        await stayed;
+        Assert.Equal(2, shown);
+    }
+
+    [Fact]
+    public async Task Nobody_opens_once_the_users_page_was_left()
+    {
+        await using var open = await OpenAsync<PeoplePage>("refresh-left-users", GroupLevels.Admin);
+        var shown = 0;
+        open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown++;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        var held = open.Page.HeldFields = new TaskCompletionSource<Dictionary<string, string>>();
+
+        var left = open.RunAsync(page => page.ClickAsync(open.User.Id));
+        await open.GoToAsync("http://localhost/admin/tabs");
+        await open.GoToAsync("http://localhost/admin/users");
+        held.SetResult([]);
+        await left;
+        Assert.Equal(0, shown);
+
+        open.Page.HeldFields = null;
+        await open.RunAsync(page => page.ClickAsync(open.User.Id));
+        Assert.Equal(1, shown);
+    }
+
+    private sealed class TabListPage : TabsPage
+    {
+        public Dictionary<int, TaskCompletionSource<Tab?>>? Held { get; set; }
+
+        private protected override Task<Tab?> CopyOfAsync(int id) =>
+            Held is null ? base.CopyOfAsync(id) : (Held[id] = new TaskCompletionSource<Tab?>()).Task;
+
+        public int Reads { get; private set; }
+
+        private protected override Task LoadAsync()
+        {
+            Reads++;
+            return base.LoadAsync();
+        }
+
+        public async Task<AdminError?> ClickAsync(Tab tab)
+        {
+            await EditAsync(tab);
+            return null;
+        }
+
+        public async Task<AdminError?> FollowAsync(int id)
+        {
+            EditQuery = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OnParametersSet();
+            EditQuery = null;
+            await OnAfterRenderAsync(firstRender: false);
+            return null;
+        }
+    }
+
+    private sealed class PeoplePage : UsersPage
+    {
+        public int Reads { get; private set; }
+
+        public TaskCompletionSource<Dictionary<string, string>>? HeldFields { get; set; }
+
+        private protected override Task<Dictionary<string, string>> ManagedFieldsOfAsync(int id) => HeldFields?.Task ?? base.ManagedFieldsOfAsync(id);
+
+        /// <summary>Happens once, during the next read.</summary>
+        public Func<Task>? Meanwhile { get; set; }
+
+        private protected override async Task LoadAsync()
+        {
+            Reads++;
+            if (Meanwhile is { } happens)
+            {
+                Meanwhile = null;
+                await happens();
+            }
+
+            await base.LoadAsync();
+        }
+
+        public async Task<AdminError?> ClickAsync(int id)
+        {
+            await OpenAsync(new TableRowClickEventArgs<UserRow>(new MouseEventArgs(), null!, _rows.Single(r => r.User.Id == id)));
+            return null;
+        }
+
+        // As the browser does it: the link, and then the list's own address again.
+        public async Task<AdminError?> FollowAsync(int id)
+        {
+            PersonQuery = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OnParametersSet();
+            PersonQuery = null;
+            await OnAfterRenderAsync(firstRender: false);
+            return null;
+        }
+    }
+
     private Task<OpenPage<ListPage>> OpenAsync(string username) => OpenAsync<ListPage>(username);
 
     private async Task<OpenPage<T>> OpenAsync<T>(string username, int group = GroupLevels.CoAdmin)
@@ -214,9 +545,9 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
         private protected override void ShowLastRead() => _lastReads++;
 
-        public Task<AdminError?> AddAsync(string name) => ChangeAsync(async (db, _) =>
+        public Task<AdminError?> AddAsync(string name, int id = 900) => ChangeAsync(async (db, _) =>
         {
-            db.Categories.Add(new Category { Name = name, CategoryId = 900 });
+            db.Categories.Add(new Category { Name = name, CategoryId = id });
             await db.SaveChangesAsync(Ct);
             return null;
         }, "Added");
@@ -255,6 +586,7 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         private readonly AsyncServiceScope _scope;
         private readonly PageRenderer _renderer;
         private Microsoft.AspNetCore.Components.Web.HtmlRendering.HtmlRootComponent _root;
+        private TestGate? _gate;
 
         private OpenPage(IServiceProvider services, User user)
         {
@@ -273,7 +605,8 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
         public IServiceProvider Services => _scope.ServiceProvider;
 
-        public static async Task<OpenPage<T>> RenderAsync(IServiceProvider services, User user, string sessionId)
+        /// <summary><paramref name="gated"/> puts it in an <see cref="AdminGate"/>, as the layout does.</summary>
+        public static async Task<OpenPage<T>> RenderAsync(IServiceProvider services, User user, string sessionId, bool gated = false, IServiceScopeFactory? gateScopes = null)
         {
             var open = new OpenPage<T>(services, user);
             var caller = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, sessionId);
@@ -283,6 +616,19 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
                 builder.AddComponentReferenceCapture(1, instance => open.Page = (T)instance);
                 builder.CloseComponent();
             };
+            if (gated)
+            {
+                var inside = page;
+                page = builder =>
+                {
+                    builder.OpenComponent<TestGate>(0);
+                    builder.AddComponentParameter(1, nameof(AdminGate.ChildContent), inside);
+                    builder.AddComponentParameter(2, nameof(TestGate.CheckScopes), gateScopes);
+                    builder.AddComponentReferenceCapture(3, instance => open._gate = (TestGate)instance);
+                    builder.CloseComponent();
+                };
+            }
+
             open._root = await open._renderer.Dispatcher.InvokeAsync(async () =>
             {
                 var root = open._renderer.BeginRenderingComponent(typeof(CascadingValue<Task<AuthenticationState>>), ParameterView.FromDictionary(new Dictionary<string, object?>
@@ -296,6 +642,17 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             return open;
         }
 
+        /// <summary>The address changes, as the browser would tell the page.</summary>
+        public Task GoToAsync(string address) => _renderer.Dispatcher.InvokeAsync(() =>
+        {
+            var navigation = Services.GetRequiredService<NavigationManager>();
+            typeof(NavigationManager).GetProperty(nameof(NavigationManager.Uri))!.SetValue(navigation, address);
+            typeof(NavigationManager).GetMethod("NotifyLocationChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, [typeof(bool)])!
+                .Invoke(navigation, [true]);
+        });
+
+        public Task TryAgainAsync() => _renderer.Dispatcher.InvokeAsync(_gate!.TryAgainAsync);
+
         public Task<AdminError?> RunAsync(Func<T, Task<AdminError?>> action) => _renderer.Dispatcher.InvokeAsync(() => action(Page));
 
         public Task<string> HtmlAsync() => _renderer.Dispatcher.InvokeAsync(_root.ToHtmlString);
@@ -307,6 +664,20 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         }
     }
 #pragma warning restore BL0006
+
+    private sealed class TestGate : AdminGate
+    {
+        [Parameter]
+        public IServiceScopeFactory? CheckScopes { get; set; }
+
+        private protected override IServiceScopeFactory ScopesToCheck => CheckScopes ?? base.ScopesToCheck;
+
+        public async Task TryAgainAsync()
+        {
+            await CheckAsync();
+            StateHasChanged();
+        }
+    }
 
     private sealed class TestNavigation : NavigationManager
     {

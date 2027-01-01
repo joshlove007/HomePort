@@ -164,8 +164,63 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.DoesNotContain("Alexs group", await open.HtmlAsync(), StringComparison.Ordinal);
     }
 
+    /// <summary>HomePort's own editor and SHIP's window: whichever was clicked last, in whatever order the reads finish.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Of_an_editor_and_ships_window_only_the_one_clicked_last_opens(bool shipLast, bool lastReadsFirst)
+    {
+        await using var open = await OpenUsersAsync();
+        var shown = 0;
+        open.Services.GetRequiredService<MudBlazor.IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown++;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        open.Page.Held = [];
+        open.Page.HeldFields = new TaskCompletionSource<Dictionary<string, string>>();
+        Task edit, ship;
+        if (shipLast)
+        {
+            (edit, ship) = (open.Page.Edit("alex"), open.Page.Click("robin"));
+        }
+        else
+        {
+            (ship, edit) = (open.Page.Click("robin"), open.Page.Edit("alex"));
+        }
+
+        foreach (var answersShip in new[] { shipLast == lastReadsFirst, shipLast != lastReadsFirst })
+        {
+            if (answersShip)
+            {
+                open.Page.Held[_robin].SetResult(["Robins group"]);
+                await ship;
+            }
+            else
+            {
+                open.Page.HeldFields.SetResult([]);
+                await edit;
+            }
+        }
+
+        Assert.Equal(shipLast ? 0 : 1, shown);
+        var html = await open.HtmlAsync();
+        if (shipLast)
+        {
+            AssertShows(html, _robin, "robin", "Robins group", "alex");
+        }
+        else
+        {
+            Assert.DoesNotContain("Robins group", html, StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     [InlineData("level")]
+    [InlineData("half the level")]
     [InlineData("session")]
     [InlineData("disabled")]
     public async Task Somebody_who_just_lost_their_rights_opens_nobody_on_a_page_that_was_already_open(string lost)
@@ -174,6 +229,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         await _test.WithDbAsync(db => lost switch
         {
             "level" => db.Users.Where(u => u.Id == _alexHere.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.GroupId, GroupLevels.User), Ct),
+            "half the level" => db.Users.Where(u => u.Id == _alexHere.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.GroupId, GroupLevels.CoAdmin), Ct),
             "disabled" => db.Users.Where(u => u.Id == _alexHere.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct),
             _ => db.Sessions.Where(s => s.UserId == _alexHere.Id).ExecuteDeleteAsync(Ct),
         });
@@ -181,7 +237,39 @@ public sealed class ShipDockedTests : IAsyncLifetime
         await open.Page.Click("robin");
 
         Assert.DoesNotContain($"data-dock-subject=\"{_robin}\"", await open.HtmlAsync(), StringComparison.Ordinal);
-        Assert.Equal(HomePort.Web.Components.Admin.AdminPage.SignedOutMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
+        Assert.Equal(lost == "half the level" ? HomePort.Web.Components.Admin.AdminPage.ChangedMessage : HomePort.Web.Components.Admin.AdminPage.SignedOutMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
+    }
+
+    /// <summary>A link such as <c>?person=12</c> while SHIP's window is open about somebody else, or still on its way.</summary>
+    [Theory]
+    [InlineData(GroupLevels.Admin)]
+    [InlineData(GroupLevels.CoAdmin)]
+    [InlineData(GroupLevels.User)]
+    public async Task A_link_to_somebody_closes_the_window_about_somebody_else(int level)
+    {
+        await using var open = await OpenUsersAsync();
+        await open.Page.Click("alex");
+        AssertShows(await open.HtmlAsync(), _alex, "alex", "Family", "nobody else");
+        open.Page.Held = [];
+        var late = open.Page.Click("alex");
+        var answer = open.Page.Held[_alex];
+        open.Page.Held = null;
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == _alexHere.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.GroupId, level), Ct));
+
+        await open.Page.Follow("robin");
+        answer.SetResult(["Alexs group"]);
+        await late;
+
+        var html = await open.HtmlAsync();
+        if (level == GroupLevels.Admin)
+        {
+            AssertShows(html, _robin, "robin", "Family", "Alexs group");
+        }
+        else
+        {
+            Assert.Matches("<h2 id=\"hp-ship-card-name\"[^>]*></h2>", html);
+            Assert.DoesNotContain("data-dock-subject=", html, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -236,6 +324,21 @@ public sealed class ShipDockedTests : IAsyncLifetime
         public Dictionary<Guid, TaskCompletionSource<List<string>?>>? Held { get; set; }
 
         public Task Click(string username) => InvokeAsync(() => OpenShipAsync(_rows.Single(r => r.User.Username == username)));
+
+        public TaskCompletionSource<Dictionary<string, string>>? HeldFields { get; set; }
+
+        public Task Edit(string username) => InvokeAsync(() => EditAsync(_rows.Single(r => r.User.Username == username).User));
+
+        private protected override Task<Dictionary<string, string>> ManagedFieldsOfAsync(int id) => HeldFields?.Task ?? base.ManagedFieldsOfAsync(id);
+
+        // As the browser does it: the link, and then the list's own address again.
+        public Task Follow(string username) => InvokeAsync(async () =>
+        {
+            PersonQuery = _rows.Single(r => r.User.Username == username).User.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OnParametersSet();
+            PersonQuery = null;
+            await OnAfterRenderAsync(firstRender: false);
+        });
 
         public Task WindowClosedAsync(int opened) => InvokeAsync(() => _card!.ClosedAsync(opened));
 
