@@ -253,17 +253,24 @@ public sealed class SecondStepNotNowTests : IDisposable
     [InlineData("oidc", "{", false)]
     [InlineData("oidc", """{"enabled":"perhaps"}""", false)]
     [InlineData("oidc.keycloak", "{", false)]
-    [InlineData("shipDirectory", "{", false)]
+    [InlineData("shipDirectory", "{", false, true)]
+    [InlineData("shipDirectory", "{", true)]
     [InlineData("oidc.authentik", "{", true)]
     [InlineData("known-issuer.keycloak", "{", true)]
     [InlineData("oidc", "null", false)]
     [InlineData("oidc.keycloak", "null", false)]
-    [InlineData("shipDirectory", "null", false)]
+    [InlineData("shipDirectory", "null", false, true)]
+    [InlineData("shipDirectory", "null", true)]
     [InlineData("oidc.keycloak", """{"enabled":true,"clientId":null,"discoveryUrl":"DISCOVERY"}""", false)]
     [InlineData("oidc.authentik", "null", true)]
     [InlineData("known-issuer.keycloak", "null", true)]
-    public async Task Settings_that_cant_be_read_take_nobodys_second_step(string section, string json, bool has)
+    public async Task Settings_that_cant_be_read_take_nobodys_second_step(string section, string json, bool has, bool localAccount = false)
     {
+        if (localAccount)
+        {
+            await _test.AddUserAsync("emergency", GroupLevels.Admin, change: u => u.IsLocalAccount = true);
+        }
+
         var user = await AdminAsync("keycloak", FakeIdp.Issuer, GroupLevels.Admin);
         await SaveAsync("keycloak");
         Assert.Equal(SecondStep.Has, await StateAsync(user));
