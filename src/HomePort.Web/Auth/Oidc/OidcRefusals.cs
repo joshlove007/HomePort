@@ -20,46 +20,41 @@ internal static class OidcRefusals
     public static async Task<OidcSignInException> ForAnswerAsync(HttpContext http, string providerId, bool noSecondStep, OidcPending? started)
     {
         string error = http.Request.Query["error"].ToString(), description = http.Request.Query["error_description"].ToString();
-        var said = OidcErrors.ForLog(error, description);
         var store = http.RequestServices.GetRequiredService<SettingsStore>();
         var config = await OidcConfig.LoadAsync(store, http.RequestAborted);
         if (!config.IsUsable(providerId) || OidcPresets.Find(providerId) is not { } preset)
         {
-            return new(OidcErrors.ForAuthorizeError(error, null, OidcErrors.Unnamed), said);
+            return OidcErrors.Answered(OidcErrorPlace.Link, OidcSender.Unknown, error, description);
         }
 
         var provider = config.GetProvider(providerId);
-        var (isShip, name) = await NameAsync(http, config, preset, provider);
-        if (isShip && noSecondStep)
+        var from = await WhoAsync(http, config, preset, provider);
+        if (from.Ship && noSecondStep)
         {
-            var setUp = await SetUpInShipAsync(http, preset, provider, name);
-            return new(OidcAssurance.NoSecondStepInShip(name, canOpen: setUp is not null, linking: started?.LinkUserId is not null))
+            var setUp = await SetUpInShipAsync(http, preset, provider, from.Name);
+            return new(OidcAssurance.NoSecondStepInShip(from.Name, canOpen: setUp is not null, linking: started?.LinkUserId is not null))
             {
-                ProviderSaid = said,
+                ProviderSaid = OidcErrors.ForLog(error, description),
                 SetUp = setUp,
                 SignInAgain = StartAgain(providerId, started?.ReturnUrl),
             };
         }
 
-        return new(OidcErrors.ForAuthorizeError(error, preset.IsEntra && started is not null ? description : null, name, isShip), said);
+        return OidcErrors.Answered(started is null ? OidcErrorPlace.Link : OidcErrorPlace.Callback, from, error, description);
     }
 
     /// <summary>A sign-in couldn't even start: the provider didn't answer, or its address is set up wrong.</summary>
     public static async Task<OidcSignInException> ForStartAsync(HttpContext http, string providerId, Exception cause, string? returnUrl)
     {
         var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
-        var (_, name) = await NameAsync(http, config, OidcPresets.Find(providerId)!, config.GetProvider(providerId));
-        var problem = cause is OidcConfigurationException
-            ? new OidcProblem(cause.Message)
-            : new OidcProblem($"{name} can't be reached right now. Try again in a moment.", $"Check that {name} is running and that HomePort's server can reach it.");
-        return new OidcProviderUnreachableException(problem, null) { SignInAgain = StartAgain(providerId, returnUrl) };
+        return OidcErrors.NoAnswer(cause, await WhoAsync(http, config, OidcPresets.Find(providerId)!, config.GetProvider(providerId)), StartAgain(providerId, returnUrl));
     }
 
     /// <summary>A second step is required and nothing could prove one.</summary>
     public static async Task<OidcSignInException> ForSecondStepAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider, bool followsShip, string? returnUrl)
     {
         var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
-        var (isShip, name) = await NameAsync(http, config, preset, provider);
+        var (name, isShip, _) = await WhoAsync(http, config, preset, provider);
         // Only where SHIP's second step would count.
         var setUp = isShip && (followsShip || provider.TrustProviderTwoFactor) ? await SetUpInShipAsync(http, preset, provider, name) : null;
         return new(OidcAssurance.RefusalMessage(provider, name, followsShip))
@@ -69,14 +64,14 @@ internal static class OidcRefusals
         };
     }
 
-    // SHIP set up by hand through another provider is still SHIP, as on the sign-in page.
-    private static async Task<(bool IsShip, string Name)> NameAsync(HttpContext http, OidcConfig config, OidcPreset preset, OidcProviderSettings provider)
+    /// <summary>Who <paramref name="preset"/> is to the people reading about it. SHIP set up by hand through another provider is still SHIP, as on the sign-in page.</summary>
+    public static async Task<OidcSender> WhoAsync(HttpContext http, OidcConfig config, OidcPreset preset, OidcProviderSettings provider)
     {
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
         var isShip = preset.Id == OidcPresets.Ship ||
                      (await ShipMode.ProviderIdsAsync(db, http.RequestAborted)).Contains(preset.Id) ||
                      ShipSignIn.Find(config, await ShipSignIn.AddressesAsync(db, http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted)) == preset;
-        return (isShip, isShip && string.IsNullOrWhiteSpace(provider.Name) ? "SHIP" : preset.NameFor(provider));
+        return new(isShip && string.IsNullOrWhiteSpace(provider.Name) ? "SHIP" : preset.NameFor(provider), isShip, preset.IsEntra);
     }
 
     /// <summary>

@@ -45,16 +45,6 @@ public sealed class OidcRecheckTests : IDisposable
         Assert.True(attempts.TryStart("one", now.AddMinutes(15)));
     }
 
-    [Theory]
-    [InlineData("server_error", true)]
-    [InlineData("temporarily_unavailable", true)]
-    [InlineData("login_required", false)]
-    [InlineData("interaction_required", false)]
-    [InlineData("consent_required", false)]
-    [InlineData("account_selection_required", false)]
-    [InlineData("access_denied", false)]
-    public void Only_the_providers_own_trouble_keeps_the_session(string error, bool keeps) => Assert.Equal(keeps, OidcRecheck.KeepsSession(error));
-
     [Fact]
     public async Task Before_the_hours_are_up_nothing_happens()
     {

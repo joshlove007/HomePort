@@ -3,6 +3,8 @@ using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Oidc;
 
@@ -10,6 +12,10 @@ namespace HomePort.Tests.Oidc;
 public sealed class OidcErrorTests : IDisposable
 {
     private readonly OidcTestApp _test = new();
+
+    private static readonly OidcSender Other = new("Example ID");
+    private static readonly OidcSender Ship = new("SHIP", Ship: true);
+    private static readonly OidcSender Entra = new("Microsoft Entra ID", Entra: true);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,14 +34,22 @@ public sealed class OidcErrorTests : IDisposable
     [MemberData(nameof(Codes))]
     public void Every_standard_code_says_what_to_do(string code)
     {
-        const string raw = "Call 555-0100";
-        OidcProblem[] problems =
-        [
-            OidcErrors.ForAuthorizeError(code, raw, "Example ID"), OidcErrors.ForAuthorizeError(code, raw, "SHIP", ship: true), OidcErrors.ForTokenError(code, raw, [], false, "Example ID"),
-        ];
+        // One function for every place and every provider: the same code means the same in each.
+        var answers = from place in Enum.GetValues<OidcErrorPlace>()
+                      from sender in new[] { Other, Ship, Entra, OidcSender.Unknown }
+                      select (place, sender, problem: OidcErrors.Answered(place, sender, code, "Call 555-0100"));
+        var everybody = code is not ("access_denied" or "login_required" or "interaction_required" or "account_selection_required" or "consent_required" or
+            "unmet_authentication_requirements" or "invalid_grant");
 
-        Assert.All(problems, problem =>
+        Assert.All(answers, answer =>
         {
+            var problem = answer.problem;
+            Assert.Equal(everybody, problem.StopsEverybody);
+            Assert.Equal(code is "server_error" or "temporarily_unavailable", problem is OidcProviderUnreachableException);
+            Assert.Equal($"{code}: Call 555-0100", problem.ProviderSaid);
+            Assert.EndsWith($"(The provider sent: {code}: Call 555-0100)", problem.LogText, StringComparison.Ordinal);
+            Assert.Equal(answer.sender.Ship && code == "temporarily_unavailable", problem.Message.Contains("can't reach the directory", StringComparison.Ordinal));
+            Assert.DoesNotMatch("[a-z,] The identity provider", problem.Message + problem.ForAdmins);
             Assert.DoesNotContain("doesn't know", problem.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("555-0100", problem.Message + problem.ForAdmins, StringComparison.Ordinal);
             Assert.DoesNotContain(code, problem.Message + problem.ForAdmins, StringComparison.Ordinal);
@@ -119,15 +133,86 @@ public sealed class OidcErrorTests : IDisposable
     }
 
     [Theory]
-    [InlineData("server_error", true)]
-    [InlineData("invalid_client", true)]
-    [InlineData("invalid_grant", false)]
-    [InlineData("unmet_authentication_requirements", false)]
-    [InlineData("access_denied", false)]
-    public void Only_what_stops_everybody_counts_as_that(string code, bool everybody)
+    [InlineData(65001, "needs consent")]
+    [InlineData(50105, "isn't assigned")]
+    [InlineData(7000222, "client secret has expired")]
+    [InlineData(700027, "HomePort's certificate")]
+    public void Microsofts_codes_only_count_from_entra_and_never_from_a_link(int number, string words)
     {
-        Assert.Equal(everybody, OidcErrors.ForAuthorizeError(code, null, "SHIP", ship: true).StopsEverybody);
-        Assert.Equal(everybody, OidcErrors.ForTokenError(code, null, [], false, "SHIP").StopsEverybody);
+        foreach (var place in Enum.GetValues<OidcErrorPlace>())
+        {
+            foreach (var sender in new[] { Other, Ship, Entra, OidcSender.Unknown })
+            {
+                var counts = sender == Entra && place != OidcErrorPlace.Link;
+                Assert.Equal(counts, OidcErrors.Answered(place, sender, "invalid_request", $"AADSTS{number}: x").Message.Contains(words, StringComparison.Ordinal));
+                Assert.Equal(counts, OidcErrors.Answered(place, sender, "invalid_request", null, [number]).Message.Contains(words, StringComparison.Ordinal));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void No_answer_is_either_down_or_set_up_wrong(bool ship)
+    {
+        var sender = ship ? Ship : Other;
+        foreach (var cause in new Exception[] { new HttpRequestException("cause"), new System.Text.Json.JsonException("cause"), new TaskCanceledException("cause") })
+        {
+            var down = Assert.IsType<OidcProviderUnreachableException>(OidcErrors.NoAnswer(cause, sender));
+            Assert.Equal($"{sender.Name} can't be reached right now. Try again in a moment. (cause)", down.LogText);
+            Assert.True(down.StopsEverybody);
+        }
+
+        foreach (var cause in new Exception[] { OidcConfigurationException.Missing("jwks_uri"), new InvalidOperationException("cause"), new UriFormatException("cause") })
+        {
+            var wrong = Assert.IsType<OidcSignInException>(OidcErrors.NoAnswer(cause, sender));
+            Assert.StartsWith(sender.Name + " isn't set up right", wrong.Message, StringComparison.Ordinal);
+            Assert.Equal(cause is OidcConfigurationException ? "The provider's discovery document is missing jwks_uri." : "HomePort's log has the error.", wrong.ForAdmins);
+            Assert.EndsWith($"({cause.Message})", wrong.LogText, StringComparison.Ordinal);
+            Assert.True(wrong.StopsEverybody);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_missing_field_at_the_provider_isnt_called_unreachable(bool linking)
+    {
+        _test.Idp.JwksUri = string.Empty;
+        await _test.ConfigureAsync("ship");
+        var person = await _test.AddUserAsync("ann", GroupLevels.User);
+        using var client = linking ? await _test.SignedInClientAsync(person) : _test.Client();
+        client.DefaultRequestHeaders.Add("Accept", "text/html");
+        var session = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleOrDefaultAsync(Ct));
+        var start = linking
+            ? "/oidc/ship/link?ticket=" + OidcLinkTickets.Issue(_test.App.Services.GetRequiredService<IMemoryCache>(), session!, await _test.StampAsync(person.Id), "ship")
+            : "/api/v2/oidc/ship/authorize";
+
+        var page = WebUtility.HtmlDecode(await client.GetStringAsync(new Uri(start, UriKind.Relative), Ct));
+
+        Assert.Contains("SHIP isn't set up right for HomePort", page, StringComparison.Ordinal);
+        Assert.Contains("For Admins: The provider's discovery document is missing jwks_uri.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("can't be reached", page, StringComparison.Ordinal);
+
+        // Fixed at the provider: it works at once.
+        _test.Idp.JwksUri = FakeIdp.Issuer + "/jwks";
+        await OidcTestApp.StartAsync(_test.Client(), "ship");
+    }
+
+    [Theory]
+    // Another provider's token address never gets Microsoft's advice, and SHIP's gets SHIP's own.
+    [InlineData("keycloak", """{"error":"invalid_grant","error_description":"AADSTS7000222: x","error_codes":[7000222]}""", "didn't accept this sign-in any more")]
+    [InlineData("entra", """{"error":"invalid_client","error_description":"AADSTS7000222: x","error_codes":[7000222]}""", "client secret has expired")]
+    [InlineData("ship", """{"error":"temporarily_unavailable"}""", "SHIP can't reach the directory right now.")]
+    [InlineData("keycloak", """{"error":"temporarily_unavailable"}""", "is too busy or down for maintenance right now.")]
+    public async Task The_token_address_says_whose_it_is(string provider, string answer, string expected)
+    {
+        await _test.ConfigureAsync(provider);
+        _test.Idp.TokenError = (HttpStatusCode.BadRequest, answer);
+        using var client = _test.Client();
+        using var response = await _test.SignInAsync(client, provider);
+
+        Assert.Contains(expected, WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
     }
 
     [Theory]

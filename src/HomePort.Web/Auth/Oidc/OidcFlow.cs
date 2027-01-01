@@ -45,17 +45,17 @@ internal static partial class OidcFlow
     public static async Task<string> StartAsync(
         HttpContext http, OidcPreset preset, OidcProviderSettings provider, string? returnUrl, int? linkUserId, OidcStartOptions? options = null)
     {
-        var discoveryUrl = preset.DiscoveryUrlFor(provider) ?? throw new InvalidOperationException("No discovery URL configured.");
+        var discoveryUrl = preset.DiscoveryUrlFor(provider) ?? throw new OidcConfigurationException("HomePort has no discovery URL for the provider.");
         if (string.IsNullOrWhiteSpace(provider.ClientId))
         {
-            throw new InvalidOperationException("No client id configured.");
+            throw new OidcConfigurationException("HomePort has no client ID for the provider.");
         }
 
         var oidc = http.RequestServices.GetRequiredService<OidcHttp>();
         var discovery = await oidc.GetDiscoveryAsync(discoveryUrl, fresh: false, http.RequestAborted);
         if (discovery.MissingField() is { } missing)
         {
-            throw new InvalidOperationException($"Discovery document missing: {missing}");
+            throw OidcConfigurationException.Missing(missing);
         }
 
         var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId,
@@ -548,25 +548,21 @@ internal static partial class OidcFlow
     internal static async Task<Redeemed> RedeemAsync(HttpContext http, OidcConfig config, OidcPreset preset, OidcProviderSettings provider, OidcPending pending, string code)
     {
         var cancellationToken = http.RequestAborted;
-        var name = preset.NameFor(provider);
+        Task<OidcSender> WhoAsync() => OidcRefusals.WhoAsync(http, config, preset, provider);
         var client = Client(http);
         OidcDiscovery discovery;
         try
         {
             discovery = await client.GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, cancellationToken);
         }
-        catch (OidcConfigurationException exception)
-        {
-            throw new OidcSignInException(exception.Message) { StopsEverybody = true };
-        }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            throw new OidcProviderUnreachableException($"{name}'s discovery document couldn't be read. Try again in a moment.");
+            throw OidcErrors.NoAnswer(exception, await WhoAsync());
         }
 
         if (discovery.MissingField() is { } missing)
         {
-            throw new OidcSignInException($"Discovery document missing: {missing}") { StopsEverybody = true };
+            throw OidcErrors.NoAnswer(OidcConfigurationException.Missing(missing), await WhoAsync());
         }
 
         var clientId = provider.ClientId.Trim();
@@ -580,7 +576,7 @@ internal static partial class OidcFlow
         };
         await AddClientAuthenticationAsync(http, preset, provider, discovery, form);
 
-        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, name, cancellationToken);
+        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
         var claims = idClaims;
         // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone. So does a provider with

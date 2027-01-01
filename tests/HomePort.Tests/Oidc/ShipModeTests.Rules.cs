@@ -447,6 +447,11 @@ public sealed partial class ShipModeTests
 
         using var down = await ErrorAsync(client, await StartConfirmAsync(), "temporarily_unavailable");
         Assert.Contains("confirm=down", down.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Contains(_test.Logs.Entries, entry => entry.Category.EndsWith(nameof(OidcConfirm), StringComparison.Ordinal) && entry.Message.Contains("(The provider sent: temporarily_unavailable", StringComparison.Ordinal));
+
+        // Nobody cancelled this one.
+        using var refused = await ErrorAsync(client, await StartConfirmAsync(), "invalid_client");
+        Assert.Contains("confirm=failed", refused.Headers.Location!.OriginalString, StringComparison.Ordinal);
 
         _test.Idp.TokenError = (HttpStatusCode.ServiceUnavailable, "oops");
         using var later = await BackAsync(client, await StartConfirmAsync());

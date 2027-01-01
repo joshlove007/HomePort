@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth.ShipDirectory;
@@ -21,6 +22,9 @@ internal class OidcSignInException(string message) : Exception(message)
     /// <summary>The provider's own words (<see cref="OidcErrors.ForLog"/>), for the log only.</summary>
     public string? ProviderSaid { get; init; }
 
+    /// <summary>What went wrong underneath, when the provider said nothing, for the log only.</summary>
+    public string? Detail { get; init; }
+
     /// <summary>Where to set up what's missing: an address HomePort has saved, never one from the request.</summary>
     public OidcPageLink? SetUp { get; init; }
 
@@ -30,12 +34,36 @@ internal class OidcSignInException(string message) : Exception(message)
     /// <summary>Nobody gets in with the provider right now. While HomePort follows SHIP, the page offers the Local account then.</summary>
     public bool StopsEverybody { get; init; }
 
-    public string LogText => string.IsNullOrEmpty(ProviderSaid) ? Message : $"{Message} (The provider sent: {ProviderSaid})";
+    public string LogText => !string.IsNullOrEmpty(ProviderSaid) ? $"{Message} (The provider sent: {ProviderSaid})"
+        : Detail is null ? Message : $"{Message} ({Detail})";
 }
 
 /// <summary>A message for the person signing in, and what an Admin can do about it.</summary>
 /// <param name="StopsEverybody">It isn't about this person: nobody gets in with the provider until it's over or fixed.</param>
 internal sealed record OidcProblem(string Message, string? ForAdmins = null, bool StopsEverybody = false);
+
+/// <summary>The provider an error came from.</summary>
+/// <param name="Name">What it's called, for the start of a sentence too.</param>
+/// <param name="Ship">It's SHIP, which says "temporarily unavailable" when its directory doesn't answer.</param>
+/// <param name="Entra">It's Microsoft Entra, so Microsoft's own codes count.</param>
+internal sealed record OidcSender(string Name, bool Ship = false, bool Entra = false)
+{
+    /// <summary>A provider HomePort can't name.</summary>
+    public static OidcSender Unknown { get; } = new("The identity provider");
+}
+
+/// <summary>Where a provider's error reached HomePort.</summary>
+internal enum OidcErrorPlace
+{
+    /// <summary>In an address no sign-in of this browser waits for: anybody can make one up.</summary>
+    Link,
+
+    /// <summary>In the address, as the answer to what this browser started.</summary>
+    Callback,
+
+    /// <summary>From the token address.</summary>
+    Token,
+}
 
 /// <summary>A link on the page a failed sign-in ends on.</summary>
 internal sealed record OidcPageLink(string Url, string Text);
@@ -60,51 +88,65 @@ internal static partial class OidcErrors
     public const string NoUserInfo = "Failed to get user information";
     public const string CannotLink = "Failed to create or link user";
 
-    /// <summary>A provider HomePort can't name, at the start of a sentence.</summary>
-    public const string Unnamed = "The identity provider";
-
-    /// <summary>What to say about an <c>error</c> the identity provider sent to the callback.</summary>
-    /// <param name="description">
-    /// Microsoft Entra's, for a sign-in this browser started; null for anybody else. It comes from the address, so it never
-    /// gets on the page: only the codes in it that HomePort knows count.
-    /// </param>
-    /// <param name="provider">What the provider is called, for the start of a sentence too.</param>
-    /// <param name="ship">It's SHIP, which says "temporarily unavailable" when its directory doesn't answer.</param>
-    public static OidcProblem ForAuthorizeError(string error, string? description, string provider, bool ship = false) => error switch
+    /// <summary>
+    /// What an error answer from a provider means, wherever it came in: what people read, what Admins can do, what the log
+    /// gets, and whether it stops everybody. An <see cref="OidcProviderUnreachableException"/> when it's worth trying later.
+    /// </summary>
+    /// <param name="description">Never gets on the page: only the codes in it that HomePort knows count, and only Microsoft Entra's.</param>
+    /// <param name="trouble">The answer itself (its status, or no JSON) already says the provider is having trouble.</param>
+    public static OidcSignInException Answered(
+        OidcErrorPlace place, OidcSender from, string? error, string? description,
+        IReadOnlyCollection<long>? codes = null, bool usesCertificate = false, bool trouble = false)
     {
-        _ when HasCode(description, 65001) =>
-            new("The app registration needs consent before you can sign in. An admin has to grant consent for its permissions in Microsoft Entra ID."),
-        _ when HasCode(description, 50105) =>
-            new("Your account isn't assigned to HomePort's app registration. Ask an admin to assign you to it."),
-        _ when HasCode(description, 7000222) => new(ClientSecretExpired, StopsEverybody: true),
-        _ when provider == Unnamed && Explain(error, provider, ship) is var problem =>
-            problem with { Message = MidSentence(problem.Message), ForAdmins = problem.ForAdmins is null ? null : MidSentence(problem.ForAdmins) },
-        _ => Explain(error, provider, ship),
-    };
-
-    /// <summary>What to say about an error answer from the token endpoint.</summary>
-    public static OidcProblem ForTokenError(string? error, string? description, IReadOnlyCollection<long> codes, bool usesCertificate, string provider)
-    {
-        if (codes.Contains(7000222) || HasCode(description, 7000222))
+        var problem = from.Entra && place != OidcErrorPlace.Link ? ForMicrosoft(from.Name, code => codes?.Contains(code) == true || HasCode(description, code)) : null;
+        if (problem is null && place == OidcErrorPlace.Token && (error == "invalid_client" || (from.Entra && (codes?.Contains(7000215) == true || HasCode(description, 7000215)))))
         {
-            return new(ClientSecretExpired, StopsEverybody: true);
-        }
-
-        if (codes.Contains(700027) || HasCode(description, 700027))
-        {
-            return new($"{provider} didn't accept HomePort's certificate. Upload the certificate from HomePort's single sign-on settings to the app registration.", StopsEverybody: true);
-        }
-
-        if (codes.Contains(7000215) || HasCode(description, 7000215) || error == "invalid_client")
-        {
-            return new(usesCertificate
-                ? $"{provider} rejected HomePort's client ID or certificate. Check the client ID and that the certificate is uploaded to the app registration."
-                : $"{provider} rejected HomePort's client ID or secret. Check them in the single sign-on settings.", StopsEverybody: true);
+            problem = new(usesCertificate
+                ? $"{from.Name} rejected HomePort's client ID or certificate. Check the client ID and that the certificate is uploaded to the app registration."
+                : $"{from.Name} rejected HomePort's client ID or secret. Check them in the single sign-on settings.", StopsEverybody: true);
         }
 
         // No error code at all is a maintenance or proxy page, not the provider's verdict.
-        return Explain(string.IsNullOrEmpty(error) ? "server_error" : error, provider, ship: false);
+        problem ??= Explain(string.IsNullOrEmpty(error) ? "server_error" : error, from.Name, from.Ship);
+        if (from == OidcSender.Unknown)
+        {
+            problem = problem with { Message = MidSentence(problem.Message), ForAdmins = problem.ForAdmins is null ? null : MidSentence(problem.ForAdmins) };
+        }
+
+        var said = ForLog(error, description);
+        return trouble || error is "server_error" or "temporarily_unavailable" ? new OidcProviderUnreachableException(problem, said) : new OidcSignInException(problem, said);
     }
+
+    /// <summary>
+    /// The provider's answer didn't even come: it can't be reached, or what HomePort knows about it (its settings, its
+    /// discovery document) can't work, which trying again doesn't change.
+    /// </summary>
+    /// <param name="signInAgain">See <see cref="OidcSignInException.SignInAgain"/>.</param>
+    public static OidcSignInException NoAnswer(Exception cause, OidcSender from, string? signInAgain = null) =>
+        cause is HttpRequestException or JsonException or OperationCanceledException
+            ? new OidcProviderUnreachableException(
+                new($"{from.Name} can't be reached right now. Try again in a moment.", $"Check that {from.Name} is running and that HomePort's server can reach it."), null)
+            {
+                Detail = cause.Message,
+                SignInAgain = signInAgain,
+            }
+            : new OidcSignInException(
+                new OidcProblem(
+                    $"{from.Name} isn't set up right for HomePort, so signing in with it doesn't work right now. Ask an Admin to fix it.",
+                    cause is OidcConfigurationException ? cause.Message : "HomePort's log has the error.",
+                    StopsEverybody: true), null)
+            {
+                Detail = cause.Message,
+                SignInAgain = signInAgain,
+            };
+
+    // Microsoft Entra's own codes (AADSTS...), where they say more than the standard one next to them.
+    private static OidcProblem? ForMicrosoft(string provider, Func<long, bool> has) =>
+        has(65001) ? new("The app registration needs consent before you can sign in. An admin has to grant consent for its permissions in Microsoft Entra ID.")
+        : has(50105) ? new("Your account isn't assigned to HomePort's app registration. Ask an admin to assign you to it.")
+        : has(7000222) ? new("The client secret has expired. Create a new one in the app registration and enter it in HomePort's single sign-on settings.", StopsEverybody: true)
+        : has(700027) ? new($"{provider} didn't accept HomePort's certificate. Upload the certificate from HomePort's single sign-on settings to the app registration.", StopsEverybody: true)
+        : null;
 
     /// <summary>The standard error codes of OAuth 2.0 (RFC 6749) and OpenID Connect (Core 3.1.2.6), in words that say what to do.</summary>
     private static OidcProblem Explain(string error, string provider, bool ship) => error switch
@@ -274,10 +316,8 @@ internal static partial class OidcErrors
             await Results.Content(html, "text/html; charset=utf-8", statusCode: StatusCodes.Status200OK).ExecuteAsync(http);
         }
     }
-    private static string MidSentence(string text) => text.Replace(" " + Unnamed, " the identity provider", StringComparison.Ordinal);
 
-    private const string ClientSecretExpired =
-        "The client secret has expired. Create a new one in the app registration and enter it in HomePort's single sign-on settings.";
+    private static string MidSentence(string text) => text.Replace(" " + OidcSender.Unknown.Name, " the identity provider", StringComparison.Ordinal);
 
     private static bool HasCode(string? description, long code) =>
         description is not null && AadstsCode().Matches(description).Any(m => m.Groups[1].Value == code.ToString(CultureInfo.InvariantCulture));

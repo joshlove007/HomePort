@@ -53,7 +53,11 @@ internal sealed record OidcDiscovery(
 }
 
 /// <summary>A provider set up in a way HomePort refuses to use. The message says what to fix.</summary>
-internal sealed class OidcConfigurationException(string message) : InvalidOperationException(message);
+internal sealed class OidcConfigurationException(string message) : InvalidOperationException(message)
+{
+    /// <summary>The provider answers, but its discovery document has no <paramref name="field"/>.</summary>
+    public static OidcConfigurationException Missing(string field) => new($"The provider's discovery document is missing {field}.");
+}
 
 /// <summary>What the token endpoint returned. Never log it.</summary>
 internal sealed record OidcTokens(string IdToken, string? AccessToken)
@@ -112,7 +116,12 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             throw new OidcConfigurationException($"The discovery document's {insecure} must be an https address {HttpsOnly}.");
         }
 
-        cache.Set(key, discovery, CacheFor);
+        // One nobody can sign in with is read again next time, so fixing it at the provider helps right away.
+        if (discovery.MissingField() is null)
+        {
+            cache.Set(key, discovery, CacheFor);
+        }
+
         return discovery;
     }
 
@@ -210,7 +219,8 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     }
 
     /// <summary>Redeems the authorization code. Failures become a readable <see cref="OidcSignInException"/>.</summary>
-    public async Task<OidcTokens> ExchangeCodeAsync(string tokenEndpoint, IEnumerable<KeyValuePair<string, string>> form, bool usesCertificate, string provider, CancellationToken cancellationToken)
+    /// <param name="who">Who the provider is, asked only when something goes wrong.</param>
+    public async Task<OidcTokens> ExchangeCodeAsync(string tokenEndpoint, IEnumerable<KeyValuePair<string, string>> form, bool usesCertificate, Func<Task<OidcSender>> who, CancellationToken cancellationToken)
     {
         RequireSecure(tokenEndpoint, "token_endpoint");
         HttpResponseMessage response;
@@ -222,7 +232,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogUnreachable(logger, exception, "token endpoint");
-            throw new OidcProviderUnreachableException($"{provider} can't be reached right now. Try again in a moment.");
+            throw OidcErrors.NoAnswer(exception, await who());
         }
 
         using (response)
@@ -233,19 +243,17 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
                 var error = body is { ValueKind: JsonValueKind.Object } e ? e : default;
                 var code = StringOf(error, "error");
                 var description = StringOf(error, "error_description");
-                var problem = OidcErrors.ForTokenError(code, description, CodesOf(error), usesCertificate, provider);
-                var said = OidcErrors.ForLog(code, description);
                 // The provider having trouble is worth trying again later (a re-check keeps the session meanwhile); an answer
                 // that isn't JSON at all is a maintenance or proxy page, not the provider's verdict.
                 var trouble = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests ||
-                              code is "server_error" or "temporarily_unavailable" || body is not { ValueKind: JsonValueKind.Object };
-                throw trouble ? new OidcProviderUnreachableException(problem, said) : new OidcSignInException(problem, said);
+                              body is not { ValueKind: JsonValueKind.Object };
+                throw OidcErrors.Answered(OidcErrorPlace.Token, await who(), code, description, CodesOf(error), usesCertificate, trouble);
             }
 
             var idToken = StringOf(json, "id_token");
             if (string.IsNullOrEmpty(idToken))
             {
-                throw new OidcSignInException($"{provider} sent no ID token, so HomePort can't tell who you are. Ask an Admin to check that the scopes in the single sign-on settings include openid.") { StopsEverybody = true };
+                throw new OidcSignInException($"{(await who()).Name} sent no ID token, so HomePort can't tell who you are. Ask an Admin to check that the scopes in the single sign-on settings include openid.") { StopsEverybody = true };
             }
 
             return new OidcTokens(idToken, StringOf(json, "access_token"));

@@ -75,9 +75,6 @@ internal static partial class OidcRecheck
     internal static bool IsDue(DateTime checkedAt, int hours, DateTime now) =>
         hours > 0 && ClockAhead.HasPassed(TimeSpan.FromHours(Math.Min(hours, OidcProviderSettings.MaxRecheckHours)), checkedAt, now);
 
-    /// <summary>Whether the provider's <c>error</c> keeps the session (it's having trouble) rather than ending it.</summary>
-    internal static bool KeepsSession(string error) => error is "server_error" or "temporarily_unavailable";
-
     private static async Task<string?> StartIfDueAsync(HttpContext http)
     {
         if (CurrentUser.From(http).SessionId is not { } sessionId)
@@ -163,9 +160,15 @@ internal static partial class OidcRecheck
         var provider = config.GetProvider(providerId);
         if (query["error"].ToString() is { Length: > 0 } error)
         {
-            return KeepsSession(error)
-                ? Results.Redirect(returnUrl)
-                : await EndAsync(http, providerId, sessionId, userId, $"the provider answered {Sanitize(error)}", returnUrl);
+            var refused = OidcErrors.Answered(OidcErrorPlace.Callback, await OidcRefusals.WhoAsync(http, config, preset, provider), error, query["error_description"]);
+            if (refused is OidcProviderUnreachableException)
+            {
+                LogKept(Logger(http), providerId, refused.LogText);
+                return Results.Redirect(returnUrl);
+            }
+
+            LogRefused(Logger(http), providerId, refused.LogText);
+            return await EndAsync(http, providerId, sessionId, userId, $"the provider answered {Sanitize(error)}", returnUrl);
         }
 
         if (query["code"].ToString() is not { Length: > 0 } code)
@@ -189,7 +192,7 @@ internal static partial class OidcRecheck
         catch (OidcSignInException exception)
         {
             LogRefused(Logger(http), providerId, exception.LogText);
-            return await EndAsync(http, providerId, sessionId, userId, exception.ProviderSaid is { Length: > 0 } said ? $"the provider answered {said}" : exception.Message, returnUrl);
+            return await EndAsync(http, providerId, sessionId, userId, exception.ProviderSaid is { Length: > 0 } said ? $"the provider answered {said}" : exception.LogText, returnUrl);
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;

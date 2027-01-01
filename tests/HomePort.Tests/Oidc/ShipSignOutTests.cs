@@ -340,7 +340,7 @@ public sealed partial class ShipSignOutTests : IDisposable
         Assert.Equal(prompt, Prompt(authorize));
         using var cancelled = await AnswerAsync(client, authorize, "access_denied");
 
-        Assert.Contains("Sign-in was cancelled or denied.", await cancelled.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains(asked == "the second step" ? "SHIP didn't confirm one." : "Sign-in was cancelled or denied.", WebUtility.HtmlDecode(await cancelled.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
         Assert.DoesNotContain("data-auto-redirect", await client.GetStringAsync(new Uri("/signin", UriKind.Relative), Ct), StringComparison.Ordinal);
     }
 

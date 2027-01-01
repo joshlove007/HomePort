@@ -24,6 +24,8 @@ internal static partial class OidcShipStep
 
     private const string Unreachable = "SHIP can't be reached right now.";
 
+    private const string NotSetUp = "SHIP isn't set up right for HomePort. Ask an Admin to look in HomePort's log.";
+
     private const string CantAsk = "This SHIP can't be asked for a second step. Updating SHIP can fix that.";
 
     /// <summary>Whether SHIP's second step could stand in for the code <paramref name="entry"/> waits for: HomePort follows the SHIP they signed in with.</summary>
@@ -66,7 +68,7 @@ internal static partial class OidcShipStep
             or OidcConfigurationException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogFailed(Logger(http), providerId, exception.Message);
-            return Page(http, Unreachable, key);
+            return Page(http, OidcErrors.NoAnswer(exception, new("SHIP", Ship: true)) is OidcProviderUnreachableException ? Unreachable : NotSetUp, key);
         }
     }
 
@@ -103,7 +105,7 @@ internal static partial class OidcShipStep
         }
 
         return Page(http, error is "temporarily_unavailable" or "server_error"
-            ? OidcErrors.ForAuthorizeError(error, null, "SHIP", ship: true).Message
+            ? OidcErrors.Answered(OidcErrorPlace.Callback, new("SHIP", Ship: true), error, null).Message
             : "SHIP didn't confirm a second step for the account you're signing in to.", pending.SecondStepKey);
     }
 

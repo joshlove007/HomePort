@@ -330,8 +330,8 @@ public sealed class OidcSignInTests : IDisposable
     public async Task Provider_errors_are_explained()
     {
         await _test.ConfigureAsync();
-        _test.Idp.TokenError = (HttpStatusCode.Unauthorized, """{"error":"invalid_client","error_description":"AADSTS7000222: The provided client secret keys are expired.","error_codes":[7000222]}""");
-        var expired = await FailedSignInAsync();
+        _test.Idp.TokenError = (HttpStatusCode.Unauthorized, """{"error":"invalid_client","error_description":"The secret is wrong."}""");
+        var rejected = await FailedSignInAsync();
 
         await _test.ConfigureAsync("entra");
         using var client = _test.Client();
@@ -345,7 +345,7 @@ public sealed class OidcSignInTests : IDisposable
         using var crafted = await other.GetAsync(new Uri("/api/v2/oidc/keycloak/callback?error=x&error_description=Call+555-0100+for+help", UriKind.Relative), Ct);
         var craftedHtml = await crafted.Content.ReadAsStringAsync(Ct);
 
-        Assert.Contains("client secret has expired", expired, StringComparison.Ordinal);
+        Assert.Contains("client ID or secret", rejected, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, consent.StatusCode);
         Assert.Contains("needs consent", consentHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("555-0100", craftedHtml, StringComparison.Ordinal);
