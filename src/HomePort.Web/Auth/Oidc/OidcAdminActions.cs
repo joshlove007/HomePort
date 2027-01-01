@@ -270,10 +270,11 @@ internal static class OidcAdminActions
     /// write transaction, so the last-way check knows which other links work. Sessions signed in with it end too, the
     /// caller's included. For their own link <paramref name="confirmedStamp"/> is the account's security stamp when they
     /// confirmed it's them (<see cref="SignInProof"/>); without it nothing is removed. For another Admin's or Co-Admin's link
-    /// the caller confirms it's them with <paramref name="code"/>, as on the Users page.
+    /// the caller confirms it's them with <paramref name="code"/>, as on the Users page; <paramref name="asks"/> hears when they have to first.
     /// </summary>
     public static async Task<string?> RemoveLinkAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken, string? confirmedStamp = null, string? code = null)
+        IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken, string? confirmedStamp = null, string? code = null,
+        Action<ConfirmAsk>? asks = null)
     {
         var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
         return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
@@ -304,9 +305,9 @@ internal static class OidcAdminActions
                 return ConfirmFirst;
             }
 
-            if (link.UserId == caller.Id && GroupLevels.Allows(group, GroupLevels.CoAdmin) && await LastWayToConfirmAsync(services, caller, link.Provider, cancellationToken) is { } name)
+            if (link.UserId == caller.Id && GroupLevels.Allows(group, GroupLevels.CoAdmin) && await IsLastWayToConfirmAsync(services, caller, link.Provider, cancellationToken))
             {
-                return $"This is your last way to confirm sensitive actions. Sign out and back in with {name} first, then remove it.";
+                return "This is your last way to confirm changes that need a second step. Set up two-factor sign-in here first, then remove it.";
             }
 
             if (link.UserId == caller.Id &&
@@ -318,6 +319,11 @@ internal static class OidcAdminActions
             if (link.UserId != caller.Id && await UserFormSave.GuardAdminAsync(
                     services, caller, link.UserId, code, () => Task.FromResult<AdminError?>(null), cancellationToken) is { } unconfirmed)
             {
+                if (unconfirmed.Ask is { } ask)
+                {
+                    asks?.Invoke(ask);
+                }
+
                 return unconfirmed.Message;
             }
 
@@ -333,16 +339,11 @@ internal static class OidcAdminActions
         }, cancellationToken));
     }
 
-    /// <summary>
-    /// The provider's name when removing the caller's link to it would leave them nothing to confirm sensitive actions
-    /// with (<see cref="Confirmation"/> then stops asking) and its sign-in doesn't count for this session right now.
-    /// </summary>
-    private static async Task<string?> LastWayToConfirmAsync(IServiceProvider services, CurrentUser caller, string providerId, CancellationToken cancellationToken)
+    /// <summary>Whether removing the caller's link to it would leave them nothing to confirm the strongest changes with (<see cref="ConfirmNeed.SecondStep"/>).</summary>
+    private static async Task<bool> IsLastWayToConfirmAsync(IServiceProvider services, CurrentUser caller, string providerId, CancellationToken cancellationToken)
     {
         var status = await StepUp.StatusAsync(services, caller, cancellationToken);
-        return status.Required && !status.HasCode && status.Counting is null && status.CanConfirm.Count > 0 && status.CanConfirm.All(p => p.Id == providerId)
-            ? status.CanConfirm[0].Name
-            : null;
+        return status is { Required: true, HasCode: false, CanConfirm.Count: > 0 } && status.CanConfirm.All(p => p.Id == providerId);
     }
 
     private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>

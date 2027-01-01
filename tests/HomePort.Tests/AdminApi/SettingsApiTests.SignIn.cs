@@ -622,25 +622,9 @@ public sealed partial class SettingsApiTests
     [Fact]
     public async Task A_person_confirms_the_same_changes_as_on_the_page()
     {
-        const string Password = "correct horse battery";
-        var user = await _factory.AddUserAsync("sign-in-admin", GroupLevels.Admin);
-        await _factory.UpdateAsync(async db =>
-        {
-            var saved = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
-            saved.PasswordHash = LocalPasswords.Hash(saved, Password);
-            await db.SaveChangesAsync(Cancel);
-        });
-        using var client = await _factory.SignedInClientAsync(user);
-
-        async Task<(HttpStatusCode Status, string? Code)> SendAsync(string area, string body)
-        {
-            using var read = await client.GetAsync(Url(area), Cancel);
-            using var request = new HttpRequestMessage(HttpMethod.Patch, Url(area)) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            request.Headers.TryAddWithoutValidation("If-Match", read.Headers.ETag!.ToString());
-            await AntiforgeryAsync(client, request);
-            using var response = await client.SendAsync(request, Cancel);
-            return (response.StatusCode, (await ReadAsync(response)).TryGetProperty("code", out var code) ? code.GetString() : null);
-        }
+        await ConfirmSettingsAsync(Confirmed.EveryTime());
+        using var client = await PersonAsync();
+        Task<(HttpStatusCode Status, string? Code)> SendAsync(string area, string body) => SendAsPersonAsync(client, area, body);
 
         foreach (var (area, body) in new[]
         {
@@ -655,6 +639,102 @@ public sealed partial class SettingsApiTests
         // What nobody is asked for on the page either, and no entry about a token.
         Assert.Equal((HttpStatusCode.OK, null), await SendAsync("sign-in", """{"title":"Hello"}"""));
         Assert.Empty(await _factory.AuditAsync(SignInChanges.ByTokenAction));
+    }
+
+    [Fact]
+    public async Task A_person_is_asked_once_in_the_settings_hours_for_all_sign_in_areas()
+    {
+        using var client = await PersonAsync();
+        Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), await SendAsPersonAsync(client, Sso, """{"autoCreateUsers":false}"""));
+        Assert.Equal((HttpStatusCode.OK, null), await SendAsPersonAsync(client, Sso, $$"""{"autoCreateUsers":false,"currentPassword":"{{Password}}"}"""));
+        Assert.Equal((HttpStatusCode.OK, null), await SendAsPersonAsync(client, "sign-in", """{"maxLoginAttempts":9}"""));
+        Assert.Equal((HttpStatusCode.OK, null), await SendAsPersonAsync(client, Generic, """{"name":"Id"}"""));
+    }
+
+    [Fact]
+    public async Task Not_asking_people_changes_nothing_for_tokens_or_the_two_flags()
+    {
+        var settings = new StepUpSettings();
+        foreach (var group in Enum.GetValues<ConfirmGroup>())
+        {
+            settings.Choose(group, ConfirmChoice.Never);
+        }
+
+        await ConfirmSettingsAsync(settings);
+        using var client = await PersonAsync();
+        Assert.Equal((HttpStatusCode.OK, null), await SendAsPersonAsync(client, "sign-in", """{"maxLoginAttempts":9}"""));
+        Assert.Equal((HttpStatusCode.Conflict, "signin.gives-admin-rights"), await SendAsPersonAsync(client, "directory-groups", """{"enabled":true,"mappings":{"Staff":1}}"""));
+        Assert.Equal((HttpStatusCode.Conflict, "signin.changes-who-signs-in"),
+            await SendAsPersonAsync(client, Generic, """{"enabled":true,"discoveryUrl":"https://id.example.com","clientId":"home","clientSecret":"made-up"}"""));
+
+        // A token has nobody to ask, so neither the setting nor a password it sends stands in for admin:high.
+        var (token, _, _) = await SignInTokenAsync(high: false);
+        foreach (var body in new[] { """{"maxLoginAttempts":8}""", $$"""{"maxLoginAttempts":8,"currentPassword":"{{Password}}"}""" })
+        {
+            using var refused = await PatchAsync("sign-in", token, body, (await GetAsync("sign-in", token)).ETag);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        // And signin:write is still only for somebody with a second step.
+        var without = await _factory.AddUserAsync("no-second-step", GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var (created, error) = await Confirmed.TokenAsync(scope.ServiceProvider, without, "script", 1, SignInScopes, Cancel);
+        Assert.Null(created);
+        Assert.Equal("token.signin-needs-2fa", error?.Code);
+    }
+
+    [Fact]
+    public async Task How_HomePort_confirms_its_you_cant_be_changed_here()
+    {
+        await ConfirmSettingsAsync(Confirmed.EveryTime());
+        var before = await RawAsync(StepUpSettings.Section);
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        foreach (var field in typeof(StepUpSettings).GetProperties().Where(p => p.CanWrite).Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)))
+        {
+            foreach (var area in new[] { "sign-in", "directory", "directory-groups", Sso, Generic, "recovery" })
+            {
+                var (view, etag) = await GetAsync(area, token);
+                Assert.False(view.TryGetProperty(field, out _), $"{area} {field}");
+                using var refused = await PatchAsync(area, token, $$"""{"{{field}}":null}""", etag);
+                Assert.False(refused.IsSuccessStatusCode, $"{area} {field}");
+            }
+        }
+
+        foreach (var area in new[] { StepUpSettings.Section, "confirm" })
+        {
+            using var none = await PatchAsync(area, token, """{"ask":false}""", "\"x\"");
+            Assert.Equal(HttpStatusCode.NotFound, none.StatusCode);
+        }
+
+        Assert.Equal(before, await RawAsync(StepUpSettings.Section));
+    }
+
+    private const string Password = "correct horse battery";
+
+    private Task ConfirmSettingsAsync(StepUpSettings settings) =>
+        _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, settings, Cancel));
+
+    /// <summary>A signed-in Admin with a password and no second step.</summary>
+    private async Task<HttpClient> PersonAsync()
+    {
+        var user = await _factory.AddUserAsync("sign-in-admin", GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            var saved = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+            saved.PasswordHash = LocalPasswords.Hash(saved, Password);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return await _factory.SignedInClientAsync(user);
+    }
+
+    private static async Task<(HttpStatusCode Status, string? Code)> SendAsPersonAsync(HttpClient client, string area, string body)
+    {
+        using var read = await client.GetAsync(Url(area), Cancel);
+        using var request = new HttpRequestMessage(HttpMethod.Patch, Url(area)) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.TryAddWithoutValidation("If-Match", read.Headers.ETag!.ToString());
+        await AntiforgeryAsync(client, request);
+        using var response = await client.SendAsync(request, Cancel);
+        return (response.StatusCode, (await ReadAsync(response)).TryGetProperty("code", out var code) ? code.GetString() : null);
     }
 
     private static async Task<JsonElement> AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string code)

@@ -284,7 +284,7 @@ test('the error bar takes the focus itself, so typing on and Enter keep the page
   }
 });
 
-test('confirming in a new tab: a double click opens one, and a form only hears its own bad news', async () => {
+test('confirming in a window: a double click opens one, and a box only hears its own bad news', async () => {
   const channels = [];
   globalThis.BroadcastChannel = class { constructor() { channels.push(this); } close() {} };
   globalThis.document = Object.assign(new Element(), { removeEventListener() {} });
@@ -292,8 +292,8 @@ test('confirming in a new tab: a double click opens one, and a form only hears i
   const form = page => {
     const heard = [];
     const root = Object.assign(new Element(), { removeEventListener() {} });
-    listen(root, page, { invokeMethodAsync: async (_, result) => { heard.push(result); } });
-    const link = { closest: () => link };
+    listen(root, page, { invokeMethodAsync: async (method, result) => { if (method === 'ConfirmedElsewhereAsync') { heard.push(result); } } });
+    const link = { dataset: {}, closest: () => link };
     const click = detail => { const event = { target: link, detail }; root.dispatch('click', event); return event.prevented === true; };
     return { heard, click };
   };

@@ -204,16 +204,16 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.False((await Connect()).Succeeded);
         Assert.Null((await SavedAsync("Asked")).Tab);
 
-        Confirmed.Again(_fixture.Host.Services, admin);
+        // Confirmed once, for the setting's hours.
+        await Confirmed.ForHoursAsync(_fixture.Host.Services, admin, Ct);
         Assert.NotNull((await Start()).Url);
         var connected = await Connect();
         Assert.True(connected.Succeeded, connected.Message);
 
         // Newer files at the same address don't ask, another page there does.
-        await _fixture.Host.UpdateAsync(db => db.Sessions.Where(s => s.Id == admin.SessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Id, "asked-later"), Ct));
-        var later = admin with { SessionId = "asked-later" };
+        await Confirmed.HoursAreOverAsync(_fixture.Host.Services, admin.Id!.Value, Ct);
         Task<HomePort.Web.Admin.AdminError?> Use(string json) => InScopeAsync(services => DockConnect.UseManifestAsync(
-            services, later, connected.TabId!.Value, DockManifest.Parse(json, FakeDockApp.Origin, out _)!, Host, new HomePort.Web.Auth.Confirmation(null), Ct));
+            services, admin, connected.TabId!.Value, DockManifest.Parse(json, FakeDockApp.Origin, out _)!, Host, new HomePort.Web.Auth.Confirmation(null), Ct));
         var changed = System.Text.Json.Nodes.JsonNode.Parse(manifest.Json)!.AsObject();
         changed["version"] = "99.1";
         Assert.Null(await Use(changed.ToJsonString()));

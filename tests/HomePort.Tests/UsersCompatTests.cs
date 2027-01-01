@@ -357,6 +357,8 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         using var firstClient = await factory.SignedInClientAsync(first);
         using var secondClient = await factory.SignedInClientAsync(second);
 
+        var session = await factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == first.Id).Select(s => s.Id).SingleAsync());
+        await Confirmed.ForHoursAsync(factory.Services, new Web.Auth.CurrentUser(first.Id, first.Username, first.GroupId, session), TestContext.Current.CancellationToken);
         (await PutAsync(firstClient, $"/api/v2/users/{second.Id}", new { locked = 1 })).AssertSuccess("User info updated");
         // The locked admin is signed out, and even acting for them the guard counts no other usable admin.
         (await PutAsync(secondClient, $"/api/v2/users/{first.Id}", new { locked = 1 })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");

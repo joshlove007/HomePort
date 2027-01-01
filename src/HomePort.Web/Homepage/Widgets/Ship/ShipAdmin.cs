@@ -79,7 +79,7 @@ internal static class ShipAdmin
             typed = null;
         }
 
-        if ((ChangesConnection(stored, next) || !SecretStore.KeepsStored(typed)) && await call.ConfirmAsync(cancellationToken) is { } refused)
+        if ((ChangesConnection(stored, next) || !SecretStore.KeepsStored(typed)) && await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -144,7 +144,7 @@ internal static class ShipAdmin
             // Before the file is read or anything is sent, and committed first: SHIP's answer can take a while.
             if (ChangesConnection(stored, next) && await AdminWrite.RunAsync(call.Db, async () =>
                 {
-                    if (await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+                    if (await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)
                     {
                         return unconfirmed;
                     }

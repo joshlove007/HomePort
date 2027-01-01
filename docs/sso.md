@@ -208,7 +208,7 @@ with **Link my account** and **Unlink**. The buttons on the admin pages lead the
   linked before this session. An Admin or Co-Admin whose single sign-on confirms sensitive actions needs that, with its
   second step, or a HomePort code; a password alone isn't enough. Someone with none of these (Plex only) signs out and in
   again and has 10 minutes. A code or a fresh sign-in at a provider counts for one
-  link or unlink. **Confirm sensitive actions** (Admin > Sign-in) doesn't turn this off.
+  link or unlink. **Confirm it's you** (Admin > Sign-in) doesn't turn this off, and its hours don't count here.
 - **HomePort asks the provider which account to use** (`prompt=select_account`, else `login`) and then shows the name and
   address it found. Nothing is linked before **Link this account**. A provider may ignore the prompt and use the account
   the browser is signed in with; then cancel, sign out there and start again.
@@ -547,34 +547,49 @@ Provider notes:
 
 ## Confirming sensitive actions
 
-Some actions ask a signed-in Admin to confirm it's them, however old their session is: turning on
-[Apply without approval](admin-api.md#apply-without-approval), making or extending an
-[`admin:high`](admin-api.md#adminhigh) token, letting a token [never expire](api-tokens.md#tokens-that-never-expire), [approving a High-risk plan](admin-api.md#approving-an-agents-plan), and
-loosening these settings, and the sign-in changes [below](#what-else-asks-for-it). **Admin > Sign-in > Confirming
-sensitive actions** (Admins only) sets how:
+**Admin > Sign-in > Confirm it's you** (Admins only) decides when HomePort asks a signed-in Admin or Co-Admin to confirm
+it's them. It's one setting for the whole install:
 
-- **Ask for a second factor** (on by default). Off: approving a High-risk plan, HomePort's address, its https and its
-  certificates take your password or a fresh sign-in instead of a second step, like everything [below](#what-else-asks-for-it).
-- **Accept single sign-on MFA instead of a HomePort code** (on by default), and how long it **counts for**: 15 minutes,
-  1 hour (default), 12 hours or the whole session.
+- **Confirm it's you before sensitive changes** (on by default). On, you confirm once and then not again for 8 hours. Set
+  the hours from 1 to 24. They count from that moment and using HomePort doesn't make them longer. Off, HomePort never asks:
+  **anybody using a browser where an Admin is signed in can then change everything, including making new Admins.**
+- **What asks**: each group of changes [below](#what-else-asks-for-it) has its own choice. **Follow the setting** is the
+  default. **Every time** asks each time, also within the hours; *API tokens that may do a lot* and *Changes other apps ask
+  for* start there. **Don't ask** never asks for that group.
+- **A password isn't enough for what can do most** (on by default): addresses, https, certificates, API tokens that may do
+  a lot and High-risk plans then take a HomePort code or single sign-on with a second step.
+- **Single sign-on's second step counts, instead of a HomePort code** (on by default).
 
-A HomePort two-factor code always works for someone who has one. Save stays off until you've confirmed, and a refused
-confirmation (a mistyped code, say) keeps what you typed so you can confirm again.
+After an update from a version without this setting it's on, every 8 hours, with each group at its default.
 
-Single sign-on counts only when all of these hold:
+**The question is a box on the page.** You give your code or password there, or confirm at your provider in a small
+window, and what you were doing goes on by itself. Nothing you typed is lost, and several steps in a row ask once. If the
+window is blocked or scripts are off, HomePort's own page (`/account/confirm`) does the same.
+
+**The hours belong to one session** and are kept on the server. They end when you sign out or are signed out, when your
+password or second factor changes, and when your level changes. Another browser asks for itself. API tokens and the Organizr
+API key never have them.
+
+**Signing in with a second step counts as confirming**, from the moment of that sign-in: a HomePort code you entered, or a
+provider that says it asked for one. A password alone doesn't, nor does a remembered device that skipped the code.
+
+What the setting never changes: the second factor at sign-in, who may do what, and the audit log.
+
+A provider's second step counts only when all of these hold:
 
 - the session is live and yours, and its second step was done at the provider (at sign-in, or confirmed since);
 - the provider is enabled, has **Trust the provider's two-factor** on, its settings haven't been saved since the session
   began (sign out and back in after changing them), and your identity there was linked before the session began;
-- you signed in there within the window: the ID token's `auth_time`, or when it has none, the moment you signed in to
-  HomePort (or confirmed). A re-check that comes back without a second step doesn't move it.
+- the provider says so itself: `mfa` in the ID token's `amr`, or the **acr value** set on the provider's page. For signing in
+  HomePort also takes `pwd` with `otp`, `hwk`, `swk`, `fido` or `sms` as a second step, but not here. When a provider only
+  sends that, the box says so and offers your password or a HomePort code (set one up at Account > Security);
+- you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
 
-When it doesn't count, the page offers **Confirm with {provider}**. On admin pages it opens in a new tab, so what you
-filled in stays; close that tab when it says it's you, and tick the box. Setting up a HomePort code at Account >
-Security does it in the same tab. You're sent there with `prompt=login` and `max_age=0` (and the acr value, if one is
-set). Confirming to link or unlink a sign-in is separate: neither one ever counts for the other. Only this session is updated, only when the answer is for an identity already yours, proves a second step, and
-(when the provider reports `auth_time`) is from this sign-in. It never signs anyone in, links an account or changes
-groups. It's recorded as `stepup.confirm`. You have 10 minutes; after that, start again.
+**Confirm with {provider}** in the box sends you there with `prompt=login` and `max_age=0` (and the acr value, if one is
+set). Only this session is updated, only when the answer is for an identity already yours and (when the provider reports
+`auth_time`) is from this sign-in. It never signs anyone in, links an account or changes groups. It's recorded as
+`stepup.confirm`. You have 10 minutes; after that, start again. Confirming to link or unlink a sign-in, or for new recovery
+codes, is separate: what you confirm for an admin page doesn't count there.
 Up to four can be waiting in one browser, sign-ins and links included; a fifth takes the oldest one's place.
 
 `auth_time` is asked for but not required, because not every provider sends it (Entra only as an optional claim, and
@@ -585,9 +600,11 @@ provider didn't say when they signed in. To close that gap, make the provider se
 A time more than 60 seconds in the future counts as none, because then one of the two clocks is wrong.
 While HomePort follows SHIP it is required: SHIP always sends it, so an answer without it confirms nothing.
 
-Loosening the settings (turning asking off, accepting single sign-on, or a longer window) has to pass the current check,
-is recorded as `stepup.weaken` and raises a security alert. Tokens and the Organizr-compatible config API can't change
-them. On the server, `admin approve-plan` can't use single sign-on: it takes a code unless asking is off.
+**Loosening the setting** (off, more hours, a group that asks less, a password where a second step was needed, or accepting
+single sign-on) always asks once, also within the hours. It's recorded as `stepup.weaken` and raises a security alert. Only
+an Admin in a session can: tokens and the Organizr-compatible API can't. Restoring a backup keeps the stronger of the
+backup's choices and this install's, and says so. On the server, `admin approve-plan` can't use single sign-on: it takes a
+code, unless the setting is off, plans are set to **Don't ask**, or a password is enough for what can do most.
 
 ### When a provider doesn't say when people signed in
 
@@ -612,30 +629,27 @@ is shown while the provider is switched off.
 
 ### What else asks for it
 
-What changes who can sign in asks for this whether **Ask for a second factor** is on or off. **What asks** under Admin ›
-Sign-in › Confirming sensitive actions is the short list. You confirm with:
+You confirm with:
 
-- a HomePort code if you have one, or single sign-on with a second step that counts;
-- else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session.
-  **Confirm with your password** and **Confirm with {provider}** open a new tab, so what you filled in stays. It counts for
-  10 minutes, in that session only;
-- a code given for a setting counts for the same 10 minutes in that session, so adding several tabs takes one code.
-  A new code each time: approving a High-risk plan, and what takes a second step on an [API token](api-tokens.md)
-  (`admin:high`, `certificates:write`, `signin:write`, never expiring, Apply without approval). In the APIs every call sends its own;
-- with none of these (you only ever signed in with Plex, say) you can't go on. Sign out and in again, then set up a
-  HomePort code at Account › Security within 10 minutes, or use the [`admin` command](admin-cli.md) on the server. While
-  **Ask for a second factor** is off, a sign-in of the last 10 minutes is enough for the sign-in settings.
+- a HomePort code if you have one (a recovery code works too, but not for new recovery codes), or single sign-on with a
+  second step that counts;
+- else your password (HomePort's or the directory's) or a fresh sign-in at a provider that was linked before this session;
+- with none of these (you only ever signed in with Plex, say), a sign-in of the last 10 minutes does for the settings pages while
+  **A password isn't enough for what can do most** is off. Otherwise HomePort refuses the change. Set up a HomePort code
+  at Account › Security, or use the
+  [`admin` command](admin-cli.md) on the server.
+
+In the APIs a session's call sends `currentPassword` or `code` along when it has to confirm. A code works once.
 
 While HomePort follows SHIP, only SHIP counts, not a password. The [Local account](#the-local-account) uses its HomePort
 code. When the directory that checks your password doesn't answer, HomePort says so: a HomePort code or a sign-in at a
 linked provider still works, and so does the [`admin` command](admin-cli.md) on the server.
 
-**The settings.** Single sign-on counts for as long as you set above, and one confirmation covers every save within
-its 10 minutes:
+The page lists what's in each group. In more detail:
 
 - **Saving a sign-in provider**: any change to its settings or client secret, SHIP setup included. Saving it unchanged
   asks for nothing. HomePort tries an enabled provider right after saving and says so when it can't be used: if that's how
-  you sign in, correct it while your confirmation still counts. After that, `admin set-password` on the server lets you in.
+  you sign in, correct it while your confirmation still counts. Without one, `admin set-password` on the server lets you in.
 - **Who single sign-on lets in**: turning it on or off, new accounts, linking existing accounts, the default group and
   the group mappings. A save that changes none of these (only the auto-redirect, say) leaves them as they're saved now,
   so a page opened before someone else's change doesn't undo it.
@@ -671,14 +685,16 @@ its 10 minutes:
   session and provider, good for 5 minutes. If the provider can't be reached, the ticket isn't used up: **Try again**
   on the error page repeats the link.
 
-**Accounts and tokens.** Single sign-on counts for 10 minutes at most, or as long as you set if that's shorter, and a
-password, a code or a fresh sign-in covers one change:
+**Accounts and tokens:**
 
-- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). While **Ask for a
-  second factor** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use
+- **Making someone an Admin or Co-Admin** on the Users page (adding them as one, or moving them up). While **A
+  password isn't enough for what can do most** is on, a session through the admin API or the Organizr-compatible API is refused for this and told to use
   the Users page; tokens still need [`admin:high`](admin-api.md#adminhigh).
 - **An Admin's or Co-Admin's user name, email addresses or principal name**, your own included, and **setting another
-  one's password, resetting their two-factor sign-in or removing their sign-ins** (single sign-on or the directory). Helping anyone else asks for nothing more. In the
+  one's password, resetting their two-factor sign-in or removing their sign-ins** (single sign-on or the directory). Helping anyone else asks for nothing more.
+- **Taking another Admin's or Co-Admin's level away**, locking, disabling or deleting them, letting them back in, and ending
+  their sessions, on the Users page, the sessions page and in both APIs. What SHIP or the directory changes by itself, and
+  the [`admin` command](admin-cli.md), never ask. In the
   [admin API](admin-api.md#people-and-groups) and the Organizr-compatible one, a session sends its password or code along.
 - **The [Local account](#the-local-account)**: making, changing or deleting it, and its new recovery codes.
 - **Linking an Admin or Co-Admin to the directory** on the Users page.
@@ -686,13 +702,13 @@ password, a code or a fresh sign-in covers one change:
 - **Backup & restore**: downloading a backup, making an export and restoring one.
 - **Import from Organizr**, when it's applied. An import that stops with something to agree to doesn't ask for a password twice.
 - **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
-  `certificates:write`, never expiring and Apply without approval take a second step while one is asked for, and
-  `signin:write` needs you to have one in any case.
+  `certificates:write`, `signin:write`, never expiring and Apply without approval are a group of their own, which asks
+  every time unless you change that. `signin:write` needs you to have a second step in any case.
 - **How people sign in through the [admin API](admin-api.md#how-people-sign-in)**: the same changes as on the pages. A session
-  sends its password or code along, a token needs `admin:high`.
+  sends its password or code along, a token needs `admin:high`. This setting itself can't be changed there.
   Revoking a token or taking something away never asks.
 - **Setting up a HomePort two-factor code**, for everyone: you confirm it's you first on Account › Security, whatever
-  **Confirm sensitive actions** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider
+  **Confirm it's you** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider
   that was linked before this session (**Confirm with {provider}**). An Admin or Co-Admin whose single sign-on confirms
   sensitive actions needs that, with its second step. Someone with neither a password nor a linked provider signs out and
   in again and has 10 minutes. While HomePort follows SHIP, only SHIP counts here.

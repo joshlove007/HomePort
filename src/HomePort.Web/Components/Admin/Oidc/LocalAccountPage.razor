@@ -81,9 +81,8 @@
                         else
                         {
                             <MudText Typo="Typo.body2" Class="mb-2">The old codes stop working at once.</MudText>
-                            <StepUpField SignIn="true" @ref="_renewField" @bind-Ready="_renewReady" ConfirmLabel="Yes, replace the old codes" OnEnter="RenewAsync" CanEnter="!_busy" />
                             <div class="d-flex gap-2 mt-3">
-                                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="RenewAsync" Disabled="@(_busy || !_renewReady)">Make new codes</MudButton>
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="RenewAsync" Disabled="_busy">Make new codes</MudButton>
                                 <MudButton OnClick="() => _renewing = false" Disabled="_busy">Cancel</MudButton>
                             </div>
                         }
@@ -99,10 +98,9 @@
                     }
                     else
                     {
-                        <MudText Typo="Typo.body2" Class="mb-2">This deletes @account.Username for good. Confirm it's you.</MudText>
-                        <StepUpField SignIn="true" @ref="_deleteField" @bind-Ready="_deleteReady" ConfirmLabel="Yes, delete the Local account" OnEnter="DeleteAsync" CanEnter="!_busy" />
+                        <MudText Typo="Typo.body2" Class="mb-2">This deletes @account.Username for good.</MudText>
                         <div class="d-flex gap-2 mt-3">
-                            <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="DeleteAsync" Disabled="@(_busy || !_deleteReady)">Delete the Local account</MudButton>
+                            <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="DeleteAsync" Disabled="_busy">Delete the Local account</MudButton>
                             <MudButton OnClick="() => _deleting = false" Disabled="_busy">Cancel</MudButton>
                         </div>
                     }
@@ -132,10 +130,6 @@
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">Can't scan it? Enter this key instead: <code id="local-account-key" class="hp-copy-value">@_secret</code><CopyButton For="local-account-key" What="the key" /></MudText>
                         </div>
                         <MudTextField @bind-Value="_code" Immediate="true" Label="Two-factor code" MaxLength="8" InputMode="InputMode.numeric" UserAttributes="@Autocomplete("off")" />
-                        <div>
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">This account is an Admin, so confirm it's you.</MudText>
-                            <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" OnEnter="SaveAsync" CanEnter="CanSave" />
-                        </div>
                     </MudStack>
                 </MudCardContent>
                 <MudCardActions>
@@ -163,19 +157,13 @@
     private string _password = string.Empty;
     private string _again = string.Empty;
     private string? _code;
-    private StepUpField? _field;
-    private bool _confirmReady;
     private bool _deleting;
-    private StepUpField? _deleteField;
-    private bool _deleteReady;
     private bool _renewing;
     private bool _renewed;
-    private StepUpField? _renewField;
-    private bool _renewReady;
 
     private int CodesLeft => Totp.RecoveryCodesLeft(_account?.TotpRecoveryCodes);
 
-    private bool CanSave => !_busy && _confirmReady && !string.IsNullOrWhiteSpace(_username) && _password.Length >= PasswordDialog.MinimumLength && _password == _again && !string.IsNullOrWhiteSpace(_code);
+    private bool CanSave => !_busy && !string.IsNullOrWhiteSpace(_username) && _password.Length >= PasswordDialog.MinimumLength && _password == _again && !string.IsNullOrWhiteSpace(_code);
 
     private string SignInUrl => (Options.PublicUrl is { Length: > 0 } url ? url : Navigation.BaseUri).TrimEnd('/') + LocalAccount.SignInPath;
 
@@ -201,7 +189,7 @@
         _qr = "data:image/png;base64," + Convert.ToBase64String(new PngByteQRCode(data).GetGraphic(6));
     }
 
-    private void Forget() => (_secret, _qr, _password, _again, _code, _confirmReady) = (null, null, string.Empty, string.Empty, null, false);
+    private void Forget() => (_secret, _qr, _password, _again, _code) = (null, null, string.Empty, string.Empty, null);
 
     private async Task SaveAsync()
     {
@@ -213,11 +201,10 @@
         _busy = true;
         try
         {
-            var confirm = _field is null ? null : await _field.TakeCodeAsync();
             IReadOnlyList<string>? codes = null;
             var error = await ChangeInScopeAsync(async (services, caller) =>
             {
-                (codes, var refused) = await LocalAccount.SaveAsync(AdminCall.ForPage(services, caller), _username, _password, secret, _code, confirm, CancellationToken.None);
+                (codes, var refused) = await LocalAccount.SaveAsync(AdminCall.ForPage(services, caller), _username, _password, secret, _code, null, CancellationToken.None);
                 return refused;
             }, "Local account saved");
             if (error is null)
@@ -241,16 +228,15 @@
         _busy = true;
         try
         {
-            var confirm = _renewField is null ? null : await _renewField.TakeCodeAsync();
             IReadOnlyList<string>? codes = null;
             var error = await ChangeInScopeAsync(async (services, caller) =>
             {
-                (codes, var refused) = await LocalAccount.RenewCodesAsync(AdminCall.ForPage(services, caller), confirm, CancellationToken.None);
+                (codes, var refused) = await LocalAccount.RenewCodesAsync(AdminCall.ForPage(services, caller), null, CancellationToken.None);
                 return refused;
             }, "New recovery codes made");
             if (error is null)
             {
-                (_recoveryCodes, _renewed, _renewing, _renewReady) = (codes, true, false, false);
+                (_recoveryCodes, _renewed, _renewing) = (codes, true, false);
             }
         }
         finally
@@ -264,10 +250,9 @@
         _busy = true;
         try
         {
-            var confirm = _deleteField is null ? null : await _deleteField.TakeCodeAsync();
-            if (await ChangeInScopeAsync((services, caller) => LocalAccount.DeleteAsync(AdminCall.ForPage(services, caller), confirm, CancellationToken.None), "Local account deleted") is null)
+            if (await ChangeInScopeAsync((services, caller) => LocalAccount.DeleteAsync(AdminCall.ForPage(services, caller), null, CancellationToken.None), "Local account deleted") is null)
             {
-                (_deleting, _deleteReady) = (false, false);
+                _deleting = false;
             }
         }
         finally

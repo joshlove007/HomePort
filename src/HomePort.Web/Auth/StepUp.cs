@@ -5,42 +5,93 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Auth;
 
 /// <summary>
-/// How sensitive actions are confirmed (settings section <c>stepup</c>, Admin &gt; Sign-in; docs/sso.md). The config API
-/// can't reach it (no key maps here); only <see cref="StepUpAdmin"/> writes it.
+/// "Confirm it's you before sensitive changes" (settings section <c>stepup</c>, Admin &gt; Sign-in; docs/sso.md), the suite's
+/// standard. The config API can't reach it (no key maps here); only <see cref="StepUpAdmin"/> writes it.
 /// </summary>
 internal sealed class StepUpSettings
 {
     public const string Section = "stepup";
 
-    public const int WholeSession = 0;
+    public const int DefaultHours = 8;
 
-    public const int DefaultMinutes = 60;
+    public const int MaxHours = 24;
 
-    public static readonly IReadOnlyList<int> Windows = [15, DefaultMinutes, 720, WholeSession];
+    /// <summary>Off: nothing asks after the sign-in, whatever the groups say.</summary>
+    public bool Ask { get; set; } = true;
 
+    /// <summary>How long one confirmation lasts in its session, 1 to <see cref="MaxHours"/>.</summary>
+    public int Hours { get; set; } = DefaultHours;
+
+    /// <summary>The choices that aren't the group's default, by the names of <see cref="ConfirmGroup"/> and <see cref="ConfirmChoice"/>.</summary>
+    public Dictionary<string, string> Groups { get; set; } = [];
+
+    /// <summary>What can do most (<see cref="ConfirmNeed.SecondStep"/>) takes a second step; a password alone doesn't do.</summary>
     public bool Required { get; set; } = true;
 
     /// <summary>A second step proved by the single sign-on provider counts instead of a HomePort code.</summary>
     public bool AcceptSso { get; set; } = true;
 
-    /// <summary>How long it counts after the person signed in there; <see cref="WholeSession"/> for as long as the session.</summary>
-    public int SsoMinutes { get; set; } = DefaultMinutes;
+    /// <summary>What was chosen for <paramref name="group"/>, also while <see cref="Ask"/> is off.</summary>
+    public ConfirmChoice Chosen(ConfirmGroup group) =>
+        Groups?.GetValueOrDefault(group.ToString()) is { } name && Enum.TryParse<ConfirmChoice>(name, out var choice) && Enum.IsDefined(choice)
+            ? choice
+            : ConfirmedChanges.DefaultFor(group);
 
-    /// <summary><see cref="SsoMinutes"/> as a time; null for the whole session.</summary>
-    public TimeSpan? Window() =>
-        SsoMinutes == WholeSession ? null : TimeSpan.FromMinutes(Windows.Contains(SsoMinutes) ? SsoMinutes : DefaultMinutes);
+    public void Choose(ConfirmGroup group, ConfirmChoice choice)
+    {
+        if (choice == ConfirmedChanges.DefaultFor(group))
+        {
+            Groups.Remove(group.ToString());
+        }
+        else
+        {
+            Groups[group.ToString()] = choice.ToString();
+        }
+    }
+
+    /// <summary>What applies to <paramref name="group"/> now.</summary>
+    public ConfirmChoice ChoiceFor(ConfirmGroup group) => Ask ? Chosen(group) : ConfirmChoice.Never;
+
+    /// <summary>The group that asks most among <paramref name="groups"/>, for a change that belongs to several.</summary>
+    public ConfirmGroup Strictest(IEnumerable<ConfirmGroup> groups) => groups.MaxBy(ChoiceFor);
+
+    public TimeSpan Window() => TimeSpan.FromHours(Math.Clamp(Hours, 1, MaxHours));
 
     /// <summary>Whether saving <paramref name="next"/> over these lets more through.</summary>
     public bool IsWeakenedBy(StepUpSettings next) =>
-        (Required && !next.Required) || (!AcceptSso && next.AcceptSso) || (next.Window() ?? TimeSpan.MaxValue) > (Window() ?? TimeSpan.MaxValue);
+        (Ask && (!next.Ask || next.Window() > Window())) || (Required && !next.Required) || (!AcceptSso && next.AcceptSso) ||
+        Enum.GetValues<ConfirmGroup>().Any(group => next.Chosen(group) < Chosen(group));
+
+    /// <summary>The stronger of each choice, for a restore: it never loosens what this install asks.</summary>
+    public StepUpSettings StrongerOf(StepUpSettings other)
+    {
+        var both = new StepUpSettings
+        {
+            Ask = Ask || other.Ask,
+            Hours = (int)(Ask == other.Ask ? TimeSpan.FromHours(Math.Min(Window().TotalHours, other.Window().TotalHours)) : (Ask ? this : other).Window()).TotalHours,
+            Required = Required || other.Required,
+            AcceptSso = AcceptSso && other.AcceptSso,
+        };
+        foreach (var group in Enum.GetValues<ConfirmGroup>())
+        {
+            both.Choose(group, (ConfirmChoice)Math.Max((int)Chosen(group), (int)other.Chosen(group)));
+        }
+
+        return both;
+    }
+
+    public StepUpSettings Copy() => new() { Ask = Ask, Hours = (int)Window().TotalHours, Groups = new(Groups ?? []), Required = Required, AcceptSso = AcceptSso };
+
+    public bool Same(StepUpSettings other) =>
+        Ask == other.Ask && Window() == other.Window() && Required == other.Required && AcceptSso == other.AcceptSso &&
+        Enum.GetValues<ConfirmGroup>().All(group => Chosen(group) == other.Chosen(group));
 }
 
 internal sealed record StepUpProvider(string Id, string Name);
 
-/// <summary>What the signed-in person can confirm with right now; only for showing it, <see cref="FreshCode"/> decides.</summary>
-/// <param name="Counting">The provider whose sign-in counts now.</param>
-/// <param name="CanConfirm">The providers the person could confirm with again.</param>
-internal sealed record StepUpStatus(bool Required, string? Counting, bool HasCode, IReadOnlyList<StepUpProvider> CanConfirm);
+/// <summary>What the signed-in person can confirm the strongest changes with; only for showing it, <see cref="SignInProof"/> decides.</summary>
+/// <param name="CanConfirm">The providers whose second step counts for them.</param>
+internal sealed record StepUpStatus(bool Required, bool HasCode, IReadOnlyList<StepUpProvider> CanConfirm);
 
 internal static class StepUp
 {
@@ -56,70 +107,39 @@ internal static class StepUp
         ((await SettingsAsync(services, cancellationToken)).AcceptSso &&
             (await LinkedSinceAsync(services, userId, DateTime.MaxValue, secondStep: true, cancellationToken)).Count > 0);
 
-    /// <param name="atMost">How old a single sign-on may be at most, whatever the setting says; null for the setting alone.</param>
-    public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken, TimeSpan? atMost = null)
+    public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
     {
         var settings = await SettingsAsync(services, cancellationToken);
-        if (caller.Id is not { } userId)
+        if (caller is not { Id: { } userId, SessionId: { } sessionId })
         {
-            return new StepUpStatus(settings.Required, null, false, []);
+            return new StepUpStatus(settings.Required, false, []);
         }
 
-        var (counting, canConfirm) = await SsoAsync(services, userId, caller.SessionId, settings, cancellationToken, atMost);
         var secret = await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken);
-        return new StepUpStatus(settings.Required, counting?.Name, Totp.IsUsableSecret(secret), canConfirm);
+        return new StepUpStatus(settings.Required, Totp.IsUsableSecret(secret), await SecondStepProvidersAsync(services, userId, sessionId, settings, cancellationToken));
     }
 
     /// <summary>
-    /// Single sign-on as a second factor for this session of <paramref name="userId"/>. A provider qualifies while it's
-    /// enabled, trusts its own two-factor, hasn't had its settings saved since this session began, and the person had linked
-    /// it before then (a link made since proves nothing about who holds the session). Its sign-in counts when this session's
-    /// second step was done there (at sign-in, or confirmed again since) within the window.
+    /// The providers whose second step stands in for a HomePort code in this session of <paramref name="userId"/>. One
+    /// qualifies while it's enabled, trusts its own two-factor, hasn't had its settings saved since this session began, and
+    /// the person had linked it before then (a link made since proves nothing about who holds the session).
     /// </summary>
-    public static async Task<(StepUpProvider? Counting, IReadOnlyList<StepUpProvider> CanConfirm)> SsoAsync(
-        IServiceProvider services, int userId, string? sessionId, StepUpSettings settings, CancellationToken cancellationToken, TimeSpan? atMost = null)
-    {
-        if (!settings.AcceptSso || sessionId is null)
-        {
-            return (null, []);
-        }
-
-        var db = services.GetRequiredService<HomePortDb>();
-        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        var session = await db.Sessions.AsNoTracking()
-            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
-            .Select(s => new { s.Method, s.SecondFactor, s.Created, s.AuthTime, s.ConfirmedProvider, s.ConfirmedAt })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (session is null)
-        {
-            return (null, []);
-        }
-
-        var providers = await LinkedSinceAsync(services, userId, session.Created, secondStep: true, cancellationToken);
-
-        var window = settings.Window();
-        if (atMost is { } cap && (window is null || window > cap))
-        {
-            window = cap;
-        }
-
-        bool Fresh(DateTime at) => window is null || now - at <= window;
-        var signedInWith = session.SecondFactor == OidcAssurance.ByProvider && Fresh(session.AuthTime ?? session.Created)
-            ? OidcSessionInfo.ProviderOf(session.Method)
-            : null;
-        var confirmedWith = session.ConfirmedAt is { } confirmed && Fresh(confirmed) ? session.ConfirmedProvider : null;
-        return (providers.Find(p => p.Id == confirmedWith) ?? providers.Find(p => p.Id == signedInWith), providers);
-    }
+    public static async Task<IReadOnlyList<StepUpProvider>> SecondStepProvidersAsync(
+        IServiceProvider services, int userId, string sessionId, StepUpSettings settings, CancellationToken cancellationToken) =>
+        settings.AcceptSso ? await LinkedProvidersAsync(services, userId, sessionId, cancellationToken, secondStep: true) : [];
 
     /// <summary>
-    /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SsoAsync"/>,
+    /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SecondStepProvidersAsync"/>,
     /// linked before the session began and not changed since.
     /// </summary>
-    public static async Task<IReadOnlyList<StepUpProvider>> LinkedProvidersAsync(IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<StepUpProvider>> LinkedProvidersAsync(
+        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken, bool secondStep = false)
     {
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var created = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
-            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked).Select(s => (DateTime?)s.Created).FirstOrDefaultAsync(cancellationToken);
-        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep: false, cancellationToken) : [];
+            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
+            .Select(s => (DateTime?)s.Created).FirstOrDefaultAsync(cancellationToken);
+        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep, cancellationToken) : [];
     }
 
     private static async Task<List<StepUpProvider>> LinkedSinceAsync(

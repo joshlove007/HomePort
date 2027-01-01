@@ -17,7 +17,7 @@ internal static class SignInChanges
     public static async Task<AdminError?> ConfirmAsync(AdminCall call, Confirmation? given, string purpose, CancellationToken cancellationToken) =>
         call.IsToken
             ? call.HighRisk("Changing how people sign in", "This change to how people sign in is High risk: it needs a token with admin:high, or a person.")
-            : await (call.Confirmation ?? given ?? new Confirmation(null)).RequireAsync(call, purpose, cancellationToken);
+            : await (call.Confirmation ?? given ?? new Confirmation(null)).RequireAsync(call, ConfirmGroup.SignIn, purpose, cancellationToken);
 
     /// <summary>
     /// A token changes these settings only while its Admin has a second step, as when they gave it the right to. That they're

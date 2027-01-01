@@ -164,14 +164,7 @@
                 </MudCard>
             </MudStack>
 
-            @if (Asks)
-            {
-                <MudPaper Outlined="true" Class="pa-4 mt-4">
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@(NeedsConfirmation ? "A mapping that makes people Admins or Co-Admins needs a second factor to save." : "This lets people sign in who are refused now, so confirm it's you to save.")</MudText>
-                    <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" OnEnter="SaveAsync" CanEnter="!_busy" />
-                </MudPaper>
-            }
-            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(!Asks || _confirmReady)" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
         }
     </ChildContent>
 </AdminPageShell>
@@ -260,15 +253,6 @@
         };
     }
 
-    private StepUpField? _field;
-    private bool _confirmReady;
-
-    // The server asks only when the change is to who the mapping makes Admins or Co-Admins.
-    private bool NeedsConfirmation => _saved.IsDirty(Snapshot) && Build(out _) is { } draft && DirectoryGroupsAdmin.NeedsConfirmation(_stored, draft);
-
-    // It also asks who's there when more people may sign in.
-    private bool Asks => NeedsConfirmation || (_saved.IsDirty(Snapshot) && Build(out _) is { } draft && DirectoryGroupsAdmin.LetsMoreIn(_stored, draft));
-
     private async Task SaveAsync()
     {
         if (Build(out var error) is not { } settings)
@@ -293,8 +277,7 @@
         _busy = true;
         try
         {
-            var code = _field is not null && (confirmed || Asks) ? await _field.TakeCodeAsync() : null;
-            if (await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, code, CancellationToken.None), "Directory group mapping saved") is not null)
+            if (await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, null, CancellationToken.None), "Directory group mapping saved") is not null)
             {
                 // The edits stay. The mapping may have changed elsewhere, so compare with it as it's saved now: the
                 // confirmation then shows whenever the server asks for one.

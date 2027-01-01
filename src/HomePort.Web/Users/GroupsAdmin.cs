@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users;
@@ -137,7 +138,7 @@ internal static class GroupsAdmin
             return high;
         }
 
-        if (group.Id <= GroupLevels.CoAdmin && await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+        if (group.Id <= GroupLevels.CoAdmin && await call.ConfirmAsync(ConfirmGroup.People, cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;
         }
