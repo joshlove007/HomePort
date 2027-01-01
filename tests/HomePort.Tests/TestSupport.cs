@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Reflection;
+using System.Threading.RateLimiting;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Authentication;
@@ -65,6 +67,7 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
 {
     private readonly TempDirectory _data = new();
     private readonly TempDirectory _secretFiles = new();
+    private readonly PipelineFilter _pipeline = new();
 
     /// <summary>A data folder another host left, as if this one is HomePort restarted on it.</summary>
     public string? DataFolder { get; init; }
@@ -108,6 +111,7 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
+            services.AddSingleton<IStartupFilter>(_pipeline);
             services.ConfigureDbContext<HomePortDb>(options => options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning)));
             // Sign-ins sync profile pictures; tests never download them from the internet (classes can supply their own stub).
             services.AddHttpClient<HomePort.Web.Users.Avatars.AvatarHttp>().ConfigurePrimaryHttpMessageHandler(() => new Avatars.StubHttpHandler());
@@ -224,8 +228,60 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         base.Dispose(disposing);
         if (disposing)
         {
+            _pipeline.StopRateLimiters();
             _data.Dispose();
             _secretFiles.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// ASP.NET's rate limiting middleware never disposes its limiters, and their timers keep the whole host in memory. One
+    /// for as long as HomePort runs is fine; here every test starts a host, about 11 MB each, so they're stopped with it.
+    /// </summary>
+    private sealed class PipelineFilter : IStartupFilter
+    {
+        private readonly ConcurrentQueue<RequestDelegate> _started = new();
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((RequestDelegate first) =>
+            {
+                _started.Enqueue(first);
+                return first;
+            });
+            next(app);
+        };
+
+        public void StopRateLimiters()
+        {
+            var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var pending = new Stack<object?>();
+            while (_started.TryDequeue(out var first))
+            {
+                pending.Push(first.Target);
+            }
+
+            // From one middleware to the next, by the delegate each of them holds.
+            while (pending.TryPop(out var middleware))
+            {
+                if (middleware is null || !seen.Add(middleware))
+                {
+                    continue;
+                }
+
+                foreach (var field in middleware.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    switch (field.GetValue(middleware))
+                    {
+                        case RequestDelegate next:
+                            pending.Push(next.Target);
+                            break;
+                        case PartitionedRateLimiter<HttpContext> limiter:
+                            limiter.Dispose();
+                            break;
+                    }
+                }
+            }
         }
     }
 
