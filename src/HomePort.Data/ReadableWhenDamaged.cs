@@ -17,6 +17,9 @@ public abstract class ReadableWhenDamaged
     {
     }
 
+    /// <summary>Whether what was read says what it has to. Otherwise it counts as damaged too.</summary>
+    protected internal virtual bool IsWhole() => true;
+
     internal void StandIn()
     {
         Damaged = true;

@@ -470,12 +470,6 @@ Keycloak and any other provider that follows the standards. All of them are stor
 
 ### The last way in stays
 
-**When stored settings can't be read** (after an edit of the database by hand, say), people can still sign in with their HomePort password and open Account >
-Security, and the Local account always gets in. HomePort then uses strict settings for that part and writes it to its log: a provider that can't be read is off but
-still counts as somebody's second step, password reset by email and registration are off, and every sensitive change asks. With damaged directory settings, a
-password that may be the directory's only signs in the last Admin. When it can't read whether it follows SHIP, only the Local account gets in, if there is one.
-Saving the Sign-in, Single sign-on, provider, email or password reset page again puts that part right, and so does restoring a backup.
-
 HomePort doesn't save a change to single sign-on, a provider, the directory or how passwords are checked when no Admin could sign in
 after it, while one could before. That goes for the pages and for `PUT /api/v2/config`. Set up
 [the Local account](#the-local-account) first, or give an Admin another way in that stays on.
@@ -484,6 +478,23 @@ Only what HomePort knows itself counts: accounts that aren't locked or disabled,
 still give, if two-factor sign-in is on), a directory link while the directory is used, or a link to a provider that's on and
 completely set up. It never asks the provider or the directory, so an outage doesn't stop you from repairing the settings.
 It also can't see a wrong address or client id: test those before you turn the other ways off.
+
+#### When stored settings can't be read
+
+After an edit of the database by hand, say. HomePort then uses strict settings for that part and writes which one to its log. Who still gets in depends on the part:
+
+| Settings that can't be read | Who still gets in |
+| --- | --- |
+| The directory (`ldap`) | With a password one way only: the [Local account](#the-local-account), at `/signin/local`. Without one, the Admins with a HomePort password of their own, so not one that may be the directory's. Everybody else reads that an admin has to repair the settings. Single sign-on goes on working. |
+| Taking people from SHIP (`shipDirectory`) | Only the Local account. Without one, HomePort can't have followed SHIP, so everybody signs in as usual. |
+| Single sign-on, or one provider (`oidc`, `oidc.<provider>`) | Everybody with a HomePort or directory password. That provider is off, and still counts as the second step of the people linked to it. |
+| "Confirm it's you" (`stepup`) | Everybody. Every sensitive change asks. |
+| Password reset and registration (`signin.selfservice`), email (`mail`) | Everybody. Reset by email and registration are off. |
+| The Sign-in page's other settings, the portal, Plex sign-on | Everybody. |
+
+**To repair them**, sign in and save that settings page again: Sign-in (the directory is there too), Single sign-on, the provider's page, Email or Password reset. Set up
+directory groups and user attributes again after that, if you use them. For any of them, and for the parts without a page here, restoring a backup from before works too and keeps everything.
+When nobody can sign in, [`admin local-account`](admin-cli.md#commands) on the server makes the Local account.
 
 ### Signing-key pins
 

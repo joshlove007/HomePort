@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Users.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth;
 
@@ -100,11 +101,18 @@ internal sealed class LdapSettings : ReadableWhenDamaged
         (Hosts ?? []).SelectMany(entry => entry.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     /// <summary>
-    /// Whether <paramref name="user"/>'s HomePort password may sign them in, the directory aside. While these can't be read, that
-    /// doesn't go for one that may be the directory's: nobody knows whether only the directory may check those.
+    /// Whether <paramref name="user"/>'s HomePort password may sign them in, the directory aside. While these can't be read,
+    /// nobody knows whether only the directory may check passwords. So there's one way in then: the Local account, or without
+    /// one the Admins with a password of their own.
     /// </summary>
-    public bool LocalPasswordWorks(User user) =>
-        user.DirectorySignInDisabled || (Damaged ? user.AuthSource != DirectoryIdentity.Provider && user.PasswordFromDirectory != true : Mode != External);
+    public async Task<bool> LocalPasswordWorksAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
+        !Damaged ? user.DirectorySignInDisabled || Mode != External
+        : user.IsLocalAccount || (user.GroupId == GroupLevels.Admin &&
+            (user.DirectorySignInDisabled || (user.AuthSource != DirectoryIdentity.Provider && user.PasswordFromDirectory != true)) &&
+            !await db.Users.AnyAsync(u => u.IsLocalAccount, cancellationToken));
+
+    // Organizr's own were only these, or none.
+    protected override bool IsWhole() => Mode is Internal or Both or External or "";
 
     protected override void BeStrict() => Mode = External;
 }

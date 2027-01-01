@@ -41,6 +41,9 @@ internal static class ShipMode
             // They can't be read. Whoever follows SHIP has the Local account to get in with; anybody else would be shut out.
             : await db.Users.AnyAsync(u => u.IsLocalAccount, cancellationToken);
 
+    /// <summary>Whether what's stored about it can't be read.</summary>
+    public static async Task<bool> IsUnreadableAsync(HomePortDb db, CancellationToken cancellationToken) => await SettingsAsync(db, cancellationToken) is null;
+
     // Null when what's stored can't be read.
     private static async Task<ShipDirectorySettings?> SettingsAsync(HomePortDb db, CancellationToken cancellationToken)
     {

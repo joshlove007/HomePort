@@ -58,7 +58,8 @@ internal static class AuthCompatEndpoints
 
         if (check.Status != SignInStatus.Success || check.User is not { } user)
         {
-            return OrganizrResponse.Error("User credentials incorrect", StatusCodes.Status401Unauthorized);
+            return OrganizrResponse.Error(
+                await signIn.SettingsUnreadableAsync(cancellationToken) ? PasswordSignIn.SettingsUnreadable : "User credentials incorrect", StatusCodes.Status401Unauthorized);
         }
 
         // The stamp the password was checked under; a two-factor sign-in only completes while it still holds.

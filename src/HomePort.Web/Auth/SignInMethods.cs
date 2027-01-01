@@ -66,7 +66,7 @@ internal static class SignInMethods
         var viaDirectory = !user.DirectorySignInDisabled && ldap.UsedForSignIn &&
                            (user.GroupId > GroupLevels.CoAdmin || user.AuthSource == DirectoryIdentity.Provider) &&
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
-        var viaPassword = HasPassword(user, ldap);
+        var viaPassword = await HasPasswordAsync(db, user, ldap, cancellationToken);
         // The Local account never signs in without its code.
         return (viaDirectory || viaPassword) &&
                await (user.IsLocalAccount ? CodeUsableAsync(secrets, user, cancellationToken) : TwoFactorUsableAsync(secrets, user, cancellationToken));
@@ -90,8 +90,8 @@ internal static class SignInMethods
         return false;
     }
 
-    private static bool HasPassword(User user, LdapSettings ldap) =>
-        !string.IsNullOrEmpty(user.PasswordHash) && ldap.LocalPasswordWorks(user);
+    private static async Task<bool> HasPasswordAsync(HomePortDb db, User user, LdapSettings ldap, CancellationToken cancellationToken) =>
+        !string.IsNullOrEmpty(user.PasswordHash) && await ldap.LocalPasswordWorksAsync(db, user, cancellationToken);
 
     /// <summary>
     /// Whether <paramref name="user"/> could sign in with nothing but HomePort: a password it keeps itself, and its own
@@ -101,7 +101,8 @@ internal static class SignInMethods
         user is { Locked: false, Disabled: false } &&
         (await ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)
             ? user.IsLocalAccount && !string.IsNullOrEmpty(user.PasswordHash)
-            : HasPassword(user, await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken))) &&
+            : await HasPasswordAsync(services.GetRequiredService<HomePortDb>(), user,
+                await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken), cancellationToken)) &&
         await CodeUsableAsync(services.GetRequiredService<SecretStore>(), user, cancellationToken);
 
     /// <summary>

@@ -695,10 +695,14 @@ internal static class SignInProof
     {
         var db = services.GetRequiredService<HomePortDb>();
         var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (ldap.Damaged)
+        {
+            return !string.IsNullOrEmpty(user.PasswordHash) && await ldap.LocalPasswordWorksAsync(db, user, cancellationToken);
+        }
+
         return await PasswordChange.OfferAsync(db, user, ldap, cancellationToken) switch
         {
             PasswordChangeOffer.Available => true,
-            _ when ldap.Damaged => !string.IsNullOrEmpty(user.PasswordHash) && ldap.LocalPasswordWorks(user),
             PasswordChangeOffer.Directory => user.AuthSource == DirectoryIdentity.Provider ||
                 await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken),
             _ => false,

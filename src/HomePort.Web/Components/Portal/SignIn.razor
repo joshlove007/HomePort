@@ -228,6 +228,7 @@ else
     // While HomePort follows SHIP, the password form would refuse everybody, so it isn't there. A form posted from an
     // older page still gets its answer.
     private bool _following;
+    private bool _unreadable;
     private bool _remember;
     private string? _error;
     private string? _notice;
@@ -300,6 +301,16 @@ else
             (_layout, _showLocal, _links) = (SigninSettings.LayoutSsoOnly, false, [.. _links, new(LocalAccount.SignInPath, "Local account", false)]);
             autoRedirect = ship is not null && Local != "1" && autoRedirect?.StartsWith(OidcFlow.AuthorizePath(ship), StringComparison.Ordinal) == true ? autoRedirect : null;
             _notice = _buttons.Count == 0 ? "Signing in with SHIP isn't set up right now. An admin can get in with the Local account." : null;
+        }
+
+        if (await PasswordSignIn.SettingsUnreadableAsync(Aborted))
+        {
+            _unreadable = true;
+            _notice = PasswordSignIn.SettingsUnreadable;
+            if (!_following && await LocalAccount.FindAsync(Db, Aborted) is not null)
+            {
+                _links = [.. _links, new(LocalAccount.SignInPath, "Local account", false)];
+            }
         }
 
         // Only a fresh page goes on to the provider. signin.js does it, unless the address ends in #local or #noredirect,
@@ -399,7 +410,8 @@ else
         var check = await PasswordSignIn.CheckPasswordAsync(HttpContext, _settings, Username, password, Aborted);
         if (check.Status != SignInStatus.Success || check.User is not { } user)
         {
-            (_error, _showLocal) = _following ? ("HomePort takes no passwords here now. Sign in with SHIP.", false) : (Failure(check.Status), true);
+            (_error, _showLocal) = _unreadable && check.Status != SignInStatus.LockedOut ? (PasswordSignIn.SettingsUnreadable, !_following)
+                : _following ? ("HomePort takes no passwords here now. Sign in with SHIP.", false) : (Failure(check.Status), true);
             return;
         }
 

@@ -95,17 +95,42 @@ public sealed class DamagedSettingsTests : IDisposable
         Assert.True(failed.Count == 0, string.Join("\n", failed));
     }
 
-    /// <summary>A password that may be the directory's doesn't sign in by itself, except the last Admin's.</summary>
-    [Fact]
-    public async Task While_the_directorys_settings_cant_be_read_only_HomePorts_own_passwords_work()
+    /// <summary>Nobody knows then whether only the directory may check passwords, so there's one way in.</summary>
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("""{"mode":null}""")]
+    [InlineData("""{"mode":"externl"}""")]
+    public async Task While_the_directorys_settings_cant_be_read_one_way_in_stays(string damage)
     {
-        await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin, change: u => u.AuthSource = DirectoryIdentity.Provider);
-        await StoreAsync(LdapSettings.Section, "{");
-        Assert.Null(await ProblemAsync());
+        await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin);
+        await _fixture.AddUserAsync("unlinked", "Correct-horse-1", GroupLevels.Admin, change: u => (u.AuthSource, u.DirectorySignInDisabled) = (DirectoryIdentity.Provider, true));
+        await _fixture.AddUserAsync("from-directory", "Correct-horse-1", GroupLevels.Admin, change: u => u.AuthSource = DirectoryIdentity.Provider);
+        await _fixture.AddUserAsync("copy", "Correct-horse-1", GroupLevels.Admin, change: u => u.PasswordFromDirectory = true);
+        await _fixture.AddUserAsync("coadmin", "Correct-horse-1", GroupLevels.CoAdmin);
+        await _fixture.AddUserAsync("own", "Correct-horse-1", GroupLevels.User, change: u => (u.PasswordFromDirectory, u.DirectorySignInDisabled) = (false, true));
+        await StoreAsync(LdapSettings.Section, damage);
 
-        await _fixture.AddUserAsync("sam", "Correct-horse-1", GroupLevels.Admin);
-        Assert.StartsWith("signing in", await ProblemAsync(), StringComparison.Ordinal);
-        Assert.Null(await ProblemAsync("sam"));
+        string[] others = ["from-directory", "copy", "coadmin", "own", "nobody"];
+        Assert.Null(await ProblemAsync());
+        Assert.Null(await ProblemAsync("unlinked"));
+        await AllRefusedAsync(others);
+
+        // The Local account is the way in once there's one.
+        await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => u.IsLocalAccount = true);
+        await AllRefusedAsync([.. others, "alex", "unlinked", "emergency"]);
+
+        async Task AllRefusedAsync(string[] names)
+        {
+            foreach (var name in names)
+            {
+                using var client = _fixture.Factory.AnonymousClient();
+                using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", name), ("Password", "Correct-horse-1"));
+                Assert.True(SigninFixture.FindCookie(response, AuthSetup.CookieName) is null, name);
+                // The same words for each, so they don't say who there is.
+                Assert.Contains("An admin has to repair them first.", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            }
+        }
     }
 
     /// <summary>What can't be read isn't taken for the defaults where those allow more, and isn't saved over a bit at a time.</summary>

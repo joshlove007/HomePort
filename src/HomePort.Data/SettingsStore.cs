@@ -24,26 +24,33 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             .Where(s => s.Name == section)
             .Select(s => s.Json)
             .FirstOrDefaultAsync(cancellationToken);
+        if (json is null)
+        {
+            return new T();
+        }
+
+        var strict = new T();
+        JsonException? problem = null;
         try
         {
-            return json is null ? new T() : JsonSerializer.Deserialize<T>(json, Json) ?? new T();
+            var read = JsonSerializer.Deserialize<T>(json, Json);
+            if (strict is not ReadableWhenDamaged || (read as ReadableWhenDamaged)?.IsWhole() == true)
+            {
+                return read ?? strict;
+            }
         }
-        catch (JsonException exception)
+        catch (JsonException exception) when (strict is ReadableWhenDamaged)
         {
-            var strict = new T();
-            if (strict is not ReadableWhenDamaged standIn)
-            {
-                throw;
-            }
-
-            standIn.StandIn();
-            if (logger is not null)
-            {
-                LogDamaged(logger, exception, section);
-            }
-
-            return strict;
+            problem = exception;
         }
+
+        (strict as ReadableWhenDamaged)!.StandIn();
+        if (logger is not null)
+        {
+            LogDamaged(logger, problem, section);
+        }
+
+        return strict;
     }
 
     /// <summary>
@@ -101,5 +108,5 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The stored settings '{Section}' can't be read, so HomePort uses strict ones for now. Save them again on their admin page or restore a backup.")]
-    private static partial void LogDamaged(ILogger logger, Exception exception, string section);
+    private static partial void LogDamaged(ILogger logger, Exception? exception, string section);
 }

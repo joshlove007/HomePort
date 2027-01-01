@@ -88,6 +88,15 @@ internal sealed partial class PasswordSignIn(
     /// </summary>
     public static string NormalizeUsername(string? username) => DirectoryIdentity.NormalizeName(username);
 
+    /// <summary>What a failed sign-in, and the sign-in page, say while <see cref="SettingsUnreadableAsync"/>.</summary>
+    public const string SettingsUnreadable =
+        "Most passwords don't work here right now, because HomePort can't read some of its sign-in settings. An admin has to repair them first.";
+
+    /// <summary>Whether damaged settings keep passwords from working: the directory's, or who HomePort takes its people from.</summary>
+    public async Task<bool> SettingsUnreadableAsync(CancellationToken cancellationToken) =>
+        (await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Damaged ||
+        (await ShipDirectory.ShipMode.IsUnreadableAsync(db, cancellationToken) && await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken));
+
     /// <summary>
     /// Checks a user name (or principal name, or primary email address) and password. Doesn't sign in:
     /// call <see cref="CompleteAsync"/> after any two-factor check. Every failure counts towards the lockout of the
@@ -253,9 +262,7 @@ internal sealed partial class PasswordSignIn(
         }
 
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
-        // While its settings can't be read, HomePort's own passwords work, and the last Admin's whatever it is: somebody has to put that right.
-        if (local is null ? directory.Mode == LdapSettings.External
-            : !directory.LocalPasswordWorks(local) && !(directory.Damaged && await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken)))
+        if (local is null ? directory.Mode == LdapSettings.External : !await directory.LocalPasswordWorksAsync(db, local, cancellationToken))
         {
             return (await FailAsync(ip, account, local, settings, cancellationToken)) with { DirectoryDown = directorySignIn is { Status: LdapBindStatus.Unreachable } };
         }
