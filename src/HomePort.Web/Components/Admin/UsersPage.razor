@@ -326,7 +326,7 @@
         : row.Ship is { Locked: true } ? "Locked"
         : null;
 
-    private sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
+    private protected sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
     {
         // The same person after a read is the same row to the table, so it keeps the row, with the focus and an open menu.
         public bool Equals(UserRow? other) => other?.User.Id == User.Id;
@@ -334,7 +334,7 @@
         public override int GetHashCode() => User.Id;
     }
 
-    private List<UserRow> _rows = [];
+    private protected List<UserRow> _rows = [];
     private List<Group> _groups = [];
     private bool _gravatar;
     private string? _search;
@@ -356,6 +356,9 @@
     private ShipDock? _ship;
     private ShipAccess _access = ShipAccess.None;
     private bool _shipAdmin => _access.SeesButtons;
+
+    // Counts the clicks on a person: only the newest may open the window.
+    private int _opening;
     private List<ShipPersonRow> _withoutAccount = [];
     private ShipChecking? _checking;
     private ShipCardWindow? _card;
@@ -516,17 +519,42 @@
     private void ReturnTo((string? Search, int? Group) place) => (_search, _groupFilter) = (place.Search, place.Group ?? AllGroups);
 
     // SHIP's card for a person, in a window that shows what HomePort knows about them right away.
-    private async Task OpenShipAsync(UserRow row)
+    private protected async Task OpenShipAsync(UserRow row)
     {
         var id = row.Ship!.Id;
-        var groups = await ReadAsync(db => db.ShipGroups.AsNoTracking()
-            .Where(g => g.RemovedReason == null && !g.Hidden && g.Name != null && db.ShipGroupMembers.Any(m => m.GroupId == g.Id && m.MemberId == id && !m.IsGroup))
-            .OrderBy(g => g.Name).Select(g => g.Name!).Take(MostShown).ToListAsync());
+        var opening = ++_opening;
+        var groups = await ShipGroupsOfAsync(id);
+        // Somebody else was clicked since, or the window was closed.
+        if (opening != _opening)
+        {
+            return;
+        }
+
+        if (groups is null)
+        {
+            await ShowRefusalAsync(AdminError.NotAuthorized);
+            await ReloadIfAdminAsync();
+            return;
+        }
+
         _card?.Open(row.User.NameToShow, id.ToString("D"), EditInShip(row), Person(row, groups), Standing(row));
     }
 
-    private async Task CardClosedAsync(string about)
+    /// <summary>
+    /// Somebody's groups in SHIP, or null for a caller who may no longer see them: as the database says now, since this page
+    /// may have been open for a while.
+    /// </summary>
+    private protected virtual Task<List<string>?> ShipGroupsOfAsync(Guid id) => ReadAsync(async db =>
+        await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null ||
+        !(await Roles.AccessAsync(db, Caller.Id, CancellationToken.None)).SeesButtons
+            ? null
+            : await db.ShipGroups.AsNoTracking()
+                .Where(g => g.RemovedReason == null && !g.Hidden && g.Name != null && db.ShipGroupMembers.Any(m => m.GroupId == g.Id && m.MemberId == id && !m.IsGroup))
+                .OrderBy(g => g.Name).Select(g => g.Name!).Take(MostShown).ToListAsync());
+
+    private protected async Task CardClosedAsync(string about)
     {
+        _opening++;
         if (_checking is null)
         {
             return;

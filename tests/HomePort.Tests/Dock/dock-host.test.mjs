@@ -1106,6 +1106,27 @@ test('an app that renews its session and loads again is covered the whole time',
   assert.equal(surface.dataset.drawn, '');
 });
 
+test('a card that gets small right after it was tall enough waits for what is left of its time', () => {
+  const surface = new FakeSurface('admin.user');
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.receive(surfaceHello(), from);
+  host.receive(resize(236), from);
+  assert.deepEqual(host.waiting(), [80]);
+  host.receive(resize(97), from);
+  host.runAfter(80);
+  assert.equal(surface.dataset.drawn, undefined);
+  assert.equal(surface.dataset.small, '');
+  // Not a new full wait: some of it is over.
+  const [left] = host.waiting();
+  assert.ok(left > 80 && left <= 4500, String(left));
+
+  host.receive(resize(236), from);
+  assert.equal(surface.dataset.small, undefined);
+  host.runAfter(80);
+  assert.equal(surface.dataset.drawn, '');
+});
+
 test('the account cards keep the room they took last time, and nothing else is remembered', () => {
   const stored = new Map();
   const security = new FakeSurface('account.security');

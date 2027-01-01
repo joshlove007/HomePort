@@ -474,11 +474,18 @@ h1:focus {
 
 /* A docked app's account status (js/dock-status.js): small chips in the status colours, filters as toggle buttons. The
    cell keeps room for a chip, so the columns don't move when the answer arrives. */
+/* As wide and as tall as it gets, from the start: what the browser learns later doesn't move the list (js/dock-status.js
+   shows two lines at most). */
 .hp-dock-status {
   display: inline-flex;
   flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
   gap: 4px;
-  min-width: 9rem;
+  width: 13rem;
+  max-width: 100%;
+  min-height: 52px;
+  vertical-align: top;
 }
 
 .hp-dock-status-chip {
@@ -487,8 +494,16 @@ h1:focus {
   font-size: .75rem;
   font-weight: 600;
   white-space: nowrap;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: color-mix(in srgb, var(--hp-status, #64748b) 14%, transparent);
   color: var(--hp-status-text, inherit);
+}
+
+.hp-dock-status-chip:has(+ .hp-dock-status-more) {
+  max-width: calc(100% - 44px);
 }
 
 .hp-dock-status-chip[data-tone="warning"] {
@@ -540,11 +555,19 @@ h1:focus {
   margin: 0;
 }
 
-/* The app offers no second factor at all: one warning on its own line, in the chips' warning colour. */
+.hp-dock-waiting .hp-dock-again,
+.hp-dock-surface[data-small] .hp-dock-waiting p:not(.hp-dock-again) {
+  display: none;
+}
+
+.hp-dock-surface[data-small] .hp-dock-waiting .hp-dock-again {
+  display: block;
+}
+
+/* The app offers no second factor at all: one warning for everybody, in the chips' warning colour. */
 .hp-dock-status-mfa {
-  flex: 1 1 100%;
   margin: 0;
-  padding: 8px 12px;
+  padding: 1px 8px;
   border-left: 3px solid #d97706;
   border-radius: 4px;
   background: color-mix(in srgb, #d97706 12%, transparent);

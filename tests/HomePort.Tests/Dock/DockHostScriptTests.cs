@@ -15,6 +15,10 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task The_status_script_passes_its_tests() => RunAsync("dock-status.test.mjs", "DOCK_STATUS_JS", "dock-status.js");
 
+    /// <summary>What closes the window with SHIP's card.</summary>
+    [Fact]
+    public Task The_ship_card_window_passes_its_tests() => RunAsync("ship-card.test.mjs", "SHIP_CARD_JS", "ship-card.js");
+
     [Fact]
     public Task Browser_badge_reads_pass_their_tests() => RunAsync("dock-ui.test.mjs", "DOCK_UI_JS", "dock-ui.js");
 

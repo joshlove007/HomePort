@@ -368,7 +368,10 @@
     clearTimeout(s.resting);
     delete pane.dataset.drawn;
     delete pane.dataset.rested;
+    delete pane.dataset.small;
     s.height = 0;
+    s.drawnBy = performance.now() + wait;
+    s.settling = false;
     s.drawing = setTimeout(() => drawn(pane), wait);
   };
 
@@ -517,6 +520,16 @@
       if (data.height >= DRAWN_PX && pane.dataset.drawn === undefined) {
         clearTimeout(s.drawing);
         s.drawing = setTimeout(() => drawn(pane), SETTLED_MS);
+        s.settling = true;
+        delete pane.dataset.small;
+      } else if (pane.dataset.drawn === undefined) {
+        // Small, or small again: that's SHIP's page for signing in, or a line that says no. It waits for what's left.
+        if (s.settling) {
+          s.settling = false;
+          clearTimeout(s.drawing);
+          s.drawing = setTimeout(() => drawn(pane), Math.max(0, s.drawnBy - performance.now()));
+        }
+        pane.dataset.small = '';
       }
     },
     'dock:open': (pane, data, s) => {

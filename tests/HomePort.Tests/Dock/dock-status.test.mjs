@@ -247,6 +247,28 @@ test('the filters are there as soon as the list is, not with the answer', async 
   assert.ok(page.sourceElement.querySelector('.hp-dock-status-filters'));
 });
 
+// The styles keep one line of filters, one line beside or under them and two lines of chips free (admin-access.css, app.css).
+test('the list gets no more than the room kept for it: with a session, without one and with SHIP down', async () => {
+  const worst = { id: ME, locked: true, disabled: true, mustChangePassword: true, recoveryReady: false, mfaEnrolled: false, protected: true };
+  for (const answer of [{ body: { users: [worst] } }, { body: { users: [worst], mfaAvailable: false } }, { status: 401 }, { status: 503 }]) {
+    const page = pageWith({ ids: [ME], answers: [answer] });
+    page.elsewhere();
+    assert.equal(page.sourceElement.children.filter(child => child.className === 'hp-dock-status-filters').length, 1);
+    await settle();
+
+    assert.ok(page.sourceElement.children.length <= 2, page.sourceElement.text);
+    assert.ok(page.cells[0].children.length <= 3, page.cells[0].text);
+  }
+});
+
+test('more than two things to look at are counted, and named for whoever asks', async () => {
+  const page = pageWith({ ids: [ME], answers: [{ body: { users: [{ id: ME, locked: true, disabled: true, recoveryReady: false, mfaEnrolled: false }] } }] });
+  await settle();
+
+  assert.deepEqual(page.cells[0].children.map(child => child.textContent), ['Locked', 'Disabled', '+2']);
+  assert.equal(page.cells[0].children[2].attributes['aria-label'], 'Also: Recovery not set, No MFA');
+});
+
 test('coming back to the list asks again', async () => {
   const page = pageWith({ ids: [ME], answers: [{ body: { users: [{ id: ME, locked: true }] } }, { body: { users: [{ id: ME }] } }] });
   await settle();
@@ -333,7 +355,8 @@ test('an app without a second factor gets one warning, not one on every person',
     assert.match(page.cells[1].text, /Locked/);
     assert.equal(filters.children.find(button => button.textContent === 'No MFA').hidden, overall);
     if (overall) {
-      assert.match(warnings[0].text, /SHIP doesn't offer a second factor.*Authenticator app settings/);
+      assert.match(warnings[0].text, /SHIP doesn't offer a second factor.*Turn it on/);
+      assert.match(warnings[0].title, /Authenticator app settings/);
       assert.equal(warnings[0].children.find(child => child.href).href, 'https://ship.example.test/settings/Authenticator');
     }
   }
@@ -349,7 +372,7 @@ test('the warning goes, and the filter comes back, once the app offers a second 
   page.addCell(ANN);
   page.elsewhere();
   await new Promise(resolve => setTimeout(resolve, 250));
-  assert.match(page.sourceElement.text, /doesn't offer a second factor.*Turn it on in SHIP's own settings/);
+  assert.match(page.sourceElement.text, /doesn't offer a second factor/);
   assert.match(page.cells[0].text, /All set/);
   // The chosen filter went with the warning, so nobody is hidden by a button that isn't there.
   assert.equal(button('All').attributes['aria-pressed'], 'true');

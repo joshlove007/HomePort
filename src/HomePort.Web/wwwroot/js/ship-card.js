@@ -49,15 +49,22 @@ export function start(dialog, page) {
       ready(false);
     }
   }, SETTLED_MS);
-  // Only a press that also started beside the window: one that began in it, such as marking text, isn't meant to close it.
+  // Only a press and a release that are both outside the window's edges. Its own padding isn't, and neither is marking text
+  // that ends, or began, beside it. (A click on the backdrop has the dialog as its target too.)
   let beside = false;
+  const isOutside = event => {
+    const edge = dialog.getBoundingClientRect();
+    return event.target === dialog &&
+      (event.clientX < edge.left || event.clientX > edge.right || event.clientY < edge.top || event.clientY > edge.bottom);
+  };
   const press = event => {
-    beside = event.target === dialog;
+    beside = isOutside(event);
   };
   const click = event => {
-    if (beside && event.target === dialog) {
+    if (beside && isOutside(event)) {
       dialog.close();
     }
+    beside = false;
   };
   dialog.addEventListener('pointerdown', press);
   dialog.addEventListener('click', click);

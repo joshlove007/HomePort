@@ -131,6 +131,103 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.Equal("Status in SHIP", own.Title(null));
     }
 
+    [Fact]
+    public async Task Of_two_quick_clicks_only_the_newest_opens_the_window_and_closing_it_drops_what_is_still_on_its_way()
+    {
+        await using var open = await OpenUsersAsync();
+        open.Page.Held = [];
+        var (alex, robin) = (open.Page.Click("alex"), open.Page.Click("robin"));
+
+        // The answers come in reverse order: the first click's last.
+        open.Page.Held[_robin].SetResult(["Robins group"]);
+        await robin;
+        open.Page.Held[_alex].SetResult(["Alexs group"]);
+        await alex;
+        AssertShows(await open.HtmlAsync(), _robin, "robin", "Robins group", "Alexs group");
+
+        // In the order of the clicks too.
+        (alex, robin) = (open.Page.Click("alex"), open.Page.Click("robin"));
+        open.Page.Held[_alex].SetResult(["Alexs group"]);
+        await alex;
+        AssertShows(await open.HtmlAsync(), _robin, "robin", "Robins group", "Alexs group");
+        open.Page.Held[_robin].SetResult(["Robins group"]);
+        await robin;
+
+        alex = open.Page.Click("alex");
+        await open.RunAsync(async page =>
+        {
+            await page.CloseAsync(_robin);
+            return null;
+        });
+        open.Page.Held[_alex].SetResult(["Alexs group"]);
+        await alex;
+        Assert.DoesNotContain("Alexs group", await open.HtmlAsync(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("level")]
+    [InlineData("session")]
+    [InlineData("disabled")]
+    public async Task Somebody_who_just_lost_their_rights_opens_nobody_on_a_page_that_was_already_open(string lost)
+    {
+        await using var open = await OpenUsersAsync();
+        await _test.WithDbAsync(db => lost switch
+        {
+            "level" => db.Users.Where(u => u.Id == _alexHere.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.GroupId, GroupLevels.User), Ct),
+            "disabled" => db.Users.Where(u => u.Id == _alexHere.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct),
+            _ => db.Sessions.Where(s => s.UserId == _alexHere.Id).ExecuteDeleteAsync(Ct),
+        });
+
+        await open.Page.Click("robin");
+
+        Assert.DoesNotContain($"data-dock-subject=\"{_robin}\"", await open.HtmlAsync(), StringComparison.Ordinal);
+        Assert.Equal(HomePort.Web.Components.Admin.AdminPage.SignedOutMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
+    }
+
+    [Fact]
+    public async Task A_click_on_somebody_opens_the_window_about_them()
+    {
+        await using var open = await OpenUsersAsync();
+
+        await open.Page.Click("robin");
+
+        AssertShows(await open.HtmlAsync(), _robin, "robin", "Family", "nobody else");
+        Assert.Empty(open.Snackbar.ShownSnackbars);
+    }
+
+    // The window's title, its details and SHIP's card are about the same person.
+    private static void AssertShows(string html, Guid id, string name, string group, string other)
+    {
+        var window = html[html.IndexOf("<dialog", StringComparison.Ordinal)..html.IndexOf("</dialog>", StringComparison.Ordinal)];
+        Assert.Matches($"<h2 id=\"hp-ship-card-name\"[^>]*>{name}</h2>", window);
+        Assert.Contains($"data-dock-subject=\"{id}\"", window, StringComparison.Ordinal);
+        Assert.Contains(group, window, StringComparison.Ordinal);
+        Assert.DoesNotContain(other, window, StringComparison.Ordinal);
+    }
+
+    private async Task<AdminPageRefreshTests.OpenPage<OpenUsers>> OpenUsersAsync()
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        using var client = await ShipAdminAsync();
+        var session = await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == _alexHere.Id).Select(s => s.Id).SingleAsync(Ct));
+        var user = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == _alexHere.Id, Ct));
+        return await AdminPageRefreshTests.OpenPage<OpenUsers>.RenderAsync(_test.App.Services, user, session);
+    }
+
+    /// <summary>The Users page as it is open in a browser, with reads that answer when the test says so.</summary>
+    private sealed class OpenUsers : HomePort.Web.Components.Admin.UsersPage
+    {
+        public Dictionary<Guid, TaskCompletionSource<List<string>?>>? Held { get; set; }
+
+        public Task Click(string username) => InvokeAsync(() => OpenShipAsync(_rows.Single(r => r.User.Username == username)));
+
+        public Task CloseAsync(Guid about) => CardClosedAsync(about.ToString("D"));
+
+        private protected override Task<List<string>?> ShipGroupsOfAsync(Guid id) =>
+            Held is null ? base.ShipGroupsOfAsync(id) : (Held[id] = new TaskCompletionSource<List<string>?>()).Task;
+    }
+
     private const string WithConnect = """{"user":"/admin/users/{id}","group":"/admin/objects/{id}","apps/connect":"/admin/apps/connect"}""";
 
     [Fact]

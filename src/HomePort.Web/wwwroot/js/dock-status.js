@@ -20,6 +20,7 @@
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
   const BATCH = 100;
   const SOON_DAYS = 14;
+  const MOST_CHIPS = 2;
 
   // What the app said, by objectGUID, for this page only, and for the one source it came from: another source (a
   // different app now docked, after in-app navigation) starts afresh, and late answers to the old one are dropped.
@@ -134,6 +135,8 @@
     span.className = 'hp-dock-status-chip';
     span.dataset.tone = tone;
     span.textContent = text;
+    // The column has a set width, so a long one may be cut.
+    span.title = text;
     return span;
   };
 
@@ -143,8 +146,19 @@
     if (!fact) {
       return;
     }
+    // Two lines at most, which the row keeps free from the start: a row that grew would move the others under a click.
     const list = notes(fact);
-    cell.append(...(list.length ? list.map(([text, tone]) => chip(text, tone)) : [chip('All set', 'ok')]));
+    const shown = list.length > MOST_CHIPS ? list.slice(0, MOST_CHIPS) : list;
+    cell.append(...(list.length ? shown.map(([text, tone]) => chip(text, tone)) : [chip('All set', 'ok')]));
+    if (list.length > shown.length) {
+      const rest = list.slice(MOST_CHIPS).map(([text]) => text).join(', ');
+      const more = chip(`+${list.length - shown.length}`, 'info');
+      more.className += ' hp-dock-status-more';
+      more.title = rest;
+      more.setAttribute('role', 'img');
+      more.setAttribute('aria-label', `Also: ${rest}`);
+      cell.append(more);
+    }
     if (fact.lastSignIn) {
       cell.title = `Last sign-in about ${fact.lastSignIn}`;
     }
@@ -268,16 +282,17 @@
       const tab = source.dataset.tab || 'The app';
       const p = document.createElement('p');
       p.className = 'hp-dock-status-mfa';
-      p.textContent = `${tab} doesn't offer a second factor, so it can't check people's second steps.`;
+      // One line, where the line about signing in would be: that room is free already, so the list doesn't move.
+      p.textContent = `${tab} doesn't offer a second factor.`;
+      p.title = `${tab} can't check people's second steps. Turn it on in ${tab}'s Authenticator app settings.`;
       if (source.dataset.mfaFix) {
         const a = document.createElement('a');
         a.href = source.dataset.mfaFix;
         a.target = '_blank';
         a.rel = 'noopener';
-        a.textContent = `Turn it on in ${tab}'s Authenticator app settings`;
+        a.textContent = 'Turn it on';
+        a.setAttribute('aria-label', `Turn it on in ${tab}'s Authenticator app settings`);
         p.append(' ', a);
-      } else {
-        p.append(` Turn it on in ${tab}'s own settings.`);
       }
       source.append(p);
     }
