@@ -396,10 +396,11 @@ internal static class OidcAdminActions
         return error;
     }
 
-    // As above, and refused when it would leave no Admin a way to sign in.
+    // As above, and refused when it would leave no Admin a way to sign in, or stop a provider people are sent to.
     private static Task<string?> KeepingAWayInAsync(
         HomePortDb db, IServiceProvider services, SecretFiles files, Func<Task<string?>> change, CancellationToken cancellationToken) =>
-        InWriteLockAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, files, message => message, change, cancellationToken), cancellationToken);
+        InWriteLockAsync(db, async () => (await SignInMethods.KeepAnAdminWayInAsync(
+            services, files, async () => await change() is { } refused ? Invalid(refused) : null, cancellationToken))?.Message, cancellationToken);
 
     // Before the write lock, since a file can be slow; and only for an Admin, who may name one.
     private static async Task<SecretFiles> FileOfAsync(

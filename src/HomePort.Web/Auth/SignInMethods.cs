@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using Microsoft.EntityFrameworkCore;
@@ -198,7 +199,7 @@ internal static class SignInMethods
         return new SecretFiles(files);
     }
 
-    /// <summary>For <see cref="KeepAnAdminWayInAsync{T}"/>: whether the secret file a provider is about to be saved with can be read.</summary>
+    /// <summary>For <see cref="KeepAnAdminWayInAsync"/>: whether the secret file a provider is about to be saved with can be read.</summary>
     public static async Task<SecretFiles> PrepareSaveAsync(SecretStore secrets, string providerId, OidcProviderSettings submitted, CancellationToken cancellationToken) =>
         await ReadFileAsync(secrets, providerId, submitted, cancellationToken) is { } read
             ? new(new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal) { [providerId] = read }, unknownCounts: true)
@@ -254,19 +255,19 @@ internal static class SignInMethods
 
     /// <summary>
     /// Runs <paramref name="save"/>, a change to how people sign in, and refuses it when no active Admin could sign in after
-    /// it while one could before. Runs in the caller's write transaction, which a refusal rolls back. It judges what HomePort
+    /// it while one could before, or when it stops a provider people are sent to (<see cref="SignInDependence"/>). Runs in the caller's write transaction, which a refusal rolls back. It judges what HomePort
     /// itself knows and never asks a provider or the directory: whatever it can't tell counts as a way in, so an outage
     /// doesn't block the save that repairs it.
     /// </summary>
-    /// <param name="refuse">Makes the refusal from its message; <paramref name="save"/> returns null when it saved.</param>
-    public static async Task<T?> KeepAnAdminWayInAsync<T>(
-        IServiceProvider services, SecretFiles files, Func<string, T> refuse, Func<Task<T?>> save, CancellationToken cancellationToken)
-        where T : class
+    /// <param name="save">Returns null when it saved.</param>
+    public static async Task<AdminError?> KeepAnAdminWayInAsync(
+        IServiceProvider services, SecretFiles files, Func<Task<AdminError?>> save, CancellationToken cancellationToken)
     {
+        var before = await SignInDependence.LoadAsync(services, files, cancellationToken);
         var could = await AnyAdminCanAsync(services, files, cancellationToken);
         return await save() is { } refused ? refused
-            : could && !await AnyAdminCanAsync(services, files, cancellationToken) ? refuse(NoAdminLeft)
-            : null;
+            : could && !await AnyAdminCanAsync(services, files, cancellationToken) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: "signin.no-admin-left")
+            : SignInDependence.Problem(before, await SignInDependence.LoadAsync(services, files, cancellationToken));
     }
 
     public const string NoAdminLeft =

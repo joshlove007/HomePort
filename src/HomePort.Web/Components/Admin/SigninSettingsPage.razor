@@ -477,9 +477,12 @@
             if (access == SettingsAccess.CoAdmin)
             {
                 _isAdmin = false;
-                var stored = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
-                stored.CopyPageTextFrom(form.Signin);
-                await Settings.SaveAsync(SigninSettings.Section, stored);
+                if (await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, _) => SigninSettingsAdmin.SavePageTextAsync(services, form.Signin, CancellationToken.None)) is { } unsaved)
+                {
+                    Snackbar.Add(unsaved.Message, Severity.Error);
+                    return;
+                }
+
                 _saved.Take(form);
                 Snackbar.Add(SavedMessage, Severity.Success);
                 return;

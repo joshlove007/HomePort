@@ -708,7 +708,7 @@ public sealed partial class SettingsApiTests
         })
         {
             using var refused = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
-            Assert.Contains("autoRedirect", (await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "signin.redirect-depends")).GetProperty("title").GetString(), StringComparison.Ordinal);
+            Assert.Contains("goes straight to", (await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "signin.redirect-depends")).GetProperty("title").GetString(), StringComparison.Ordinal);
         }
 
         using var first = await PatchAsync(Sso, token, """{"autoRedirect":false}""", (await GetAsync(Sso, token)).ETag);
@@ -777,6 +777,35 @@ public sealed partial class SettingsApiTests
         {
             await using var scope = _factory.Services.CreateAsyncScope();
             return await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(OidcProviderSettings.SecretName(id), Cancel);
+        }
+    }
+
+    [Fact]
+    public async Task With_only_single_sign_on_the_last_provider_that_works_stays()
+    {
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","clientAuth":"secret"}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        // No secret yet.
+        using var early = await PatchAsync("sign-in", token, """{"layout":"sso_only"}""", (await GetAsync("sign-in", token)).ETag);
+        await AssertRefusedAsync(early, HttpStatusCode.Conflict, "signin.only-sso-depends");
+
+        foreach (var (area, body) in new[] { (Generic, """{"clientSecret":"synthetic"}"""), ("sign-in", """{"layout":"sso_only"}""") })
+        {
+            using var saved = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        }
+
+        using var gone = await PatchAsync(Generic, token, """{"clientSecret":""}""", (await GetAsync(Generic, token)).ETag);
+        await AssertRefusedAsync(gone, HttpStatusCode.Conflict, "signin.only-sso-depends");
+        Assert.True((await GetAsync(Generic, token)).View.GetProperty("clientSecretSet").GetBoolean());
+
+        // With the form back, it may go.
+        foreach (var (area, body) in new[] { ("sign-in", """{"layout":"sso_first"}"""), (Generic, """{"clientSecret":""}""") })
+        {
+            using var saved = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         }
     }
 

@@ -205,8 +205,9 @@ public sealed partial class SettingsApiTests
              "groups":{"enabled":true,"mappings":{"Staff":4},"denyWhenNoMatch":true}}
             """, area == "directory" ? change : "{}"));
         await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"autoCreateUsers":true,"linkExistingUsers":true,"updateGroupsOnLogin":true,"groupMappings":{"owners":0}}""");
+        // For the layout nobody says whether it needs a client secret: without the one it needs, it couldn't be all there is.
         await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), Merged($$"""
-            {"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com/.well-known/openid-configuration","clientAuth":"secret","pinnedKeys":["{{KeyA}}","{{KeyB}}"],"twoFactor":"admins",
+            {"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com/.well-known/openid-configuration","clientAuth":"{{(area == "sign-in" ? "" : "secret")}}","pinnedKeys":["{{KeyA}}","{{KeyB}}"],"twoFactor":"admins",
              "groupMappings":{"friends":4},"signOutAtProvider":true,"backChannelLogout":true,"frontChannelLogout":true,"recheckHours":5}
             """, area == Generic ? change : "{}"));
         await SaveRawAsync(SelfServiceSettings.Section, Merged("""{"recoveryEnabled":false,"recoveryForAdmins":false,"registrationVerifyEmail":true}""", area == "recovery" ? change : "{}"));

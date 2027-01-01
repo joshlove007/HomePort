@@ -175,7 +175,7 @@ internal static class ConfigUpdate
             db.ChangeTracker.Clear();
         }
 
-        var saved = await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, SecretFiles.UnknownCount, SigninSettingsAdmin.NoAdminLeft, async () =>
+        var saved = await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, SecretFiles.UnknownCount, async () =>
         {
             var now = time.GetUtcNow().UtcDateTime;
             if (await plan.ApplyAsync(db, services.GetRequiredService<SecretStore>(), now, cancellationToken) is { } error)

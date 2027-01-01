@@ -508,6 +508,25 @@ public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<Ho
         }, Cancel);
     }
 
+    [Fact]
+    public async Task The_provider_the_sign_in_page_goes_straight_to_keeps_its_secret()
+    {
+        var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
+        {
+            ["oidcEnabled"] = true, ["oidcEntraEnabled"] = true, ["oidcEntraTenantId"] = "contoso.example", ["oidcEntraClientId"] = "homeport", ["oidcEntraClientSecret"] = "synthetic-client",
+            ["oidcAutoRedirect"] = true, ["oidcAutoRedirectProvider"] = "entra",
+        })).AssertSuccess("Config items updated");
+
+        var refused = await PutAsync(admin, "oidcEntraClientSecret", string.Empty);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.Status);
+        Assert.Contains("goes straight to", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("synthetic-client", await SecretAsync("oidc.entra.clientSecret"));
+        (await PutAsync(admin, "oidcAutoRedirect", false)).AssertSuccess("Config items updated");
+        (await PutAsync(admin, "oidcEntraClientSecret", string.Empty)).AssertSuccess("Config items updated");
+    }
+
     private async Task<(bool, bool, bool, string)> TrustAsync(string section)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
