@@ -28,28 +28,11 @@ internal enum ShipActivityState
 }
 
 /// <summary>
-/// Settings section <c>ship.activity</c>, kept by HomePort itself: the connection to SHIP in use and since when. Sessions don't
-/// say which address their <c>sid</c> came from, so one from before <see cref="Since"/> is never named to this SHIP.
-/// </summary>
-internal sealed class ShipActivityConnection
-{
-    public const string Section = "ship.activity";
-
-    public string Provider { get; set; } = string.Empty;
-
-    public string Issuer { get; set; } = string.Empty;
-
-    public string ClientId { get; set; } = string.Empty;
-
-    public DateTime Since { get; set; }
-}
-
-/// <summary>
 /// Using HomePort counts as using SHIP (the suite's contract C30, docs/suite/session-activity.md): once a minute this tells
 /// SHIP which of its sessions a person used in HomePort, so SHIP doesn't sign them out for being idle. Only what a person
 /// did is noted (<see cref="ShipActivityEndpoints"/>), and noting never waits. Who may be named is looked up as it's sent: a
 /// session that ended or is behind the lock screen, one from another way in and one from before the connection to SHIP
-/// changed is left out. Only the connection is saved (<see cref="ShipActivityConnection"/>).
+/// changed (<see cref="OidcConnection"/>) is left out. Nothing of it is saved.
 /// </summary>
 internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpClientFactory clients, TimeProvider time, ILogger<ShipActivity> logger) : IDisposable
 {
@@ -132,7 +115,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
                 _notes.TryRemove(note);
             }
 
-            // Also with nothing to send: a change of the connection has to be seen soon, for the page and for SinceAsync.
+            // Also with nothing to send: a change of the connection has to be seen soon, for the page.
             await using var scope = scopes.CreateAsyncScope();
             var target = await TargetAsync(scope.ServiceProvider, cancellationToken);
             if (target != _target)
@@ -148,7 +131,6 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
                 return;
             }
 
-            var since = await SinceAsync(scope.ServiceProvider, target, now, cancellationToken);
             if (_notes.IsEmpty)
             {
                 return;
@@ -162,7 +144,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             var batch = _notes.ToArray();
             foreach (var chunk in batch.Chunk(MaxSessions))
             {
-                if (!await SendAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), target, since, chunk, cancellationToken))
+                if (!await SendAsync(scope.ServiceProvider, target, chunk, cancellationToken))
                 {
                     return;
                 }
@@ -180,43 +162,27 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         return target is not null && (await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken)).IsUsable(target.ProviderId) ? target : null;
     }
 
-    /// <summary>
-    /// Since when HomePort signs people in with this connection. The first time that's when the provider was last saved. A
-    /// change counts from when it's seen, which is never too early: who signed in just before that is named after the next sign-in.
-    /// </summary>
-    private static async Task<DateTime> SinceAsync(IServiceProvider services, ShipFeedTarget target, DateTime now, CancellationToken cancellationToken)
-    {
-        var store = services.GetRequiredService<SettingsStore>();
-        var known = await store.GetAsync<ShipActivityConnection>(ShipActivityConnection.Section, cancellationToken);
-        if (known.Provider == target.ProviderId && known.Issuer == target.Issuer && known.ClientId == target.ClientId)
-        {
-            return known.Since;
-        }
-
-        var since = now;
-        if (known.Provider.Length == 0)
-        {
-            var section = OidcProviderSettings.SectionFor(target.ProviderId);
-            since = await services.GetRequiredService<HomePortDb>().Settings.AsNoTracking().Where(s => s.Name == section).Select(s => (DateTime?)s.Updated).FirstOrDefaultAsync(cancellationToken) ?? now;
-        }
-
-        await store.SaveAsync(
-            ShipActivityConnection.Section,
-            new ShipActivityConnection { Provider = target.ProviderId, Issuer = target.Issuer, ClientId = target.ClientId, Since = since },
-            cancellationToken);
-        return since;
-    }
+    /// <summary>Since when SHIP has this address and client here (<see cref="OidcConnection"/>). Without it nobody can be named.</summary>
+    private static async Task<DateTime?> SinceAsync(IServiceProvider services, string provider, CancellationToken cancellationToken) =>
+        (await services.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(provider), cancellationToken)).ConnectionChanged;
 
     // False once SHIP doesn't want more for now. What wasn't sent stays noted.
-    private async Task<bool> SendAsync(HomePortDb db, ShipFeedTarget target, DateTime since, KeyValuePair<string, DateTime>[] notes, CancellationToken cancellationToken)
+    private async Task<bool> SendAsync(IServiceProvider services, ShipFeedTarget target, KeyValuePair<string, DateTime>[] notes, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow().UtcDateTime;
         var ids = notes.Select(note => note.Key).ToList();
         var method = OidcSessionInfo.MethodFor(target.ProviderId);
+        var since = await SinceAsync(services, target.ProviderId, cancellationToken);
         // The sid as it is now: confirming it's you or a re-check at SHIP may have given the session a newer one.
-        var sids = await db.Sessions.AsNoTracking()
+        var sids = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => ids.Contains(s.Id) && s.Method == method && s.Created > since && s.ProviderSid != null && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
             .ToDictionaryAsync(s => s.Id, s => s.ProviderSid!, cancellationToken);
+        // Changed since the round began: these may be the new connection's, and this target is the old one. The next round has both right.
+        if (await TargetAsync(services, cancellationToken) != target || await SinceAsync(services, target.ProviderId, cancellationToken) != since)
+        {
+            return false;
+        }
+
         foreach (var note in notes.Where(note => !sids.TryGetValue(note.Key, out var sid) || !OidcSessionInfo.IsRawSid(sid)))
         {
             sids.Remove(note.Key);

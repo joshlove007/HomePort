@@ -225,6 +225,7 @@ internal static partial class PendingRestore
                         // The warnings are kept before the tokens change: after a crash in between, the next start finds
                         // nothing left to revoke, and nobody would hear of it.
                         string?[] found = [codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, addressNote, tokens.Warning, KeepConfirming(staged, liveExisted ? live : null)];
+                        ForgetConnectionTimes(staged);
                         marker = marker with { Warnings = [.. (marker.Warnings ?? []).Union(found.OfType<string>(), StringComparer.Ordinal)] };
                         Write(folder, marker);
                         tokens.Apply(staged, time.GetUtcNow().UtcDateTime);
@@ -593,6 +594,25 @@ internal static partial class PendingRestore
         {
             return new();
         }
+    }
+
+    /// <summary>
+    /// A restore can bring back another address or client for a provider, and that's a change like any other: without the
+    /// archive's time it counts from the start that follows (<see cref="Auth.Oidc.OidcConnection"/>).
+    /// </summary>
+    internal static void ForgetConnectionTimes(string stagedPath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = stagedPath, Pooling = false }.ToString());
+        connection.Open();
+        if (!HasSettings(connection))
+        {
+            return;
+        }
+
+        using var write = connection.CreateCommand();
+        write.CommandText = "UPDATE Settings SET Json = json_remove(Json, $path) WHERE Name LIKE 'oidc.%' AND json_valid(Json)";
+        write.Parameters.AddWithValue("$path", "$." + Auth.Oidc.OidcConnection.Property);
+        write.ExecuteNonQuery();
     }
 
     private static bool HasSettings(SqliteConnection connection) =>

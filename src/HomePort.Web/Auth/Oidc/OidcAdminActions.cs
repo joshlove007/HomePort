@@ -205,7 +205,7 @@ internal static class OidcAdminActions
             submitted.Attributes = stored.Attributes;
             // A copy: a refused save is tried again with the same form, which must still say what it's about to switch off.
             submitted = FormSnapshot.Copy(submitted);
-            off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted, loaded);
+            off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted, Now(services), loaded);
             secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
             var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
             if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))

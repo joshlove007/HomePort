@@ -7,6 +7,7 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Admin.Oidc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -295,6 +296,86 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Equal(2, _calls.Count);
     }
 
+    /// <summary>Another SHIP for less than a minute, and back: who signed in there has its sid, not this one's.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Whoever_signed_in_at_another_ship_in_between_is_not_named_to_this_one(bool secret)
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+
+        await ProviderAsync(p => (p.DiscoveryUrl, p.ClientAuth) = ("https://ship2.example.com/.well-known/openid-configuration", secret ? p.ClientAuth : OidcProviderSettings.AuthNone));
+        _test.Time.Offset += TimeSpan.FromSeconds(5);
+        if (!secret)
+        {
+            // Nobody to tell anything to, for several rounds.
+            await Activity.RoundAsync(Ct);
+            await Activity.RoundAsync(Ct);
+        }
+
+        // Signed in there.
+        await ChangeAsync(_ => true, s => (s.ProviderSid, s.Created) = ("sid-of-ship2", _test.Time.GetUtcNow().UtcDateTime));
+        _test.Time.Offset += TimeSpan.FromSeconds(5);
+        await ProviderAsync(p => (p.DiscoveryUrl, p.ClientAuth) = (FakeIdp.DiscoveryUrl, OidcProviderSettings.AuthSecret));
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+
+        Assert.Single(_calls);
+    }
+
+    /// <summary>An update, or a backup that was restored: HomePort can't know what changed before it started.</summary>
+    [Fact]
+    public async Task Without_a_time_nobody_is_named_until_they_sign_in_again()
+    {
+        using var client = await SignedInAsync();
+        await ProviderAsync(p => p.ConnectionChanged = null, asSaved: false);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+
+        var saved = await _test.WithDbAsync(db => db.Settings.AsNoTracking().SingleAsync(s => s.Name == "oidc.ship", Ct));
+        _test.Time.Offset += TimeSpan.FromSeconds(5);
+        await OidcConnection.StartAsync(_test.App.Services, Ct);
+        var started = await _test.WithDbAsync(db => db.Settings.AsNoTracking().SingleAsync(s => s.Name == "oidc.ship", Ct));
+        Assert.Equal(saved.Updated, started.Updated);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+
+        _test.Time.Offset += TimeSpan.FromSeconds(5);
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        using var again = _test.Client();
+        using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        // The next start leaves the time as it is.
+        await OidcConnection.StartAsync(_test.App.Services, Ct);
+        await ClickAsync(client);
+        await ClickAsync(again);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
+    }
+
+    [Fact]
+    public async Task A_change_while_homeport_gathers_who_to_name_sends_nothing()
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        _test.Ship.Instead = null;
+        var reads = 0;
+        _test.Reads.Before = async text =>
+        {
+            if (text.Contains("\"ProviderSid\"", StringComparison.Ordinal) && reads++ == 0)
+            {
+                await ProviderAsync(p => p.ClientId = "another-client");
+            }
+        };
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(1, reads);
+        Assert.Empty(_test.Ship.Requests);
+    }
+
     /// <summary>Signed in at one SHIP and asked for HomePort's code while the address changes: that sid is the old SHIP's.</summary>
     [Theory]
     [InlineData(true)]
@@ -501,7 +582,7 @@ public sealed partial class ShipActivityTests : IDisposable
         await _test.NoSecondFactorAsync();
         await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
         _test.Idp.Claims = new(FakeIdp.Person("sub-alice", "alice", "alice@example.test")) { ["sid"] = "sid-1", ["email_verified"] = true };
-        await ProviderAsync(p => p.TrustUsernames = true);
+        await ProviderAsync(p => (p.TrustUsernames, p.ConnectionChanged) = (true, _test.Time.GetUtcNow().UtcDateTime.AddMinutes(-1)), asSaved: false);
 
         var client = _test.Client();
         using var signedIn = await _test.SignInAsync(client, OidcPresets.Ship);
@@ -523,12 +604,19 @@ public sealed partial class ShipActivityTests : IDisposable
         return directory?.FullName ?? throw new InvalidOperationException("Run the tests from the repository.");
     }
 
-    private async Task ProviderAsync(Action<OidcProviderSettings> change)
+    // As every way to save a provider does it.
+    private async Task ProviderAsync(Action<OidcProviderSettings> change, bool asSaved = true)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct);
+        var before = FormSnapshot.Copy(provider);
         change(provider);
+        if (asSaved)
+        {
+            OidcAdminRights.ForgetTrust(OidcPresets.Find(OidcPresets.Ship)!, before, provider, _test.Time.GetUtcNow().UtcDateTime);
+        }
+
         await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), provider, Ct);
     }
 

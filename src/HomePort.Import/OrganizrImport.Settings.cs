@@ -219,7 +219,7 @@ public sealed partial class OrganizrImport
         }
 
         // After what's kept: with the saved address nothing has moved.
-        if (forgetProviderTrust(name, saved, merged) is { } forgotten)
+        if (forgetProviderTrust(name, saved, merged, run.Now) is { } forgotten)
         {
             run.Report.Warn(forgotten);
         }

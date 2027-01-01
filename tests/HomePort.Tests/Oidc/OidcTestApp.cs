@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using HomePort.Data;
 using HomePort.Tests.Dock;
@@ -31,7 +32,7 @@ internal sealed class OidcTestApp : IDisposable
             // Tests read SHIP themselves, when they say so.
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipActivityWorker)));
-            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
+            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves, Reads));
         }));
         App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
         {
@@ -52,6 +53,9 @@ internal sealed class OidcTestApp : IDisposable
 
     /// <summary>Runs <see cref="SaveHook.Before"/> as any of the app's database contexts starts saving.</summary>
     public SaveHook Saves { get; } = new();
+
+    /// <summary>Runs <see cref="ReadHook.Before"/> as any of them starts reading.</summary>
+    public ReadHook Reads { get; } = new();
 
     public IServiceScopeFactory Scopes => App.Services.GetRequiredService<IServiceScopeFactory>();
 
@@ -169,6 +173,23 @@ internal sealed class ShiftedTime : TimeProvider
     public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset + ClockSet;
 
     public override long GetTimestamp() => base.GetTimestamp() + (long)(Offset.TotalSeconds * TimestampFrequency);
+}
+
+/// <summary>Lets a test act at the moment the app reads, to race it.</summary>
+internal sealed class ReadHook : DbCommandInterceptor
+{
+    /// <summary>Gets the command's text.</summary>
+    public Func<string, Task>? Before { get; set; }
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (Before is { } before)
+        {
+            await before(command.CommandText);
+        }
+
+        return result;
+    }
 }
 
 /// <summary>Lets a test act at the moment the app saves, for example to fail it or to race it.</summary>

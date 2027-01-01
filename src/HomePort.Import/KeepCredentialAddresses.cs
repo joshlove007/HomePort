@@ -16,9 +16,9 @@ public delegate IReadOnlyList<KeptAddress> KeepCredentialAddresses(string sectio
 /// <summary>
 /// Switches off in <c>merged</c> what an Admin trusted a single sign-on provider with, when the import gives it another
 /// address, tenant or client than the <c>saved</c> one, and returns the note for the report; null when nothing went off.
-/// HomePort.Web knows what that is, as on the provider's page.
+/// HomePort.Web knows what that is, as on the provider's page, and notes there that the connection changed <c>now</c>.
 /// </summary>
-public delegate string? ForgetProviderTrust(string section, JsonObject saved, JsonObject merged);
+public delegate string? ForgetProviderTrust(string section, JsonObject saved, JsonObject merged, DateTime now);
 
 /// <summary>
 /// One saved address the import kept: the note for the report, and every secret sent to that address. The import

@@ -81,14 +81,16 @@ internal static class OidcAdminRights
     /// <summary>
     /// What an Admin trusted <paramref name="stored"/> with goes off when <paramref name="next"/> has another address, tenant or
     /// client: that was about the provider there. What the same save turns on anew stays on. Pinned keys stay too, they only refuse.
+    /// Every such change, back to an earlier one too, is also noted with its time (<see cref="OidcConnection"/>), whatever the form says.
     /// </summary>
     /// <param name="loaded">
     /// What the form started from. Somebody else may have saved the new address since, which switched this off: a form from
     /// before that only still says on, nobody chose it for the new one.
     /// </param>
     /// <returns>What went off, in the page's words.</returns>
-    public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next, OidcProviderSettings? loaded = null)
+    public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next, DateTime now, OidcProviderSettings? loaded = null)
     {
+        next.ConnectionChanged = Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged : now;
         var moved = Moved(stored);
         var stale = loaded is not null && Moved(loaded);
         if (!moved && !stale)
@@ -140,26 +142,37 @@ internal static class OidcAdminRights
     public static IReadOnlyList<string> WouldForget(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcProviderSettings? loaded = null) =>
         Target(preset, stored) == Target(preset, form) && (loaded is null || Target(preset, loaded) == Target(preset, form))
             ? []
-            : ForgetTrust(preset, stored, FormSnapshot.Copy(form), loaded);
+            : ForgetTrust(preset, stored, FormSnapshot.Copy(form), default, loaded);
 
     // What ForgetTrust reads and writes, as SettingsStore names it.
     private static readonly string[] TrustProperties =
-        ["discoveryUrl", "tenantId", "clientId", "trustProviderTwoFactor", "linkAdmins", "trustUsernames", "twoFactorAcr"];
+        ["discoveryUrl", "tenantId", "clientId", "trustProviderTwoFactor", "linkAdmins", "trustUsernames", "twoFactorAcr", OidcConnection.Property];
 
     /// <summary>
-    /// <see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, OidcProviderSettings?)"/> for whoever writes a settings
+    /// <see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, DateTime, OidcProviderSettings?)"/> for whoever writes a settings
     /// section itself (the config API, the Organizr import): from <paramref name="saved"/> to <paramref name="next"/>, which is changed.
     /// Any other section than a provider's stays as it is.
     /// </summary>
-    public static IReadOnlyList<string> ForgetTrust(string section, JsonObject saved, JsonObject next)
+    public static IReadOnlyList<string> ForgetTrust(string section, JsonObject saved, JsonObject next, DateTime now)
     {
-        if (OidcPresets.All.FirstOrDefault(p => OidcProviderSettings.SectionFor(p.Id) == section) is not { } preset ||
-            Read(saved) is not { } stored || Read(next) is not { } provider)
+        if (OidcPresets.All.FirstOrDefault(p => OidcProviderSettings.SectionFor(p.Id) == section) is not { } preset)
         {
             return [];
         }
 
-        var off = ForgetTrust(preset, stored, provider);
+        if (Read(saved) is not { } stored || Read(next) is not { } provider)
+        {
+            // Nobody can say whether it's still the same provider.
+            next[OidcConnection.Property] = now;
+            return [];
+        }
+
+        var off = ForgetTrust(preset, stored, provider, now);
+        if (stored.ConnectionChanged != provider.ConnectionChanged)
+        {
+            next[OidcConnection.Property] = provider.ConnectionChanged;
+        }
+
         if (off.Count > 0 || stored.TrustUsernames != provider.TrustUsernames)
         {
             next["trustProviderTwoFactor"] = provider.TrustProviderTwoFactor;
@@ -187,15 +200,15 @@ internal static class OidcAdminRights
     }
 
     /// <summary>The import's side of it: the note for its report, or null.</summary>
-    public static string? ForgetForImport(string section, JsonObject saved, JsonObject merged) => ForgetTrust(section, saved, merged) is { Count: > 0 } off
+    public static string? ForgetForImport(string section, JsonObject saved, JsonObject merged, DateTime now) => ForgetTrust(section, saved, merged, now) is { Count: > 0 } off
         ? $"{section}: switched off {Listed(off)}, because you trusted that at another address, tenant or client than Organizr's. Turn it on again on the provider's page if you trust this one too."
         : null;
 
-    /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it.</summary>
+    /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it, but for when.</summary>
     public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form)
     {
         var saved = FormSnapshot.Copy(form);
-        ForgetTrust(preset, stored, saved);
+        ForgetTrust(preset, stored, saved, default);
         return saved;
     }
 
