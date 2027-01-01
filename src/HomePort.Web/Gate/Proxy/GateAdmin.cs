@@ -289,7 +289,8 @@ internal static class GateAdmin
         }
     }
 
-    // Another mode, other LAN networks of its own, or any path somebody now reaches without signing in and didn't before.
+    // Another mode, other LAN networks of its own, or any path somebody now reaches without signing in and didn't before,
+    // also because the app was off.
     private static bool ChangesWhoSkipsSignIn(HomePortDb db, GatedApp app)
     {
         var entry = db.Entry(app);

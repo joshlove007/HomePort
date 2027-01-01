@@ -222,7 +222,7 @@ internal static class GateApiEndpoints
 
         if (patch.Upstream is not null || patch.Host is not null || patch.IdentityHeaders == true || patch.AcceptAnyCertificate == true ||
             patch.ForwardCookies is not null || patch.CookieAllowList is not null || patch.HeaderRules is not null ||
-            patch.Mode is not null || patch.LanNetworks is not null || patch.SignInPaths is not null || patch.Paths is not null)
+            patch.Mode is not null || patch.LanNetworks is not null || patch.SignInPaths is not null || patch.Paths is not null || patch.Enabled == true)
         {
             call = await SignInProof.ForCallAsync(call, request.HttpContext, [ConfirmGroup.Addresses, ConfirmGroup.AppAccess], code, password, "changing where an app leads, what it gets or who opens it");
         }

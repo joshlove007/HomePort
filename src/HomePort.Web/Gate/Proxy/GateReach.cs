@@ -11,7 +11,10 @@ internal static class GateReach
     private const string PageBelow = "homeport-check";
 
     /// <param name="before">Null for a new app: nobody reached it.</param>
-    /// <param name="after">The app as it will be. Whether it's turned on doesn't matter, before or after.</param>
+    /// <param name="after">
+    /// The app as it will be. One that's turned on with it was reached by nobody before either. One that stays off is
+    /// compared as if it were on, so its rules ask when they change.
+    /// </param>
     public static bool OpensMore(GatedApp? before, GatedApp after)
     {
         if (Route(after) is not { } now)
@@ -19,7 +22,7 @@ internal static class GateReach
             return false;
         }
 
-        var then = before is null ? null : Route(before);
+        var then = before is null || (after.Enabled && !before.Enabled) ? null : Route(before);
         return Probes(then is null ? [now] : [then, now]).Any(path =>
         {
             var (lan, away) = Free(now, path);

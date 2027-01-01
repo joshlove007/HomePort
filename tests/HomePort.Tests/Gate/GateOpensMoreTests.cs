@@ -45,13 +45,31 @@ public sealed class GateOpensMoreTests
     [Fact]
     public void So_does_a_path_taken_off_the_list_that_needs_sign_in()
     {
-        var (before, after) = (App(GateMode.Paths, "/=LanOnly", "/admin", "/admin/users"), App(GateMode.Paths, "/=LanOnly", "/admin/users"));
+        var (before, after) = (App(GateMode.Paths, "/=LanOnly", ["/admin", "/admin/users"]), App(GateMode.Paths, "/=LanOnly", ["/admin/users"]));
         before.PathRules.Add(new GatePathRule { Prefix = "/admin", Access = GatePathAccess.App });
         after.PathRules.Add(new GatePathRule { Prefix = "/admin", Access = GatePathAccess.App });
 
         Assert.True(Asks(before, after));
         Assert.False(Asks(after, before));
     }
+
+    [Theory]
+    [InlineData(GateMode.Open, "", true)]
+    [InlineData(GateMode.Lan, "", true)]
+    [InlineData(GateMode.LanOnly, "", true)]
+    [InlineData(GateMode.Gate, "/feed=Public", true)]
+    [InlineData(GateMode.Gate, "/feed=LanOnly", true)]
+    [InlineData(GateMode.Gate, "/feed=SignIn", false)]
+    public void Turning_on_an_app_counts_as_if_nobody_reached_it_before(GateMode mode, string rules, bool asks)
+    {
+        Assert.Equal(asks, Asks(App(mode, rules, on: false), App(mode, rules)));
+        Assert.False(Asks(App(mode, rules), App(mode, rules, on: false)));
+        Assert.False(Asks(App(mode, rules, on: false), App(mode, rules, on: false)));
+    }
+
+    [Fact]
+    public void Changing_an_app_that_stays_off_asks_as_if_it_were_on() =>
+        Assert.True(Asks(App(GateMode.Lan, "/admin=SignIn", on: false), App(GateMode.Lan, "", on: false)));
 
     [Fact]
     public void It_agrees_with_asking_the_gate_for_every_path()
@@ -107,20 +125,21 @@ public sealed class GateOpensMoreTests
     {
         using var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>().UseSqlite("Data Source=:memory:").Options);
         db.Attach(before);
-        (before.Mode, before.PathPrefixes, before.PathRules) = (after.Mode, after.PathPrefixes, after.PathRules);
+        (before.Enabled, before.Mode, before.PathPrefixes, before.PathRules) = (after.Enabled, after.Mode, after.PathPrefixes, after.PathRules);
         db.ChangeTracker.DetectChanges();
         return GateAdmin.Asks(db, before, null).Contains(ConfirmGroup.AppAccess);
     }
 
     private static GateRoute Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0)!;
 
-    private static GatedApp App(GateMode mode, string rules, params string[] signInPaths) => new()
+    private static GatedApp App(GateMode mode, string rules, string[]? signInPaths = null, bool on = true) => new()
     {
         Id = 1,
         Host = "app.example.com",
         BackendUrl = "http://192.168.0.20/",
         Mode = mode,
-        PathPrefixes = [.. signInPaths],
+        PathPrefixes = [.. signInPaths ?? []],
+        Enabled = on,
         PathRules = [.. rules.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(rule => rule.Split('=')).Select(rule => new GatePathRule { Prefix = rule[0], Access = Enum.Parse<GatePathAccess>(rule[1]) })],
     };
 }

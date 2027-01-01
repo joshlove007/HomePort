@@ -73,6 +73,8 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: path's sign-in gone")]
     [InlineData("gate: path's sign-in is the app's")]
     [InlineData("import: path's sign-in gone")]
+    [InlineData("gate: public app back on")]
+    [InlineData("import: public app back on")]
     [InlineData("gate: public and another server")]
     [InlineData("import: public")]
     [InlineData("tab: the app signs in")]
@@ -242,6 +244,33 @@ public sealed partial class AdminConfirmTests : IDisposable
         Assert.Equal(before, await StateAsync());
         var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { paths = Array.Empty<object>(), currentPassword = Password });
         Assert.True(status == HttpStatusCode.OK, body);
+    }
+
+    [Theory]
+    [InlineData(GateMode.Open, true)]
+    [InlineData(GateMode.Lan, true)]
+    [InlineData(GateMode.Gate, false)]
+    public async Task The_api_asks_before_it_turns_an_app_on_that_somebody_opens_without_signing_in(GateMode mode, bool asks)
+    {
+        await SetUpAsync();
+        using var client = await _factory.SignedInClientAsync(await UserAsync("alice"));
+        await _factory.UpdateAsync(db => db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.Enabled, false).SetProperty(a => a.Mode, mode), Ct));
+        var settings = new StepUpSettings();
+        settings.Choose(ConfirmGroup.AppAccess, ConfirmChoice.EveryTime);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, settings, Ct));
+        var path = $"{GateUrl}/apps/{await _factory.QueryAsync(db => db.GatedApps.Select(a => a.Id).SingleAsync(Ct))}";
+
+        var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { enabled = true });
+
+        Assert.True(status == (asks ? HttpStatusCode.Forbidden : HttpStatusCode.OK), body);
+        Assert.Equal(!asks, await _factory.QueryAsync(db => db.GatedApps.Select(a => a.Enabled).SingleAsync(Ct)));
+        if (asks)
+        {
+            Assert.Contains("currentPassword", body, StringComparison.Ordinal);
+            (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { enabled = true, currentPassword = Password });
+            Assert.True(status == HttpStatusCode.OK, body);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, HttpMethod.Patch, path, new { enabled = false })).Status);
+        }
     }
 
     // Saving a page as it is asks for nothing.
@@ -582,6 +611,12 @@ public sealed partial class AdminConfirmTests : IDisposable
                     await call.Db.SaveChangesAsync(Ct);
                     await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.TabId, appTab.Id), Ct);
                     return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, appTab, new AppAddressRequest { AppSignsIn = true }, (group, token) => call.ConfirmAsync(group, token))).Error;
+                case "gate: public app back on":
+                    await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.Enabled, false).SetProperty(a => a.Mode, GateMode.Open), Ct);
+                    return await Gate(f => f.Enabled = true);
+                case "import: public app back on":
+                    await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.Enabled, false).SetProperty(a => a.Mode, GateMode.Open), Ct);
+                    return await Import("""{ "host": "app.example.com", "enabled": true }""");
                 case "gate: off": return await Gate(f => f.Enabled = false);
                 case "gate: less for the app": return await Gate(f => f.CookieAllowList = "");
                 case "gate: nothing": return await Gate(_ => { });
