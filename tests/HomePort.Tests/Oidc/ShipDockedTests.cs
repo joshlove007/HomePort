@@ -195,6 +195,21 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.Empty(open.Snackbar.ShownSnackbars);
     }
 
+    /// <summary>Two quick clicks, and the first one's window closes just as the second one is opened.</summary>
+    [Fact]
+    public async Task A_window_that_closed_doesnt_empty_the_next_one()
+    {
+        await using var open = await OpenUsersAsync();
+        await open.Page.Click("alex");
+        await open.Page.Click("robin");
+
+        await open.Page.WindowClosedAsync(1);
+        AssertShows(await open.HtmlAsync(), _robin, "robin", "Family", "nobody else");
+
+        await open.Page.WindowClosedAsync(2);
+        Assert.Matches("<h2 id=\"hp-ship-card-name\"[^>]*></h2>", await open.HtmlAsync());
+    }
+
     // The window's title, its details and SHIP's card are about the same person.
     private static void AssertShows(string html, Guid id, string name, string group, string other)
     {
@@ -221,6 +236,8 @@ public sealed class ShipDockedTests : IAsyncLifetime
         public Dictionary<Guid, TaskCompletionSource<List<string>?>>? Held { get; set; }
 
         public Task Click(string username) => InvokeAsync(() => OpenShipAsync(_rows.Single(r => r.User.Username == username)));
+
+        public Task WindowClosedAsync(int opened) => InvokeAsync(() => _card!.ClosedAsync(opened));
 
         public Task CloseAsync(Guid about) => CardClosedAsync(about.ToString("D"));
 

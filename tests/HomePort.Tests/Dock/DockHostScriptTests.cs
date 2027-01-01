@@ -29,6 +29,10 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task Waiting_for_a_restart_passes_its_tests() => RunAsync("restart.test.mjs", "RESTART_JS", "restart.js", "Backups");
 
+    /// <summary>The search (QuickSwitcher.razor) and a window that's open on top of the page.</summary>
+    [Fact]
+    public Task The_search_passes_its_tests() => RunAsync("palette.test.mjs", "PALETTE_JS", "palette.js");
+
     private static async Task RunAsync(string tests, string variable, string script, string folder = "Dock")
     {
         var node = Node();

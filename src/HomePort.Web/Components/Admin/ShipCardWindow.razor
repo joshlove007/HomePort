@@ -11,7 +11,7 @@
    so a frame that went from one person to the next could show or change the wrong one, and whatever was still open in it,
    such as a new password, would stay.
    It's the browser's own dialog, since a frame that moves in the page would load again. *@
-<dialog @ref="_dialog" class="hp-ship-card" aria-labelledby="hp-ship-card-name" @onclose="ClosedAsync">
+<dialog @ref="_dialog" class="hp-ship-card" aria-labelledby="hp-ship-card-name">
     <div class="hp-ship-card-head">
         <h2 id="hp-ship-card-name" tabindex="-1" autofocus>@_name</h2>
         <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="CloseAsync" />
@@ -70,6 +70,9 @@
     private bool _open;
     private bool _show;
 
+    // Counts who it was opened for, so that a window that closed is never taken for the next one.
+    private int _opened;
+
     // Whether there's a frame: not until the page has settled, nor while nobody is there. _load counts them.
     private bool _ready;
     private int _load;
@@ -88,6 +91,7 @@
         }
 
         (_name, _subject, _edit, _details, _standing, _open, _show) = (name, subject, edit, details, standing, true, true);
+        _opened++;
         StateHasChanged();
     }
 
@@ -130,7 +134,7 @@
             if (_show && _script is not null)
             {
                 _show = false;
-                await _script.InvokeVoidAsync("show", _gone.Token);
+                await _script.InvokeVoidAsync("show", _gone.Token, _opened);
             }
         }
         catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
@@ -158,16 +162,21 @@
         }
     }
 
-    // However it closed: a button, Escape, or a click beside it.
-    private async Task ClosedAsync()
+    /// <summary>
+    /// However it closed: a button, Escape, or a click beside it. <paramref name="opened"/> is the one it showed: somebody else
+    /// may have been clicked just before, and their window is on its way.
+    /// </summary>
+    [JSInvokable]
+    public async Task ClosedAsync(int opened)
     {
-        if (!_open || _subject is not { } about)
+        if (!_open || opened != _opened || _subject is not { } about)
         {
             return;
         }
 
         (_name, _subject, _edit, _details, _standing, _open) = (null, null, null, null, null, false);
         NewFrame();
+        StateHasChanged();
         await Closed.InvokeAsync(about);
     }
 

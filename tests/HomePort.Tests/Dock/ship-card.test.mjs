@@ -25,7 +25,8 @@ const visit = (open = true) => {
     },
     getBoundingClientRect: () => ({ left: 100, right: 700, top: 80, bottom: 480 }),
   });
-  const card = start(dialog, { invokeMethodAsync: async () => {} });
+  const told = [];
+  const card = start(dialog, { invokeMethodAsync: async (...call) => told.push(call) });
   const send = (type, x, y, target = dialog) => {
     const event = new Event(type);
     Object.defineProperties(event, { target: { value: target }, clientX: { value: x }, clientY: { value: y } });
@@ -36,7 +37,7 @@ const visit = (open = true) => {
     send('pointerdown', ...from, target);
     send('click', ...to);
   };
-  return { dialog, card, press };
+  return { dialog, card, press, told };
 };
 
 const [OUTSIDE, BELOW, PADDING, TEXT] = [[20, 200], [400, 600], [104, 200], [300, 200]];
@@ -51,6 +52,24 @@ test('the window is inert whenever it is closed, however it closed', () => {
   card.show();
   press(OUTSIDE, OUTSIDE);
   assert.equal(dialog.inert, true);
+  card.stop();
+});
+
+test('the page hears which one closed, and nothing when the next one is open already', () => {
+  const { dialog, card, told } = visit(false);
+  card.show(1);
+  card.close();
+  card.show(2);
+  assert.deepEqual(told, [['ClosedAsync', 1]]);
+  // The browser says so a moment after it closed.
+  dialog.open = false;
+  card.show(3);
+  dialog.dispatchEvent(new Event('close'));
+  assert.equal(dialog.inert, false);
+  assert.equal(told.length, 1);
+  card.show(4);
+  card.close();
+  assert.deepEqual(told[1], ['ClosedAsync', 4]);
   card.stop();
 });
 

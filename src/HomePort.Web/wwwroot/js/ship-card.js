@@ -9,6 +9,7 @@ const HIDDEN_MS = 60 * 1000;
 export function start(dialog, page) {
   let away = 0;
   let gone = false;
+  let shown = 0;
   const tell = (what, ...args) => page.invokeMethodAsync(what, ...args).catch(() => {});
   const wait = time => {
     clearTimeout(away);
@@ -73,14 +74,23 @@ export function start(dialog, page) {
   if (!dialog.open) {
     shut();
   }
-  dialog.addEventListener('close', shut);
+  const closed = () => {
+    // It may be open again already, for somebody else.
+    if (!dialog.open) {
+      shut();
+      tell('ClosedAsync', shown);
+    }
+  };
+  dialog.addEventListener('close', closed);
   dialog.addEventListener('pointerdown', press);
   dialog.addEventListener('click', click);
   document.addEventListener('visibilitychange', visibility);
   document.addEventListener('pointermove', here, { passive: true });
   document.addEventListener('keydown', here);
   return {
-    show: () => {
+    // `opened` counts who it was opened for: ClosedAsync gets it back.
+    show: opened => {
+      shown = opened;
       if (!dialog.open) {
         dialog.inert = false;
         dialog.showModal();
@@ -90,7 +100,7 @@ export function start(dialog, page) {
     stop: () => {
       clearTimeout(settled);
       clearTimeout(away);
-      dialog.removeEventListener('close', shut);
+      dialog.removeEventListener('close', closed);
       dialog.removeEventListener('pointerdown', press);
       dialog.removeEventListener('click', click);
       document.removeEventListener('visibilitychange', visibility);
