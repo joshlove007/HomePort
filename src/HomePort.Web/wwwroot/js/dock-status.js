@@ -47,7 +47,6 @@
     asked.clear();
     failed.clear();
     clearTimeout(retry);
-    retry = 0;
     generation += 1;
     cells().forEach(cell => {
       cell.replaceChildren();
@@ -406,6 +405,7 @@
             asked.delete(id);
             failed.set(id, Date.now() + PAUSE_MS);
           });
+          retryLater();
         } else {
           answer.users.filter(fact => mine.includes(fact.id)).forEach(fact => facts.set(fact.id, fact));
           if (look >= answered) {
@@ -421,19 +421,20 @@
     }
   };
 
-  // The page was redrawn while somebody's pause still lasts: asked once more when it's over. Only a redraw starts this,
-  // never a read that failed, so an app that stays down isn't asked forever.
+  // One timer for everybody on the page who got no answer, set anew after each failure and each redraw, so nobody is
+  // forgotten. When the first pause is over, all of them are asked together: one round a pause, while an app stays down.
   const retryLater = () => {
-    const until = Math.max(0, ...cells().map(cell => failed.get(cell.dataset.hpDockStatusId) ?? 0));
-    if (until > 0 && retry === 0) {
+    clearTimeout(retry);
+    const ends = cells().map(cell => failed.get(cell.dataset.hpDockStatusId)).filter(end => end !== undefined);
+    // Nobody looks at a hidden page: coming back to it calls this again.
+    if (ends.length > 0 && document.visibilityState === 'visible') {
       retry = setTimeout(() => {
-        retry = 0;
-        if (!signedOut) {
-          refresh();
-        }
-      }, Math.max(0, until - Date.now()));
+        failed.clear();
+        refresh();
+      }, Math.max(0, Math.min(...ends) - Date.now()));
     }
   };
+  document.addEventListener('visibilitychange', retryLater);
 
   // After a sign-in in another tab, coming back reads again.
   const again = () => {

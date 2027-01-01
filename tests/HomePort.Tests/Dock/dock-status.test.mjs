@@ -96,15 +96,25 @@ const pageWith = ({ self, followed, ids = [], answers, mfaFix }) => {
     const answer = (await answers.shift()) ?? { status: 500 };
     return { status: answer.status ?? 200, ok: (answer.status ?? 200) === 200, json: async () => answer.body };
   };
-  // A pause of seconds: pauseOver() moves the clock past it and runs what waited for that.
+  // Pauses of seconds: pass() moves the clock on and runs what was waiting for that moment.
   let ahead = 0;
   let waiting = [];
   const Clock = class extends Date { static now() { return Date.now() + ahead; } };
-  const later = (run, ms) => (ms < 1000 ? setTimeout(run, ms) : { run: waiting.push(run) && run });
-  const notLater = timer => (timer?.run ? (waiting = waiting.filter(run => run !== timer.run)) : clearTimeout(timer));
-  const pauseOver = () => {
-    ahead += 11 * 1000;
-    waiting.splice(0).forEach(run => run());
+  const later = (run, ms) => {
+    if (ms < 1000) {
+      return setTimeout(run, ms);
+    }
+    const timer = { run, due: Clock.now() + ms };
+    waiting.push(timer);
+    return timer;
+  };
+  const notLater = timer => (timer?.run ? (waiting = waiting.filter(other => other !== timer)) : clearTimeout(timer));
+  const pass = async seconds => {
+    ahead += seconds * 1000;
+    const due = waiting.filter(timer => timer.due <= Clock.now());
+    waiting = waiting.filter(timer => !due.includes(timer));
+    due.forEach(timer => timer.run());
+    await settle();
   };
   const context = vm.createContext({
     window, document, fetch, URL, Date: Clock, Number, Math, String, Array, Set, Map, Boolean, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -124,8 +134,12 @@ const pageWith = ({ self, followed, ids = [], answers, mfaFix }) => {
   };
   const news = detail => document.dispatchEvent(Object.assign(new Event('hp:dock'), { detail }));
   const card = kind => news({ kind, pane: { dataset: { dockSurface: 'admin.user' } } });
+  const see = state => {
+    document.visibilityState = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
   const comeBack = () => window.dispatchEvent(new Event('focus'));
-  return { card, comeBack, sourceElement, cells, requests, elsewhere, observed, addCell, goTo, news, pauseOver, reloads: () => reloads };
+  return { card, see, comeBack, sourceElement, cells, requests, elsewhere, observed, addCell, goTo, news, pass, timers: () => waiting.length, reloads: () => reloads };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -314,12 +328,11 @@ test('news of a change in the app reads that person again, and nobody else', asy
   assert.match(page.cells[0].text, /All set/);
   await redrawn(page);
   assert.equal(page.requests.length, 3);
-  page.pauseOver();
-  await settle();
+  await page.pass(11);
   assert.equal(page.requests[3].url, `${URL_}?ids=${ANN}`);
 });
 
-test('somebody whose newest read failed is asked again at a redraw, after a pause, and never in a loop', async () => {
+test('somebody whose newest read failed is asked again once a pause is over, however often the page is redrawn', async () => {
   let first;
   const page = pageWith({ ids: [ANN], answers: [new Promise(resolve => { first = resolve; }), { status: 500 }, { status: 500 }, { body: { users: [{ id: ANN, locked: true }] } }] });
   // Nothing was known yet: the first read is still out when a change asks again, and that one fails.
@@ -328,25 +341,60 @@ test('somebody whose newest read failed is asked again at a redraw, after a paus
   first({ body: { users: [{ id: ANN }] } });
   await settle();
   assert.equal(page.cells[0].text, '');
-  assert.equal(page.requests.length, 2);
 
-  // Without a redraw nothing asks; with two during the pause, one read does once it's over, and it fails too.
-  page.pauseOver();
-  await settle();
+  await redrawn(page);
+  await redrawn(page);
+  await page.pass(5);
   assert.equal(page.requests.length, 2);
-  await redrawn(page);
+  await page.pass(6);
   assert.equal(page.requests.length, 3);
   await redrawn(page);
-  await redrawn(page);
   assert.equal(page.requests.length, 3);
-  page.pauseOver();
-  await settle();
+  await page.pass(11);
   assert.equal(page.requests.length, 4);
   assert.match(page.cells[0].text, /Locked/);
+  assert.equal(page.timers(), 0);
+});
+
+test('a second failure while a retry is waiting: one round a pause, and both get their status without a redraw', async () => {
+  const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN }] } }, { status: 500 }, { status: 500 }, { status: 500 }, { body: { users: [{ id: ME, locked: true }, { id: ANN, disabled: true }] } }] });
+  await settle();
+  page.news({ kind: 'changed', what: 'user', id: ME });
+  await settle();
+  await page.pass(6);
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+  assert.equal(page.requests.length, 3);
+  assert.equal(page.timers(), 1);
+
+  // Still down, and then back.
+  await page.pass(5);
+  assert.equal(page.requests.length, 4);
+  assert.equal(page.requests[3].url, `${URL_}?ids=${ME},${ANN}`);
+  await page.pass(5);
+  assert.equal(page.requests.length, 4);
+  await page.pass(6);
+  assert.equal(page.requests.length, 5);
+  assert.match(page.cells[0].text, /Locked/);
+  assert.match(page.cells[1].text, /Disabled/);
+  assert.equal(page.timers(), 0);
+});
+
+test('a page nobody sees doesn\'t ask an app that is down, until it is seen again', async () => {
+  const page = pageWith({ ids: [ME], answers: [{ status: 500 }, { body: { users: [{ id: ME }] } }] });
+  await settle();
+  page.see('hidden');
+  await page.pass(60);
+  assert.equal(page.requests.length, 1);
+
+  page.see('visible');
+  await settle();
+  assert.equal(page.requests.length, 2);
+  assert.match(page.cells[0].text, /All set/);
 });
 
 test('a first read that fails is made again right away when a card says that person changed', async () => {
-  const page = pageWith({ ids: [ME, ANN], answers: [{ status: 500 }, { body: { users: [{ id: ANN }] } }, { status: 500 }] });
+  const page = pageWith({ ids: [ME, ANN], answers: [{ status: 500 }, { body: { users: [{ id: ANN }] } }] });
   await settle();
 
   page.news({ kind: 'changed', what: 'user', id: ANN });
@@ -354,14 +402,6 @@ test('a first read that fails is made again right away when a card says that per
 
   assert.equal(page.requests[1].url, `${URL_}?ids=${ANN}`);
   assert.match(page.cells[1].text, /All set/);
-  // The other one failed again after the pause: nobody redrew the page, so that's it.
-  await redrawn(page);
-  page.pauseOver();
-  await settle();
-  page.pauseOver();
-  await settle();
-  assert.equal(page.requests.length, 3);
-  assert.equal(page.requests[2].url, `${URL_}?ids=${ME}`);
 });
 
 test('a 401 that a newer answer has overtaken changes nothing, and the others are asked again', async () => {
@@ -408,8 +448,7 @@ test('a 401 that is the newest reply counts, and an older answer after it doesn\
   assert.match(page.sourceElement.text, /Sign in to SHIP to see status/);
   assert.deepEqual(page.cells.map(cell => cell.text), ['', '']);
   await redrawn(page);
-  page.pauseOver();
-  await settle();
+  await page.pass(11);
   assert.equal(page.requests.length, 3);
 });
 
