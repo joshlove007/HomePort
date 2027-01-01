@@ -1193,8 +1193,9 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 
 `ShipActivity` (`Auth/ShipDirectory`) is HomePort's side of the suite's contract C30. Once a minute it names the SHIP
 sessions (`Session.ProviderSid`) that a person used since the last round; who may be named is read from the database just
-before each call, so a session that ended or is locked is left out. All of it is in memory. A session doesn't say which address its `sid` came
-from, so one from before the provider's address, tenant or client ID changed is left out until that person signs in again.
+before each call, so a session that ended or is locked is left out. All of it is in memory.
+A session doesn't say which address its `sid` came from, so one from before the provider's address, tenant or client ID
+changed is left out until that person signs in again.
 `OidcAdminRights.ForgetTrust` writes that time (`OidcProviderSettings.ConnectionChanged`) with every change, so **save a
 provider's address or client only through it**. A provider from before HomePort kept the time, or from a restored backup, gets
 the time HomePort starts (`OidcConnection`).

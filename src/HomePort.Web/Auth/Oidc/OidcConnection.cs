@@ -55,8 +55,9 @@ internal static class OidcConnection
         {
             return JsonNode.Parse(row.Json) is JsonObject settings && settings[Property] is null ? settings : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
+            // ArgumentException: the same name twice, from an edit by hand.
             return null;
         }
     }
