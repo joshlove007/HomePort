@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Net;
+using System.Reflection;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Users.Avatars;
@@ -6,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Win32.SafeHandles;
 
 namespace HomePort.Tests.Oidc;
 
@@ -488,6 +491,34 @@ public sealed class OidcSignInTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.False(_test.Idp.LastTokenForm.ContainsKey("client_secret"));
+    }
+
+    [Fact]
+    public async Task With_the_certificate_a_secret_file_that_never_answers_holds_nothing_up()
+    {
+        var file = Path.Combine(_test.SecretFilesPath, "entra");
+        await File.WriteAllTextAsync(file, "synthetic", Ct);
+        await _test.ConfigureAsync("entra", provider: p => (p.ClientAuth, p.ClientSecretFile) = (OidcProviderSettings.AuthCertificate, "file:" + file));
+        _test.Idp.ExpectedCertificate = _test.App.Services.GetRequiredService<EntraCertificate>().Create();
+        _test.Idp.Claims["oid"] = "00000000-0000-0000-0000-0000000000b2";
+        // As if an earlier read were still waiting for the file to open: every other one waits for the same.
+        var opening = (ConcurrentDictionary<string, Task<SafeFileHandle>>)typeof(SecretFileHandle).GetField("Opening", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var path = _test.App.Services.GetRequiredService<SecretFileRule>().Find("file:" + file).Path!;
+        Assert.True(opening.TryAdd(path, new TaskCompletionSource<SafeFileHandle>().Task));
+        try
+        {
+            using var client = _test.Client();
+
+            using var response = await _test.SignInAsync(client, "entra");
+
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal("http://localhost/", response.Headers.Location!.ToString());
+            Assert.DoesNotContain(_test.Logs.Entries, e => e.Message.Contains(OidcProviderSettings.SecretName("entra"), StringComparison.Ordinal));
+        }
+        finally
+        {
+            opening.TryRemove(path, out _);
+        }
     }
 
     [Fact]

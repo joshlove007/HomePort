@@ -254,7 +254,8 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
     }
 
     // Whom SHIP may hear about now, with the sid each has now: confirming it's you or a re-check at SHIP may have given the
-    // session a newer one. Forgets the others. An answer when there's nothing to ask.
+    // session a newer one. Nor does a click from before the sign-in count, which another tab may only report now: it can be
+    // from the lock screen, or somebody else's. Forgets the others. An answer when there's nothing to ask.
     private async Task<(List<(KeyValuePair<string, Used> Note, string Sid)> Named, Answer? Instead)> NameAsync(
         IServiceProvider services, IReadOnlyCollection<KeyValuePair<string, Used>> notes, CancellationToken cancellationToken)
     {
@@ -266,7 +267,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         // By the same rules as Sessions.FindActiveAsync, and only from this connection.
         var sids = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => ids.Contains(s.Id) && s.Method == method && s.Created > since && s.Created <= upTo && s.ProviderSid != null && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
-            .ToDictionaryAsync(s => s.Id, s => s.ProviderSid!, cancellationToken);
+            .ToDictionaryAsync(s => s.Id, s => (Sid: s.ProviderSid!, s.Created), cancellationToken);
         // Changed since the round began: these may be the new connection's, and this target is the old one. The next round has both right.
         if (await ConnectionAsync(services, cancellationToken) != _connection)
         {
@@ -276,9 +277,10 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         var named = new List<(KeyValuePair<string, Used>, string)>();
         foreach (var note in notes)
         {
-            if (AgeOf(note.Value) < MaxAge && !IsFromBeforeUnlock(note.Key, note.Value) && sids.TryGetValue(note.Key, out var sid) && OidcSessionInfo.IsRawSid(sid))
+            if (AgeOf(note.Value) < MaxAge && !IsFromBeforeUnlock(note.Key, note.Value) && sids.TryGetValue(note.Key, out var session) &&
+                time.GetUtcNow().UtcDateTime - AgeOf(note.Value) >= session.Created && OidcSessionInfo.IsRawSid(session.Sid))
             {
-                named.Add((note, sid));
+                named.Add((note, session.Sid));
             }
             else
             {

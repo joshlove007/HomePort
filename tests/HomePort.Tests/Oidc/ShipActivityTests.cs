@@ -154,6 +154,48 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Empty(_calls);
     }
 
+    /// <summary>A tab from before can report its click late, with the cookie of whoever signed in since.</summary>
+    [Theory]
+    [InlineData("over the lock screen")]
+    [InlineData("after signing out")]
+    [InlineData("the next person")]
+    public async Task Only_what_is_done_after_signing_in_counts(string signIn)
+    {
+        using var client = await SignedInAsync();
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        if (signIn == "over the lock screen")
+        {
+            await PostAsync(client, "/api/v2/users/lock", new { });
+        }
+        else
+        {
+            using var signedOut = await client.GetAsync(new Uri("/api/v2/logout", UriKind.Relative), Ct);
+            Assert.True((await SessionAsync(s => s.ProviderSid == "sid-1")).Revoked);
+        }
+
+        _test.Time.Offset += TimeSpan.FromSeconds(30);
+        if (signIn == "the next person")
+        {
+            await _test.AddUserAsync("robin", GroupLevels.User, "robin@example.test");
+            _test.Idp.Claims = new(FakeIdp.Person("sub-robin", "robin", "robin@example.test")) { ["email_verified"] = true };
+        }
+
+        _test.Idp.Claims["sid"] = "sid-2";
+        using (await _test.SignInAsync(client, OidcPresets.Ship))
+        {
+            Assert.False((await SessionAsync(s => s.ProviderSid == "sid-2")).Revoked);
+        }
+
+        _test.Time.Offset += TimeSpan.FromSeconds(30);
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 50));
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 10));
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
+    }
+
     /// <summary>C30 §4: nothing done on the lock screen counts, whenever it's reported, and neither does unlocking.</summary>
     [Theory]
     [InlineData("on the lock screen")]
@@ -886,7 +928,7 @@ public sealed partial class ShipActivityTests : IDisposable
         {
             db.Sessions.AddRange(Enumerable.Range(0, 250).Select(i => new Session
             {
-                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
+                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow.AddSeconds(-30), LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
             }));
             return await db.SaveChangesAsync(Ct);
         });
@@ -918,7 +960,7 @@ public sealed partial class ShipActivityTests : IDisposable
         {
             db.Sessions.AddRange(Enumerable.Range(0, 150).Select(i => new Session
             {
-                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
+                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow.AddSeconds(-30), LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
             }));
             return await db.SaveChangesAsync(Ct);
         });
