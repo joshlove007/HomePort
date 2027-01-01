@@ -23,8 +23,8 @@ public static class KnownDivergences
     { IgnoredCookies = ["homeport_session", ".AspNetCore.*"] };
 
     public static Divergence NoRedirectFlag { get; } = new(
-        "sso-no-redirect-flag", "auth-and-sso.md §6.3 and §6.4", "Signing out sets HomePort's homeport_sso_noredirect flag so SSO auto-redirect doesn't sign straight back in, and homeport_sso_choose so SHIP shows who's signing in.")
-    { IgnoredCookies = ["homeport_sso_noredirect", "homeport_sso_choose"] };
+        "sso-no-redirect-flag", "auth-and-sso.md §6.3 and §6.4", "Signing out sets HomePort's homeport_sso_noredirect flag so SSO auto-redirect doesn't sign straight back in, and its homeport_sso_choose cookies let SHIP show who's signing in.")
+    { IgnoredCookies = ["homeport_sso_noredirect", "homeport_sso_choose", "homeport_sso_choose_other"] };
 
     /// <summary>Applied to every comparison.</summary>
     public static IReadOnlyList<Divergence> Always { get; } = [NoExceptionsMember, NoPhpSession, NoUserUuidCookie, OwnSessionCookie, NoRedirectFlag];
