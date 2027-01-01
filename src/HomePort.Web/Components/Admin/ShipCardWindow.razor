@@ -174,10 +174,25 @@
             return;
         }
 
-        (_name, _subject, _edit, _details, _standing, _open) = (null, null, null, null, null, false);
+        Empty();
+        await Closed.InvokeAsync(about);
+    }
+
+    /// <summary>Closes it because the page goes on to something else, so without <see cref="Closed"/>.</summary>
+    public async Task LeaveAsync()
+    {
+        if (_open)
+        {
+            Empty();
+            await CloseAsync();
+        }
+    }
+
+    private void Empty()
+    {
+        (_name, _subject, _edit, _details, _standing, _open, _show) = (null, null, null, null, null, false, false);
         NewFrame();
         StateHasChanged();
-        await Closed.InvokeAsync(about);
     }
 
     public async ValueTask DisposeAsync()

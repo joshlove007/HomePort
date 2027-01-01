@@ -796,6 +796,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 </AdminPageShell>
 ```
 
+- **Who may see it:** `AdminGate.razor`, in the layout around every admin page, checks who's there again each time a page
+  opens: going from one admin page to another keeps the connection, and with it who they were when it began. With another
+  level by now it asks for a reload instead of showing the page.
 - **Header** (`.hp-page-header`): the `h1` (`Title`), one line saying what the page is for (`Description`, or
   `DescriptionContent` when it needs a link), an optional "Read the guide" link to `docs/<Docs>` on GitHub, an
   optional `Icon` before the title (a provider's logo) and the page's **one** primary action on the right (`Actions`).
@@ -935,7 +938,11 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   "Search", at 900px and below) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`); at 700px and below it
   fills the screen, the search box at the top with Cancel beside it (in place of the round close button), results
   below. It lists every tab the caller can see and, for
-  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
+  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Once two letters are typed, Co-Admins
+  and up also find people (`Components/Portal/PeopleSearch.cs`, asked by palette.js after a 200 ms pause, only from
+  HomePort's own database); a hit is `/admin/users?person=<id>`, which opens them over the Users
+  list. Order: pages that start with it, people whose name does, pages that only contain it, other people, loose
+  matches; nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
   between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside

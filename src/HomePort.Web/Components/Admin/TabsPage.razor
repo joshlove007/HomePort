@@ -193,13 +193,13 @@ else
 
     /// <summary>Opens that tab's editor (<c>/admin/tabs?edit=12</c>), for the portal's "Edit tab" link.</summary>
     [SupplyParameterFromQuery(Name = "edit")]
-    public int? EditId { get; set; }
+    public string? EditQuery { get; set; }
 
     /// <summary>Back from docking an app that wasn't finished: its editor again, as it was filled in (<c>/admin/tabs?docking=back</c>).</summary>
     [SupplyParameterFromQuery(Name = "docking")]
     public string? Docking { get; set; }
 
-    /// <summary>"again" with <see cref="EditId"/>: that docked tab's editor with its pairing screen open (<see cref="Components.Portal.FramePaneStatus.PairHref"/>).</summary>
+    /// <summary>"again" with <see cref="EditQuery"/>: that docked tab's editor with its pairing screen open (<see cref="Components.Portal.FramePaneStatus.PairHref"/>).</summary>
     [SupplyParameterFromQuery(Name = "pair")]
     public string? Pair { get; set; }
 
@@ -213,7 +213,8 @@ else
 
     // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
     // same link can be used again later.
-    private (int Id, bool PairAgain)? _pendingEdit;
+    private (int? Id, bool PairAgain)? _pendingEdit;
+    private Func<bool> _pendingIsNewest = () => false;
     private bool _leavingAddress;
     private bool _pendingDocking;
 
@@ -248,9 +249,9 @@ else
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        if (EditId is { } id)
+        if (EditQuery is { } wanted && (QueryNumber.Read(wanted), Pair == "again") is var edit && edit != _pendingEdit)
         {
-            _pendingEdit = (id, Pair == "again");
+            (_pendingEdit, _pendingIsNewest) = (edit, Pick());
         }
     }
 
@@ -270,7 +271,7 @@ else
         _categoriesView = categories;
         if (!categories)
         {
-            await LoadAsync();
+            await ReloadIfAdminAsync();
         }
 
         StateHasChanged();
@@ -320,6 +321,7 @@ else
                 var draft = HomePort.Web.Dock.DockConnect.CopyOf(returning.Draft);
                 // A tab that was deleted meanwhile is added anew.
                 draft.Id = _tabs.Any(t => t.Id == draft.Id) ? draft.Id : 0;
+                _ = Pick();
                 await OpenDialogAsync(draft, isNew: draft.Id == 0, returning);
                 return;
             }
@@ -330,7 +332,7 @@ else
             return;
         }
 
-        if (EditId is not null)
+        if (EditQuery is not null)
         {
             if (!_leavingAddress)
             {
@@ -342,13 +344,18 @@ else
         }
 
         (_pendingEdit, _leavingAddress) = (null, false);
+        if (!_pendingIsNewest())
+        {
+            return;
+        }
+
         if (_tabs.FirstOrDefault(t => t.Id == pending.Id) is { } tab)
         {
             await EditAsync(tab, pairAgain: pending.PairAgain);
         }
         else
         {
-            Snackbar.Add("That tab doesn't exist any more.", Severity.Warning);
+            Snackbar.Add("There's no such tab (any more).", Severity.Warning);
         }
     }
 
@@ -429,14 +436,34 @@ else
 
     private async Task AddAsync()
     {
+        var isNewest = Pick();
+        if (!await MayOpenAsync())
+        {
+            return;
+        }
+
         var tab = await ReadAsync(db => TabRules.NewForEditorAsync(db, CancellationToken.None));
-        await OpenDialogAsync(tab, isNew: true);
+        if (isNewest())
+        {
+            await OpenDialogAsync(tab, isNew: true);
+        }
     }
 
-    private async Task EditAsync(Tab tab, bool pairAgain = false)
+    private protected async Task EditAsync(Tab tab, bool pairAgain = false)
     {
+        var isNewest = Pick();
+        if (!await MayOpenAsync())
+        {
+            return;
+        }
+
         // A fresh copy, so cancelling the dialog leaves the list as it was.
-        var copy = await ReadAsync(db => db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tab.Id));
+        var copy = await CopyOfAsync(tab.Id);
+        if (!isNewest())
+        {
+            return;
+        }
+
         if (copy is null)
         {
             await LoadAsync();
@@ -446,12 +473,10 @@ else
         await OpenDialogAsync(copy, isNew: false, pairAgain: pairAgain);
     }
 
+    private protected virtual Task<Tab?> CopyOfAsync(int id) => ReadAsync(db => db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id));
+
     // For the dialog: the page has to be drawn again as well, since what happens in a dialog isn't one of its own events.
-    private async Task ReloadAsync()
-    {
-        await LoadAsync();
-        StateHasChanged();
-    }
+    private Task ReloadAsync() => ReloadIfAdminAsync();
 
     private async Task OpenDialogAsync(Tab tab, bool isNew, HomePort.Web.Dock.PendingDock? returning = null, bool pairAgain = false)
     {
@@ -470,7 +495,7 @@ else
             { d => d.PairAgain, pairAgain },
         };
         await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
-            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true, CloseOnNavigation = true });
     }
 
     /// <summary>

@@ -36,7 +36,22 @@ class Element {
   querySelectorAll() { return []; }
 }
 
-const page = () => {
+// The template QuickSwitcher.razor gives Co-Admins: one row.
+const peopleTemplate = () => {
+  const row = () => {
+    const li = new Element();
+    const parts = { a: new Element(), '.hp-palette-name': new Element(), '.hp-palette-detail': new Element() };
+    parts.a.querySelector = selector => parts[selector];
+    parts.a.parentElement = li;
+    li.children = [parts.a];
+    li.querySelector = selector => parts[selector];
+    li.cloneNode = () => row();
+    return li;
+  };
+  return { dataset: { hpPeople: '/people', hpPeopleLabel: 'People' }, content: { querySelector: () => row() } };
+};
+
+const page = ({ people, names = ['Alpha', 'Beta'] } = {}) => {
   const document = new Element();
   const palette = new Element();
   const box = new Element();
@@ -55,7 +70,7 @@ const page = () => {
   opener.isConnected = true;
   document.activeElement = opener;
   document.body = new Element();
-  const rows = ['Alpha', 'Beta'].map((name, index) => {
+  const rows = names.map((name, index) => {
     const row = new Element();
     const option = new Element();
     option.id = `option-${index}`;
@@ -70,15 +85,32 @@ const page = () => {
   palette.querySelector = selector => selector === 'input' ? input : selector === '.hp-palette-empty' ? empty
     : selector === '.hp-palette-box' ? box : selector === '[data-hp-palette-count]' ? count : selector === '[role="listbox"]' ? list : null;
   palette.querySelectorAll = selector => selector.startsWith('button') ? [close] : selector === '[role="option"]' ? options
-    : list.children.filter(row => !row.hidden).map(row => row.children[0]);
+    : list.children.filter(row => !row.hidden).map(row => row.children[0]).filter(option => option.id);
   document.getElementById = id => id === 'hp-palette' ? palette : id === 'hp-admin-main' ? main : null;
   document.querySelector = selector => selector === '[data-hp-palette-open]' ? opener : selector === '[data-hp-shell]' ? palette : null;
   document.querySelectorAll = selector => selector === '[data-hp-palette-open]' ? [opener] : [];
+  const template = people ? peopleTemplate() : null;
+  const find = palette.querySelector;
+  palette.querySelector = selector => selector === 'template[data-hp-people]' ? template : find(selector);
+  list.insertBefore = (row, before) => {
+    row.remove = () => { list.children = list.children.filter(item => item !== row); };
+    list.children.splice(before ? list.children.indexOf(before) : list.children.length, 0, row);
+  };
+  list.querySelector = () => null;
+  const asked = [];
+  const fetch = (url, options) => {
+    const { query } = JSON.parse(options.body);
+    // Goes on after an abort, as an answer does that was already in when the next key was pressed.
+    return new Promise(resolve => {
+      asked.push({ query, answer: () => resolve({ ok: true, json: () => Promise.resolve({ people: people(query) }) }) });
+    });
+  };
   const window = { HomePortHeader: { closeLauncher() {} }, addEventListener() {} };
   const timers = new Map();
   let timer = 0;
   const context = vm.createContext({ document, window, navigator: { platform: 'Linux' }, HTMLElement: Element, Element,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+    fetch, AbortController,
     setTimeout: (callback, delay) => { timers.set(++timer, { callback, delay }); return timer; },
     clearTimeout: id => timers.delete(id), setInterval: () => 0, clearInterval() {},
     MutationObserver: class { observe() {} disconnect() {} } });
@@ -88,8 +120,87 @@ const page = () => {
     timers.delete(id);
     entry.callback();
   });
-  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key, tick };
+  return { document, palette, list, input, close, empty, count, opener, main, options, window, run, key, tick, asked };
 };
+
+const settle = () => new Promise(resolve => { setImmediate(resolve); });
+const openPeople = (people, names) => {
+  const p = page({ people, names });
+  p.run('palette.js');
+  p.opener.closest = selector => selector === '[data-hp-palette-open]' ? p.opener : null;
+  p.document.dispatch('click', { target: p.opener });
+  return { ...p, type: value => { p.input.value = value; p.input.dispatch('input'); }, people: () => p.list.children.filter(row => row.children[0].href).map(row => row.children[0].href) };
+};
+
+test('people are asked for after a pause, and a late answer to an earlier query shows nobody', async () => {
+  const p = openPeople(query => [{ name: query, detail: null, href: `/person/${query}` }]);
+  p.type('a');
+  p.tick(200);
+  assert.equal(p.asked.length, 0);
+  p.type('zo');
+  p.type('zoe');
+  p.tick(200);
+  p.type('zoey');
+  p.tick(200);
+  assert.deepEqual(p.asked.map(a => a.query), ['zoe', 'zoey']);
+  p.asked[1].answer();
+  p.asked[0].answer();
+  await settle();
+  assert.deepEqual(p.people(), ['/person/zoey']);
+  assert.equal(p.empty.hidden, true);
+  p.key(p.input, 'Escape');
+  // Still there while the click that closed it goes on to the page's other listeners.
+  assert.deepEqual(p.people(), ['/person/zoey']);
+  p.tick(undefined);
+  assert.deepEqual(p.people(), []);
+});
+
+// What the list shows from top to bottom, once the people are in.
+const order = async (names, people, query, before = () => {}) => {
+  const p = openPeople(() => people.map(([name, starts], index) => ({ name, starts, detail: null, href: `/person/${index}` })), names);
+  p.type(query);
+  before(p);
+  p.tick(200);
+  p.asked[0].answer();
+  await settle();
+  const rows = p.list.children.filter(row => !row.hidden).map(row => row.children[0]);
+  const name = row => row.dataset.hpName ?? row.querySelector('.hp-palette-name').textContent;
+  return { shown: rows.map(name), active: name(rows.find(row => row.id === p.input.attributes['aria-activedescendant'])) };
+};
+
+test('pages and people in one order: starting with it, then containing it, then only its letters', async () => {
+  assert.deepEqual(await order(['Malibu dashboard', 'Alice tools'], [['Alicia Example', true]], 'ali'),
+    { shown: ['Alice tools', 'Alicia Example', 'Malibu dashboard'], active: 'Alice tools' });
+  assert.deepEqual(await order(['A long list', 'Malibu dashboard', 'Alice tools'], [['Alicia Example', true], ['Rosalind Example', false]], 'ali'),
+    { shown: ['Alice tools', 'Alicia Example', 'Malibu dashboard', 'Rosalind Example', 'A long list'], active: 'Alice tools' });
+  assert.deepEqual(await order(['A long list', 'Malibu dashboard'], [['Alicia Example', true]], 'ali'),
+    { shown: ['Alicia Example', 'Malibu dashboard', 'A long list'], active: 'Alicia Example' });
+});
+
+test('people never go above a row that was chosen or has the mouse on it', async () => {
+  const names = ['Malibu dashboard', 'Alice tools', 'Mali guide'];
+  const found = [['Alicia Example', true]];
+  assert.deepEqual(await order(names, found, 'ali', p => p.key(p.input, 'ArrowDown')),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Malibu dashboard' });
+  assert.deepEqual(await order(names, found, 'ali', p => { p.list.querySelector = selector => selector.endsWith(':hover') ? p.options[0] : null; }),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Alice tools' });
+  // One chosen with the arrows, the mouse on another: below the lower of the two, whichever that is.
+  const both = (steps, hovered) => p => {
+    for (let step = 0; step < steps; step++) { p.key(p.input, 'ArrowDown'); }
+    p.list.querySelector = selector => selector.endsWith(':hover') ? p.options[hovered] : null;
+  };
+  assert.deepEqual(await order(names, found, 'ali', both(1, 2)),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Mali guide', 'Alicia Example'], active: 'Malibu dashboard' });
+  assert.deepEqual(await order(names, found, 'ali', both(2, 0)),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Mali guide', 'Alicia Example'], active: 'Mali guide' });
+});
+
+test('without the template nobody is asked for', () => {
+  const p = openPeople(undefined);
+  p.type('zoe');
+  p.tick(200);
+  assert.equal(p.asked.length, 0);
+});
 
 test('opening, arrows, result counts, Escape and reopening keep combobox and opener in sync', () => {
   const p = page();
@@ -229,7 +340,6 @@ test('a tab without the dot shows one only while its app is off, also when a che
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
 });
 
-const settle = () => new Promise(resolve => { setImmediate(resolve); });
 
 // One docked tab, with dock-host.js and portal.js as the portal loads them. Only the timers a test runs go off.
 const APP = 'https://ship.example.test';

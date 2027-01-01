@@ -5,10 +5,24 @@ using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.JSInterop;
 using MudBlazor;
 
 namespace HomePort.Web.Components.Admin;
+
+/// <summary>How somebody stands now, next to who they were when their admin page was opened.</summary>
+internal enum AdminStanding
+{
+    /// <summary>Signed in, with the level the page was opened with.</summary>
+    AsOpened,
+
+    /// <summary>Still an Admin or Co-Admin, but the other one: what's on the page was read for the level they had.</summary>
+    Changed,
+
+    /// <summary>Signed out, or no longer a co-admin.</summary>
+    Gone,
+}
 
 /// <summary>
 /// Base for the admin editor pages. An interactive page lives as long as its connection, so each load or change gets
@@ -56,7 +70,11 @@ public abstract class AdminPage : ComponentBase
     {
         CallerPrincipal = (await AuthenticationState).User;
         Caller = CurrentUser.From(CallerPrincipal);
-        await LoadAsync();
+        // AdminGate said so just before, and shows what to do if not. Here too, as a page may be used without it.
+        if (await IsStillAdminAsync())
+        {
+            await LoadAsync();
+        }
     }
 
     protected override Task OnAfterRenderAsync(bool firstRender) => _focus?.ApplyAsync() ?? Task.CompletedTask;
@@ -147,7 +165,15 @@ public abstract class AdminPage : ComponentBase
         {
             Snackbar.Add(success, Severity.Success);
             Changes.Raise(this);
-            await LoadAsync();
+            switch (await StandingAsync())
+            {
+                case AdminStanding.AsOpened:
+                    await LoadAsync();
+                    break;
+                case AdminStanding.Changed:
+                    ShowChanged();
+                    break;
+            }
         }
         else
         {
@@ -179,7 +205,7 @@ public abstract class AdminPage : ComponentBase
 
     /// <summary>
     /// Reads the page again because something changed elsewhere, not because of the caller. Somebody who may no longer
-    /// administer gets nothing new.
+    /// administer, or whose level is another than when the page was opened, gets nothing new.
     /// </summary>
     private protected async Task ReloadIfAdminAsync()
     {
@@ -190,16 +216,83 @@ public abstract class AdminPage : ComponentBase
         }
     }
 
-    private async Task<bool> IsStillAdminAsync() =>
-        await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null;
+    /// <summary>
+    /// Before something is opened on a page that may have been open for a while: whether the caller may still administer at
+    /// the level the page was opened with, as the database says now. Otherwise they're told what to do.
+    /// </summary>
+    private protected async Task<bool> MayOpenAsync()
+    {
+        if (await IsStillAdminAsync())
+        {
+            return true;
+        }
 
-    /// <summary>Shows why a change was refused; when that's because the caller is signed out, with the way to sign in again.</summary>
+        await ShowRefusalAsync(AdminError.NotAuthorized);
+        return false;
+    }
+
+    private int _picks;
+    private bool _watchesLeaving;
+
+    /// <summary>
+    /// Called at the click (or link) that is to open a window, before anything is read for it. Ask the answer right before
+    /// showing the window, with no await in between: false when something else was picked since, or the page was left.
+    /// </summary>
+    private protected Func<bool> Pick()
+    {
+        var (pick, page) = (++_picks, Path(SignInNavigation.Uri));
+        if (!_watchesLeaving)
+        {
+            _watchesLeaving = true;
+            SignInNavigation.LocationChanged += Left;
+        }
+
+        return () => pick == _picks;
+
+        // Counts as a pick too: coming back makes a new page, and this one is still waiting for its answer.
+        void Left(object? sender, LocationChangedEventArgs change)
+        {
+            if (Path(change.Location) != page)
+            {
+                _picks++;
+                _watchesLeaving = false;
+                SignInNavigation.LocationChanged -= Left;
+            }
+        }
+
+        static string Path(string address) => new Uri(address).AbsolutePath;
+    }
+
+    private Task<AdminStanding> StandingAsync() => StandingAsync(Scopes, Caller, Time);
+
+    /// <summary>Whether somebody who opened an admin page as <paramref name="opened"/> may still use it, as the database says now.</summary>
+    internal static async Task<AdminStanding> StandingAsync(IServiceScopeFactory scopes, CurrentUser opened, TimeProvider time)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var now = time.GetUtcNow().UtcDateTime;
+        return GroupLevels.Allows(opened.GroupId, GroupLevels.CoAdmin) &&
+            await SessionRevalidation.FindAsOpenedAsync(db, opened, now, CancellationToken.None) is not null ? AdminStanding.AsOpened
+            : await ResolveCallerAsync(db, opened, now, CancellationToken.None) is not null ? AdminStanding.Changed
+            : AdminStanding.Gone;
+    }
+
+    private async Task<bool> IsStillAdminAsync() => await StandingAsync() == AdminStanding.AsOpened;
+
+    /// <summary>Shows why a change was refused; when that's because the caller is signed out or has another level, with the way on.</summary>
     private protected async Task ShowRefusalAsync(AdminError error)
     {
         // Any "not allowed": some pages (backups) have their own wording for it.
-        if (error.Status is not (StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden) || await IsStillAdminAsync())
+        var standing = error.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden ? await StandingAsync() : AdminStanding.AsOpened;
+        if (standing == AdminStanding.AsOpened)
         {
             Snackbar.Add(error.Message, Severity.Error);
+            return;
+        }
+
+        if (standing == AdminStanding.Changed)
+        {
+            ShowChanged();
             return;
         }
 
@@ -214,6 +307,20 @@ public abstract class AdminPage : ComponentBase
             };
         });
     }
+
+    private void ShowChanged() => Snackbar.Add(ChangedMessage, Severity.Warning, options =>
+    {
+        options.RequireInteraction = true;
+        options.Action = "Reload";
+        options.OnClick = _ =>
+        {
+            SignInNavigation.NavigateTo(SignInNavigation.Uri, forceLoad: true);
+            return Task.CompletedTask;
+        };
+    });
+
+    /// <summary>For an Admin who was made a Co-Admin while the page was open, or the other way around.</summary>
+    internal const string ChangedMessage = "Your level has changed since this page was opened. Reload the page to go on.";
 
     /// <summary>For a session that ended and for a caller who is no longer a co-admin.</summary>
     internal const string SignedOutMessage = "Nothing was changed: you're no longer signed in as an admin.";
@@ -246,8 +353,11 @@ public abstract class AdminPage : ComponentBase
     }
 
     /// <summary>Asks before something that can't be undone; the confirming button is the red one (UserConfirmDialog).</summary>
-    private protected Task<bool> ConfirmAsync(string title, string message, string yes = "Delete") =>
-        UserConfirmDialog.AskAsync(Dialogs, new UserConfirmation(title, message, yes));
+    private protected Task<bool> ConfirmAsync(string title, string message, string yes = "Delete")
+    {
+        _ = Pick();
+        return UserConfirmDialog.AskAsync(Dialogs, new UserConfirmation(title, message, yes));
+    }
 
     /// <summary>
     /// The caller as they are now, or null when their session was revoked or expired, they were locked or disabled, or

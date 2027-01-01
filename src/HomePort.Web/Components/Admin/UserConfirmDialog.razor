@@ -47,7 +47,7 @@
     internal static async Task<bool> AskAsync(IDialogService dialogs, UserConfirmation question)
     {
         var parameters = new DialogParameters<UserConfirmDialog> { { d => d.Message, question.Message }, { d => d.Yes, question.Yes }, { d => d.Points, question.Points }, { d => d.Afterwards, question.Afterwards } };
-        var dialog = await dialogs.ShowAsync<UserConfirmDialog>(question.Title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        var dialog = await dialogs.ShowAsync<UserConfirmDialog>(question.Title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnNavigation = true });
         var result = await dialog.Result;
         return result is { Canceled: false };
     }
