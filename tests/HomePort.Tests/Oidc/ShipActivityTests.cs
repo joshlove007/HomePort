@@ -381,6 +381,76 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
     }
 
+    /// <summary>A click from before the clock was put right still waits to be sent, before anything refuses its session.</summary>
+    [Theory]
+    [InlineData(10, true)]
+    [InlineData(600, true)]
+    [InlineData(10, false)]
+    public async Task A_click_from_while_the_clock_was_ahead_names_nobody(int minutes, bool changes)
+    {
+        _test.Time.ClockSet += TimeSpan.FromMinutes(minutes);
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        _test.Time.ClockSet -= TimeSpan.FromMinutes(minutes);
+        if (changes)
+        {
+            await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
+            await ProviderAsync(p => p.DiscoveryUrl = FakeIdp.DiscoveryUrl);
+            // Ended with the change, so the clock catching up doesn't bring it back.
+            Assert.True((await SessionAsync(s => s.ProviderSid == "sid-1")).Revoked);
+            var said = await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == ProviderConnection.EndedAction).Select(a => a.Detail).SingleAsync(Ct));
+            Assert.Equal("1 session(s) from ship ended: they started while the server's clock was ahead", said);
+        }
+        else
+        {
+            await ProviderAsync(p => p.ConnectionChanged = _test.Time.GetUtcNow().UtcDateTime, asSaved: false);
+        }
+
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+    }
+
+    /// <summary>Getting a token takes time, so who may be named is asked once more after it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_changes_while_ship_makes_the_token_counts(bool ends)
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        WhileMakingTheToken(() => ends
+            ? ChangeAsync(s => s.ProviderSid == "sid-1", s => s.Revoked = true)
+            : ProviderAsync(p => p.ClientId = "another-client"));
+
+        await Activity.RoundAsync(Ct);
+
+        Assert.Equal(1, _tokens);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task A_change_and_back_between_two_rounds_ends_the_wait_after_a_no()
+    {
+        using var client = await SignedInAsync();
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(ShipActivityState.NotAllowed, Activity.State);
+
+        await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
+        await ProviderAsync(p => p.DiscoveryUrl = FakeIdp.DiscoveryUrl);
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        using var again = _test.Client();
+        using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        await ClickAsync(again);
+        await Activity.RoundAsync(Ct);
+
+        Assert.Equal(["sid-2"], _calls[^1].Keys);
+        Assert.Equal(2, _tokens);
+        Assert.Equal(ShipActivityState.On, Activity.State);
+    }
+
     [Fact]
     public void Two_changes_at_the_same_instant_have_two_times()
     {
@@ -547,6 +617,40 @@ public sealed partial class ShipActivityTests : IDisposable
         }
     }
 
+    /// <summary>An Admin may save the secret in another tab.</summary>
+    [Fact]
+    public async Task The_line_on_an_open_page_notices_a_new_client_secret()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        await ProviderAsync(p => p.ClientAuth = OidcProviderSettings.AuthNone);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+        using var clock = new BrowserZone();
+        var page = await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<CascadingValue<BrowserZone>>(ParameterView.FromDictionary(new Dictionary<string, object?>
+        {
+            [nameof(CascadingValue<>.Value)] = clock,
+            [nameof(CascadingValue<>.ChildContent)] = (RenderFragment)(builder =>
+            {
+                builder.OpenComponent<ShipActivityNote>(0);
+                builder.AddComponentParameter(1, nameof(ShipActivityNote.ProviderId), OidcPresets.Ship);
+                builder.CloseComponent();
+            }),
+        })));
+        Assert.Contains("no client secret", await HtmlAsync(), StringComparison.Ordinal);
+
+        await ProviderAsync(p => p.ClientAuth = OidcProviderSettings.AuthSecret);
+        clock.Tick();
+
+        for (var tries = 0; tries < 100 && (await HtmlAsync()).Contains("no client secret", StringComparison.Ordinal); tries++)
+        {
+            await Task.Delay(50, Ct);
+        }
+
+        Assert.Contains("about a minute after", await HtmlAsync(), StringComparison.Ordinal);
+
+        Task<string> HtmlAsync() => renderer.Dispatcher.InvokeAsync(page.ToHtmlString);
+    }
+
     [Fact]
     public void The_line_on_ships_page_follows_the_pages_clock()
     {
@@ -686,6 +790,20 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         await Activity.RoundAsync(Ct);
         Assert.Empty(_calls);
+    }
+
+    private void WhileMakingTheToken(Func<Task> change)
+    {
+        var usual = _test.Ship.Instead!;
+        _test.Ship.Instead = request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/oidc/token")
+            {
+                Task.Run(change, Ct).GetAwaiter().GetResult();
+            }
+
+            return usual(request);
+        };
     }
 
     private async Task<HttpClient> SignedInAsync()

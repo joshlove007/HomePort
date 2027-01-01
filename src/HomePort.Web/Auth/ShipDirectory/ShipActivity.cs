@@ -60,7 +60,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
 
     // Only one round at a time touches these. Waits are measured, not read off the clock: somebody may set that back.
     private readonly SemaphoreSlim _round = new(1, 1);
-    private ShipFeedTarget? _target;
+    private (ShipFeedTarget? Target, DateTime? Since) _connection;
     private (string Value, long From, TimeSpan For)? _token;
     private (long From, TimeSpan For)? _wait;
     private int _troubles;
@@ -77,6 +77,12 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         No,
         NotUnderstood,
         Trouble,
+
+        /// <summary>Not asked: nobody is left to name.</summary>
+        Nobody,
+
+        /// <summary>Not asked: the connection changed, and the next round has the new one.</summary>
+        Changed,
     }
 
     public static void Add(IServiceCollection services)
@@ -117,15 +123,15 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
 
             // Also with nothing to send: a change of the connection has to be seen soon, for the page.
             await using var scope = scopes.CreateAsyncScope();
-            var target = await TargetAsync(scope.ServiceProvider, cancellationToken);
-            if (target != _target)
+            var connection = await ConnectionAsync(scope.ServiceProvider, cancellationToken);
+            if (connection != _connection)
             {
-                // Another connection: what the last one said no longer counts.
-                (_target, _token, _wait, _troubles) = (target, null, null, 0);
+                // Another connection, or the same one after another: what the last one said no longer counts.
+                (_connection, _token, _wait, _troubles) = (connection, null, null, 0);
                 _state = (int)ShipActivityState.NotTried;
             }
 
-            if (target is null)
+            if (connection.Target is null)
             {
                 _notes.Clear();
                 return;
@@ -144,7 +150,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             var batch = _notes.ToArray();
             foreach (var chunk in batch.Chunk(MaxSessions))
             {
-                if (!await SendAsync(scope.ServiceProvider, target, chunk, cancellationToken))
+                if (!await SendAsync(scope.ServiceProvider, chunk, cancellationToken))
                 {
                     return;
                 }
@@ -156,57 +162,36 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         }
     }
 
-    private static async Task<ShipFeedTarget?> TargetAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>SHIP, if it can be told anything, and since when it has this address and client here (<see cref="OidcConnection"/>). Without that time nobody can be named.</summary>
+    private static async Task<(ShipFeedTarget? Target, DateTime? Since)> ConnectionAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
+        // The time first: with a change in between it's the older one, and the look before sending finds another.
+        var before = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
         var (target, _) = await ShipFeedTarget.FindAsync(services, cancellationToken);
-        return target is not null && (await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken)).IsUsable(target.ProviderId) ? target : null;
+        return target is not null && before.IsUsable(target.ProviderId) ? (target, before.GetProvider(target.ProviderId).ConnectionChanged) : default;
     }
 
-    /// <summary>Since when SHIP has this address and client here (<see cref="OidcConnection"/>). Without it nobody can be named.</summary>
-    private static async Task<DateTime?> SinceAsync(IServiceProvider services, string provider, CancellationToken cancellationToken) =>
-        (await services.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(provider), cancellationToken)).ConnectionChanged;
-
     // False once SHIP doesn't want more for now. What wasn't sent stays noted.
-    private async Task<bool> SendAsync(IServiceProvider services, ShipFeedTarget target, KeyValuePair<string, DateTime>[] notes, CancellationToken cancellationToken)
+    private async Task<bool> SendAsync(IServiceProvider services, KeyValuePair<string, DateTime>[] notes, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow().UtcDateTime;
-        var ids = notes.Select(note => note.Key).ToList();
-        var method = OidcSessionInfo.MethodFor(target.ProviderId);
-        var since = await SinceAsync(services, target.ProviderId, cancellationToken);
-        // The sid as it is now: confirming it's you or a re-check at SHIP may have given the session a newer one.
-        var sids = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
-            .Where(s => ids.Contains(s.Id) && s.Method == method && s.Created > since && s.ProviderSid != null && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
-            .ToDictionaryAsync(s => s.Id, s => s.ProviderSid!, cancellationToken);
-        // Changed since the round began: these may be the new connection's, and this target is the old one. The next round has both right.
-        if (await TargetAsync(services, cancellationToken) != target || await SinceAsync(services, target.ProviderId, cancellationToken) != since)
+        // Looked up before asking for a token, which nobody may need, and again right before each call: a token takes time.
+        var (sent, answer) = await NameAsync(services, notes, cancellationToken);
+        TimeSpan? retryAfter = null;
+        if (answer is null)
         {
-            return false;
+            (sent, answer, retryAfter) = await TellAsync(services, sent, cancellationToken);
         }
 
-        foreach (var note in notes.Where(note => !sids.TryGetValue(note.Key, out var sid) || !OidcSessionInfo.IsRawSid(sid)))
-        {
-            sids.Remove(note.Key);
-            _notes.TryRemove(note);
-        }
-
-        var sent = notes.Where(note => sids.ContainsKey(note.Key)).ToList();
-        if (sent.Count == 0)
-        {
-            return true;
-        }
-
-        var body = JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            version = 1,
-            sessions = sent.GroupBy(note => sids[note.Key], StringComparer.Ordinal).Select(same => new { sid = same.Key, at = same.Max(note => note.Value < now ? note.Value : now) }),
-        });
-        var (answer, retryAfter) = await TellAsync(target, body, cancellationToken);
         switch (answer)
         {
+            case Answer.Nobody:
+                return true;
+            case Answer.Changed:
+                return false;
             case Answer.Taken:
                 (_wait, _troubles) = (null, 0);
                 _state = (int)ShipActivityState.On;
-                foreach (var note in sent)
+                foreach (var (note, _) in sent)
                 {
                     // Only as it was sent: a newer click meanwhile stays for the next round.
                     _notes.TryRemove(note);
@@ -229,8 +214,56 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         }
     }
 
-    private async Task<(Answer Answer, TimeSpan? RetryAfter)> TellAsync(ShipFeedTarget target, byte[] body, CancellationToken cancellationToken)
+    // Whom SHIP may hear about now, with the sid each has now: confirming it's you or a re-check at SHIP may have given the
+    // session a newer one. Forgets the others. An answer when there's nothing to ask.
+    private async Task<(List<(KeyValuePair<string, DateTime> Note, string Sid)> Named, Answer? Instead)> NameAsync(
+        IServiceProvider services, IReadOnlyCollection<KeyValuePair<string, DateTime>> notes, CancellationToken cancellationToken)
     {
+        var now = time.GetUtcNow().UtcDateTime;
+        var upTo = now + ClockAhead.Slack;
+        var (target, since) = _connection;
+        var ids = notes.Select(note => note.Key).ToList();
+        var method = OidcSessionInfo.MethodFor(target!.ProviderId);
+        // By the same rules as Sessions.FindActiveAsync, and only from this connection.
+        var sids = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .Where(s => ids.Contains(s.Id) && s.Method == method && s.Created > since && s.Created <= upTo && s.ProviderSid != null && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
+            .ToDictionaryAsync(s => s.Id, s => s.ProviderSid!, cancellationToken);
+        // Changed since the round began: these may be the new connection's, and this target is the old one. The next round has both right.
+        if (await ConnectionAsync(services, cancellationToken) != _connection)
+        {
+            return ([], Answer.Changed);
+        }
+
+        var named = new List<(KeyValuePair<string, DateTime>, string)>();
+        foreach (var note in notes)
+        {
+            if (sids.TryGetValue(note.Key, out var sid) && OidcSessionInfo.IsRawSid(sid))
+            {
+                named.Add((note, sid));
+            }
+            else
+            {
+                _notes.TryRemove(note);
+            }
+        }
+
+        return (named, named.Count == 0 ? Answer.Nobody : null);
+    }
+
+    private byte[] Body(List<(KeyValuePair<string, DateTime> Note, string Sid)> named)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        return JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            version = 1,
+            sessions = named.GroupBy(one => one.Sid, StringComparer.Ordinal).Select(same => new { sid = same.Key, at = same.Max(one => one.Note.Value < now ? one.Note.Value : now) }),
+        });
+    }
+
+    private async Task<(List<(KeyValuePair<string, DateTime> Note, string Sid)> Named, Answer Answer, TimeSpan? RetryAfter)> TellAsync(
+        IServiceProvider services, List<(KeyValuePair<string, DateTime> Note, string Sid)> named, CancellationToken cancellationToken)
+    {
+        var target = _connection.Target!;
         var http = clients.CreateClient(Client);
         try
         {
@@ -241,13 +274,19 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
                     var (given, answer, later) = await TokenAsync(http, target, cancellationToken);
                     if (given is null)
                     {
-                        return (answer, later);
+                        return (named, answer, later);
                     }
 
                     _token = token = given.Value;
                 }
 
-                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(target.Issuer + Path)) { Content = new ByteArrayContent(body) };
+                (named, var instead) = await NameAsync(services, [.. named.Select(one => one.Note)], cancellationToken);
+                if (instead is { } nothing)
+                {
+                    return (named, nothing, null);
+                }
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(target.Issuer + Path)) { Content = new ByteArrayContent(Body(named)) };
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -260,14 +299,14 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
 
                 if (said != Answer.Refused)
                 {
-                    return (said, RetryAfter(response));
+                    return (named, said, RetryAfter(response));
                 }
 
                 _token = null;
                 if (again)
                 {
                     LogAnswer(logger, (int)response.StatusCode);
-                    return (Answer.Trouble, RetryAfter(response));
+                    return (named, Answer.Trouble, RetryAfter(response));
                 }
             }
         }
@@ -276,7 +315,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             // The type only: a message could name the address, never more.
             var error = exception.GetType().Name;
             LogUnreachable(logger, error);
-            return (Answer.Trouble, null);
+            return (named, Answer.Trouble, null);
         }
     }
 

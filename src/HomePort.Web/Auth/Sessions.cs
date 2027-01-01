@@ -202,20 +202,8 @@ internal static class Sessions
     /// happened since they began, so the person signs in again. One that's used is refused
     /// and ended there and then (<see cref="ReadAsync"/>); this ends the ones nobody used, before the clock caught up. Returns how many ended.
     /// </summary>
-    internal static async Task<int> EndAheadAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
-    {
-        var upTo = now + ClockAhead.Slack;
-        var ahead = db.Sessions.Where(s => !s.Revoked && s.Created > upTo);
-        // Looks first: a write waits for the database.
-        if (!await ahead.AnyAsync(cancellationToken))
-        {
-            return 0;
-        }
-
-        var ended = await ahead.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
-        db.AccessChanged();
-        return ended;
-    }
+    internal static Task<int> EndAheadAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken) =>
+        AheadSessions.EndAsync(db, now, null, cancellationToken);
 
     // Refused for starting ahead, but not saved as ended yet: the read was part of a change that may be undone, or the
     // database was busy. Kept so the clock catching up doesn't let them back in; the next read saves it.
