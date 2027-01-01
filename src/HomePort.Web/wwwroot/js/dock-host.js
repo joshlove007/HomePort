@@ -43,6 +43,8 @@
   const REDRAWN_MS = 2500;
   // Apps draw in steps (a placeholder, then the real thing): shown once the height has stood still this long.
   const SETTLED_MS = 80;
+  // Its height is its real one once it has stood still this long. Until then the page keeps the room it held for the card.
+  const AT_REST_MS = 2000;
   // Trying again: the waits before each try, how long a frame may take to load anything at all (an app that's only slow
   // must not be broken off), and the least time between two tries that the window's focus or the network brings on.
   const RETRY_WAITS = [5000, 10000, 20000, 40000];
@@ -165,6 +167,7 @@
         search: null,
         noHello: 0,
         drawing: 0,
+        resting: 0,
         height: 0,
         // Try again had the focus: the card gets it once it's there to see.
         focusNext: false,
@@ -295,12 +298,21 @@
   const drawn = pane => {
     clearTimeout(state(pane).drawing);
     pane.dataset.drawn = '';
-    remember(pane);
+    expectRest(pane);
     const s = state(pane);
     if (s.focusNext && (!document.activeElement || document.activeElement === document.body)) {
       frameOf(pane).focus({ preventScroll: true });
     }
     s.focusNext = false;
+  };
+  // Growing is followed at once. The room that was held only goes once the card has come to rest, so what's below it moves
+  // at most once, and a card that really is short leaves no hole.
+  const expectRest = pane => {
+    clearTimeout(state(pane).resting);
+    state(pane).resting = setTimeout(() => {
+      pane.dataset.rested = '';
+      remember(pane);
+    }, AT_REST_MS);
   };
   // Ready, but HomePort's own words still stand in its place.
   const isCovered = pane => pane.dataset.drawn === undefined && pane.querySelector('.hp-dock-meanwhile') !== null;
@@ -308,12 +320,23 @@
   // so what's below doesn't move. (dock-host.js runs before the page is drawn.) Only the height, for these two names.
   const REMEMBERED = ['account.profile', 'account.security'];
   const heightKey = surface => `hp-dock-height:${surface}`;
+  const shorterKey = surface => `hp-dock-shorter:${surface}`;
+  const ABOUT_PX = 40;
   const remember = pane => {
     const surface = pane.dataset.dockSurface;
-    const { height } = state(pane);
-    if (REMEMBERED.includes(surface) && height >= DRAWN_PX) {
+    const { height: drawnHeight, touched } = state(pane);
+    // Somebody who clicked into it may have a sign-in or a confirmation open, which isn't how it starts next time.
+    if (REMEMBERED.includes(surface) && drawnHeight >= DRAWN_PX && !touched) {
+      const height = Math.min(drawnHeight, SURFACE_MAX_HEIGHT);
       try {
-        localStorage.setItem(heightKey(surface), String(Math.min(height, SURFACE_MAX_HEIGHT)));
+        // Much shorter than last time may just be an error, so that counts when it's the same twice.
+        const [last, shorter] = [heightKey(surface), shorterKey(surface)].map(key => Number(localStorage.getItem(key)));
+        if (height < last - ABOUT_PX && Math.abs(height - shorter) > ABOUT_PX) {
+          localStorage.setItem(shorterKey(surface), String(height));
+        } else {
+          localStorage.setItem(heightKey(surface), String(height));
+          localStorage.removeItem(shorterKey(surface));
+        }
       } catch {
         // Without storage the page keeps its usual room.
       }
@@ -332,7 +355,9 @@
   const expectDrawing = (pane, wait = DRAWN_MS) => {
     const s = state(pane);
     clearTimeout(s.drawing);
+    clearTimeout(s.resting);
     delete pane.dataset.drawn;
+    delete pane.dataset.rested;
     s.height = 0;
     s.drawing = setTimeout(() => drawn(pane), wait);
   };
@@ -473,7 +498,11 @@
       if (frame) {
         frame.style.height = `${Math.min(Math.max(data.height, min), SURFACE_MAX_HEIGHT)}px`;
       }
+      const changed = s.height !== data.height;
       s.height = data.height;
+      if (changed && pane.dataset.drawn !== undefined) {
+        expectRest(pane);
+      }
       if (data.height >= DRAWN_PX && pane.dataset.drawn === undefined) {
         clearTimeout(s.drawing);
         s.drawing = setTimeout(() => drawn(pane), SETTLED_MS);

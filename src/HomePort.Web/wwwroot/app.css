@@ -375,12 +375,13 @@ h1:focus {
   visibility: hidden;
 }
 
-/* About as tall as SHIP's, until this browser has seen how tall it really is (js/dock-host.js). */
-.hp-dock-surface[data-dock-surface="account.profile"]:not([data-drawn], [data-state="nohello"]) {
+/* About as tall as SHIP's, until this browser has seen how tall it really is (js/dock-host.js). The room goes once the card
+   has come to rest. */
+.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-state="nohello"]) {
   min-height: var(--hp-account-profile-height, 350px);
 }
 
-.hp-dock-surface[data-dock-surface="account.security"]:not([data-drawn], [data-state="nohello"]) {
+.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-state="nohello"]) {
   min-height: var(--hp-account-security-height, 780px);
 }
 

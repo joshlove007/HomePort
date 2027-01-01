@@ -135,7 +135,7 @@ const pageWith = ({ accent = '', stored = new Map() }, ...panes) => {
     const target = Object.assign(new FakeElement(), { closest: () => pane });
     observers.at(-1)([{ target }, { target }]);
   };
-  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) };
   const context = vm.createContext({
     window, document, localStorage, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch, Element: FakeElement,
     setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
@@ -1040,13 +1040,93 @@ test('the account cards keep the room they took last time, and nothing else is r
     host.receive(surfaceHello(), from);
     host.receive(resize(783), from);
   }
-  host.runTimers();
+  host.runAfter(80);
+  host.runAfter(2000);
   assert.deepEqual([...stored], [['hp-dock-height:account.security', '783']]);
 
   assert.deepEqual([...pageWith({ stored }).kept], [['--hp-account-security-height', '783px']]);
   for (const odd of ['-1', '12', '999999', '1px;x', '']) {
     assert.equal(pageWith({ stored: new Map([['hp-dock-height:account.security', odd]]) }).kept.size, 0);
   }
+});
+
+const visit = (stored, ...heights) => {
+  const surface = new FakeSurface('account.security');
+  const host = pageWith({ stored }, surface);
+  const from = { source: surface.frame.contentWindow };
+  host.receive(surfaceHello(), from);
+  const show = height => {
+    host.receive(resize(height), from);
+    host.runAfter(80);
+  };
+  heights.forEach(show);
+  return { surface, host, from, show, kept: () => stored.get('hp-dock-height:account.security') };
+};
+
+test('a card that grows in steps is remembered as tall as it ends up', () => {
+  const stored = new Map();
+  const first = visit(stored, 236);
+  assert.equal(first.surface.dataset.drawn, '');
+  // The room stays, and nothing is remembered yet.
+  assert.equal(first.surface.dataset.rested, undefined);
+  assert.equal(first.kept(), undefined);
+
+  first.show(783);
+  first.host.runAfter(2000);
+  assert.equal(first.surface.dataset.rested, '');
+  assert.equal(first.kept(), '783');
+  assert.deepEqual([...pageWith({ stored }).kept], [['--hp-account-security-height', '783px']]);
+
+  // Also when it still grows later on.
+  first.show(820);
+  first.host.runAfter(2000);
+  assert.equal(first.kept(), '820');
+});
+
+test('a short sign-in page on the way keeps the room, and is never remembered', () => {
+  const { surface, host, from, show, kept } = visit(new Map([['hp-dock-height:account.security', '780']]), 97);
+  // It stays so long that it's shown.
+  host.runAfter(4500);
+  assert.equal(surface.dataset.drawn, '');
+  assert.equal(surface.dataset.rested, undefined);
+
+  host.receive(surfaceHello(), from);
+  assert.equal(host.waiting().includes(2000), false);
+  show(780);
+  host.runAfter(2000);
+  assert.equal(surface.dataset.rested, '');
+  assert.equal(kept(), '780');
+
+  // One that's there to stay leaves no hole.
+  const out = visit(new Map([['hp-dock-height:account.security', '780']]), 97);
+  out.host.runAfter(4500);
+  out.host.runAfter(2000);
+  assert.equal(out.surface.dataset.rested, '');
+  assert.equal(out.kept(), '780');
+});
+
+test('what somebody opened in the card is never remembered', () => {
+  const { surface, host, show, kept } = visit(new Map(), 236);
+  host.document.activeElement = surface.frame;
+  host.window.dispatchEvent(new Event('blur'));
+  host.runAfter(0);
+  show(900);
+  host.runAfter(2000);
+  assert.equal(surface.dataset.rested, '');
+  assert.equal(kept(), undefined);
+});
+
+test('a card that really is short gives the room back, and is remembered when it was so twice', () => {
+  const stored = new Map([['hp-dock-height:account.security', '780']]);
+  const first = visit(stored, 300);
+  first.host.runAfter(2000);
+  assert.equal(first.surface.dataset.rested, '');
+  assert.equal(first.kept(), '780');
+
+  const second = visit(stored, 304);
+  second.host.runAfter(2000);
+  assert.equal(second.kept(), '304');
+  assert.equal(stored.size, 1);
 });
 
 const PERSON = '11111111-2222-3333-4444-555555555555';
