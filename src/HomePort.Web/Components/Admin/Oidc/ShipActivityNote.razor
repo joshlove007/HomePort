@@ -1,0 +1,33 @@
+@using HomePort.Web.Auth.ShipDirectory
+@inject IServiceScopeFactory Scopes
+@inject ShipActivity Activity
+
+@* On SHIP's sign-in page: whether using HomePort keeps people signed in to SHIP too (the suite's contract C30), and if
+   not, what to turn on in SHIP. There's nothing to turn on here. *@
+@if (_isShip)
+{
+    <MudText Class="mb-4" id="hp-ship-activity">@Text(Activity.State)</MudText>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string ProviderId { get; set; } = string.Empty;
+
+    private bool _isShip;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _isShip = (await ShipFeedTarget.FindAsync(scope.ServiceProvider, CancellationToken.None)).Target?.ProviderId == ProviderId;
+    }
+
+    internal static string Text(ShipActivityState state) => state switch
+    {
+        ShipActivityState.On => "Using HomePort keeps people signed in to SHIP too.",
+        ShipActivityState.NotAllowed =>
+            "Using HomePort doesn't keep people signed in to SHIP, so SHIP can ask them to sign in again. To change that, update SHIP if it's an older one, then open Settings, " +
+            $"Apps (sign in with SHIP) in SHIP and turn on \"{ShipActivity.Scope}\" for the HomePort app. HomePort notices within an hour.",
+        ShipActivityState.Trouble => "Using HomePort keeps people signed in to SHIP too, but SHIP isn't answering right now. HomePort tries again by itself.",
+        _ => "Using HomePort can keep people signed in to SHIP too. This page says whether SHIP allows it about a minute after somebody who signed in with SHIP uses HomePort.",
+    };
+}

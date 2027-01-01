@@ -1184,6 +1184,17 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
 
+### Using HomePort counts as using SHIP
+
+`ShipActivity` (`Auth/ShipDirectory`) is HomePort's side of the suite's contract C30. Once a minute it names the SHIP
+sessions (`Session.ProviderSid`) that a person used since the last round; who may be named is read from the database just
+before each call, so a session that ended or is locked is left out. All of it is in memory.
+
+**Never call `ShipActivity.Note` for a request by itself.** Open pages ask for things without anybody there, and on the admin
+pages a click and a timer's redraw come over the same connection. Only two things count: `js/activity.js`, which posts to
+`/api/activity` after a real click or key (`isTrusted`, at most every 15 seconds), and a page load the browser says a person
+started (`Sec-Fetch-User`).
+
 ### SHIP's pages while HomePort follows it
 
 `ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,

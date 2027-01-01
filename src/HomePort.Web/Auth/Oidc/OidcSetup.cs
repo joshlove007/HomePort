@@ -22,6 +22,7 @@ internal static class OidcSetup
         builder.Services.AddOidcHttp();
         ShipDirectory.ShipFeed.Add(builder.Services);
         ShipDirectory.ShipSync.Add(builder.Services);
+        ShipDirectory.ShipActivity.Add(builder.Services);
 
         var hooks = builder.SignInHooks();
         hooks.AddButtons(ButtonsAsync);

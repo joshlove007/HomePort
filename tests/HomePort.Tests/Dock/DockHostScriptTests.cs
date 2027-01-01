@@ -25,6 +25,10 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task Waiting_for_a_restart_passes_its_tests() => RunAsync("restart.test.mjs", "RESTART_JS", "restart.js", "Backups");
 
+    /// <summary>What counts as a person using HomePort (ShipActivityEndpoints).</summary>
+    [Fact]
+    public Task Only_what_a_person_does_is_passed_on() => RunAsync("activity.test.mjs", "ACTIVITY_JS", "activity.js");
+
     private static async Task RunAsync(string tests, string variable, string script, string folder = "Dock")
     {
         var node = Node();

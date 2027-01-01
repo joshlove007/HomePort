@@ -79,7 +79,7 @@ public sealed partial class AdminConfirmListTests
         "PAGE /signin/recover", "PAGE /signin/register", "PAGE /signin/register/confirm", "PAGE /signin/reset", "PAGE /signout", "PAGE /sso/plex/continue",
         "PAGE /status/{Code:int}", "PAGE /tab/{Name}", "POST /account/picture/remove", "POST /account/picture/upload", "POST /account/plex/link",
         "POST /account/plex/unlink", "POST /account/security/sign-ins/link", "POST /account/security/sign-ins/save", "POST /account/security/sign-ins/unlink",
-        "POST /announcements/{id:int}/dismiss", "POST /api/bar/theme", "POST /api/dock/changed", "POST /api/plugins/chat/messages",
+        "POST /announcements/{id:int}/dismiss", "POST /api/activity", "POST /api/bar/theme", "POST /api/dock/changed", "POST /api/plugins/chat/messages",
         "POST /api/plugins/speedtest/empty", "POST /api/plugins/speedtest/results", "POST /api/v2/2fa", "POST /api/v2/2fa/{type}", "POST /api/v2/emby/register",
         "POST /api/v2/homepage/donate", "POST /api/v2/homepage/emby/metadata", "POST /api/v2/homepage/jackett/download", "POST /api/v2/homepage/jellyfin/metadata",
         "POST /api/v2/homepage/jellystat/metadata", "POST /api/v2/homepage/ombi/requests/{kind}/{id}", "POST /api/v2/homepage/ombi/requests/{kind}/{id}/approve",

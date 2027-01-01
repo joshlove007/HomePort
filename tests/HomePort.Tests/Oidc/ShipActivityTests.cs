@@ -1,0 +1,384 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin.Oidc;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>Using HomePort counts as using SHIP: the suite's contract C30 (docs/suite/session-activity.md), tests P1 to P9.</summary>
+public sealed class ShipActivityTests : IDisposable
+{
+    private readonly OidcTestApp _test = new();
+
+    // What SHIP was sent, and what it answers.
+    private readonly List<Dictionary<string, DateTime>> _calls = [];
+    private readonly Queue<HttpResponseMessage> _answers = [];
+    private int _tokens;
+    private HttpResponseMessage? _noToken;
+
+    public ShipActivityTests() => _test.Ship.Instead = request =>
+    {
+        if (request.RequestUri!.AbsolutePath == "/oidc/token")
+        {
+            _tokens++;
+            Assert.Equal(ShipActivity.Scope, _test.Ship.TokenForm["scope"]);
+            return _noToken ?? FakeShipFeed.Json(new { access_token = $"token-{_tokens}", token_type = "Bearer", expires_in = 300 });
+        }
+
+        Assert.Equal(new Uri(FakeIdp.Issuer + "/api/session/v1/activity"), request.RequestUri);
+        Assert.Equal($"token-{_tokens}", request.Headers.Authorization?.Parameter);
+        Assert.Equal("application/json", request.Content!.Headers.ContentType?.ToString());
+        using var body = JsonDocument.Parse(request.Content.ReadAsStream(Ct));
+        Assert.Equal(1, body.RootElement.GetProperty("version").GetInt32());
+        _calls.Add(body.RootElement.GetProperty("sessions").EnumerateArray().ToDictionary(s => s.GetProperty("sid").GetString()!, s => s.GetProperty("at").GetDateTime()));
+        return _answers.TryDequeue(out var answer) ? answer : new HttpResponseMessage(HttpStatusCode.NoContent);
+    };
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private ShipActivity Activity => _test.App.Services.GetRequiredService<ShipActivity>();
+
+    public void Dispose() => _test.Dispose();
+
+    [Fact]
+    public async Task An_open_page_says_nothing_by_itself()
+    {
+        using var client = await SignedInAsync();
+
+        // What an open page asks for on its own, and pages a script loads again.
+        foreach (var path in new[] { "/api/tabs/health", "/api/v2/tabs", "/api/v2/homepage/items", "/", "/account/security", "/api/v2/auth?group=4" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Accept.ParseAdd("text/html");
+            request.Headers.Add("Sec-Fetch-Mode", "navigate");
+            request.Headers.Add("Sec-Fetch-Dest", "document");
+            using var _ = await client.SendAsync(request, Ct);
+        }
+
+        // A gate's question about somebody else's page carries that page's headers.
+        using (var gate = new HttpRequestMessage(HttpMethod.Get, "/api/v2/auth?group=4") { Headers = { { "Sec-Fetch-User", "?1" }, { "Sec-Fetch-Mode", "navigate" }, { "Accept", "text/html" } } })
+        using (await client.SendAsync(gate, Ct))
+        {
+        }
+
+        await Activity.RoundAsync(Ct);
+
+        Assert.Empty(_calls);
+        Assert.Equal(0, _tokens);
+        Assert.Equal(ShipActivityState.NotTried, Activity.State);
+    }
+
+    [Fact]
+    public async Task A_click_is_passed_on_once_with_when_it_was()
+    {
+        using var client = await SignedInAsync();
+        var before = _test.Time.GetUtcNow().UtcDateTime;
+
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 10));
+        await Activity.RoundAsync(Ct);
+        await Activity.RoundAsync(Ct);
+
+        var (sid, at) = Assert.Single(Assert.Single(_calls));
+        Assert.Equal("sid-1", sid);
+        Assert.InRange(at, before.AddSeconds(-11), before.AddSeconds(5));
+        Assert.Equal(DateTimeKind.Utc, at.Kind);
+        Assert.Equal(ShipActivityState.On, Activity.State);
+    }
+
+    [Fact]
+    public async Task A_page_opened_by_a_person_counts()
+    {
+        using var client = await SignedInAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/account/security")
+        {
+            Headers = { { "Sec-Fetch-User", "?1" }, { "Sec-Fetch-Mode", "navigate" }, { "Sec-Fetch-Dest", "document" }, { "Accept", "text/html" } },
+        };
+        using var page = await client.SendAsync(request, Ct);
+
+        Assert.Contains("js/activity", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+    }
+
+    [Fact]
+    public async Task Somebody_signed_in_another_way_is_never_named()
+    {
+        using var ship = await SignedInAsync();
+        using var local = await _test.SignedInClientAsync(await _test.AddUserAsync("bob", GroupLevels.User));
+
+        // The page is told it can stop.
+        Assert.Equal(HttpStatusCode.OK, await ClickAsync(local));
+        Activity.Note((await SessionAsync(s => s.Method == null)).Id, TimeSpan.Zero);
+        // Another provider's session has a sid too, but not SHIP's.
+        await ChangeAsync(s => s.Method == "oidc:ship", s => s.Method = "oidc:keycloak");
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(ship));
+        await Activity.RoundAsync(Ct);
+
+        Assert.Empty(_calls);
+    }
+
+    [Theory]
+    [InlineData("revoked")]
+    [InlineData("locked screen")]
+    [InlineData("expired")]
+    [InlineData("disabled")]
+    public async Task Nothing_is_sent_for_a_session_that_ended_or_is_locked(string state)
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        await ChangeAsync(_ => true, s =>
+        {
+            s.Revoked = state == "revoked";
+            s.ScreenLocked = state == "locked screen";
+            s.Expires = state == "expired" ? DateTime.UtcNow.AddMinutes(-1) : s.Expires;
+            s.User!.Disabled = state == "disabled";
+        });
+
+        // Nor does anything done there count.
+        Assert.Equal(HttpStatusCode.Unauthorized, await ClickAsync(client));
+        await Activity.RoundAsync(Ct);
+        await ChangeAsync(_ => true, s => s.ScreenLocked = false);
+        await Activity.RoundAsync(Ct);
+
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task A_logout_from_ship_ends_it()
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        using var content = new FormUrlEncodedContent([new("logout_token", _test.Idp.LogoutToken(new() { ["sid"] = "sid-1" }))]);
+        using (var logout = await _test.Client().PostAsync(new Uri("/api/v2/oidc/ship/backchannel-logout", UriKind.Relative), content, Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        }
+
+        await Activity.RoundAsync(Ct);
+
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task The_newest_sid_of_the_session_goes_out()
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        await ChangeAsync(_ => true, s => s.ProviderSid = "sid-2");
+        await Activity.RoundAsync(Ct);
+
+        Assert.Equal("sid-2", Assert.Single(Assert.Single(_calls)).Key);
+    }
+
+    [Fact]
+    public async Task A_sid_homeport_only_kept_a_hash_of_is_not_sent()
+    {
+        using var client = await SignedInAsync();
+        await ChangeAsync(_ => true, s => s.ProviderSid = OidcSessionInfo.StoredSid(new string('x', 300)));
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+
+        Assert.Empty(_calls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task While_ship_asks_for_time_nothing_is_sent_and_old_activity_is_dropped(HttpStatusCode status)
+    {
+        using var client = await SignedInAsync();
+        _answers.Enqueue(new HttpResponseMessage(status) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(120)) } });
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(ShipActivityState.Trouble, Activity.State);
+
+        _test.Time.Offset += TimeSpan.FromSeconds(100);
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+
+        _test.Time.Offset += TimeSpan.FromSeconds(30);
+        await Activity.RoundAsync(Ct);
+        // The same click again, with its own time.
+        Assert.Equal(2, _calls.Count);
+        Assert.Equal(_calls[0]["sid-1"], _calls[1]["sid-1"]);
+
+        _answers.Enqueue(new HttpResponseMessage(status) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(301)) } });
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        _test.Time.Offset += TimeSpan.FromSeconds(302);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(3, _calls.Count);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Redirect)]
+    public async Task After_a_no_homeport_asks_again_once_an_hour_or_with_another_connection(HttpStatusCode status)
+    {
+        using var client = await SignedInAsync();
+        _answers.Enqueue(new HttpResponseMessage(status) { Headers = { Location = new Uri("https://elsewhere.example.com/") } });
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(ShipActivityState.NotAllowed, Activity.State);
+
+        for (var minute = 0; minute < 59; minute++)
+        {
+            _test.Time.Offset += TimeSpan.FromMinutes(1);
+            await ClickAsync(client);
+            await Activity.RoundAsync(Ct);
+        }
+
+        Assert.Equal((1, 1), (_calls.Count, _tokens));
+        _answers.Enqueue(new HttpResponseMessage(status));
+        _test.Time.Offset += TimeSpan.FromMinutes(2);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(2, _calls.Count);
+
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(OidcPresets.Ship), "another synthetic one", Ct);
+        }
+
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(3, _calls.Count);
+        Assert.Equal(ShipActivityState.On, Activity.State);
+    }
+
+    [Fact]
+    public async Task Without_the_scope_ship_gives_no_token_and_homeport_stops_asking()
+    {
+        using var client = await SignedInAsync();
+        _noToken = FakeShipFeed.Json(new { error = "invalid_scope" }, HttpStatusCode.BadRequest);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+
+        Assert.Equal((0, 1), (_calls.Count, _tokens));
+        Assert.Equal(ShipActivityState.NotAllowed, Activity.State);
+        Assert.Contains($"turn on \"{ShipActivity.Scope}\"", ShipActivityNote.Text(Activity.State), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refused_token_is_replaced_once_and_then_homeport_waits()
+    {
+        using var client = await SignedInAsync();
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal((2, 2, ShipActivityState.On), (_calls.Count, _tokens, Activity.State));
+
+        // The same token again until it's nearly over.
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal((3, 2), (_calls.Count, _tokens));
+
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal((5, 3, ShipActivityState.Trouble), (_calls.Count, _tokens, Activity.State));
+    }
+
+    [Fact]
+    public async Task Many_sessions_go_out_a_hundred_at_a_time()
+    {
+        using var client = await SignedInAsync();
+        var user = (await SessionAsync(_ => true)).UserId;
+        await _test.WithDbAsync(async db =>
+        {
+            db.Sessions.AddRange(Enumerable.Range(0, 250).Select(i => new Session
+            {
+                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
+            }));
+            return await db.SaveChangesAsync(Ct);
+        });
+        for (var i = 0; i < 250; i++)
+        {
+            Activity.Note($"session-{i}", TimeSpan.Zero);
+        }
+
+        await Activity.RoundAsync(Ct);
+
+        Assert.Equal([100, 100, 50], _calls.Select(call => call.Count));
+        Assert.Equal(250, _calls.SelectMany(call => call.Keys).Distinct().Count());
+        Assert.Equal(1, _tokens);
+    }
+
+    [Fact]
+    public async Task A_sid_or_token_is_never_logged()
+    {
+        using var client = await SignedInAsync();
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+
+        Assert.DoesNotContain(_test.Logs.Entries, entry => entry.Message.Contains("sid-1", StringComparison.Ordinal) || entry.Message.Contains("token-", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("cross-site")]
+    [InlineData("same-site")]
+    public async Task Another_site_cant_say_somebody_is_there(string site)
+    {
+        using var client = await SignedInAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, ShipActivityEndpoints.Path) { Content = JsonContent.Create(new { ago = 0 }), Headers = { { "Sec-Fetch-Site", site } } };
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+    }
+
+    private async Task<HttpClient> SignedInAsync()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => p.BackChannelLogout = true);
+        await _test.NoSecondFactorAsync();
+        await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        _test.Idp.Claims = new(FakeIdp.Person("sub-alice", "alice", "alice@example.test")) { ["sid"] = "sid-1", ["email_verified"] = true };
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+            var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct);
+            provider.TrustUsernames = true;
+            await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), provider, Ct);
+        }
+
+        var client = _test.Client();
+        using var signedIn = await _test.SignInAsync(client, OidcPresets.Ship);
+        Assert.Equal("sid-1", (await SessionAsync(s => s.Method == "oidc:ship")).ProviderSid);
+        return client;
+    }
+
+    private static async Task<HttpStatusCode> ClickAsync(HttpClient client, int ago = 0)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(ShipActivityEndpoints.Path, UriKind.Relative), new { ago }, Ct);
+        return response.StatusCode;
+    }
+
+    private Task<Session> SessionAsync(System.Linq.Expressions.Expression<Func<Session, bool>> which) => _test.WithDbAsync(db => db.Sessions.AsNoTracking().SingleAsync(which, Ct));
+
+    private Task<int> ChangeAsync(System.Linq.Expressions.Expression<Func<Session, bool>> which, Action<Session> change) => _test.WithDbAsync(async db =>
+    {
+        foreach (var session in await db.Sessions.Include(s => s.User).Where(which).ToListAsync(Ct))
+        {
+            change(session);
+        }
+
+        return await db.SaveChangesAsync(Ct);
+    });
+}

@@ -25,10 +25,12 @@ internal sealed class OidcTestApp : IDisposable
         {
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
+            services.AddHttpClient(nameof(ShipActivity)).ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(DockApp ?? new NoDockApp())));
             // Tests read SHIP themselves, when they say so.
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
+            services.Remove(services.Single(s => s.ImplementationType == typeof(ShipActivityWorker)));
             services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
         }));
         App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>

@@ -228,6 +228,13 @@ unless the provider proved a second step. Turning
 it on raises a security alert, and each such link is in the audit log. Whoever controls a matching account at the
 provider then gets that admin account, so leave it off where people can register themselves.
 
+**Using HomePort counts as using SHIP.** SHIP signs people out after a while without use (30 minutes by default). When
+somebody who signed in with SHIP clicks or types in HomePort, HomePort tells SHIP so, at most once a minute, and that wait
+starts again. There's nothing to turn on in HomePort; an admin allows it in SHIP for the HomePort app
+(`ship.session.activity`), and SHIP's page under Single sign-on says whether it's on. An open page that nobody touches
+doesn't count, nor does anything on the lock screen. SHIP still ends the session at its full length (8 hours by default),
+and sensitive changes still ask to confirm.
+
 **Already set up by hand?** A provider (usually *Other OpenID Connect*) whose discovery URL is on SHIP's address, or
 that's named SHIP, is recognised: the SHIP card shows it, its button becomes *Sign in with SHIP* (unless you named it
 something else) and comes first, and its links and redirect URI stay as they are. The setup page doesn't make a second
