@@ -63,7 +63,7 @@ internal static class GateReach
             Everything: Free(now, everything).Away && (then is null || !Free(then, everything).Away),
             MayOpen: !sure && MayOpen(then, now, lan: false),
             MayOpenOnLan: !sure && MayOpen(then, now, lan: true),
-            Changed: sure ? [] : Changed(before, after, named));
+            Changed: sure ? [] : Changed(before, after, named, orNone: anyone.Count > 0));
 
         static GateRoute? Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0);
     }
@@ -80,12 +80,15 @@ internal static class GateReach
         return page;
     }
 
-    // The paths whose rules changed; with only another mode, all of them.
-    private static List<string> Changed(GatedApp? before, GatedApp after, string[] named)
+    // The paths whose rules changed; with only another mode, all of them. Without the ones that only need sign-in now, as
+    // that opens nothing, unless it leaves none and there has to be one.
+    private static List<string> Changed(GatedApp? before, GatedApp after, string[] named, bool orNone)
     {
         var (then, now) = (Rules(before), Rules(after));
         List<string> changed = [.. named.Where(path => !then[path].SequenceEqual(now[path]))];
-        return [.. (changed.Count > 0 ? changed : [.. named]).Distinct(StringComparer.OrdinalIgnoreCase)];
+        var groups = (changed.Count > 0 ? changed : [.. named]).GroupBy(path => path, StringComparer.OrdinalIgnoreCase).ToList();
+        List<string> may = [.. groups.Where(group => group.Any(path => !now[path].Contains(GatePathAccess.SignIn))).Select(group => group.Key)];
+        return may.Count > 0 || orNone ? may : [.. groups.Select(group => group.Key)];
 
         static ILookup<string, GatePathAccess?> Rules(GatedApp? app) =>
             (app?.PathRules.Select(rule => (Path: rule.Prefix, Access: (GatePathAccess?)rule.Access)) ?? [])
@@ -214,7 +217,7 @@ internal static class GateReach
 
         var modeThen = ModeFree(then, lan, somePaths: false);
         var modeKeeps = modeThen || !modeNow ||
-            (then.Mode == now.Mode && then.PathPrefixes.All(path => now.PathPrefixes.Contains(path, StringComparer.OrdinalIgnoreCase)));
+            (then.Mode == now.Mode && then.PathPrefixes.All(path => IsProtected(now, path)));
         // Two whole rules that differ only in capitals can't be saved today; the first one would count.
         if (!modeKeeps || Twice(then) || Twice(now))
         {
@@ -225,9 +228,12 @@ internal static class GateReach
         var still = now.PathRules.Select(rule => rule.Prefix).ToHashSet(StringComparer.Ordinal);
         return now.PathRules.Where(rule => RuleFree(now, rule, lan, modeNow)).Any(rule => was.TryGetValue(rule.Prefix, out var old)
                 ? !RuleFree(then, old, lan, modeThen) && (old.Access, rule.Access) != (GatePathAccess.App, GatePathAccess.App)
-                : !modeThen || Above(then, rule).Any(above => !RuleFree(then, above, lan, modeThen))) ||
+                : (!modeThen && !IsMode(rule)) || Above(then, rule).Any(above => !(IsMode(rule) && IsMode(above)) && !RuleFree(then, above, lan, modeThen))) ||
             then.PathRules.Where(rule => !still.Contains(rule.Prefix) && !RuleFree(then, rule, lan, modeThen))
-                .Any(rule => modeNow || Above(now, rule).Any(above => RuleFree(now, above, lan, modeNow)));
+                .Any(rule => (modeNow && !IsMode(rule)) || Above(now, rule).Any(above => !(IsMode(rule) && IsMode(above)) && RuleFree(now, above, lan, modeNow)));
+
+        // It answers as the mode does, which opened nothing (modeKeeps), so to or from the mode or another one of these is no change.
+        static bool IsMode(GateRouteRule rule) => rule.Access == GatePathAccess.App;
 
         static bool Twice(GateRoute route) => route.PathRules.DistinctBy(rule => rule.Prefix, StringComparer.OrdinalIgnoreCase).Count() < route.PathRules.Count;
 
@@ -235,12 +241,16 @@ internal static class GateReach
             above.Segments.Length <= rule.Segments.Length && above.Segments.SequenceEqual(rule.Segments.Take(above.Segments.Length), StringComparer.OrdinalIgnoreCase));
     }
 
+    // Whether everything under this path needs sign-in, as the gate matches it. Without empty parts: the gate skips those in
+    // its list, but takes a request with one as protected whatever the list says.
+    private static bool IsProtected(GateRoute route, string path) =>
+        GateRules.IsProtectedPath(new PathString("/" + string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries))), route.PathPrefixes);
+
     private static bool ModeFree(GateRoute route, bool lan, bool somePaths) => route.Mode switch
     {
         GateMode.Open => true,
         GateMode.Lan or GateMode.LanOnly => lan,
-        // "/" in the list protects every path.
-        GateMode.Paths => somePaths && !route.PathPrefixes.Contains("/"),
+        GateMode.Paths => somePaths && !IsProtected(route, "/"),
         _ => false,
     };
 

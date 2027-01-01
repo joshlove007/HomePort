@@ -337,7 +337,7 @@ internal static class GateAdmin
 
     /// <summary>
     /// Written instead of <see cref="PublicPathsAction"/> when it can't be told whether paths opened, since names differ
-    /// only in capitals; the security alerts raise "… may now open without signing in" from it.
+    /// only in capitals or have letters whose capitals aren't plain; the security alerts raise "… may now open without signing in" from it.
     /// </summary>
     public const string MaybePublicPathsAction = "gate.app.maybe-public-paths";
 
@@ -371,9 +371,11 @@ internal static class GateAdmin
         }
 
         var entries = new List<(string Action, Func<GatedApp, string> Detail)>();
+        // What's sure and what isn't go in one entry, and so in one alert.
+        string[] may = reached.MayOpen ? [.. reached.Changed.Except(reached.Anyone, StringComparer.OrdinalIgnoreCase)] : [];
         if (reached.Anyone.Count > 0)
         {
-            entries.Add((PublicPathsAction, saved => PathsDetail(saved, reached.Anyone, MadePublic)));
+            entries.Add((PublicPathsAction, saved => PathsDetail(saved, reached.Anyone, MadePublic) + AndMaybe(may, MayOpen)));
         }
         else if (reached.MayOpen)
         {
@@ -383,13 +385,15 @@ internal static class GateAdmin
         // A new app, one that's turned on or another mode says so in the save's own entry.
         if (before is not null && before.Mode == app.Mode && (before.Enabled || !app.Enabled))
         {
+            // What may have opened to anyone is named above already.
+            string[] mayOnLan = reached.MayOpenOnLan && !reached.MayOpen ? [.. reached.Changed.Except(reached.Lan, StringComparer.OrdinalIgnoreCase)] : [];
             if (reached.Lan.Count > 0)
             {
-                entries.Add((LanPathsAction, saved => PathsDetail(saved, reached.Lan, OpenOnLan)));
+                entries.Add((LanPathsAction, saved => PathsDetail(saved, reached.Lan, OpenOnLan) + AndMaybe(mayOnLan, MayOpenOnLan)));
             }
-            else if (reached.MayOpenOnLan && entries.Count == 0)
+            else if (mayOnLan.Length > 0)
             {
-                entries.Add((LanPathsAction, saved => PathsDetail(saved, reached.Changed, MayOpenOnLan)));
+                entries.Add((LanPathsAction, saved => PathsDetail(saved, mayOnLan, MayOpenOnLan)));
             }
         }
 
@@ -415,13 +419,18 @@ internal static class GateAdmin
     /// can't be cut short in the log. A path that looks like it holds a secret (a webhook token) is only counted, never
     /// written.
     /// </summary>
-    internal static string PathsDetail(GatedApp app, IReadOnlyList<string> paths, string happened)
+    internal static string PathsDetail(GatedApp app, IReadOnlyList<string> paths, string happened) =>
+        AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": " + Listed(paths, happened);
+
+    /// <summary>After <see cref="PathsDetail"/>: the paths it can't be told of, or nothing.</summary>
+    internal static string AndMaybe(IReadOnlyList<string> paths, string happened) => paths.Count == 0 ? string.Empty : "; " + Listed(paths, happened);
+
+    private static string Listed(IReadOnlyList<string> paths, string happened)
     {
         List<string> shown = [.. paths.Where(path => !AuditRedaction.LooksSecret(path)).Take(3).Select(Quoted)];
         var rest = paths.Count - shown.Count;
         var list = shown.Count == 0 ? string.Empty : ": " + string.Join(", ", shown) + (rest > 0 ? $" and {rest} more" : string.Empty);
-        return AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) +
-               string.Create(CultureInfo.InvariantCulture, $": {paths.Count} {(paths.Count == 1 ? "path" : "paths")} {happened}{list}");
+        return string.Create(CultureInfo.InvariantCulture, $"{paths.Count} {(paths.Count == 1 ? "path" : "paths")} {happened}{list}");
     }
 
     // A path with anything but letters, digits and ._~-/ in it (a space, a comma) is quoted, so ", " or " and 2 more"

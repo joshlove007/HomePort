@@ -486,6 +486,40 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var alert = Assert.Single(await ScanAsync());
         Assert.Equal("Paths on maybe.example.com may now open without signing in: /a, /b", alert.Title);
         Assert.Contains("can't tell whether", alert.Text, StringComparison.Ordinal);
+
+        // Both in one save: one alert, which keeps them apart.
+        await SaveAsync("both.example.com", GateMode.Gate, ("/A", GatePathAccess.Public), ("/a/b", GatePathAccess.SignIn), ("/z", GatePathAccess.SignIn));
+        Assert.Equal(["A path on both.example.com was made public: /z; more may be open now"],
+            await SaveAsync("both.example.com", GateMode.Gate, ("/A", GatePathAccess.Public), ("/A/b", GatePathAccess.SignIn), ("/z", GatePathAccess.Public)));
+    }
+
+    [Theory]
+    [InlineData("/z", "/a,/b", "A path on two.example.com was made public: /z", "made /z on", "too: /a, /b. ")]
+    [InlineData("/a,/b,/c,/d", "/e,/f,/g,/h,/i", "Paths on two.example.com were made public: /a, /b, /c and 1 more", "made /a, /b, /c and 1 more on", "too: /e, /f, /g and 2 more. ")]
+    // Quoted in the log, so only counted here.
+    [InlineData("/two words", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/z", "/two words,/a", "A path on two.example.com was made public: /z", "made /z on", "too: 2 paths. ")]
+    // A secret in one list only.
+    [InlineData("/token=hunter2", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/z", "/token=hunter2", "A path on two.example.com was made public: /z", "made /z on", "too: a path. ")]
+    // Nothing inside a path reads as the second half.
+    [InlineData("/q; 7 paths may now open without signing in to HomePort: /wrong", "", "A path on two.example.com was made public", "made a path on", null)]
+    public async Task An_alert_keeps_what_opened_and_what_may_have_apart(string opened, string may, string title, string sure, string? unsure)
+    {
+        await UseSettingsAsync(s => s.NewAdmin = false);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        var admin = await Factory.AddUserAsync("alerts-both-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var app = new GatedApp { Id = 10, Host = "two.example.com", BackendUrl = "http://192.168.1.10" };
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(app, opened.Split(','), GateAdmin.MadePublic) +
+            GateAdmin.AndMaybe(may.Split(',', StringSplitOptions.RemoveEmptyEntries), GateAdmin.MayOpen) + "; asked for by token 'x'", admin);
+
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal(title + (unsure is null ? null : "; more may be open now"), alert.Title);
+        Assert.Contains(sure + " two.example.com public", alert.Text, StringComparison.Ordinal);
+        Assert.Equal(unsure is not null, alert.Text.Contains("This may be open now " + (unsure ?? "too"), StringComparison.Ordinal));
+        Assert.DoesNotContain("hunter2", alert.Title + alert.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("/wrong", alert.Title + alert.Text, StringComparison.Ordinal);
     }
 
     [Fact]

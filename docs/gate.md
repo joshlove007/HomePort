@@ -152,8 +152,10 @@ before saving use the same comparison. All of them follow the "An app or a path 
   Several paths opened in one save are one alert ("Paths on tv.example.com were made public: /api, /media"), naming
   up to three; a path that looks like it holds a secret (a webhook token) is counted but never named.
 - **A path on tv.example.com may now open without signing in: /api** (audited as `gate.app.maybe-public-paths`): some of
-  the app's rules differ only in capitals (`/Feed` and `/feed/admin`), and HomePort can't tell whether the change opened
-  anything. It stays quiet when the rules show that nothing did. Writing each path the same way everywhere avoids it.
+  the app's rules differ only in capitals (`/Feed` and `/feed/admin`), or have letters whose capitals HomePort can't
+  compare (`/über`), so it can't tell whether the change opened anything. It stays quiet when the rules show that nothing
+  did. Writing each path the same way everywhere, in plain letters where you can, avoids it. When the same save surely
+  opened another path, it's one alert and one `gate.app.public-paths` entry that names both, apart.
 
 A changed rule or path that opens something on the LAN only raises no alert. The audit log names the path
 (`gate.app.lan-paths`). One that was open on the LAN already and now opens to everyone does alert.

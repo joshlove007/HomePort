@@ -153,6 +153,9 @@ public sealed class GateOpensMoreTests
     // It can't be told, so it counts as the internet, also next to something that opens on the LAN.
     [InlineData(GateMode.Gate, "/A=Public,/a/b=SignIn", "/A=Public,/A/b=SignIn", "maybe-public-paths: 1 path may now open without signing in to HomePort: /A/b")]
     [InlineData(GateMode.Lan, "/A=Public,/a/b=SignIn,/z=SignIn", "/A=Public,/A/b=SignIn", "maybe-public-paths: 2 paths may now open without signing in to HomePort: /A/b, /z; lan-paths: 1 path now open on the LAN without signing in to HomePort: /z")]
+    // What opens for sure never hides what may have opened.
+    [InlineData(GateMode.Gate, "/A=Public,/a/b=SignIn,/z=SignIn", "/A=Public,/A/b=SignIn,/z=Public", "public-paths: 1 path made public, open without signing in to HomePort: /z; 1 path may now open without signing in to HomePort: /A/b")]
+    [InlineData(GateMode.Gate, "/A=LanOnly,/a/b=SignIn,/z=SignIn", "/A=LanOnly,/A/b=SignIn,/z=LanOnly", "lan-paths: 1 path now open on the LAN without signing in to HomePort: /z; 1 path may now open on the LAN without signing in to HomePort: /A/b")]
     // Mixed capitals that clearly open nothing: it asks, but nothing is written.
     [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public", "/a/b=Public", "")]
     [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public", "/a/b=SignIn,/A/c=Public", "")]
@@ -181,28 +184,70 @@ public sealed class GateOpensMoreTests
         Assert.Equal(entries, Words(opening));
     }
 
+    [Theory]
+    // Still under /a, as the gate matches it: whole parts, in any capitals.
+    [InlineData("/a", false)]
+    [InlineData("/A", false)]
+    [InlineData("/A/B", false)]
+    [InlineData("/a/bc", true)]
+    [InlineData("/a/b/c", true)]
+    [InlineData("/other", true)]
+    public void A_path_that_needed_sign_in_only_opens_when_no_other_one_covers_it(string stays, bool opens)
+    {
+        const string rules = "/X=SignIn,/x/y=SignIn";
+        var opening = Opening(App(GateMode.Paths, rules, ["/a/b", stays]), App(GateMode.Paths, rules, [stays]));
+
+        Assert.NotNull(opening);
+        Assert.Equal(opens ? "public-paths: 1 path made public, open without signing in to HomePort: /a/b" : "", Words(opening));
+    }
+
+    [Fact]
+    public void A_path_with_an_empty_part_doesnt_count_as_covered()
+    {
+        const string rules = "/X=SignIn,/x/y=SignIn";
+        var opening = Opening(App(GateMode.Paths, rules, ["/a//b", "/c"]), App(GateMode.Paths, rules, ["/c"]));
+
+        Assert.Contains("/a//b", Words(opening!), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // A rule that answers as the app does changes nothing, also where capitals can't be compared.
+    [InlineData("", "/über=App")]
+    [InlineData("/über=App", "/über=App,/x=App")]
+    [InlineData("/über=App,/x=App", "/über=App")]
+    [InlineData("/über=App", "/über=App,/ÜBER/x=App")]
+    public void A_rule_that_answers_as_the_app_does_opens_nothing(string before, string after)
+    {
+        var opening = Opening(App(GateMode.Paths, before, ["/docs"]), App(GateMode.Paths, after, ["/docs"]));
+
+        Assert.NotNull(opening);
+        Assert.Equal("", Words(opening));
+    }
+
     [Fact]
     public void The_question_and_the_entries_agree_for_every_path()
     {
-        string[] names = ["a", "A", "b", "B"];
+        string[] names = ["abc", "aBc", "Abc", "x"];
         string[] paths = ["/", .. names.SelectMany(a => (string[])[$"/{a}", .. names.SelectMany(b => (string[])[$"/{a}/{b}", .. names.Select(c => $"/{a}/{b}/{c}")])])];
         string[] asked = [.. paths, .. paths.Select(path => path.TrimEnd('/') + "/other"), "/%", "/a//b"];
         var random = new Random(20261231);
         var (opens, maybe, lan, silent, quiet) = (0, 0, 0, 0, 0);
         for (var round = 0; round < 20000; round++)
         {
-            string[] kept = random.GetItems(["ab", "aB", "Ab", "AB"], 1);
-            string[] prefixes = round % 3 > 0 ? paths : [.. paths.Where(path => path.All(c => c == '/' || kept[0].Contains(c)))];
+            var kept = names[random.Next(3)];
+            string[] prefixes = round % 3 > 0 ? paths : [.. paths.Where(path => path.Split('/').All(part => part is "" or "x" || part == kept))];
             var modes = random.GetItems([GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open], 2);
-            var before = Any(modes[0]);
+            var before = Any(modes[0], prefixes);
             // Often only one rule changes, as people do it.
-            var after = random.Next(3) == 0 ? Any(random.Next(2) == 0 ? modes[0] : modes[1]) : OneChange(before);
+            var after = random.Next(3) == 0 ? Any(random.Next(2) == 0 ? modes[0] : modes[1], prefixes) : OneChange(before);
             var (then, now) = (Route(before), Route(after));
             var words = $"{Written(before)} -> {Written(after)}";
-            var away = asked.Where(path => Free(now, path, lan: false) && !Free(then, path, lan: false)).ToList();
-            var home = asked.Where(path => Free(now, path, lan: true) && !Free(then, path, lan: true)).ToList();
-
             var reached = GateReach.Compare(before, after);
+            // Also what it names itself, which can be in capitals none of the rules have.
+            string[] ask = [.. asked, .. reached.Anyone.Concat(reached.Lan).Except(asked).SelectMany(path => new[] { path, path.TrimEnd('/') + "/other" })];
+            var away = ask.Where(path => Free(now, path, lan: false) && !Free(then, path, lan: false)).ToList();
+            var home = ask.Where(path => Free(now, path, lan: true) && !Free(then, path, lan: true)).ToList();
+
             var opening = Opening(before, after);
             var (made, may, onLan) = (Has(opening, GateAdmin.PublicAction) || Has(opening, GateAdmin.PublicPathsAction), Has(opening, GateAdmin.MaybePublicPathsAction), Has(opening, GateAdmin.LanPathsAction));
             words += $" ({(opening is null ? "no question" : Words(opening))}), away {string.Join(' ', away.Take(4))}, at home {string.Join(' ', home.Take(4))}";
@@ -217,6 +262,16 @@ public sealed class GateOpensMoreTests
             Assert.True(!onLan || reached.Lan.All(path => IsNew(path, lan: true)), words);
             // With one spelling for each name there's no maybe.
             Assert.True(reached.Sure ? !may && made == (away.Count > 0) : !reached.MayOpen || opening is not null, words);
+            // Saying that nothing may open has to be right.
+            Assert.True(reached.Sure || ((away.Count == 0 || reached.MayOpen) && (home.Count == 0 || reached.MayOpenOnLan)), words);
+            // Every path that opens is under one that's named, as open or as maybe open.
+            if (!Has(opening, GateAdmin.PublicAction))
+            {
+                string[] named = [.. reached.Anyone, .. reached.MayOpen ? reached.Changed : []];
+                Assert.True(away.Where(path => path is not ("/%" or "/a//b")).All(path => GateRules.IsProtectedPath(path, named)), words);
+                Assert.True(named.Length == 0 || named.Length > 3 || named.All(path => Words(opening!).Contains(path, StringComparison.OrdinalIgnoreCase)), words);
+            }
+
             // A LAN-only opening of a rule is written too.
             Assert.True(before.Mode != after.Mode || home.Count == 0 || made || may || onLan, words);
             _ = made ? opens++ : may ? maybe++ : onLan ? lan++ : opening is null ? quiet++ : silent++;
@@ -226,9 +281,9 @@ public sealed class GateOpensMoreTests
 
         Assert.True(opens > 300 && maybe > 50 && lan > 300 && silent > 100 && quiet > 300, $"{opens} opened, {maybe} maybe, {lan} on the LAN, {silent} asked only, {quiet} not asked");
 
-        GatedApp Any(GateMode mode) => App(mode,
-            string.Join(',', random.GetItems(paths, random.Next(5)).DistinctBy(p => p.ToUpperInvariant()).Select(p => $"{p}={random.GetItems(Enum.GetValues<GatePathAccess>(), 1)[0]}")),
-            mode == GateMode.Paths ? [.. random.GetItems(paths, random.Next(1, 3)).DistinctBy(p => p.ToUpperInvariant())] : []);
+        GatedApp Any(GateMode mode, string[] prefixes) => App(mode,
+            string.Join(',', random.GetItems(prefixes, random.Next(5)).DistinctBy(p => p.ToUpperInvariant()).Select(p => $"{p}={random.GetItems(Enum.GetValues<GatePathAccess>(), 1)[0]}")),
+            mode == GateMode.Paths ? [.. random.GetItems(prefixes, random.Next(1, 3)).DistinctBy(p => p.ToUpperInvariant())] : []);
 
         GatedApp OneChange(GatedApp app)
         {

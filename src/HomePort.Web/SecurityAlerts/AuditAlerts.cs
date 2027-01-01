@@ -530,30 +530,38 @@ internal static partial class AuditAlerts
     private static SecurityAlert PathsMadePublic(AuditEntry entry)
     {
         var app = PublicAddress(entry.Detail) ?? "an app";
-        var match = entry.Detail is null ? null : PublicPaths().Match(entry.Detail);
-        var count = match is { Success: true } ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
-        List<string> paths = match is { Success: true } && match.Groups[2].Success
-            ? [.. match.Groups[2].Value.Split(", ").Where(path => !AuditRedaction.LooksSecret(path)).Take(3)]
-            : [];
+        var (count, named) = Listed(PublicPaths().Match(entry.Detail ?? string.Empty));
         var one = count <= 1;
-        var rest = count - paths.Count;
-        var named = paths.Count == 0 ? null
-            : string.Join(", ", paths) + (rest > 0 ? string.Create(CultureInfo.InvariantCulture, $" and {rest} more") : string.Empty);
+        const string unsure = "Some of the app's rules differ only in capitals, or have letters whose capitals HomePort can't compare";
         if (entry.Action == Gate.Proxy.GateAdmin.MaybePublicPathsAction)
         {
             return new SecurityAlert(SecurityEvent.AppPublic, $"{(one ? "A path" : "Paths")} on {app} may now open without signing in{(named is null ? null : ": " + named)}",
-                $"{By(entry)} changed the rules for {named ?? (one ? "a path" : string.Create(CultureInfo.InvariantCulture, $"{count} paths"))} on {app}. Some of the app's rules " +
-                "differ only in capitals, so HomePort can't tell whether anyone can now reach something there without signing in. Check the app's path rules on " +
-                "Admin > Gate, and write each path the same way everywhere.",
+                $"{By(entry)} changed the rules for {named ?? Counted(count)} on {app}. {unsure}, " +
+                "so it can't tell whether anyone can now reach something there without signing in. Check the app's path rules on " +
+                "Admin > Gate. Writing each path the same way everywhere, in plain letters where you can, avoids this.",
                 entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
         }
 
         var title = one ? $"A path on {app} was made public" : $"Paths on {app} were made public";
-        return new SecurityAlert(SecurityEvent.AppPublic, named is null ? title : $"{title}: {named}",
-            $"{By(entry)} made {named ?? (one ? "a path" : string.Create(CultureInfo.InvariantCulture, $"{count} paths"))} on {app} public: HomePort " +
+        var also = MaybePublicPaths().Match(entry.Detail ?? string.Empty) is { Success: true } maybe ? Listed(maybe) : default;
+        return new SecurityAlert(SecurityEvent.AppPublic, (named is null ? title : $"{title}: {named}") + (also.Count > 0 ? "; more may be open now" : null),
+            $"{By(entry)} made {named ?? Counted(count)} on {app} public: HomePort " +
             $"no longer asks people to sign in before they reach {(one ? "it" : "them")}. Anyone who finds the address, from anywhere on the internet, " +
-            $"can open {(one ? "it" : "them")}. If this wasn't planned, change the app's path rules on Admin > Gate.",
+            $"can open {(one ? "it" : "them")}. " +
+            (also.Count > 0 ? $"This may be open now too: {also.Named ?? Counted(also.Count)}. {unsure}, so it can't tell. " : null) +
+            "If this wasn't planned, change the app's path rules on Admin > Gate.",
             entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
+
+        static string Counted(int count) => count <= 1 ? "a path" : string.Create(CultureInfo.InvariantCulture, $"{count} paths");
+
+        // How many, and the ones that can be named.
+        static (int Count, string? Named) Listed(Match match)
+        {
+            var count = match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
+            List<string> paths = match.Groups[2].Success ? [.. match.Groups[2].Value.Split(", ").Where(path => !AuditRedaction.LooksSecret(path)).Take(3)] : [];
+            var rest = count - paths.Count;
+            return (count, paths.Count == 0 ? null : string.Join(", ", paths) + (rest > 0 ? string.Create(CultureInfo.InvariantCulture, $" and {rest} more") : string.Empty));
+        }
     }
 
     /// <summary>
@@ -720,6 +728,11 @@ internal static partial class AuditAlerts
     // end, its " and N more" or a "; asked for by …" note.
     [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': ([0-9]{1,3}) paths? (?:made public, open|may now open) without signing in to HomePort(?:: ((?:/[A-Za-z0-9._~-]{1,60}){1,10}(?:, (?:/[A-Za-z0-9._~-]{1,60}){1,10}){0,2})(?=$|; | and [0-9]{1,3} more))?")]
     private static partial Regex PublicPaths();
+
+    // The second half of such an entry (GateAdmin.AndMaybe). The first half is skipped with its quoted paths whole, so
+    // nothing inside one reads as this.
+    [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': [0-9]{1,3} paths? made public, open without signing in to HomePort(?:: (?:""[^""]*""|[^"";])*)?; ([0-9]{1,3}) paths? may now open without signing in to HomePort(?:: ((?:/[A-Za-z0-9._~-]{1,60}){1,10}(?:, (?:/[A-Za-z0-9._~-]{1,60}){1,10}){0,2})(?=$|; | and [0-9]{1,3} more))?")]
+    private static partial Regex MaybePublicPaths();
 
     /// <summary>
     /// "User 5 'bob': group 4 to 0", "User 5 'bob': username; in group 1", "User 5 'bob': Admin" (the command line),
