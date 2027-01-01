@@ -29,10 +29,12 @@ class FakeElement {
   }
 
   append(...nodes) {
+    nodes.forEach(node => { if (node instanceof FakeElement) node.parent = this; });
     this.children.push(...nodes);
   }
 
   prepend(...nodes) {
+    nodes.forEach(node => { node.parent = this; });
     this.children.unshift(...nodes);
   }
 
@@ -66,6 +68,7 @@ class FakeElement {
 
   remove() {
     this.removed = true;
+    this.parent.children = this.parent.children.filter(child => child !== this);
   }
 
   closest(selector) {
@@ -74,8 +77,8 @@ class FakeElement {
 }
 
 /** A page with one status source and the given cells; `answers` is what the app replies, in order. */
-const pageWith = ({ self, ids = [], answers }) => {
-  const sourceElement = new FakeElement({ url: URL_, tab: 'SHIP', signin: 'https://ship.example.test/signin', ...(self ? { self } : {}) });
+const pageWith = ({ self, ids = [], answers, mfaFix }) => {
+  const sourceElement = new FakeElement({ url: URL_, tab: 'SHIP', signin: 'https://ship.example.test/signin', ...(self ? { self } : {}), ...(mfaFix ? { mfaFix } : {}) });
   const cells = ids.map(id => new FakeElement({ hpDockStatusId: id }, { hidden: false }));
   const requests = [];
   const observers = [];
@@ -235,4 +238,56 @@ test('a later 401 forgets what the earlier session could see', async () => {
   assert.equal(page.cells[0].text, '');
   assert.equal(page.cells[0].title, undefined);
   assert.match(page.sourceElement.text, /Sign in to SHIP/);
+});
+
+// The three cases of the suite's contract C12 (dock-status-mfa-vectors.json).
+test('an app without a second factor gets one warning, not one on every person', async () => {
+  for (const [mfaAvailable, perPerson, overall] of [[true, true, false], [false, false, true], [undefined, true, false], ['no', true, false]]) {
+    const users = [{ id: ME, mfaEnrolled: false }, { id: ANN, mfaEnrolled: false, locked: true }];
+    const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users, mfaAvailable } }], mfaFix: 'https://ship.example.test/settings/Authenticator' });
+    await settle();
+
+    const warnings = page.sourceElement.children.filter(child => child.className === 'hp-dock-status-mfa');
+    const filters = page.sourceElement.children.find(child => child.className === 'hp-dock-status-filters');
+    assert.equal(warnings.length, overall ? 1 : 0);
+    assert.equal(/No MFA/.test(page.cells[0].text), perPerson);
+    assert.match(page.cells[1].text, /Locked/);
+    assert.equal(filters.children.find(button => button.textContent === 'No MFA').hidden, overall);
+    if (overall) {
+      assert.match(warnings[0].text, /SHIP doesn't offer a second factor.*Authenticator app settings/);
+      assert.equal(warnings[0].children.find(child => child.href).href, 'https://ship.example.test/settings/Authenticator');
+    }
+  }
+});
+
+test('the warning goes, and the filter comes back, once the app offers a second factor', async () => {
+  const user = { id: ME, mfaEnrolled: false };
+  const page = pageWith({ ids: [ME], answers: [{ body: { users: [user] } }, { body: { users: [{ id: ANN }], mfaAvailable: false } }, { body: { users: [user], mfaAvailable: true } }] });
+  await settle();
+  const button = name => page.sourceElement.children.find(child => child.className === 'hp-dock-status-filters').children.find(child => child.textContent === name);
+  button('No MFA').listener();
+
+  page.addCell(ANN);
+  page.elsewhere();
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.match(page.sourceElement.text, /doesn't offer a second factor.*Turn it on in SHIP's own settings/);
+  assert.match(page.cells[0].text, /All set/);
+  // The chosen filter went with the warning, so nobody is hidden by a button that isn't there.
+  assert.equal(button('All').attributes['aria-pressed'], 'true');
+  assert.equal(page.cells[1].row.hidden, false);
+
+  page.goTo('/admin/tabs');
+  page.goTo('/admin/users');
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.doesNotMatch(page.sourceElement.text, /second factor/);
+  assert.equal(button('No MFA').hidden, false);
+  assert.match(page.cells[0].text, /No MFA/);
+});
+
+test('your own page says the app offers no second factor', async () => {
+  const page = pageWith({ self: ME, answers: [{ body: { users: [{ id: ME, mfaEnrolled: false }], mfaAvailable: false } }] });
+  await settle();
+
+  assert.match(page.sourceElement.text, /SHIP doesn't offer a second factor\./);
+  assert.doesNotMatch(page.sourceElement.text, /No second factor yet/);
 });

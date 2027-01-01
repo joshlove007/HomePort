@@ -5,7 +5,8 @@
 // (the person's objectGUID) it asks for ids=self and shows the answer only when it's that person's. Otherwise it asks
 // for the objectGUIDs of the page's [data-hp-dock-status-id] elements, at most 100 a request, draws each one's facts
 // there, and offers filters on the rows. A 401 shows "Sign in to <app> to see status", and the page reads again when
-// it gets focus back. Plain JavaScript, no build step.
+// it gets focus back. An app that says it offers no second factor (C12: mfaAvailable false) gets one warning, with a
+// link to data-mfa-fix when there is one, instead of "No MFA" on every person. Plain JavaScript, no build step.
 (() => {
   'use strict';
 
@@ -25,8 +26,12 @@
   const asked = new Set();
   let current = null;
   let generation = 0;
+  // Whether the app offers a second factor at all (C12): false only when it says so; undefined from an older app.
+  let mfaAvailable;
   const forget = () => {
     facts.clear();
+    mfaAvailable = undefined;
+    drawMfa();
     asked.clear();
     generation += 1;
     cells().forEach(cell => {
@@ -71,7 +76,7 @@
     };
   };
 
-  // The answer's accounts, or 'signed-out' on a 401, or null on anything else.
+  // The answer's accounts and whether the app offers a second factor, or 'signed-out' on a 401, or null on anything else.
   const read = async (url, ids) => {
     try {
       const response = await fetch(`${url}?ids=${ids.map(encodeURIComponent).join(',')}`, { credentials: 'include', headers: { 'Dock-Request': '1' } });
@@ -81,7 +86,9 @@
         return 'signed-out';
       }
       const body = response.ok ? await response.json() : null;
-      return Array.isArray(body?.users) ? body.users.map(clean).filter(Boolean) : null;
+      return Array.isArray(body?.users)
+        ? { users: body.users.map(clean).filter(Boolean), mfaAvailable: bool(body.mfaAvailable) ? body.mfaAvailable : undefined }
+        : null;
     } catch {
       return null;
     }
@@ -112,7 +119,7 @@
     if (fact.recoveryReady === false) {
       list.push(['Recovery not set', 'warning']);
     }
-    if (fact.mfa === false) {
+    if (fact.mfa === false && mfaAvailable !== false) {
       list.push(['No MFA', 'warning']);
     }
     if (fact.protected) {
@@ -143,7 +150,7 @@
   };
 
   // The sentence for a person's own account page.
-  const ownStatus = (fact, tab) => {
+  const ownStatus = (fact, tab, offered) => {
     const parts = [`From ${tab}:`];
     if (fact.mustChange) {
       parts.push('You must change your password.');
@@ -156,7 +163,9 @@
     if (fact.recoveryReady !== undefined) {
       parts.push(fact.recoveryReady ? 'Password recovery is set up.' : 'Password recovery isn\'t set up yet.');
     }
-    if (fact.mfa !== undefined) {
+    if (offered === false) {
+      parts.push(`${tab} doesn't offer a second factor.`);
+    } else if (fact.mfa !== undefined) {
       parts.push(fact.mfa ? 'A second factor is on.' : 'No second factor yet.');
     }
     return parts.join(' ');
@@ -224,6 +233,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'hp-dock-status-filter';
+      button.dataset.filter = name;
       button.textContent = label;
       button.setAttribute('aria-pressed', String(name === filter));
       button.addEventListener('click', () => {
@@ -235,6 +245,39 @@
     });
     source.prepend(group);
   };
+
+  // --- No second factor in the app at all (C12) -------------------------------------------------------------------------
+  // One warning on the Users page, and no "No MFA" filter, for as long as the app says so.
+  const drawMfa = () => sources().filter(source => !source.dataset.self).forEach(source => {
+    const off = mfaAvailable === false;
+    if (off && filter === 'mfa') {
+      filter = 'all';
+    }
+    source.querySelector('.hp-dock-status-filters')?.querySelectorAll('button').forEach(button => {
+      button.hidden = off && button.dataset.filter === 'mfa';
+      button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+    });
+    const shown = source.querySelector('.hp-dock-status-mfa');
+    if (!off) {
+      shown?.remove();
+    } else if (!shown) {
+      const tab = source.dataset.tab || 'The app';
+      const p = document.createElement('p');
+      p.className = 'hp-dock-status-mfa';
+      p.textContent = `${tab} doesn't offer a second factor, so it can't check people's second steps.`;
+      if (source.dataset.mfaFix) {
+        const a = document.createElement('a');
+        a.href = source.dataset.mfaFix;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = `Turn it on in ${tab}'s Authenticator app settings`;
+        p.append(' ', a);
+      } else {
+        p.append(` Turn it on in ${tab}'s own settings.`);
+      }
+      source.append(p);
+    }
+  });
 
   // --- Running ---------------------------------------------------------------------------------------------------
   const refresh = async () => {
@@ -253,9 +296,9 @@
         if (answer === 'signed-out') {
           signedOut = true;
           sources().forEach(signInPrompt);
-        } else if (Array.isArray(answer) && answer.length > 0) {
-          const own = answer[0];
-          note(source, own.id === self ? ownStatus(own, source.dataset.tab || 'the app') : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`);
+        } else if (answer && answer.users.length > 0) {
+          const own = answer.users[0];
+          note(source, own.id === self ? ownStatus(own, source.dataset.tab || 'the app', answer.mfaAvailable) : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`);
         }
         continue;
       }
@@ -284,10 +327,12 @@
           break;
         }
         if (answer) {
-          answer.forEach(fact => facts.set(fact.id, fact));
+          answer.users.forEach(fact => facts.set(fact.id, fact));
+          mfaAvailable = answer.mfaAvailable;
           sources().forEach(live => live.querySelector('.hp-dock-status-note')?.remove());
         }
       }
+      drawMfa();
       cells().forEach(drawCell);
       applyFilter();
     }
