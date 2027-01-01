@@ -315,7 +315,7 @@ internal static partial class OidcFlow
             ? newAccount!.GroupId
             : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
-            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
+            identity.Issuer, identity.Subject, OidcSignInTimes.SetupOf(preset, provider), redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
         // An account found but not linked yet is an admin the provider may link, once the second step passes.
         var linkingAdmin = user is not null && !await db.ExternalLogins.AnyAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -452,7 +452,11 @@ internal static partial class OidcFlow
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
         // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
-        Task<bool> MayFinishAsync() => ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken);
+        // Or an Admin pointed the provider at another address or client meanwhile.
+        async Task<bool> MayFinishAsync() =>
+            OidcPresets.Find(info.ProviderId) is { } preset &&
+            OidcSignInTimes.SetupOf(preset, (await OidcConfig.LoadAsync(store, cancellationToken)).GetProvider(info.ProviderId)) == account.Connection &&
+            await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken);
         if (!await MayFinishAsync())
         {
             throw new OidcSignInException(EndedWhileFinishing);
@@ -482,8 +486,8 @@ internal static partial class OidcFlow
                 info.ApplyTo(session, now);
                 SignInProof.Began(session, user, now, code, provider.TwoFactorAcr);
             });
-        // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that ran meanwhile
-        // can't have missed it.
+        // Read again now the session exists: a logout, "sign out everywhere", starting to follow SHIP or another
+        // provider address that came meanwhile can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
         if (stampNow != expectedStamp || loggedOut() || !await MayFinishAsync())
         {

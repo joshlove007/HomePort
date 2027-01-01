@@ -218,9 +218,11 @@ public sealed partial class ShipModeTests
         await using var scope = _test.App.Services.CreateAsyncScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         var tracked = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.SingleAsync(u => u.Id == user.Id, Ct);
+        // No address or client is saved for it here.
+        var connection = OidcSignInTimes.SetupOf(OidcPresets.Find("keycloak")!, new OidcProviderSettings());
         Task<bool> FinishAsync() => OidcFlow.FinishSignInAsync(
             http, tracked, new OidcSessionInfo("keycloak", null, null, null, null, OidcAssurance.ByHomePort, null), [],
-            new OidcAccountUpdate(OtherShip, id.ToString(), null, false, _test.Time.GetUtcNow().AddMinutes(-1)), tracked.SecurityStamp, Ct);
+            new OidcAccountUpdate(OtherShip, id.ToString(), connection, null, false, _test.Time.GetUtcNow().AddMinutes(-1)), tracked.SecurityStamp, Ct);
 
         await Assert.ThrowsAsync<OidcSignInException>(FinishAsync);
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));

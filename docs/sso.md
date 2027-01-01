@@ -539,6 +539,7 @@ stays). The page says so before and after saving; a change through `PUT /api/v2/
 import in its report. Turn them on again if you trust the new one too. Pinned keys stay. Another way
 to write the same address isn't a move, and neither is a first setup, from no address or no client ID. When that
 second step is the only thing that lets any Admin in, the move is refused until there's another way, such as the Local account.
+Somebody who is halfway through signing in when it changes signs in again.
 
 When the provider did the second step, **Account › Security** says *Two-step verification: done at {provider}* for
 that session.

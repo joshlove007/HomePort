@@ -8,13 +8,15 @@ namespace HomePort.Web.Auth.Oidc;
 /// <summary>
 /// What a single sign-on saves on the account just before its session starts: the group mapping for the identity
 /// <paramref name="Issuer"/>/<paramref name="Subject"/> and the provider's <paramref name="Attributes"/> (names and
-/// addresses), held back until any second step is done. <paramref name="Started"/> is when the sign-in began (a logout
+/// addresses), held back until any second step is done. <paramref name="Connection"/> is the provider's address and client
+/// (<see cref="OidcSignInTimes.SetupOf"/>) that answered: once HomePort uses another, this no longer counts, since its
+/// <c>sid</c> would pass for one of the new provider's. <paramref name="Started"/> is when the sign-in began (a logout
 /// naming the person after that ends it). <paramref name="LinkAdminVouched"/> is set when an admin account is to be
 /// linked automatically then, with whether the provider vouches for its names, and <paramref name="PreviewClaims"/> are
 /// that sign-in's claims for the attribute preview.
 /// </summary>
 internal sealed record OidcAccountUpdate(
-    string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
+    string Issuer, string Subject, string Connection, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
     bool? LinkAdminVouched = null, System.Text.Json.JsonElement? PreviewClaims = null);
 
 /// <summary>

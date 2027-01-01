@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -14,7 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HomePort.Tests.Oidc;
 
 /// <summary>Using HomePort counts as using SHIP: the suite's contract C30 (docs/suite/session-activity.md), tests P1 to P9.</summary>
-public sealed class ShipActivityTests : IDisposable
+public sealed partial class ShipActivityTests : IDisposable
 {
     private readonly OidcTestApp _test = new();
 
@@ -294,6 +295,65 @@ public sealed class ShipActivityTests : IDisposable
         Assert.Equal(2, _calls.Count);
     }
 
+    /// <summary>Signed in at one SHIP and asked for HomePort's code while the address changes: that sid is the old SHIP's.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_sign_in_waiting_for_its_code_ends_when_the_address_changes(bool changes)
+    {
+        const string key = "JBSWY3DPEHPK3PXP";
+        using var first = await SignedInAsync();
+        await Activity.RoundAsync(Ct);
+        await ProviderAsync(p => p.TrustProviderTwoFactor = false);
+        var alice = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct));
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id), key, Ct);
+        }
+
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        using var client = _test.Client();
+        using var callback = await _test.SignInAsync(client, OidcPresets.Ship);
+        var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
+        var html = await client.GetStringAsync(page, Ct);
+        if (changes)
+        {
+            await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
+            await Activity.RoundAsync(Ct);
+        }
+
+        using var done = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa",
+            ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", Totp.Code(key, Totp.StepAt(_test.Time.GetUtcNow()))));
+
+        Assert.Equal(changes ? HttpStatusCode.OK : HttpStatusCode.Redirect, done.StatusCode);
+        Assert.Equal(changes ? 0 : 1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.ProviderSid == "sid-2", Ct)));
+        if (changes)
+        {
+            Assert.Contains("Please sign in again.", await done.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_session_made_as_the_address_changes_ends_at_once()
+    {
+        using var first = await SignedInAsync();
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        _test.Saves.Before = async data =>
+        {
+            if (data.Context!.ChangeTracker.Entries<Session>().Any(e => e.State == EntityState.Added))
+            {
+                _test.Saves.Before = null;
+                await ProviderAsync(p => p.ClientId = "another-client");
+            }
+        };
+
+        using var client = _test.Client();
+        using var response = await _test.SignInAsync(client, OidcPresets.Ship);
+
+        Assert.True((await SessionAsync(s => s.ProviderSid == "sid-2")).Revoked);
+        Assert.False((await SessionAsync(s => s.ProviderSid == "sid-1")).Revoked);
+    }
+
     [Fact]
     public void The_line_on_ships_page_follows_the_pages_clock()
     {
@@ -448,6 +508,9 @@ public sealed class ShipActivityTests : IDisposable
         Assert.Equal("sid-1", (await SessionAsync(s => s.Method == "oidc:ship")).ProviderSid);
         return client;
     }
+
+    [GeneratedRegex("name=\"PendingKey\" value=\"([^\"]+)\"")]
+    private static partial Regex PendingKey();
 
     private static string RepositoryRoot()
     {
