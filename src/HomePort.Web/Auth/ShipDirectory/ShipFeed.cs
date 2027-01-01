@@ -59,8 +59,11 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
 
     public override string ToString() => $"ShipFeedTarget {{ {Issuer} }}";
 
-    /// <summary>The target from the saved SHIP sign-in, or what's still missing.</summary>
-    public static async Task<(ShipFeedTarget? Target, string? Missing)> FindAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>The target from the saved SHIP sign-in, or what's still missing. Read together, so a secret never goes with another address.</summary>
+    public static Task<(ShipFeedTarget? Target, string? Missing)> FindAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        Homepage.SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), () => ReadAsync(services, cancellationToken), cancellationToken);
+
+    private static async Task<(ShipFeedTarget? Target, string? Missing)> ReadAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var store = services.GetRequiredService<SettingsStore>();
         var config = await OidcConfig.LoadAsync(store, cancellationToken);

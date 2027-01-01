@@ -172,7 +172,7 @@ internal static class AccountLinkEndpoints
 
         var caller = CurrentUser.From(http);
         var form = await http.Request.ReadFormAsync(http.RequestAborted);
-        if (OidcLinkTickets.Finish(cache, form[OidcLinkTickets.Parameter], caller.SessionId) is not { Identity: { } identity } ticket)
+        if (OidcLinkTickets.Finish(cache, form[OidcLinkTickets.Parameter], caller.SessionId) is not { Identity: { } identity, Connection: { } connection } ticket)
         {
             return OidcErrors.Page(http, OidcErrors.StateUsed, retry: Section);
         }
@@ -183,17 +183,15 @@ internal static class AccountLinkEndpoints
             return Results.Redirect(PageWith(http.Request.PathBase, Unavailable));
         }
 
-        var provider = config.GetProvider(preset.Id);
-        if (OidcConnection.IdOf(provider) != ticket.Connection)
-        {
-            return OidcErrors.Page(http, OidcAccounts.LinkProviderChanged, retry: Section);
-        }
-
-        var name = preset.NameFor(provider);
+        var name = preset.NameFor(config.GetProvider(preset.Id));
         try
         {
-            await OidcAccounts.LinkToAsync(db, preset.Id, name, identity, caller.Id!.Value, ticket.SessionId, ticket.Stamp, time.GetUtcNow().UtcDateTime, http.RequestAborted,
+            await OidcAccounts.LinkToAsync(db, preset.Id, connection, name, identity, caller.Id!.Value, ticket.SessionId, ticket.Stamp, time.GetUtcNow().UtcDateTime, http.RequestAborted,
                 onLinked: user => LinkedSignIns.Announce(db, outbox, user, name));
+        }
+        catch (OidcConnectionChangedException)
+        {
+            return OidcErrors.Page(http, OidcAccounts.LinkProviderChanged, retry: Section);
         }
         catch (OidcSignInException exception)
         {

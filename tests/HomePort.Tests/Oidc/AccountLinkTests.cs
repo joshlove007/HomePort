@@ -631,7 +631,7 @@ public sealed partial class AccountLinkTests : IDisposable
         client.GetAsync(new Uri($"/api/v2/oidc/{provider}/callback?{answer}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
 
     // The form, then the page that goes on by itself, up to the provider's address.
-    private static async Task<Uri> StartAsync(HttpClient client, string? password = Password, string? code = null)
+    internal static async Task<Uri> StartAsync(HttpClient client, string? password = Password, string? code = null)
     {
         using var posted = await PostAsync(client, AccountLinkEndpoints.LinkPath, password: password, code: code);
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);

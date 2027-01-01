@@ -604,27 +604,6 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.NotEqual(OidcConnection.IdOf(stored), OidcConnection.IdOf(FormSnapshot.Copy(next)));
     }
 
-    [Fact]
-    public async Task A_session_made_as_the_address_changes_ends_at_once()
-    {
-        using var first = await SignedInAsync();
-        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
-        _test.Saves.Before = async data =>
-        {
-            if (data.Context!.ChangeTracker.Entries<Session>().Any(e => e.State == EntityState.Added))
-            {
-                _test.Saves.Before = null;
-                await ProviderAsync(p => p.ClientId = "another-client");
-            }
-        };
-
-        using var client = _test.Client();
-        using var response = await _test.SignInAsync(client, OidcPresets.Ship);
-
-        Assert.True((await SessionAsync(s => s.ProviderSid == "sid-2")).Revoked);
-        Assert.False((await SessionAsync(s => s.ProviderSid == "sid-1")).Revoked);
-    }
-
     /// <summary>Without a secret HomePort has nothing to prove itself with, and that's when an Admin needs the line most.</summary>
     [Theory]
     [InlineData(OidcProviderSettings.AuthSecret)]

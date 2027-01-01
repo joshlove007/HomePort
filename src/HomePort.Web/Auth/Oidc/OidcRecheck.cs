@@ -1,3 +1,4 @@
+using System.Data;
 using HomePort.Data;
 using HomePort.Web.Hosting;
 using HomePort.Web.Users;
@@ -150,7 +151,8 @@ internal static partial class OidcRecheck
             return Results.Redirect(returnUrl);
         }
 
-        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var snapshot = await OidcSnapshot.ReadAsync(services, providerId, cancellationToken);
+        var config = snapshot.Config;
         if (!config.IsUsable(providerId))
         {
             return Results.Redirect(returnUrl);
@@ -158,11 +160,29 @@ internal static partial class OidcRecheck
 
         var preset = OidcPresets.Find(providerId)!;
         var provider = config.GetProvider(providerId);
-        if (pending.Connection != OidcConnection.IdOf(provider))
+        if (pending.Connection != snapshot.Connection)
         {
-            // No verdict on this person: the next re-check (RetryAfter) asks the provider as it's set up now.
+            return Changed();
+        }
+
+        // No verdict on this person: the next re-check (RetryAfter) asks the provider as it's set up now.
+        IResult Changed()
+        {
             LogKept(Logger(http), providerId, "its settings changed meanwhile");
             return Results.Redirect(returnUrl);
+        }
+
+        // Ends the session, unless the provider that said so isn't the one HomePort uses any more.
+        async Task<IResult> EndUnlessChangedAsync(string reason)
+        {
+            try
+            {
+                return Results.Redirect(await EndSessionAsync(http, providerId, sessionId, userId, reason, returnUrl, snapshot.Connection));
+            }
+            catch (OidcConnectionChangedException)
+            {
+                return Changed();
+            }
         }
 
         if (query["error"].ToString() is { Length: > 0 } error)
@@ -175,7 +195,7 @@ internal static partial class OidcRecheck
             }
 
             LogRefused(Logger(http), providerId, refused.LogText);
-            return await EndAsync(http, providerId, sessionId, userId, $"the provider answered {Sanitize(error)}", returnUrl);
+            return await EndUnlessChangedAsync($"the provider answered {Sanitize(error)}");
         }
 
         if (query["code"].ToString() is not { Length: > 0 } code)
@@ -189,7 +209,11 @@ internal static partial class OidcRecheck
         var stamp = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
         try
         {
-            redeemed = await OidcFlow.RedeemAsync(http, config, preset, provider, pending, code);
+            redeemed = await OidcFlow.RedeemAsync(http, snapshot, preset, provider, pending, code);
+        }
+        catch (OidcConnectionChangedException)
+        {
+            return Changed();
         }
         catch (OidcProviderUnreachableException exception)
         {
@@ -199,7 +223,7 @@ internal static partial class OidcRecheck
         catch (OidcSignInException exception)
         {
             LogRefused(Logger(http), providerId, exception.LogText);
-            return await EndAsync(http, providerId, sessionId, userId, exception.ProviderSaid is { Length: > 0 } said ? $"the provider answered {said}" : exception.LogText, returnUrl);
+            return await EndUnlessChangedAsync(exception.ProviderSaid is { Length: > 0 } said ? $"the provider answered {said}" : exception.LogText);
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -207,7 +231,7 @@ internal static partial class OidcRecheck
         if (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) &&
             !await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
         {
-            return await EndAsync(http, providerId, sessionId, userId, OnlyShip, returnUrl);
+            return await EndUnlessChangedAsync(OnlyShip);
         }
 
         await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
@@ -225,7 +249,7 @@ internal static partial class OidcRecheck
         bool NeedsStep(int group) => OidcAssurance.Requires(provider.TwoFactor, group) && !hadStep && !proved;
         if (current?.User is null || NeedsStep(await OidcAccounts.GroupAfterMappingAsync(db, config.Global, current.User, redeemed.MappedGroup, updateGroups, cancellationToken)))
         {
-            return await EndAsync(http, providerId, sessionId, userId, "a second sign-in step is needed for this account", returnUrl);
+            return await EndUnlessChangedAsync("a second sign-in step is needed for this account");
         }
 
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, null,
@@ -235,34 +259,49 @@ internal static partial class OidcRecheck
         try
         {
             (landedIn, _) = await OidcAccounts.RefreshAsync(
-                db, config.Global, providerId, preset.NameFor(provider), redeemed.Identity.Issuer, redeemed.Identity.Subject, redeemed.MappedGroup, updateGroups, userId, now,
+                db, config.Global, providerId, snapshot.Connection, preset.NameFor(provider), redeemed.Identity.Issuer, redeemed.Identity.Subject, redeemed.MappedGroup, updateGroups, userId, now,
                 services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp: stamp, liveSessionId: sessionId,
                 loggedOut: () => logouts.Has(providerId, info.Sid));
         }
+        catch (OidcConnectionChangedException)
+        {
+            return Changed();
+        }
         catch (OidcSignInException exception)
         {
-            return await EndAsync(http, providerId, sessionId, userId, exception.Message, returnUrl);
+            return await EndUnlessChangedAsync(exception.Message);
         }
 
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (NeedsStep(landedIn))
         {
-            return await EndAsync(http, providerId, sessionId, userId, "a second sign-in step is needed for this account", returnUrl);
+            return await EndUnlessChangedAsync("a second sign-in step is needed for this account");
         }
 
         if (await ShipDirectory.ShipMode.IsShipAsync(db, providerId, redeemed.Identity.Issuer, cancellationToken))
         {
-            await services.GetRequiredService<ShipDirectory.ShipRoles>().RememberAsync(userId, redeemed.Identity.Issuer, redeemed.Claims, cancellationToken);
+            await services.GetRequiredService<ShipDirectory.ShipRoles>().RememberAsync(userId, providerId, snapshot.Connection, redeemed.Identity.Issuer, redeemed.Claims, cancellationToken);
         }
 
-        await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s
-            .SetProperty(x => x.ProviderCheckedAt, now)
-            // Sensitive actions date the provider's second step by this: a newer sign-in without one doesn't move it.
-            .SetProperty(x => x.AuthTime, x => x.SecondFactor == OidcAssurance.ByProvider && !proved ? x.AuthTime : info.AuthTime ?? x.AuthTime)
-            .SetProperty(x => x.ProviderSid, x => info.Sid ?? x.ProviderSid)
-            .SetProperty(x => x.SecondFactor, x => x.SecondFactor ?? provedBy)
-            .SetProperty(x => x.PasswordExpires, x => info.PasswordNeverExpires ? null : info.PasswordExpires ?? x.PasswordExpires)
-            .SetProperty(x => x.IdTokenHint, x => info.IdTokenHint ?? x.IdTokenHint), cancellationToken);
+        await using (var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken))
+        {
+            // Its sid would pass for one of the new provider's.
+            if (!await OidcConnection.IsStillAsync(db, providerId, snapshot.Connection, cancellationToken))
+            {
+                return Changed();
+            }
+
+            await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.ProviderCheckedAt, now)
+                // Sensitive actions date the provider's second step by this: a newer sign-in without one doesn't move it.
+                .SetProperty(x => x.AuthTime, x => x.SecondFactor == OidcAssurance.ByProvider && !proved ? x.AuthTime : info.AuthTime ?? x.AuthTime)
+                .SetProperty(x => x.ProviderSid, x => info.Sid ?? x.ProviderSid)
+                .SetProperty(x => x.SecondFactor, x => x.SecondFactor ?? provedBy)
+                .SetProperty(x => x.PasswordExpires, x => info.PasswordNeverExpires ? null : info.PasswordExpires ?? x.PasswordExpires)
+                .SetProperty(x => x.IdTokenHint, x => info.IdTokenHint ?? x.IdTokenHint), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
         // A logout for a new sid that arrived before the line above found no session to end; it's remembered, so end it here.
         if (logouts.Has(providerId, info.Sid))
         {
@@ -276,21 +315,32 @@ internal static partial class OidcRecheck
     private static async Task<IResult> EndAsync(HttpContext http, string providerId, string sessionId, int userId, string reason, string returnUrl) =>
         Results.Redirect(await EndSessionAsync(http, providerId, sessionId, userId, reason, returnUrl));
 
-    // The ending itself; returns where the sign-in page with the note is.
-    private static async Task<string> EndSessionAsync(HttpContext http, string providerId, string sessionId, int userId, string reason, string returnUrl)
+    // The ending itself; returns where the sign-in page with the note is. With a connection, it's what that one answered, and
+    // OidcConnectionChangedException when the provider has another by now: then nothing ends.
+    private static async Task<string> EndSessionAsync(HttpContext http, string providerId, string sessionId, int userId, string reason, string returnUrl, string? connection = null)
     {
         var services = http.RequestServices;
         var db = services.GetRequiredService<HomePortDb>();
-        db.AuditLog.Add(new AuditEntry
+        await using (var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, http.RequestAborted))
         {
-            Time = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime,
-            UserId = userId,
-            Username = CurrentUser.From(http).Username,
-            Action = "signout.oidc-recheck",
-            Detail = $"Signed out: {providerId} didn't confirm the sign-in again ({Cut(reason)})",
-            SessionId = sessionId,
-        });
-        await db.SaveChangesAsync(http.RequestAborted);
+            if (connection is not null)
+            {
+                await OidcConnection.CheckAsync(db, providerId, connection, http.RequestAborted);
+            }
+
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime,
+                UserId = userId,
+                Username = CurrentUser.From(http).Username,
+                Action = "signout.oidc-recheck",
+                Detail = $"Signed out: {providerId} didn't confirm the sign-in again ({Cut(reason)})",
+                SessionId = sessionId,
+            });
+            await db.SaveChangesAsync(http.RequestAborted);
+            await transaction.CommitAsync(http.RequestAborted);
+        }
+
         var logger = Logger(http);
         LogEnded(logger, providerId, userId);
         await Sessions.EndAsync(http);

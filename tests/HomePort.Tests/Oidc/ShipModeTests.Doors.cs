@@ -64,8 +64,22 @@ public sealed partial class ShipModeTests
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
             var services = new BrokenSync(scope.ServiceProvider);
-            return (await ShipAccountSignIn.FindAsync(services, scope.ServiceProvider.GetRequiredService<HomePortDb>(), OidcPresets.Ship, Identity(id), DateTime.UtcNow, Ct)).Id;
+            return (await ShipAccountSignIn.FindAsync(services, scope.ServiceProvider.GetRequiredService<HomePortDb>(), OidcPresets.Ship, Connection, Identity(id), DateTime.UtcNow, Ct)).Id;
         }
+    }
+
+    [Fact]
+    public async Task An_answer_from_another_connection_links_nobody()
+    {
+        var id = Ship.Person("alex");
+        await _test.AddUserAsync("alex", GroupLevels.User, change: u => u.DirectoryObjectId = id);
+        await StartAsync();
+        await using var scope = _test.App.Services.CreateAsyncScope();
+
+        await Assert.ThrowsAsync<OidcConnectionChangedException>(() => ShipAccountSignIn.FindAsync(
+            scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<HomePortDb>(), OidcPresets.Ship, "another", Identity(id), DateTime.UtcNow, Ct));
+
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
     }
 
     [Fact]
@@ -79,7 +93,7 @@ public sealed partial class ShipModeTests
         await using var scope = _test.App.Services.CreateAsyncScope();
 
         var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
-            ShipAccountSignIn.FindAsync(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<HomePortDb>(), OidcPresets.Ship, Identity(id), DateTime.UtcNow, Ct));
+            ShipAccountSignIn.FindAsync(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<HomePortDb>(), OidcPresets.Ship, Connection, Identity(id), DateTime.UtcNow, Ct));
 
         Assert.Contains(LocalAccount.SignInPath, error.Message, StringComparison.Ordinal);
         Assert.Null(await SignInAsync(id, "alex"));

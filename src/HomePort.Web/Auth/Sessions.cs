@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Collections.Concurrent;
+using System.Data;
 using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -25,7 +26,7 @@ internal static class Sessions
     /// <paramref name="describe"/> fills in what the sign-in knows about the session before it's saved.
     /// </summary>
     public static async Task<Session> StartAsync(
-        HttpContext context, User user, TimeSpan lifetime, AuditEntry? audit = null, DateTime? passwordExpires = null, Action<Session>? describe = null)
+        HttpContext context, User user, TimeSpan lifetime, AuditEntry? audit = null, DateTime? passwordExpires = null, Action<Session>? describe = null, Func<Task>? check = null)
     {
         var db = context.RequestServices.GetRequiredService<HomePortDb>();
         var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -42,14 +43,27 @@ internal static class Sessions
             PasswordExpires = passwordExpires,
         };
         describe?.Invoke(session);
-        db.Sessions.Add(session);
-        if (audit is not null)
+        // Serializable takes the write lock first, so nothing the check read changes before the session is saved.
+        await using (var transaction = check is null ? null : await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, context.RequestAborted))
         {
-            audit.SessionId = session.Id;
-            db.AuditLog.Add(audit);
-        }
+            if (check is not null)
+            {
+                await check();
+            }
 
-        await db.SaveChangesAsync(context.RequestAborted);
+            db.Sessions.Add(session);
+            if (audit is not null)
+            {
+                audit.SessionId = session.Id;
+                db.AuditLog.Add(audit);
+            }
+
+            await db.SaveChangesAsync(context.RequestAborted);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(context.RequestAborted);
+            }
+        }
 
         // Signing in again from behind the lock screen replaces the locked session.
         if (ScreenLock.LockedSessionId(context) is { } locked)

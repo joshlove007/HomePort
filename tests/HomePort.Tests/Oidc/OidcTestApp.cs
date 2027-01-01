@@ -34,7 +34,7 @@ internal sealed class OidcTestApp : IDisposable
             // Tests read SHIP themselves, when they say so.
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipActivityWorker)));
-            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves, Reads));
+            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves, Reads, Writes));
         }));
         App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
         {
@@ -58,6 +58,9 @@ internal sealed class OidcTestApp : IDisposable
 
     /// <summary>Runs <see cref="ReadHook.Before"/> as any of them starts reading.</summary>
     public ReadHook Reads { get; } = new();
+
+    /// <summary>Runs <see cref="WriteLockHook.Before"/> as any of them is about to take the write lock.</summary>
+    public WriteLockHook Writes { get; } = new();
 
     public IServiceScopeFactory Scopes => App.Services.GetRequiredService<IServiceScopeFactory>();
 
@@ -191,6 +194,23 @@ internal sealed class ReadHook : DbCommandInterceptor
         if (Before is { } before)
         {
             await before(command.CommandText);
+        }
+
+        return result;
+    }
+}
+
+/// <summary>Lets a test act right before the app takes the write lock (a serializable transaction), the last moment something else can be saved first.</summary>
+internal sealed class WriteLockHook : DbTransactionInterceptor
+{
+    public Func<Task>? Before { get; set; }
+
+    public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+        DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+    {
+        if (eventData.IsolationLevel == System.Data.IsolationLevel.Serializable && Before is { } before)
+        {
+            await before();
         }
 
         return result;
