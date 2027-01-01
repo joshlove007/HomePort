@@ -4,6 +4,7 @@
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
+@inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
 
@@ -13,6 +14,7 @@
 @implements IDisposable
 <MudDialog Class="hp-tab-dialog">
     <DialogContent>
+        <NavigationLock OnBeforeInternalNavigation="LeavingAsync" />
         @if (_done)
         {
             @* Saved: what happened, and nothing left to edit (Done closes without saving again). *@
@@ -333,6 +335,11 @@
 </MudDialog>
 
 @code {
+    // A link in here was followed, and what was edited may go.
+    private bool _leaving;
+
+    private async Task LeavingAsync(LocationChangingContext context) => _leaving = await UnsavedDialogs.MayLeaveAsync(Dialogs, this, context);
+
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -561,7 +568,7 @@
     }
 
     // What was filled in before pairing isn't saved anywhere else.
-    public bool HasUnsavedEdits => !_done && (Returning is not null || _opened.IsDirty(Edits));
+    public bool HasUnsavedEdits => !_leaving && !_done && (Returning is not null || _opened.IsDirty(Edits));
 
     private IReadOnlyList<(int Id, string Label)> Choices => GroupLabels.Choices(Groups);
 

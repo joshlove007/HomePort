@@ -322,6 +322,7 @@ internal static class DockConnect
             return DockOutcome.Failed(check.Error!);
         }
 
+        var forgot = await services.GetRequiredService<DockFetch>().ForgotAsync(check, dock, manifest, host, cancellationToken);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         await DockApps.UpdateAsync(db, settings, apps =>
         {
@@ -329,7 +330,7 @@ internal static class DockConnect
             {
                 current.LastCheck = now;
                 current.LastCheckAllowed = check.Value is not null;
-                current.LastCheckLeftOut = check.LeavesHostOut;
+                current.LastCheckLeftOut = forgot;
                 if (current.Gated && check.Value is not null)
                 {
                     current.GatedPaused = false;

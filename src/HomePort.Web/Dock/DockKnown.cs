@@ -9,7 +9,8 @@ namespace HomePort.Web.Dock;
 /// "Does this docked app still know HomePort?" An app that removed HomePort from its list (or was set up again) refuses
 /// to be framed, which a browser can't tell from one that's down, so js/dock-host.js asks here when no hello came. Only a
 /// clear no counts: the app answered, and its own frame-ancestors leave HomePort out. Anybody who sees the tab may ask,
-/// so an answer is kept <see cref="KeepFor"/> and everybody asking meanwhile shares one check.
+/// so an answer is kept <see cref="KeepFor"/> and everybody asking meanwhile shares one check. The address HomePort is opened
+/// at can come from the request, so another one doesn't get a check of its own: it's told <see cref="DockStanding.Unknown"/>.
 /// </summary>
 internal sealed class DockKnown(DockFetch fetch, TimeProvider time)
 {
@@ -18,7 +19,7 @@ internal sealed class DockKnown(DockFetch fetch, TimeProvider time)
     private readonly Lock _sync = new();
     private readonly Dictionary<int, Answer> _answers = [];
 
-    private sealed record Answer(string For, Task<DockStanding> Standing, DateTime Started);
+    private sealed record Answer(string About, string Host, Task<DockStanding> Standing, DateTime Started);
 
     public async Task<DockStanding> CheckAsync(int tabId, DockApp app, Uri host, CancellationToken cancellationToken)
     {
@@ -27,31 +28,38 @@ internal sealed class DockKnown(DockFetch fetch, TimeProvider time)
             return DockStanding.Unknown;
         }
 
-        // Pairing again, another page or another address of HomePort's: what was known doesn't count any more.
-        var about = string.Create(CultureInfo.InvariantCulture, $"{manifest.EmbedUrl}\n{DockRules.Origin(host)}\n{app.Paired:O}\n{app.LastCheck:O}");
+        // Pairing or checking again, or another page: what was known doesn't count any more.
+        var about = string.Create(CultureInfo.InvariantCulture, $"{manifest.EmbedUrl}\n{app.Paired:O}\n{app.LastCheck:O}");
+        var origin = DockRules.Origin(host);
         var now = time.GetUtcNow().UtcDateTime;
         Task<DockStanding> standing;
         lock (_sync)
         {
-            if (_answers.GetValueOrDefault(tabId) is { } kept && kept.For == about && now - kept.Started < KeepFor && now >= kept.Started)
+            if (_answers.GetValueOrDefault(tabId) is { } kept && kept.About == about && now - kept.Started < KeepFor && now >= kept.Started)
             {
+                if (kept.Host != origin)
+                {
+                    return DockStanding.Unknown;
+                }
+
                 standing = kept.Standing;
             }
             else
             {
                 // For everyone who asks meanwhile, so the first one leaving doesn't end it.
-                standing = Task.Run(() => AskAsync(new Uri(manifest.EmbedUrl), host), CancellationToken.None);
-                _answers[tabId] = new Answer(about, standing, now);
+                standing = Task.Run(() => AskAsync(app, manifest, host), CancellationToken.None);
+                _answers[tabId] = new Answer(about, origin, standing, now);
             }
         }
 
         return await standing.WaitAsync(cancellationToken);
     }
 
-    private async Task<DockStanding> AskAsync(Uri embed, Uri host)
+    private async Task<DockStanding> AskAsync(DockApp app, DockManifest manifest, Uri host)
     {
+        var embed = new Uri(manifest.EmbedUrl);
         var check = await fetch.FramingAsync(embed, host, DockSites.SameSite(embed, host), CancellationToken.None);
-        return check.Value is not null ? DockStanding.Known : check.LeavesHostOut ? DockStanding.Forgotten : DockStanding.Unknown;
+        return check.Value is not null ? DockStanding.Known : await fetch.ForgotAsync(check, app, manifest, host, CancellationToken.None) ? DockStanding.Forgotten : DockStanding.Unknown;
     }
 
     /// <summary><c>GET</c>: <c>{"state": "known"|"forgotten"|"unknown"}</c> for a docked tab the caller sees, 404 for any other.</summary>

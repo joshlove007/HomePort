@@ -913,8 +913,9 @@
       if (pane.dataset.state === 'loaded' && !pane.dataset.hint && !navigations.get(pane)?.dismissed) {
         pane.dataset.hint = 'dock';
       }
-    } else if (kind === 'forgotten' && pane.dataset.state !== 'failed') {
+    } else if (kind === 'forgotten' && (pane.dataset.state !== 'failed' || pane.dataset.reason === 'down')) {
       // No hello, and the app told HomePort's server that it doesn't know HomePort: what the frame shows is an error page.
+      // It answered, so that's newer than a "down". The other cards (paused, insecure) have a reason of their own.
       fail(pane, 'forgotten');
     }
   });

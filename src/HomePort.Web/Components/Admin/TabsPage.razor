@@ -210,7 +210,11 @@ else
     private HashSet<int> _docked = [];
     private HomePort.Web.Dock.DockApps _docks = new();
     private string? _query;
-    private int? _pendingEdit;
+
+    // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
+    // same link can be used again later.
+    private (int Id, bool PairAgain)? _pendingEdit;
+    private bool _leavingAddress;
     private bool _pendingDocking;
 
     private sealed record TabGroup(string Zone, string Name);
@@ -235,10 +239,19 @@ else
 
     protected override void OnInitialized()
     {
-        _pendingEdit = EditId;
         _pendingDocking = Docking == "back";
         _categoriesView = IsCategoriesView();
         Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    // Also when this page is open already: a docked card inside the editor links here ("Pair again").
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        if (EditId is { } id)
+        {
+            _pendingEdit = (id, Pair == "again");
+        }
     }
 
     private bool IsCategoriesView() =>
@@ -312,15 +325,26 @@ else
             }
         }
 
-        if (_pendingEdit is not { } id || _tabs is null)
+        if (_pendingEdit is not { } pending || _tabs is null)
         {
             return;
         }
 
-        _pendingEdit = null;
-        if (_tabs.FirstOrDefault(t => t.Id == id) is { } tab)
+        if (EditId is not null)
         {
-            await EditAsync(tab, pairAgain: Pair == "again");
+            if (!_leavingAddress)
+            {
+                _leavingAddress = true;
+                Navigation.NavigateTo("/admin/tabs", replace: true);
+            }
+
+            return;
+        }
+
+        (_pendingEdit, _leavingAddress) = (null, false);
+        if (_tabs.FirstOrDefault(t => t.Id == pending.Id) is { } tab)
+        {
+            await EditAsync(tab, pairAgain: pending.PairAgain);
         }
         else
         {

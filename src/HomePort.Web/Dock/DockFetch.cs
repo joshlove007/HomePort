@@ -276,6 +276,13 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         return new(null, "The app redirected too many times while HomePort checked it.");
     }
 
+    /// <summary>
+    /// Whether <paramref name="check"/> shows that the docked <paramref name="app"/> no longer knows HomePort: its page leaves
+    /// HomePort out, and the app itself is there. A page in its place (maintenance, a proxy's default site) has no manifest of its.
+    /// </summary>
+    public async Task<bool> ForgotAsync(DockFetchResult<DockFraming> check, DockApp app, DockManifest manifest, Uri host, CancellationToken cancellationToken) =>
+        check.LeavesHostOut && (await ManifestAsync(new Uri(app.ManifestBase ?? app.Origin), host, cancellationToken)).Value?.Id == manifest.Id;
+
     /// <summary>What a page's headers say about being framed by <paramref name="host"/>: allowed only by an explicit CSP <c>frame-ancestors</c>.</summary>
     internal static DockFetchResult<DockFraming> Judge(HttpResponseMessage response, Uri app, Uri host)
     {
@@ -301,7 +308,8 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.")
             {
                 Refused = true,
-                LeavesHostOut = true,
+                // Any other status is an error page, often a reverse proxy's with a policy of its own.
+                LeavesHostOut = response.IsSuccessStatusCode,
             };
         }
 

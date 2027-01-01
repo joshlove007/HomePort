@@ -865,6 +865,33 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal(tabId, (await SavedAsync("Forgets")).Tab!.Id);
     }
 
+    [Fact]
+    public async Task Another_address_of_HomePorts_or_many_askers_at_once_dont_ask_the_app_again()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Asked once"), Confirmed.Passed, Ct))).TabId!.Value;
+        var app = (await SavedAsync("Asked once")).Dock!;
+        var known = _fixture.Host.Services.GetRequiredService<DockKnown>();
+        var asked = Framings();
+
+        var together = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => known.CheckAsync(tabId, app, Host, Ct), Ct)));
+        Assert.All(together, standing => Assert.Equal(DockStanding.Known, standing));
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(DockStanding.Unknown, await known.CheckAsync(tabId, app, new Uri($"https://other{i}.example.test"), Ct));
+        }
+
+        Assert.Equal(DockStanding.Known, await known.CheckAsync(tabId, app, Host, Ct));
+        Assert.Equal(asked + 1, Framings());
+
+        // Checked again by an Admin: that clears it, for any address.
+        app.LastCheck = app.LastCheck!.Value.AddSeconds(1);
+        Assert.Equal(DockStanding.Known, await known.CheckAsync(tabId, app, Host, Ct));
+        Assert.Equal(asked + 2, Framings());
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -894,14 +921,18 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     [Theory]
     [InlineData(200, null, null, "forgotten", true)]
     [InlineData(200, "", "DENY", "blocked", false)]
+    [InlineData(403, null, null, "blocked", false)]
+    [InlineData(404, null, null, "blocked", false)]
     [InlineData(502, null, null, null, false)]
     [InlineData(502, "", "DENY", null, false)]
-    public async Task After_Check_again_only_an_app_that_leaves_HomePort_out_is_said_to_have_forgotten_it(int status, string? policy, string? options, string? hint, bool leftOut)
+    // A maintenance page in the app's place: no manifest either.
+    [InlineData(200, null, null, "blocked", false, "text/html")]
+    public async Task After_Check_again_only_an_app_that_leaves_HomePort_out_is_said_to_have_forgotten_it(int status, string? policy, string? options, string? hint, bool leftOut, string? manifestType = null)
     {
         var admin = await SignInAsync();
         var manifest = await ManifestAsync(admin);
         _fixture.App.FrameAncestors.Add("https://homepage.example.test");
-        var name = $"Hint {status} {options}".Trim();
+        var name = $"Hint {status} {options}{manifestType?.Length}".Trim();
         // For everybody: the sign-in's cookie belongs to the test address, not to the one HomePort pairs with.
         var draft = Draft(name);
         draft.GroupId = GroupLevels.Guest;
@@ -910,7 +941,8 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         {
         }
 
-        (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions) = (status, policy, options);
+        var json = _fixture.App.ManifestContentType;
+        (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions, _fixture.App.ManifestContentType) = (status, policy, options, manifestType ?? json);
         try
         {
             Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
@@ -929,7 +961,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         }
         finally
         {
-            (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions) = (200, null, null);
+            (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions, _fixture.App.ManifestContentType) = (200, null, null, json);
         }
     }
 
@@ -940,6 +972,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.True(Leaves(HttpStatusCode.OK, "Content-Security-Policy", "frame-ancestors 'none'"));
         Assert.False(Leaves(HttpStatusCode.OK, "Content-Security-Policy", "frame-ancestors https://homepage.example.test"));
         Assert.False(Leaves(HttpStatusCode.Forbidden, "X-Frame-Options", "DENY"));
+        Assert.False(Leaves(HttpStatusCode.NotFound, "Content-Security-Policy", "frame-ancestors 'self'"));
         Assert.False(Leaves(HttpStatusCode.BadGateway, "Content-Security-Policy", "frame-ancestors 'self'"));
 
         static bool Leaves(HttpStatusCode status, string header, string value)

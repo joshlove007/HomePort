@@ -229,6 +229,31 @@ test('a tab without the dot shows one only while its app is off, also when a che
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
 });
 
+test('an app that no longer knows HomePort says so over "down", never over paused or insecure', () => {
+  const document = new Element();
+  document.documentElement = Object.assign(new Element(), { classList: { contains: () => false } });
+  const frame = new Element();
+  const pane = new Element();
+  const shell = new Element();
+  pane.dataset = { tab: 'SHIP', dockOrigin: 'https://ship.example.test' };
+  pane.querySelector = selector => selector === 'iframe.hp-frame' ? frame : null;
+  shell.querySelectorAll = selector => selector === '.hp-pane[data-tab]' ? [pane] : [];
+  document.getElementById = () => null;
+  document.querySelector = selector => selector === '.hp-portal' ? new Element() : selector === '[data-hp-shell]' ? shell : null;
+  vm.runInContext(source('portal.js'), vm.createContext({ document, location: { pathname: '/', hash: '', href: 'https://home.example.test/', protocol: 'https:' }, URL,
+    history: { replaceState() {}, pushState() {} }, localStorage: { getItem: () => null, setItem() {} }, HTMLElement: Element, Element, HTMLIFrameElement: Element,
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} } }));
+
+  const told = reason => {
+    Object.assign(pane.dataset, { state: reason ? 'failed' : 'loaded', reason });
+    document.dispatch('hp:dock', { detail: { pane, kind: 'forgotten' } });
+    return [pane.dataset.state, pane.dataset.reason];
+  };
+  assert.deepEqual(['down', undefined, 'paused', 'insecure'].map(told),
+    [['failed', 'forgotten'], ['failed', 'forgotten'], ['failed', 'paused'], ['failed', 'insecure']]);
+});
+
 test('the error bar takes the focus itself, so typing on and Enter keep the page, and one Tab gets to Reload', () => {
   const document = new Element();
   const make = () => Object.assign(new Element(), { document, isConnected: true, matches: () => false });
