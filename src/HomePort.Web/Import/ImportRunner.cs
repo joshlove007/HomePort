@@ -77,6 +77,7 @@ internal static partial class ImportRunner
     internal static OrganizrImport Create(IServiceProvider services)
     {
         var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(services, (KeepCredentialAddresses)CredentialBindings.KeepForImport,
+            (ForgetProviderTrust)Auth.Oidc.OidcAdminRights.ForgetForImport,
             (ServerAddresses)CredentialBindings.ServerAddressesForImport, (SecretAddresses)CredentialBindings.SecretAddressesForImport);
         // Turning SHIP's users on takes the import's lock as well, so asked again here the answer holds until the import is done.
         importer.Refused = token => RefusedAsync(services, token);

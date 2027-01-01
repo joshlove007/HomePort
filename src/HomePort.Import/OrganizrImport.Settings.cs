@@ -218,6 +218,12 @@ public sealed partial class OrganizrImport
             run.HeldSecrets.UnionWith(kept.Secrets);
         }
 
+        // After what's kept: with the saved address nothing has moved.
+        if (forgetProviderTrust(name, saved, merged) is { } forgotten)
+        {
+            run.Report.Warn(forgotten);
+        }
+
         WarnAboutLoopbackAddresses(run, name, values, merged);
         if (name == SettingsMap.LdapSection)
         {

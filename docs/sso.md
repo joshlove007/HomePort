@@ -525,6 +525,13 @@ its own code for that sign-in. When it's off, only HomePort's own code counts, a
 it after every sign-in with that provider. Before this setting existed, HomePort never asked for its own code after a
 single sign-on; with the defaults it still doesn't.
 
+**With another address, tenant or client** for a provider, HomePort switches off what you trusted the old one with: this
+switch, linking admins automatically, linking people by user name, and the `acr` value that means multi-factor (SHIP's `mfa`
+stays). The page says so before and after saving; a change through `PUT /api/v2/config` names it in the audit log, and an Organizr
+import in its report. Turn them on again if you trust the new one too. Pinned keys stay. Another way
+to write the same address isn't a move, and neither is a first setup, from no address or no client ID. When that
+second step is the only thing that lets any Admin in, the move is refused until there's another way, such as the Local account.
+
 When the provider did the second step, **Account › Security** says *Two-step verification: done at {provider}* for
 that session.
 

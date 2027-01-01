@@ -501,6 +501,41 @@ public sealed class OrganizrImportTests
             "sso.jellyfin: kept HomePort's saved url instead of Organizr's, because HomePort reads the credential from the file named in sso.jellyfin.apiKeyFile", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("homeport-client", "organizr-client", true)]
+    [InlineData("homeport-client", "homeport-client", false)]
+    [InlineData("", "organizr-client", false)]
+    public async Task What_a_switched_off_provider_was_trusted_with_goes_off_when_organizr_has_another(string own, string client, bool goesOff)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "oidc.synology",
+                Json = new JsonObject
+                {
+                    ["enabled"] = false, ["discoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration", ["clientId"] = own,
+                    ["linkAdmins"] = true, ["trustUsernames"] = true, ["twoFactorAcr"] = "strong",
+                }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.EditConfig("'title' => 'Test Portal',",
+            "'title' => 'Test Portal', 'oidcSynologyDiscoveryUrl' => 'https://nas.example.test/.well-known/openid-configuration', " +
+            $"'oidcSynologyClientId' => '{client}', 'oidcSynologyClientSecret' => 'fake-organizr-client',");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        var saved = await SectionAsync(factory, "oidc.synology");
+        Assert.Equal(client, (string?)saved["clientId"]);
+        Assert.Equal((!goesOff, !goesOff, goesOff ? string.Empty : "strong"), ((bool)saved["linkAdmins"]!, (bool)saved["trustUsernames"]!, (string?)saved["twoFactorAcr"]));
+        // Never saved, this one is on unless somebody turns it off.
+        Assert.Equal(!goesOff, (bool?)saved["trustProviderTwoFactor"] ?? true);
+        Assert.Equal(goesOff, report.Warnings.Any(w => w.Message.StartsWith("oidc.synology: switched off trusting its two-factor", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task Secrets_bound_to_a_kept_address_are_neither_replaced_nor_removed()
     {
