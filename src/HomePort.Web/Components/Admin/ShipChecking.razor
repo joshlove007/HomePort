@@ -9,7 +9,6 @@
 @* A list with people or groups from SHIP: asks SHIP again when somebody comes back to it (ShipCheck), and loads again
    after any read of SHIP. Its line keeps its room when it's empty, so nothing moves or gets covered. Screen readers only
    hear a problem. Put it on the page only for somebody who sees SHIP's people there (ShipAccess). *@
-<link rel="stylesheet" href="@Assets["css/ship-lists.css"]" />
 <div class="@(_whole && Problem is not null ? "hp-ship-checking hp-ship-whole" : "hp-ship-checking")">
     @if (_check?.IsSlow == true)
     {

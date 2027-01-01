@@ -553,8 +553,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   and security alerts, plugin schedules, the picture refresh, "last seen" and "last used", confirming and re-checking a
   sign-in. A session that started ahead ends when it is refused, so the person signs in again. Use it for a new one.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
-  moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
-  links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
+  moment, so the admin stylesheets and scripts are in `App.razor`'s static head. So is a stylesheet that several pages
+  share (`css/admin-access.css`, `css/ship-lists.css`): linked in a page's body it arrives after the first paint, and the
+  page jumps. Only a page with a stylesheet all its own links it in its body (as Gate does with `css/gate-admin.css`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
@@ -654,7 +655,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
 - **Skip to content.** `PortalLayout` starts with a `.hp-skip-link` ("Skip to content", out of sight until focused),
   the first thing Tab reaches; it moves focus to `<main id="hp-main" tabindex="-1">` (`portal.js` does it without a
   `#fragment`, which would read as a tab name). Nothing takes focus on page load.
-- Admin lists (`wwwroot/css/admin-lists.css`, loaded by AdminLayout; Tabs, Categories and Groups use it, and any
+- Admin lists (`wwwroot/css/admin-lists.css`, linked in `App.razor`'s head; Tabs, Categories and Groups use it, and any
   admin list can): `<AdminPageShell Wide="true">` with the add button as its action, a `.hp-list-toolbar` with a search box, then `.hp-list` of
   48px `.hp-list-row`s laid out by a `--hp-list-grid` the page sets (`.hp-tab-list` and friends), sticky
   `.hp-list-group-head`s, a logo on `.hp-list-tile`, the name as a `button.hp-list-title` (row click = edit, the button
