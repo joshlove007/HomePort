@@ -180,7 +180,7 @@ internal static class IndexerEndpoints
         {
             return await CompatBody.ReadAsync(request);
         }
-        catch (BadHttpRequestException)
+        catch (BadHttpRequestException exception) when (exception is not AdminApi.RequestBody.RefusedException)
         {
             return null;
         }

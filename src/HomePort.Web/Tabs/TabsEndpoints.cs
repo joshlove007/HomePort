@@ -1,5 +1,6 @@
 using System.Globalization;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
 
@@ -50,9 +51,13 @@ internal static class TabsEndpoints
                     return Results.Json(new { message = FrameCheckGate.LimitMessage }, statusCode: StatusCodes.Status429TooManyRequests);
                 }
 
-                if (body.TabId is { } tabId)
+                if (body.TabId is { } tabId && await AdminWrite.RunAsync(db, async () =>
+                    {
+                        await TabFrameHints.RecordAsync(db, settings, tabId, body.Url, portal, result.Verdict, http.RequestAborted);
+                        return null;
+                    }, http.RequestAborted) is { } gone)
                 {
-                    await TabFrameHints.RecordAsync(db, settings, tabId, body.Url, portal, result.Verdict, http.RequestAborted);
+                    return Results.Json(new { message = SaveCheck.PageMessage }, statusCode: gone.Status);
                 }
 
                 return Results.Ok(new { verdict = result.Verdict.ToString().ToLowerInvariant(), message = result.Message, suggestNewWindow = result.SuggestNewWindow });

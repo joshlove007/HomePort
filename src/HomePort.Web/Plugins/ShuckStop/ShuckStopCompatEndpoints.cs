@@ -40,6 +40,11 @@ internal static class ShuckStopCompatEndpoints
 
     private static async Task<IResult> RunAsync(HttpContext http, HomePortDb db, ShuckStopRunner runner, RequestLimits limits, TimeProvider time)
     {
+        if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         var (run, error) = await StartAsync(CompatCaller.From(http), runner, limits, db, time, http.RequestAborted);
         return error is not null
             ? error.ToCompatResult()

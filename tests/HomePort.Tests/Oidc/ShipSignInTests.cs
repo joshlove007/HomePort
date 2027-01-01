@@ -92,6 +92,29 @@ public sealed class ShipSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task Setup_with_another_client_switches_off_what_was_trusted_and_says_so()
+    {
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin, change: u => u.PasswordHash = "x"));
+        IReadOnlyList<string>? heard = null;
+        Assert.Null(await ShipSignIn.SaveAsync(_test.Scopes, admin, Request(), Ct, Confirmed.Passed, off => heard = off));
+        Assert.Empty(heard!);
+
+        // The page says it before: what this very save then does.
+        var other = Request() with { ClientId = "other" };
+        var stored = await StoredAsync();
+        Assert.Equal(["trusting its two-factor", "linking people by their user name"], ShipSignIn.WouldForget(stored, other));
+        Assert.Equal(["trusting its two-factor"], ShipSignIn.WouldForget(stored, other with { LinkByUsername = false }));
+        Assert.Empty(ShipSignIn.WouldForget(stored, Request()));
+        Assert.Empty(ShipSignIn.WouldForget(stored, Request(address: FakeIdp.Issuer.ToUpperInvariant())));
+        Assert.Empty(ShipSignIn.WouldForget(new(), other));
+        Assert.Null(await ShipSignIn.SaveAsync(_test.Scopes, admin, other, Ct, Confirmed.Passed, off => heard = off));
+
+        Assert.Equal(["trusting its two-factor", "linking people by their user name"], heard!);
+        var ship = await StoredAsync();
+        Assert.Equal((false, false, "mfa"), (ship.TrustProviderTwoFactor, ship.TrustUsernames, ship.TwoFactorAcr));
+    }
+
+    [Fact]
     public async Task Setup_is_refused_for_co_admins_a_wrong_address_or_no_secret()
     {
         var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
@@ -165,7 +188,8 @@ public sealed class ShipSignInTests : IDisposable
     [Fact]
     public async Task A_ship_recheck_without_an_id_token_signs_in_again_instead()
     {
-        await _test.ConfigureAsync(OidcPresets.Ship);
+        // An Admin turned signing out at SHIP too off, so nothing needed the ID token yet.
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => p.SignOutChosen = true);
         using var client = _test.Client();
         using (var signedIn = await _test.SignInAsync(client, OidcPresets.Ship))
         {
@@ -187,6 +211,9 @@ public sealed class ShipSignInTests : IDisposable
         request.Headers.Accept.ParseAdd("text/html");
         return await client.SendAsync(request, Ct);
     }
+
+    private Task<OidcProviderSettings> StoredAsync() =>
+        _test.WithDbAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct));
 
     private static ShipSetupRequest Request(string address = FakeIdp.Issuer, string? secret = FakeIdp.ClientSecret, bool groups = false) =>
         new(address, FakeIdp.ClientId, secret, groups, LinkByUsername: true, AdminsNeedSecondStep: true);

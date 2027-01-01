@@ -8,6 +8,7 @@ internal enum ConfirmGroup
     Tokens,
     StrongTokens,
     Addresses,
+    AppAccess,
     Apps,
     Mail,
     Backups,
@@ -90,6 +91,11 @@ internal static class ConfirmedChanges
                 new("HomePort's address, https and certificates", "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates"),
                 new("Where gate apps lead and what HomePort sends them, more networks that count as the LAN, and forward auth",
                     "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PUT /api/admin/v1/gate/settings", "PAGE /admin/forward-auth"),
+            ]),
+        new(ConfirmGroup.AppAccess, "Who opens an app without signing in", ConfirmChoice.Follow,
+            [
+                new("Letting more people reach a gate app or some of its paths without signing in, switching how people sign in to it, and its own LAN networks",
+                    "PAGE /admin/gate", "PAGE /admin/tabs", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import"),
             ]),
         new(ConfirmGroup.Apps, "Tabs and apps", ConfirmChoice.Follow,
             [

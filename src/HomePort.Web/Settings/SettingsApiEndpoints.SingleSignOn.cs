@@ -67,7 +67,7 @@ internal static partial class SettingsApiEndpoints
         public string? Code { get; set; }
     }
 
-    internal class SingleSignOnProviderArea : IWithSecrets
+    internal class SingleSignOnProviderArea : IWithSecrets, IWithChoices
     {
         public bool Enabled { get; set; }
 
@@ -128,8 +128,10 @@ internal static partial class SettingsApiEndpoints
         /// <summary>The <c>acr</c> value that means a second step was done. A token can't change it.</summary>
         public string? TwoFactorAcr { get; set; }
 
+        /// <summary>Signing out of HomePort signs out there too. On for SHIP until somebody sets it.</summary>
         public bool SignOutAtProvider { get; set; }
 
+        /// <summary>Take the provider's back-channel logout requests. On for SHIP until somebody sets it.</summary>
         public bool BackChannelLogout { get; set; }
 
         public bool FrontChannelLogout { get; set; }
@@ -139,6 +141,9 @@ internal static partial class SettingsApiEndpoints
 
         [JsonIgnore]
         public Dictionary<string, DateTime> SecretsSet { get; init; } = [];
+
+        [JsonIgnore]
+        public IReadOnlyList<string> Choices { get; init; } = [];
     }
 
     internal sealed class SingleSignOnProviderChange : SingleSignOnProviderArea, IConfirmed, IGivesAdminRights, IChangesWhoSignsIn
@@ -178,10 +183,11 @@ internal static partial class SettingsApiEndpoints
                 }
 
                 var files = SecretFiles.UnknownCount;
+                HashSet<string> named = [];
                 return PatchAsync<SingleSignOnProviderArea, SingleSignOnProviderChange>(call, request, ifMatch, $"{Area}/{preset.Id}",
                     (caller, cancel) => ReadProviderAsync(caller, preset, cancel),
-                    (caller, before, next, body, cancel) => SaveProviderAsync(caller, preset, before, next, body, files, cancel), rules, cancellationToken,
-                    async (body, sent, cancel) => files = await SecretFileAsync(call, preset, body, sent, cancel));
+                    (caller, before, next, body, cancel) => SaveProviderAsync(caller, preset, before, next, body, named, files, cancel), rules, cancellationToken,
+                    async (body, sent, cancel) => (named, files) = (sent, await SecretFileAsync(call, preset, body, sent, cancel)));
             }), Area + "-provider", What, rules.Write, GroupLevels.Admin);
     }
 
@@ -282,6 +288,7 @@ internal static partial class SettingsApiEndpoints
     {
         var saved = await Store(call).GetCheckedAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), cancellationToken);
         var secrets = await SecretsSetAsync(call, [OidcProviderSettings.SecretName(preset.Id)], cancellationToken);
+        var isShip = await ShipSignIn.IsShipAsync(call.Services, preset, cancellationToken);
         return new SingleSignOnProviderArea
         {
             Enabled = saved.Enabled,
@@ -304,11 +311,12 @@ internal static partial class SettingsApiEndpoints
             TwoFactor = saved.TwoFactor,
             TrustProviderTwoFactor = saved.TrustProviderTwoFactor,
             TwoFactorAcr = saved.TwoFactorAcr,
-            SignOutAtProvider = saved.SignOutAtProvider,
-            BackChannelLogout = saved.BackChannelLogout,
+            SignOutAtProvider = saved.SignsOutAtProvider(isShip),
+            BackChannelLogout = saved.AcceptsBackChannelLogout(isShip),
             FrontChannelLogout = saved.FrontChannelLogout,
             RecheckHours = saved.RecheckHours,
             SecretsSet = secrets,
+            Choices = [.. saved.SignOutChosen ? ["signOutAtProvider"] : Array.Empty<string>(), .. saved.BackChannelChosen ? ["backChannelLogout"] : Array.Empty<string>()],
         };
     }
 
@@ -329,7 +337,7 @@ internal static partial class SettingsApiEndpoints
     }
 
     private static async Task<AdminError?> SaveProviderAsync(AdminCall call, OidcPreset preset, SingleSignOnProviderArea before, SingleSignOnProviderArea next,
-        SingleSignOnProviderChange body, SecretFiles files, CancellationToken cancellationToken)
+        SingleSignOnProviderChange body, HashSet<string> sent, SecretFiles files, CancellationToken cancellationToken)
     {
         if (call.IsToken && (next.ClientSecretFile != before.ClientSecretFile || next.TrustProviderTwoFactor != before.TrustProviderTwoFactor || next.TwoFactorAcr != before.TwoFactorAcr))
         {
@@ -380,13 +388,23 @@ internal static partial class SettingsApiEndpoints
         saved.UpdateGroupsOnLogin = next.UpdateGroupsOnLogin!;
         saved.TrustUsernames = next.TrustUsernames;
         saved.LinkAdmins = next.LinkAdmins;
-        saved.PinnedKeys = [.. (next.PinnedKeys ?? []).Select(key => key ?? string.Empty)];
+        // As they're saved: an empty one pins nothing, and that's compared below.
+        saved.PinnedKeys = OidcKeyPins.Normalize([.. (next.PinnedKeys ?? []).Select(key => key ?? string.Empty)]);
         saved.IdTokenOnly = next.IdTokenOnly;
         saved.TwoFactor = next.TwoFactor!;
         saved.TrustProviderTwoFactor = next.TrustProviderTwoFactor;
         saved.TwoFactorAcr = next.TwoFactorAcr ?? string.Empty;
-        saved.SignOutAtProvider = next.SignOutAtProvider;
-        saved.BackChannelLogout = next.BackChannelLogout;
+        // As on the page: SHIP's are on until somebody chooses, and sending the value it has is choosing too.
+        if (sent.Contains(nameof(body.SignOutAtProvider)))
+        {
+            (saved.SignOutAtProvider, saved.SignOutChosen) = (next.SignOutAtProvider, true);
+        }
+
+        if (sent.Contains(nameof(body.BackChannelLogout)))
+        {
+            (saved.BackChannelLogout, saved.BackChannelChosen) = (next.BackChannelLogout, true);
+        }
+
         saved.FrontChannelLogout = next.FrontChannelLogout;
         saved.RecheckHours = next.RecheckHours;
         if (call.IsToken && saved.ClientSecretFile.Length > 0 && CredentialBindings.NeedsSecretsAgain(section, stored, saved))
@@ -394,19 +412,17 @@ internal static partial class SettingsApiEndpoints
             return SignInChanges.PersonOnly("This provider's client secret is read from a file, so a person points it somewhere else, on its page.");
         }
 
-        OidcAdminRights.ForgetTrust(preset, stored, saved);
         // It's on for a provider nobody set up yet. A token doesn't bring that along, nor by turning a provider on.
-        if (call.IsToken && ((saved.Enabled && !stored.Enabled) || !SameProvider(stored, saved)))
+        if (call.IsToken && ((saved.Enabled && !stored.Enabled) || !OidcAdminRights.SameTarget(preset, stored, saved)))
         {
             saved.TrustProviderTwoFactor = false;
         }
 
-        return await SaveSsoAsync(call, now => now.With(preset.Id, saved), body, files,
+        // The save itself switches off what was trusted at another address, and records it.
+        var kept = OidcAdminRights.AsSaved(preset, stored, saved);
+        return await SaveSsoAsync(call, now => now.With(preset.Id, kept), body, files,
             () => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken), cancellationToken);
     }
-
-    private static bool SameProvider(OidcProviderSettings a, OidcProviderSettings b) =>
-        (a.DiscoveryUrl.Trim(), a.TenantId.Trim(), a.ClientId.Trim()) == (b.DiscoveryUrl.Trim(), b.TenantId.Trim(), b.ClientId.Trim());
 
     /// <summary>What both single sign-on areas check around their save: what it does to who gets in, and what else needs it.</summary>
     private static async Task<AdminError?> SaveSsoAsync<TBody>(

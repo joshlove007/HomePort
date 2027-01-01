@@ -464,6 +464,88 @@ public sealed partial class SettingsApiTests
         Assert.Equal(string.Empty, view.GetProperty("twoFactorAcr").GetString());
         Assert.Equal(1, view.GetProperty("pinnedKeys").GetArrayLength());
         Assert.Contains("trustProviderTwoFactor", Assert.Single(await _factory.AuditAsync(SignInChanges.ByTokenAction)).Detail, StringComparison.Ordinal);
+        Assert.EndsWith("; switched off with it: linking Admin and Co-Admin accounts automatically, linking people by their user name and the acr value that means multi-factor",
+            Assert.Single(await _factory.AuditAsync(OidcAdminActions.ProviderAction)).Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ship", "signOutAtProvider")]
+    [InlineData("ship", "backChannelLogout")]
+    [InlineData("generic", "signOutAtProvider")]
+    [InlineData("generic", "backChannelLogout")]
+    public async Task Signing_out_at_SHIP_is_on_until_somebody_sets_it(string provider, string field)
+    {
+        // Another provider that points at SHIP is SHIP too, by its name here.
+        await SaveRawAsync(OidcProviderSettings.SectionFor(provider),
+            """{"enabled":true,"name":"SHIP","clientId":"homeport","discoveryUrl":"https://ship.example.com/.well-known/openid-configuration"}""");
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
+        var area = "single-sign-on/" + provider;
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        var (before, untouched) = await GetAsync(area, token);
+        Assert.True(before.GetProperty("signOutAtProvider").GetBoolean());
+        Assert.True(before.GetProperty("backChannelLogout").GetBoolean());
+
+        // Another setting doesn't choose it.
+        using var other = await PatchAsync(area, token, """{"recheckHours":5}""", untouched);
+        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+        Assert.Equal((false, false, false, false), await SignOutAsync());
+
+        // The value it has already is a choice as well, so it stays when this isn't SHIP any more.
+        using var same = await PatchAsync(area, token, $$"""{"{{field}}":true}""", (await GetAsync(area, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, same.StatusCode);
+        var signOut = field == "signOutAtProvider";
+        Assert.Equal((signOut, signOut, !signOut, !signOut), await SignOutAsync());
+        Assert.EndsWith($": {area} {field}", (await _factory.AuditAsync(SignInChanges.ByTokenAction)).OrderBy(entry => entry.Id).Last().Detail, StringComparison.Ordinal);
+
+        using var off = await PatchAsync(area, token, $$"""{"{{field}}":false}""", (await GetAsync(area, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, off.StatusCode);
+        Assert.False((await ReadAsync(off)).GetProperty(field).GetBoolean());
+        var (after, _) = await GetAsync(area, token);
+        Assert.False(after.GetProperty(field).GetBoolean());
+        Assert.True(after.GetProperty(signOut ? "backChannelLogout" : "signOutAtProvider").GetBoolean());
+        var saved = await SavedAsync();
+        Assert.Equal((!signOut, signOut), (saved.SignsOutAtProvider(isShip: true), saved.AcceptsBackChannelLogout(isShip: true)));
+
+        async Task<(bool, bool, bool, bool)> SignOutAsync()
+        {
+            var now = await SavedAsync();
+            return (now.SignOutAtProvider, now.SignOutChosen, now.BackChannelLogout, now.BackChannelChosen);
+        }
+
+        Task<OidcProviderSettings> SavedAsync() => _factory.QueryAsync(db =>
+            new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(provider), Cancel));
+    }
+
+    [Fact]
+    public async Task Off_before_it_was_SHIP_stays_off_once_somebody_said_so()
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"name":"Id","clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        using var said = await PatchAsync(Generic, token, """{"signOutAtProvider":false}""", (await GetAsync(Generic, token)).ETag);
+        using var named = await PatchAsync(Generic, token, """{"name":"SHIP"}""", (await GetAsync(Generic, token)).ETag);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (said.StatusCode, named.StatusCode));
+        var (view, _) = await GetAsync(Generic, token);
+        Assert.False(view.GetProperty("signOutAtProvider").GetBoolean());
+        Assert.True(view.GetProperty("backChannelLogout").GetBoolean());
+    }
+
+    [Fact]
+    public async Task An_empty_pinned_key_is_no_pinned_key()
+    {
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """
+            {"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","groupMappings":{"owners":1},"pinnedKeys":["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]}
+            """);
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        foreach (var none in new[] { "[]", """[""]""", """[" "]""" })
+        {
+            using var asked = await PatchAsync(Generic, token, $$"""{"pinnedKeys":{{none}}}""", (await GetAsync(Generic, token)).ETag);
+            await AssertRefusedAsync(asked, HttpStatusCode.Conflict, "signin.gives-admin-rights");
+        }
     }
 
     [Fact]

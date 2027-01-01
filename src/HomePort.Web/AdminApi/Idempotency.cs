@@ -12,7 +12,8 @@ namespace HomePort.Web.AdminApi;
 /// stored answer again (marked <c>Idempotency-Replayed: true</c>) without running anything; with another request it's
 /// <c>422</c>; while the first is still running, <c>409</c>. The change's own commit marks the key used
 /// (<see cref="NoteChangeAsync"/>), and the answer is stored before it's sent, so neither a dropped connection nor a
-/// failure after the change lets a retry make it again. Answers of <c>5xx</c> aren't kept, so a retry of a request that
+/// failure after the change lets a retry make it again. Answers of <c>5xx</c>, and refusals because
+/// the caller's rights ended meanwhile (<see cref="Admin.SaveCheck"/>), aren't kept, so a retry of a request that
 /// changed nothing runs again. Only for endpoints whose answer carries no secret, since the answer is stored. See
 /// docs/admin-api.md#idempotency.
 /// </summary>
@@ -112,7 +113,7 @@ internal static class Idempotency
             Running.Value = null;
 
             var (status, body) = await RenderAsync(http, result as IResult ?? TypedResults.Json(result));
-            if (status < (SkipsBody(http) ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError))
+            if (!Admin.SaveCheck.Refused(http) && status < (SkipsBody(http) ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError))
             {
                 await using var scope = services.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();

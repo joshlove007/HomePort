@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Sso.Jellyfin;
 
 namespace HomePort.Web.Compat;
@@ -17,8 +18,10 @@ internal static class JellyfinPluginCompatEndpoints
     private static async Task<IResult> StatusAsync(HttpContext http, CancellationToken cancellationToken) =>
         ToResponse(await JellyfinPlugin.StatusAsync(http.RequestServices, cancellationToken));
 
-    private static async Task<IResult> InstallAsync(HttpContext http, CancellationToken cancellationToken) =>
-        ToResponse(await JellyfinPlugin.InstallAsync(http.RequestServices, cancellationToken));
+    private static async Task<IResult> InstallAsync(HttpContext http, HomePortDb db, CancellationToken cancellationToken) =>
+        await SaveCheck.RefusalAsync(db, cancellationToken) is { } gone
+            ? gone.ToCompatResult()
+            : ToResponse(await JellyfinPlugin.InstallAsync(http.RequestServices, cancellationToken));
 
     private static IResult ToResponse(JellyfinPlugin.Result result) =>
         result.Succeeded

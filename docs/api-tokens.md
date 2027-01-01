@@ -217,6 +217,9 @@ as it did with Organizr.
   refused until the window has passed. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks__0` so HomePort sees
   the real client address ([development.md](development.md#bootstrap-settings)).
 
+A token is checked when a request arrives and again when its change is saved, so the same answer can come for a request that
+was already under way; nothing was changed then. A body sent to `/api/v2` has two minutes to arrive, else the answer is `408`.
+
 A known token that's refused (ended, revoked, owner locked, disabled or no longer an admin) leaves an `apitoken.refused` entry in the audit
 log: a script to update, or a token someone else has. Unknown tokens are only logged, with the client address.
 

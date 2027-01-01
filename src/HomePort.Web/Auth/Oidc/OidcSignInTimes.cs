@@ -106,7 +106,7 @@ internal sealed partial class OidcSignInTimes(IServiceScopeFactory scopes, ILogg
                 return;
             }
 
-            await AdminWrite.RunAsync(db, async () =>
+            await AdminWrite.RunUpkeepAsync(db, async () =>
             {
                 var saved = await store.GetAsync<OidcSignInTimeSettings>(OidcSignInTimeSettings.Section, cancellationToken);
                 if (!Changes(Fault(saved, preset, provider), fault, answer))

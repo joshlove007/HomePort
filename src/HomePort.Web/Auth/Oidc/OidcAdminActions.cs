@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -144,25 +145,40 @@ internal static class OidcAdminActions
     /// as anyone linked to it, and its second step can stand in for a HomePort code, so any change is confirmed
     /// (<paramref name="confirmation"/>), recorded and raises a security alert.
     /// </summary>
-    public static Task<string?> SaveProviderAsync(
+    /// <param name="loaded">What the caller's form started from, when that may be older than what's saved now.</param>
+    /// <param name="forgotten">Hears what was switched off with a new address, tenant or client (<see cref="OidcAdminRights.ForgetTrust"/>), if anything.</param>
+    public static async Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
-        CancellationToken cancellationToken) =>
-        InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
+        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
+    {
+        IReadOnlyList<string> off = [];
+        var error = await InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
         {
             if (!await IsAdminAsync(db, caller, Now(services), cancellationToken))
             {
                 return AdminOnly;
             }
 
-            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken))?.Message;
+            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken, loaded, names => off = names))?.Message;
         }, cancellationToken));
+        // Only now it's sure: the last-way-in check may still have taken the save back.
+        if (error is null)
+        {
+            forgotten?.Invoke(off);
+        }
+
+        return error;
+    }
 
     /// <summary>
     /// The save itself, for an Admin: the provider pages and the admin API share it. In the caller's write transaction, and
     /// under <see cref="SignInMethods.KeepAnAdminWayInAsync"/>.
     /// </summary>
+    /// <param name="loaded">As the other overload takes it.</param>
+    /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
     public static async Task<AdminError?> SaveProviderAsync(
-        AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken)
+        AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null)
     {
         if (!KnownClientAuth(providerId, submitted.ClientAuth))
         {
@@ -217,6 +233,9 @@ internal static class OidcAdminActions
 
         // The attribute mapping has its own page (User attributes); keep what that saved.
         submitted.Attributes = stored.Attributes;
+        // A copy: a refused save is tried again with the same form, which must still say what it's about to switch off.
+        submitted = FormSnapshot.Copy(submitted);
+        var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted, loaded);
         secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
         var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
         if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
@@ -232,13 +251,15 @@ internal static class OidcAdminActions
         await store.SaveAsync(section, submitted, cancellationToken);
         await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
-            CredentialBindings.AuditWords(section, stored, submitted));
+            CredentialBindings.AuditWords(section, stored, submitted) +
+            (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
         if (submitted.LinkAdmins && !stored.LinkAdmins)
         {
             AdminAudit.Add(call.Db, call.Caller, call.Time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
         }
 
         await call.Db.SaveChangesAsync(cancellationToken);
+        forgotten?.Invoke(off);
         return null;
     }
 

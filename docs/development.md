@@ -550,7 +550,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   a schedule that fails shows. For an hour after the backup settings were saved the first copy may still be on its way.
   Times in the future (the clock ran ahead) don't count, here, for the schedule and for the retention.
   `Hosting/ClockAhead.cs` is that rule (more than five minutes ahead), for whatever else waits for a time to pass: logbook
-  and security alerts, plugin schedules, the picture refresh, "last seen" and "last used". Use it for a new one.
+  and security alerts, plugin schedules, the picture refresh, "last seen" and "last used", confirming and re-checking a
+  sign-in. A session that started ahead ends when it is refused, so the person signs in again. Use it for a new one.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
   links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
@@ -1074,7 +1075,11 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   own origin; a host the gate serves needs the manifest's explicit `embed.hostGate: "allowed"` and the admin's
   gated acknowledgement. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
   `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
-  "weaker isolation" acceptance. Same site is the last-two-labels heuristic (three under well-known two-level suffixes).
+  "weaker isolation" acceptance. Same site is what browsers make of it, by the public suffix
+  list in `src/HomePort.Web/Hosting/PublicSuffixes` (its README says how to update it). The question before docking and
+  the hint on a docked tab go by the spec's stricter rule (`DockSites.ForDocking`: both https, a domain of somebody's own, a list
+  of at most 365 days); nothing else depends on the list's age. Gated docking and a cookie domain from
+  before HomePort had the list go on.
   The pairing URL also carries the ticked browser features (`permissions`, 1.1). One app per origin
   (`DockApps.ConflictAsync`, checked when the editor looks, at Start, and again inside Finish's transaction): another
   tab docking that origin, or this tab docking another manifest `id` or base there, refuses. **Change what it may do**

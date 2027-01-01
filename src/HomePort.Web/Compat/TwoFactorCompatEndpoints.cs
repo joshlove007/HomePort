@@ -85,6 +85,11 @@ internal static class TwoFactorCompatEndpoints
         var secret = Totp.NewSecret();
         await using (var transaction = await BeginAsync(db, cancellationToken))
         {
+            if (await SaveCheck.RefusalAsync(db, cancellationToken) is { } gone)
+            {
+                return gone.ToCompatResult();
+            }
+
             if (await signIn.HasTwoFactorAsync(user, cancellationToken))
             {
                 return AlreadyOn();
@@ -121,6 +126,11 @@ internal static class TwoFactorCompatEndpoints
 
         // Read, check and write the set-up as one serialized write, so a set-up replaced meanwhile is never written back.
         await using var transaction = await BeginAsync(db, cancellationToken);
+        if (await SaveCheck.RefusalAsync(db, cancellationToken) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         await db.Entry(user).ReloadAsync(cancellationToken);
         var (pending, problem) = await CheckCodeAsync(http, secrets, limits, time, user, body.Text("secret"), body.Text("code"), cancellationToken);
         if (problem is not null)
@@ -158,6 +168,11 @@ internal static class TwoFactorCompatEndpoints
         var codes = Totp.NewRecoveryCodes();
         await using (var transaction = await BeginAsync(db, cancellationToken))
         {
+            if (await SaveCheck.RefusalAsync(db, cancellationToken) is { } gone)
+            {
+                return gone.ToCompatResult();
+            }
+
             await db.Entry(user).ReloadAsync(cancellationToken);
             if (await signIn.HasTwoFactorAsync(user, cancellationToken))
             {
@@ -222,6 +237,11 @@ internal static class TwoFactorCompatEndpoints
         // now, and they are removed in the same write, so two removals can't both pass and a delayed one can't remove a
         // secret enabled after its check.
         await using var transaction = await BeginAsync(db, cancellationToken);
+        if (await SaveCheck.RefusalAsync(db, cancellationToken) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         await db.Entry(user).ReloadAsync(cancellationToken);
         if (!await signIn.HasTwoFactorAsync(user, cancellationToken))
         {

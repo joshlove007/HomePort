@@ -216,6 +216,7 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `owner.not-yours` | 403 | A token limited to one owner reached for someone else's item ([Owners](#owners)). |
 | `request.invalid` | 400 | The body or a query value couldn't be read (not JSON, or a value of the wrong kind). |
 | `not-found`, `*.not-found` | 404 | No such route or resource. |
+| `request.timeout` | 408 | The body took longer than 30 seconds to arrive. Nothing was changed: send the request again. |
 | `conflict` | 409 | The change clashes with what's there (a name already taken, say). |
 | `precondition-failed` | 412 | [`If-Match`](#etags) doesn't match: read again. |
 | `precondition-required` | 428 | The change needs [`If-Match`](#etags), and it was missing or `*`. |
@@ -224,6 +225,11 @@ Every error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail
 | `validation`, `*.invalid-<field>` | 422 | A value isn't valid. |
 | `rate-limited` | 429 | Too many requests: wait `Retry-After` seconds. |
 | `server-error` | 500 | Something failed in HomePort. Nothing about it is in the answer; an Admin can read the [diagnostics](#overview-and-diagnostics). |
+
+A change is made for its caller as they are when it's saved. HomePort checks the token (or the session) when the request
+arrives and again in the same write that makes the change, so any `401`, `auth.scope` or `auth.level` above can also be the
+answer to a request that was already under way. Nothing was changed then, and an [idempotency key](#idempotency) doesn't
+keep that answer.
 
 ## ETags
 
@@ -479,6 +485,8 @@ token needs **`signin:write`** instead of `config:apply`.
   `linkAdmins` and `trustUsernames` go off and `twoFactorAcr` is emptied. `pinnedKeys` stay. `trustProviderTwoFactor` is also off
   after a token sets up a provider or turns one on, and for every provider that's on when a token turns on single sign-on as a
   whole (the audit log names them). A person turns it on again.
+- **Signing out at SHIP:** for a provider that is SHIP, `signOutAtProvider` and `backChannelLogout` read `true` until somebody
+  sets them. Sending one sets it, also with the value it has: then it stays like that.
 - **A way in stays:** `409` `signin.no-admin-left` when no Admin could sign in any more, `signin.redirect-depends` when the
   sign-in page goes straight to a provider nobody could use then (its client secret removed, say), and `signin.ship-depends` when HomePort takes its people
   from SHIP and they couldn't sign in with it.

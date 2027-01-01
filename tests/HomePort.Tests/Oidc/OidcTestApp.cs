@@ -6,6 +6,7 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Dock;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +25,7 @@ internal sealed class OidcTestApp : IDisposable
         App = _root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
+            services.AddHttpClient<OidcSignOutProbe>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(DockApp ?? new NoDockApp())));
@@ -90,10 +92,13 @@ internal sealed class OidcTestApp : IDisposable
 
     public HttpClient Client() => App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
+    /// <summary>The same with its cookies in <paramref name="cookies"/>, so a test can take one away.</summary>
+    public HttpClient Client(CookieContainer cookies) => App.CreateDefaultClient(new CookieContainerHandler(cookies));
+
     /// <summary>A client with a session for <paramref name="user"/>, through the test-only sign-in endpoint.</summary>
-    public async Task<HttpClient> SignedInClientAsync(User user)
+    public async Task<HttpClient> SignedInClientAsync(User user, CookieContainer? cookies = null)
     {
-        var client = Client();
+        var client = cookies is null ? Client() : Client(cookies);
         using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
         response.EnsureSuccessStatusCode();
         return client;

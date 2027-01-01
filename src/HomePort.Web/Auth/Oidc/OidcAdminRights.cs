@@ -1,5 +1,8 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Admin.Oidc;
 using HomePort.Web.Homepage;
 using Microsoft.EntityFrameworkCore;
@@ -72,6 +75,144 @@ internal static class OidcAdminRights
         var others = links.Count > 0 || gained.Any(g => g.Existing) ? string.Empty : " People who already have an account keep their group.";
         return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
     }
+
+    private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider)
+    {
+        // Microsoft's tenant ID is the same however it's written, as sign-in compares it (OidcIdentity). Without an address of its own it's in the address too.
+        var tenant = preset.IsEntra && Guid.TryParse(provider.TenantId, out var id) ? id.ToString() : provider.TenantId.Trim();
+        var address = preset.DiscoveryUrlFor(new OidcProviderSettings { DiscoveryUrl = provider.DiscoveryUrl, TenantId = tenant, ClientId = provider.ClientId });
+        return (Canonical(address), tenant, provider.ClientId.Trim());
+    }
+
+    /// <summary>Whether both lead to the same address, tenant and client.</summary>
+    public static bool SameTarget(OidcPreset preset, OidcProviderSettings a, OidcProviderSettings b) => Target(preset, a) == Target(preset, b);
+
+    // As it's requested (CredentialBindings compares it so too): the host without case or default port, the path and query as they are.
+    private static string? Canonical(string? address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : address;
+
+    /// <summary>
+    /// What an Admin trusted <paramref name="stored"/> with goes off when <paramref name="next"/> has another address, tenant or
+    /// client: that was about the provider there. What the same save turns on anew stays on. Pinned keys stay too, they only refuse.
+    /// </summary>
+    /// <param name="loaded">
+    /// What the form started from. Somebody else may have saved the new address since, which switched this off: a form from
+    /// before that only still says on, nobody chose it for the new one.
+    /// </param>
+    /// <returns>What went off, in the page's words.</returns>
+    public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next, OidcProviderSettings? loaded = null)
+    {
+        var moved = Moved(stored);
+        var stale = loaded is not null && Moved(loaded);
+        if (!moved && !stale)
+        {
+            return [];
+        }
+
+        // From no address or no client at all it's a first setup, which keeps the defaults: there was nobody to trust yet.
+        bool Moved(OidcProviderSettings from) =>
+            Target(preset, from) != Target(preset, next) && preset.DiscoveryUrlFor(from) is not null && from.ClientId.Trim().Length > 0;
+
+        bool Carried(Func<OidcProviderSettings, bool> on) => on(next) && (on(stored) ? moved : stale && on(loaded!));
+
+        var off = new List<string>();
+        if (Carried(p => p.TrustProviderTwoFactor))
+        {
+            next.TrustProviderTwoFactor = false;
+            off.Add("trusting its two-factor");
+        }
+
+        if (Carried(p => p.LinkAdmins))
+        {
+            next.LinkAdmins = false;
+            off.Add("linking Admin and Co-Admin accounts automatically");
+        }
+
+        if (Carried(p => p.TrustUsernames))
+        {
+            next.TrustUsernames = false;
+            // These providers have a claim of their own for it, and no switch.
+            if (preset.LoginClaim is null)
+            {
+                off.Add("linking people by their user name");
+            }
+        }
+
+        // SHIP's is the suite's own, the same for every SHIP.
+        if ((next.TwoFactorAcr ?? string.Empty).Trim() is { Length: > 0 } acr && !(preset.Id == OidcPresets.Ship && acr == ShipMode.SecondStepAcr) &&
+            Carried(p => p.TwoFactorAcr?.Trim() == acr))
+        {
+            next.TwoFactorAcr = string.Empty;
+            off.Add("the acr value that means multi-factor");
+        }
+
+        return off;
+    }
+
+    /// <summary>What saving <paramref name="form"/> over <paramref name="stored"/> would switch off (<see cref="ForgetTrust"/>).</summary>
+    public static IReadOnlyList<string> WouldForget(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcProviderSettings? loaded = null) =>
+        Target(preset, stored) == Target(preset, form) && (loaded is null || Target(preset, loaded) == Target(preset, form))
+            ? []
+            : ForgetTrust(preset, stored, FormSnapshot.Copy(form), loaded);
+
+    // What ForgetTrust reads and writes, as SettingsStore names it.
+    private static readonly string[] TrustProperties =
+        ["discoveryUrl", "tenantId", "clientId", "trustProviderTwoFactor", "linkAdmins", "trustUsernames", "twoFactorAcr"];
+
+    /// <summary>
+    /// <see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, OidcProviderSettings?)"/> for whoever writes a settings
+    /// section itself (the config API, the Organizr import): from <paramref name="saved"/> to <paramref name="next"/>, which is changed.
+    /// Any other section than a provider's stays as it is.
+    /// </summary>
+    public static IReadOnlyList<string> ForgetTrust(string section, JsonObject saved, JsonObject next)
+    {
+        if (OidcPresets.All.FirstOrDefault(p => OidcProviderSettings.SectionFor(p.Id) == section) is not { } preset ||
+            Read(saved) is not { } stored || Read(next) is not { } provider)
+        {
+            return [];
+        }
+
+        var off = ForgetTrust(preset, stored, provider);
+        if (off.Count > 0 || stored.TrustUsernames != provider.TrustUsernames)
+        {
+            next["trustProviderTwoFactor"] = provider.TrustProviderTwoFactor;
+            next["linkAdmins"] = provider.LinkAdmins;
+            next["trustUsernames"] = provider.TrustUsernames;
+            next["twoFactorAcr"] = provider.TwoFactorAcr;
+        }
+
+        return off;
+
+        // Only these: a value somewhere else that doesn't fit doesn't matter here. With one of these unreadable nobody signs in with it.
+        static OidcProviderSettings? Read(JsonObject values)
+        {
+            var some = new JsonObject(values.Where(v => v.Value is not null && TrustProperties.Contains(v.Key, StringComparer.OrdinalIgnoreCase))
+                .Select(v => KeyValuePair.Create(v.Key, (JsonNode?)v.Value!.DeepClone())));
+            try
+            {
+                return (OidcProviderSettings?)SettingsStore.Deserialize(some.ToJsonString(), typeof(OidcProviderSettings));
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>The import's side of it: the note for its report, or null.</summary>
+    public static string? ForgetForImport(string section, JsonObject saved, JsonObject merged) => ForgetTrust(section, saved, merged) is { Count: > 0 } off
+        ? $"{section}: switched off {Listed(off)}, because you trusted that at another address, tenant or client than Organizr's. Turn it on again on the provider's page if you trust this one too."
+        : null;
+
+    /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it.</summary>
+    public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form)
+    {
+        var saved = FormSnapshot.Copy(form);
+        ForgetTrust(preset, stored, saved);
+        return saved;
+    }
+
+    /// <summary>The names from <see cref="ForgetTrust"/> as a list in a sentence.</summary>
+    public static string Listed(IReadOnlyList<string> off) => Join([.. off], "and");
 
     /// <summary>People who get admin rights they didn't have before.</summary>
     /// <param name="Group">Their mapped group, or null for whoever no mapping matches.</param>
@@ -298,31 +439,6 @@ internal static class OidcAdminRights
         }
 
         return names;
-    }
-
-    private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider) =>
-        (preset.DiscoveryUrlFor(provider), provider.TenantId.Trim(), provider.ClientId.Trim());
-
-    /// <summary>
-    /// Takes back from <paramref name="next"/> what was trusted at the address, tenant or client of <paramref name="stored"/> when
-    /// it leads somewhere else now: its second step counting, linking Admins, and linking by unverified names. What one save
-    /// turns on anew stays on. The old <c>acr</c> value goes too, except SHIP's own word. Pinned keys stay: they only refuse.
-    /// </summary>
-    public static void ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next)
-    {
-        // Nobody could sign in with half a provider, so that's still being set up.
-        if (Target(preset, stored) == Target(preset, next) || preset.DiscoveryUrlFor(stored) is null || stored.ClientId.Trim().Length == 0)
-        {
-            return;
-        }
-
-        next.TrustProviderTwoFactor &= !stored.TrustProviderTwoFactor;
-        next.LinkAdmins &= !stored.LinkAdmins;
-        next.TrustUsernames &= !stored.TrustUsernames;
-        if (next.TwoFactorAcr == stored.TwoFactorAcr && !(preset.Id == OidcPresets.Ship && next.TwoFactorAcr == ShipMode.SecondStepAcr))
-        {
-            next.TwoFactorAcr = string.Empty;
-        }
     }
 
     // Somewhere else there are other people. The client counts too: a provider may let others in there, with other groups. So

@@ -9,7 +9,8 @@ namespace HomePort.Web.Auth;
 /// Records that sessions were used ("last seen") off the request path. Writing needs SQLite's writer lock, which an
 /// import or another long write can hold for a while, so requests only note the session here (no waiting) and this
 /// service writes the notes every few seconds, one update per session, with a short timeout. A write that fails is
-/// logged at Debug and retried with the next batch; "last seen" is best-effort and never decides access.
+/// logged at Debug and retried with the next batch; "last seen" is best-effort and never decides access. Each minute it also
+/// ends the sessions that started while the clock ran ahead (<see cref="Sessions.EndAheadAsync"/>).
 /// </summary>
 internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimeProvider time, ILogger<SessionTouches> logger) : BackgroundService
 {
@@ -30,6 +31,7 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
     // never hands out its wait handle holds nothing the garbage collector can't take care of.
     private readonly SemaphoreSlim _flushing = new(1, 1);
     private long _written;
+    private DateTime _aheadEnded = DateTime.MinValue;
 
     /// <summary>Sessions updated so far (for tests).</summary>
     public long Written => Interlocked.Read(ref _written);
@@ -131,6 +133,7 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
             try
             {
                 await Task.Delay(Interval, time, stoppingToken);
+                await EndAheadAsync(stoppingToken);
                 await FlushAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -157,6 +160,34 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
         }
     }
 
+    private async Task EndAheadAsync(CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        if (!ClockAhead.HasPassed(Precision, _aheadEnded, now))
+        {
+            return;
+        }
+
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            db.Database.SetCommandTimeout(WriteTimeout);
+            var ended = await Sessions.EndAheadAsync(db, now, cancellationToken);
+            _aheadEnded = now;
+            if (ended > 0)
+            {
+                LogEnded(logger, ended);
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Tried again with the next round.
+            var error = exception.GetType().Name;
+            LogEndFailed(logger, error);
+        }
+    }
+
     // Keeps the later time when a session is noted twice; a full list only takes sessions it already has.
     private void Note(string sessionId, DateTime seen)
     {
@@ -170,4 +201,10 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
 
     [LoggerMessage(EventId = 420, Level = LogLevel.Debug, Message = "Couldn't record when {Count} session(s) were last seen ({Error}); trying again with the next batch")]
     private static partial void LogWriteFailed(ILogger logger, string error, int count);
+
+    [LoggerMessage(EventId = 421, Level = LogLevel.Warning, Message = "Ended {Count} session(s) that started while the server's clock ran ahead; those people sign in again")]
+    private static partial void LogEnded(ILogger logger, int count);
+
+    [LoggerMessage(EventId = 422, Level = LogLevel.Debug, Message = "Couldn't end the sessions that started while the clock ran ahead ({Error}); trying again")]
+    private static partial void LogEndFailed(ILogger logger, string error);
 }

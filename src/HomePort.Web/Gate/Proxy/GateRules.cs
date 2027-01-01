@@ -108,28 +108,9 @@ internal static class GateRules
 
     private static string[] Segments(string path) => path.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
-    // Second-level labels under which many country codes sell names (example.co.uk); a best effort without the public suffix list.
-    private static readonly HashSet<string> CommonSecondLevels = new(StringComparer.Ordinal) { "co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go" };
-
-    /// <summary>
-    /// The registrable domain ("site") of a host, best effort: the last two labels, or three under a two-letter country
-    /// code with a common second level (<c>nas.example.co.uk</c> is <c>example.co.uk</c>). An IP address is its own site.
-    /// </summary>
-    public static string RegistrableDomain(string host)
-    {
-        host = GateSettings.NormalizeHostName(host);
-        if (IPAddress.TryParse(host.Trim('[', ']'), out _))
-        {
-            return host;
-        }
-
-        var labels = host.Split('.');
-        var take = labels.Length >= 3 && labels[^1].Length == 2 && CommonSecondLevels.Contains(labels[^2]) ? 3 : 2;
-        return labels.Length <= take ? host : string.Join('.', labels[^take..]);
-    }
-
-    /// <summary>Whether two hosts are the same site for cookies (SameSite), see <see cref="RegistrableDomain"/>.</summary>
-    public static bool IsSameSite(string host, string other) => RegistrableDomain(host) == RegistrableDomain(other);
+    /// <summary>Whether two hosts are the same site for cookies (SameSite), as browsers see it.</summary>
+    public static bool IsSameSite(string host, string other) =>
+        PublicSuffixList.Default.SameSite(GateSettings.NormalizeHostName(host), GateSettings.NormalizeHostName(other));
 
     /// <summary>
     /// Whether another site's page made this request to <paramref name="host"/>. Browsers say so in <c>Sec-Fetch-Site</c>,

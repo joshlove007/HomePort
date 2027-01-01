@@ -54,7 +54,7 @@ internal static class DockConnect
         var result = await services.GetRequiredService<DockFetch>().ManifestAsync(url, host, cancellationToken);
         if (result.Value is { } manifest && !manifest.SupportedVersions.Intersect(DockGrants.Versions).Any())
         {
-            result = new(null, $"This app speaks Dock version {string.Join(", ", manifest.SupportedVersions)}, and HomePort speaks version 1.");
+            result = new(null, $"This app speaks Dock version {string.Join(", ", manifest.SupportedVersions)}, and HomePort speaks version 1.") { Miss = DockMiss.Broken };
         }
 
         // Only for an app that can dock at all: nobody should change settings for one that can't. One that doesn't allow
@@ -148,6 +148,8 @@ internal static class DockConnect
             return (null, unconfirmed.Message);
         }
 
+        // Kept as the editor had it, for going back there (its address isn't always the page the app is shown at).
+        copy.Url = draft.Url;
         var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy);
         Audit(services, admin, "tab.dock.start", $"Started pairing tab {copy.Name} with {manifest.Origin}: {DockRules.Join(request.Capabilities)}");
         await db.SaveChangesAsync(cancellationToken);
@@ -157,7 +159,9 @@ internal static class DockConnect
     /// <summary>
     /// The end of a pairing (protocol §10.4): grants only what was asked for and came back, and saves the docked tab only
     /// once the framing check passes. <paramref name="returned"/> is the app's space-separated <c>capabilities</c>, and
-    /// <paramref name="returnedSurfaces"/> its <c>surfaces</c> (1.1).
+    /// <paramref name="returnedSurfaces"/> its <c>surfaces</c> (1.1). The pairing is used up once the tab is docked: when
+    /// the app didn't answer, or anything else went wrong on the way, it can be tried again
+    /// (<see cref="DockOutcome.CanRetry"/>). One try at a time, which is limit enough: these don't count as address checks.
     /// </summary>
     public static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser caller, string? state, string? result, string? returned,
         string? returnedSurfaces, CancellationToken cancellationToken, string? gated = null)
@@ -167,11 +171,36 @@ internal static class DockConnect
             return DockOutcome.Failed(AdminsOnly.Message);
         }
 
-        if (services.GetRequiredService<DockPairing>().Take(state, admin) is not { } pending)
+        var pairing = services.GetRequiredService<DockPairing>();
+        var (turn, pending) = pairing.Begin(state, admin);
+        if (turn != DockTurn.Open || pending is null)
         {
-            return DockOutcome.Failed("This pairing has expired or was already used. Start again from the tab.");
+            return turn == DockTurn.Busy
+                ? DockOutcome.Failed("HomePort is already finishing this pairing. Give it a moment, then try again.") with { CanRetry = true }
+                : DockOutcome.Failed(turn switch
+                {
+                    DockTurn.Done => $"This pairing was already used: {pending!.Manifest.Name} was docked as the tab {pending.Draft.Name}.",
+                    DockTurn.Over => "This pairing has expired. Start again from the tab.",
+                    _ => "This pairing has expired or was already used. Start again from the tab.",
+                });
         }
 
+        var end = DockTurn.Open;
+        try
+        {
+            var outcome = await FinishAsync(services, admin, pending, result, returned, returnedSurfaces, gated, cancellationToken);
+            end = outcome.Succeeded ? DockTurn.Done : outcome.CanRetry ? DockTurn.Open : DockTurn.Over;
+            return outcome;
+        }
+        finally
+        {
+            pairing.End(pending, end);
+        }
+    }
+
+    private static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser admin, PendingDock pending, string? result, string? returned,
+        string? returnedSurfaces, string? gated, CancellationToken cancellationToken)
+    {
         if (result != "allowed")
         {
             return DockOutcome.Failed(result == "denied"
@@ -189,10 +218,11 @@ internal static class DockConnect
         // An allowed return without surfaces grants none (§10.4).
         var surfaces = grants.Contains("surfaces") ? pending.Request.Surfaces.Where(DockRules.Tokens(returnedSurfaces).Contains).ToList() : [];
         var request = pending.Request with { Capabilities = grants, Surfaces = surfaces };
-        var outcome = await SaveAsync(services, admin, pending.Host, pending.Manifest, request, pending.Draft, manual: false, cancellationToken);
+        // A copy for each try: saving gives a new tab its ID, also when it's rolled back afterwards.
+        var outcome = await SaveAsync(services, admin, pending.Host, pending.Manifest, request, CopyOf(pending.Draft), manual: false, cancellationToken);
         if (!outcome.Succeeded)
         {
-            return outcome;
+            return outcome with { CanRetry = !outcome.StartAgain };
         }
 
         var declined = pending.Request.Capabilities.Except(grants).ToList();
@@ -509,16 +539,17 @@ internal static class DockConnect
         }
 
         var gate = await DockGate.ReadAsync(services, new Uri(manifest.Origin), host, cancellationToken);
+        // First: an app that got behind the gate meanwhile would otherwise be asked for a tick this pairing can't give any more.
+        if (gate.Gated != request.Gated && !manual)
+        {
+            return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing, so it has to be paired again.") with { StartAgain = true };
+        }
         if (DockGate.Refusal(gate, manifest, request.GatedAcknowledged) is { } gatedRefusal)
         {
             return DockOutcome.Failed(gatedRefusal);
         }
-        if (gate.Gated != request.Gated && !manual)
-        {
-            return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing. Start again.");
-        }
         request = request with { Gated = gate.Gated };
-        if (gate.Gated && !services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
+        if (manual && gate.Gated && !services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
         {
             return DockOutcome.Failed(FrameCheckGate.LimitMessage);
         }
@@ -528,7 +559,7 @@ internal static class DockConnect
             {
                 await PauseAsync(services, draft.Id, proof == DockGate.Changed, cancellationToken);
             }
-            return DockOutcome.Failed(proof);
+            return DockOutcome.Failed(proof) with { StartAgain = proof == DockGate.Changed };
         }
         var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).HostName(), cancellationToken);
         if (!request.Gated && cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
@@ -536,7 +567,7 @@ internal static class DockConnect
             return DockOutcome.Failed($"HomePort's sign-in reaches {manifest.Name}'s address. Accept that on the tab first, or narrow the cookie domain on Admin > Address and network.");
         }
 
-        var check = await FramingAsync(services, admin, host, manifest, cancellationToken, quota: gate.Gated);
+        var check = await FramingAsync(services, admin, host, manifest, cancellationToken, quota: !manual || gate.Gated);
         if (check.Value is not { } framing)
         {
             return DockOutcome.Failed(check.Error!);
@@ -623,7 +654,7 @@ internal static class DockConnect
             {
                 var (address, addressError) = await AppAddresses.SyncAsync(db, services, admin, services.GetRequiredService<TimeProvider>(), tab, new AppAddressRequest(),
                     // Asked before pairing started (ConfirmAsync).
-                    _ => Task.FromResult<AdminError?>(null));
+                    (_, _) => Task.FromResult<AdminError?>(null));
                 if (addressError is not null)
                 {
                     return addressError;
@@ -747,6 +778,12 @@ internal static class DockConnect
 internal sealed record DockOutcome(int? TabId, string Message)
 {
     public bool Succeeded => TabId is not null;
+
+    /// <summary>What was paired isn't what's there now: trying the same again can't work.</summary>
+    public bool StartAgain { get; init; }
+
+    /// <summary>Finishing a pairing failed, and the same pairing can be tried again.</summary>
+    public bool CanRetry { get; init; }
 
     public static DockOutcome Done(int tabId, string message) => new(tabId, message);
 

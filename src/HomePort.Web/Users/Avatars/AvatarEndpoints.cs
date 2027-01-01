@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.Features;
@@ -48,7 +49,7 @@ internal static class AvatarEndpoints
         {
             form = await http.Request.ReadFormAsync(new FormOptions { MultipartBodyLengthLimit = MaxRequestBytes, ValueCountLimit = 16 }, cancellationToken);
         }
-        catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException)
+        catch (Exception exception) when (exception is InvalidDataException or (BadHttpRequestException and not AdminApi.RequestBody.RefusedException))
         {
             return Back("too-big");
         }
@@ -95,34 +96,42 @@ internal static class AvatarEndpoints
     }
 
     /// <summary>
-    /// Sets the caller's picture, but only over the one just read, so a sync finishing meanwhile isn't silently undone;
-    /// then deletes the old file if nobody uses it any more.
+    /// Sets the caller's picture, then deletes the old file if nobody uses it any more. The old one is read in the same
+    /// transaction, so a sync finishing meanwhile can't leave its file behind.
     /// </summary>
     private static async Task<IResult> ReplaceAsync(HttpContext http, HomePortDb db, AvatarFiles files, TimeProvider time, string? reference, string action, string result)
     {
         var cancellationToken = http.RequestAborted;
         var caller = CurrentUser.From(http);
-        var current = caller.Id is { } id
-            ? await db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => new { u.Id, u.Username, u.Image }).FirstOrDefaultAsync(cancellationToken)
-            : null;
-        var changed = current is null
-            ? 0
-            : await db.Users.Where(u => u.Id == current.Id && u.Image == current.Image).ExecuteUpdateAsync(u => u.SetProperty(x => x.Image, reference), cancellationToken);
-        if (changed == 0)
+        string? previous = null;
+        var changed = false;
+        var gone = await AdminWrite.RunAsync(db, async () =>
+        {
+            if (caller.Id is not { } id ||
+                await db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => new { u.Username, u.Image }).FirstOrDefaultAsync(cancellationToken) is not { } current)
+            {
+                return null;
+            }
+
+            previous = current.Image;
+            changed = await db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Image, reference), cancellationToken) > 0;
+            db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, UserId = id, Username = current.Username, Action = action });
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (!changed)
         {
             if (reference is not null)
             {
                 files.Delete(reference);
             }
 
-            return Back("try-again");
+            return gone is not null ? Results.Text(SaveCheck.PageMessage, statusCode: gone.Status) : Back("try-again");
         }
 
-        await files.DeleteIfUnusedAsync(db, current!.Image, cancellationToken);
-        db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, UserId = current.Id, Username = current.Username, Action = action });
-        await db.SaveChangesAsync(cancellationToken);
+        await files.DeleteIfUnusedAsync(db, previous, cancellationToken);
         // The compat cookie carries the picture's URL, and the old file may be gone now.
-        await CompatSession.ReissueAsync(http, current.Id, cancellationToken);
+        await CompatSession.ReissueAsync(http, caller.Id!.Value, cancellationToken);
         return Back(result);
     }
 

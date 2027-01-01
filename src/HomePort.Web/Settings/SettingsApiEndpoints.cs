@@ -40,6 +40,15 @@ internal static partial class SettingsApiEndpoints
         Dictionary<string, DateTime> SecretsSet { get; }
     }
 
+    /// <summary>
+    /// An area with settings that have a default of their own until somebody sets them. Which ones were set isn't shown, but it's
+    /// part of the ETag: setting one to the value it has keeps it there, so that's a change.
+    /// </summary>
+    internal interface IWithChoices
+    {
+        IReadOnlyList<string> Choices { get; }
+    }
+
     internal class PortalArea
     {
         /// <summary><c>sidebar</c> or <c>launcher</c>.</summary>
@@ -265,7 +274,7 @@ internal static partial class SettingsApiEndpoints
 
                 if (rules.SignIn)
                 {
-                    SignInChanges.AuditToken(caller, area, Changed(before, view).Concat(rules.Secrets.Where(sent.Contains)));
+                    SignInChanges.AuditToken(caller, area, Changed(before, view).Concat(rules.Secrets.Where(sent.Contains)).Union(ChoicesOf(view).Except(ChoicesOf(before))));
                     await caller.Db.SaveChangesAsync(cancellationToken);
                     // The pages' own code doesn't say what a change came in through.
                     await AdminAudit.StampViaAsync(caller, lastAudit, cancellationToken);
@@ -364,7 +373,9 @@ internal static partial class SettingsApiEndpoints
 
     private static string ETagOf<T>(T view)
         where T : class =>
-        view is IWithSecrets { SecretsSet: var set } ? ETags.For(new { view, set = set.OrderBy(secret => secret.Key, StringComparer.Ordinal) }) : ETags.For(view);
+        view is IWithSecrets { SecretsSet: var set } ? ETags.For(new { view, set = set.OrderBy(secret => secret.Key, StringComparer.Ordinal), choices = ChoicesOf(view) }) : ETags.For(view);
+
+    private static IReadOnlyList<string> ChoicesOf<T>(T view) => view is IWithChoices { Choices: var choices } ? choices : [];
 
     /// <summary>The names of the fields that differ, never what's in them.</summary>
     private static IEnumerable<string> Changed<T>(T before, T after) =>
