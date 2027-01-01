@@ -866,37 +866,73 @@ public sealed partial class SettingsApiTests
     }
 
     [Fact]
-    public async Task Each_provider_change_by_a_token_raises_one_alert_all_under_the_tokens_own_key()
+    public async Task Only_a_tokens_harmless_changes_wait_for_a_summary_and_each_change_is_one_alert()
     {
-        var (token, id, _) = await SignInTokenAsync(high: true);
-        foreach (var name in new[] { "One", "Two", "Three" })
+        var (token, id, _) = await SignInTokenAsync(high: true, AgentScopes.Read, AgentScopes.SigninWrite, AgentScopes.SecretsWrite);
+        string[] changes =
+        [
+            """{"name":"One"}""",
+            $$"""{"discoveryUrl":"https://new.example.com/.well-known/openid-configuration","clientId":"new","clientSecret":"made-up-secret"{{Flags}}}""",
+            $$"""{"linkAdmins":true{{Flags}}}""",
+            """{"name":"Two"}""",
+        ];
+        foreach (var change in changes)
         {
-            using var saved = await PatchAsync(Generic, token, $$"""{"name":"{{name}}"}""", (await GetAsync(Generic, token)).ETag);
-            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            using var saved = await PatchAsync(Generic, token, change, (await GetAsync(Generic, token)).ETag);
+            Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Cancel));
         }
 
-        var provider = await _factory.AuditAsync(OidcAdminActions.ProviderAction);
-        Assert.Equal(3, provider.Count);
         await using var scope = _factory.Services.CreateAsyncScope();
-        var raised = new List<SecurityAlert>();
-        var scan = new ScanContext(scope.ServiceProvider.GetRequiredService<HomePortDb>(), new SecurityAlertSettings(), new FailedSignInCounter(), raised.Add, new SecurityAlertState());
-        foreach (var entry in provider.Concat(await _factory.AuditAsync(SignInChanges.ByTokenAction)))
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var throttle = new SecurityAlertThrottle();
+        var now = DateTime.UtcNow;
+        var sent = new List<SecurityAlert>();
+        var scan = new ScanContext(db, new SecurityAlertSettings(), new FailedSignInCounter(), alert =>
+        {
+            if (throttle.TryPass(alert, now, out var extra))
+            {
+                sent.Add(alert);
+            }
+
+            Assert.Empty(extra);
+        }, new SecurityAlertState());
+        var entries = await db.AuditLog.AsNoTracking().Where(a => a.Via == $"api:{id}").OrderBy(a => a.Id).ToListAsync(Cancel);
+        foreach (var entry in entries)
         {
             await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
         }
 
-        Assert.Equal(3, raised.Count);
-        Assert.Equal($"signin-by-token:api:{id}", Assert.Single(raised.Select(alert => alert.ThrottleKey).Distinct()));
+        Assert.Collection(sent,
+            first => Assert.Contains("single-sign-on/generic name", first.Text, StringComparison.Ordinal),
+            second =>
+            {
+                Assert.Contains("discoveryUrl", second.Text, StringComparison.Ordinal);
+                Assert.Contains("clientId", second.Text, StringComparison.Ordinal);
+                Assert.Contains("with a new client secret", second.Text, StringComparison.Ordinal);
+                Assert.Contains("https://new.example.com/", second.Text, StringComparison.Ordinal);
+                Assert.DoesNotContain("made-up-secret", second.Text, StringComparison.Ordinal);
+            },
+            third => Assert.Contains("generic may link admin accounts automatically", third.Text, StringComparison.Ordinal));
+        var summary = Assert.Single(throttle.Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
+        Assert.Equal(1, summary.Count);
+        Assert.Contains("single-sign-on/generic name", summary.Text, StringComparison.Ordinal);
 
-        // A person's alert at once, each of them.
-        raised.Clear();
-        foreach (var entry in provider)
-        {
-            entry.Via = null;
-            await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
-        }
+        // A person's goes out by itself, as before.
+        var person = entries.First(entry => entry.Action == OidcAdminActions.ProviderAction);
+        person.Via = null;
+        sent.Clear();
+        await AuditAlerts.ClassifyAsync(scan, person, Cancel);
+        Assert.Single(sent);
+    }
 
-        Assert.Equal(3, raised.Select(alert => alert.ThrottleKey).Distinct().Count());
+    /// <summary>Whatever isn't here alerts each time, also a field nobody decided about.</summary>
+    [Fact]
+    public void Only_these_changes_by_a_token_share_an_alert()
+    {
+        Assert.Equal(["clientSecretExpires", "forgotUsernameText", "name", "newTab", "passwordExpiryNoticeDays", "passwordPortalName", "recoveryText", "registerText", "rememberMeDefault", "resetText", "text", "title"],
+            HomePort.Web.Settings.TokenFields.Areas.Values.SelectMany(fields => fields).Select(field => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(field.Name)).Where(HomePort.Web.Settings.TokenFields.IsHarmless).Distinct().Order(StringComparer.Ordinal));
+        Assert.False(HomePort.Web.Settings.TokenFields.IsHarmless("clientSecret"));
+        Assert.False(HomePort.Web.Settings.TokenFields.IsHarmless("somethingNew"));
     }
 
     [Fact]

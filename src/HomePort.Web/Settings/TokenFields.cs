@@ -23,7 +23,8 @@ internal enum TokenMay
 }
 
 /// <param name="Loosens">For <see cref="TokenMay.Tighten"/>: whether a change from the first to the second asks for less. Null where the save decides it.</param>
-internal sealed record TokenField(string Name, TokenMay May, Func<object, object, bool>? Loosens = null);
+/// <param name="Harmless">Says nothing about who gets in, how, or where people are sent, so several changes may share one alert. Anything else alerts each time.</param>
+internal sealed record TokenField(string Name, TokenMay May, Func<object, object, bool>? Loosens = null, bool Harmless = false);
 
 /// <summary>
 /// What a token may do with each field about signing in, decided in one place. The line: nothing that changes whose word about
@@ -44,10 +45,11 @@ internal static class TokenFields
     {
         [typeof(SignInArea)] =
         [
-            .. Free(nameof(SignInArea.Layout), nameof(SignInArea.Title), nameof(SignInArea.Text), nameof(SignInArea.ResetUrl), nameof(SignInArea.ResetText),
-                nameof(SignInArea.ForgotUsernameUrl), nameof(SignInArea.ForgotUsernameText), nameof(SignInArea.RegisterUrl), nameof(SignInArea.RegisterText), nameof(SignInArea.NewTab)),
+            .. Harmless(nameof(SignInArea.Title), nameof(SignInArea.Text), nameof(SignInArea.ResetText), nameof(SignInArea.ForgotUsernameText), nameof(SignInArea.RegisterText),
+                nameof(SignInArea.NewTab), nameof(SignInArea.RememberMeDefault)),
+            .. Free(nameof(SignInArea.Layout), nameof(SignInArea.ResetUrl), nameof(SignInArea.ForgotUsernameUrl), nameof(SignInArea.RegisterUrl)),
             // Both numbers have a highest value, so neither switches anything off.
-            .. Free(nameof(SignInArea.RememberMeDays), nameof(SignInArea.RememberMeDefault), nameof(SignInArea.MaxLoginAttempts)),
+            .. Free(nameof(SignInArea.RememberMeDays), nameof(SignInArea.MaxLoginAttempts)),
             Tighten<SignInArea>(nameof(SignInArea.LockoutMs), (before, next) => next.LockoutMs >= 0 && next.LockoutMs < Math.Min(before.LockoutMs, ShortestLockoutMs)),
             .. Free(nameof(SignInArea.MatchUserAgent), nameof(SignInArea.MatchUserIp), nameof(SignInArea.OrganizrCookieForwardAuthOnly),
                 nameof(SignInArea.OrganizrCookieHostOnly), nameof(SignInArea.RetireLegacySessionCookie)),
@@ -74,8 +76,9 @@ internal static class TokenFields
         ],
         [typeof(SingleSignOnProviderArea)] =
         [
-            .. Free(nameof(SingleSignOnProviderArea.Enabled), nameof(SingleSignOnProviderArea.Name), nameof(SingleSignOnProviderArea.TenantId), nameof(SingleSignOnProviderArea.ClientId),
-                nameof(SingleSignOnProviderArea.DiscoveryUrl), nameof(SingleSignOnProviderArea.ClientSecretExpires), nameof(SingleSignOnProviderArea.Scopes),
+            .. Harmless(nameof(SingleSignOnProviderArea.Name), nameof(SingleSignOnProviderArea.ClientSecretExpires)),
+            .. Free(nameof(SingleSignOnProviderArea.Enabled), nameof(SingleSignOnProviderArea.TenantId), nameof(SingleSignOnProviderArea.ClientId),
+                nameof(SingleSignOnProviderArea.DiscoveryUrl), nameof(SingleSignOnProviderArea.Scopes),
                 nameof(SingleSignOnProviderArea.GroupClaim), nameof(SingleSignOnProviderArea.GroupMappings), nameof(SingleSignOnProviderArea.UpdateGroupsOnLogin),
                 nameof(SingleSignOnProviderArea.TrustUsernames), nameof(SingleSignOnProviderArea.LinkAdmins), nameof(SingleSignOnProviderArea.IdTokenOnly),
                 nameof(SingleSignOnProviderArea.SignOutAtProvider), nameof(SingleSignOnProviderArea.BackChannelLogout), nameof(SingleSignOnProviderArea.FrontChannelLogout)),
@@ -91,9 +94,10 @@ internal static class TokenFields
         [typeof(RecoveryArea)] =
         [
             Tighten<RecoveryArea>(nameof(RecoveryArea.RecoveryEnabled), ForAdminsToo), Tighten<RecoveryArea>(nameof(RecoveryArea.RecoveryForAdmins), ForAdminsToo),
-            .. Free(nameof(RecoveryArea.RecoveryText), nameof(RecoveryArea.Registration), nameof(RecoveryArea.RegistrationGroupId), nameof(RecoveryArea.RegistrationVerifyEmail),
-                nameof(RecoveryArea.PasswordPortalUrl), nameof(RecoveryArea.PasswordPortalName), nameof(RecoveryArea.PasswordPortalForgot), nameof(RecoveryArea.PasswordPortalChange),
-                nameof(RecoveryArea.PasswordPortalRegister), nameof(RecoveryArea.PasswordExpiryNoticeDays)),
+            .. Harmless(nameof(RecoveryArea.RecoveryText), nameof(RecoveryArea.PasswordPortalName), nameof(RecoveryArea.PasswordExpiryNoticeDays)),
+            .. Free(nameof(RecoveryArea.Registration), nameof(RecoveryArea.RegistrationGroupId), nameof(RecoveryArea.RegistrationVerifyEmail),
+                nameof(RecoveryArea.PasswordPortalUrl), nameof(RecoveryArea.PasswordPortalForgot), nameof(RecoveryArea.PasswordPortalChange),
+                nameof(RecoveryArea.PasswordPortalRegister)),
         ],
     };
 
@@ -127,6 +131,15 @@ internal static class TokenFields
 
         return null;
     }
+
+    /// <summary>Whether <paramref name="field"/> (the API's name) is known to be harmless wherever there's one called that.</summary>
+    public static bool IsHarmless(string field)
+    {
+        var named = Areas.Values.SelectMany(fields => fields).Where(f => JsonNamingPolicy.CamelCase.ConvertName(f.Name) == field).ToList();
+        return named.Count > 0 && named.TrueForAll(f => f.Harmless);
+    }
+
+    private static IEnumerable<TokenField> Harmless(params string[] names) => names.Select(name => new TokenField(name, TokenMay.Change, Harmless: true));
 
     private static IEnumerable<TokenField> Free(params string[] names) => names.Select(name => new TokenField(name, TokenMay.Change));
 
