@@ -83,6 +83,8 @@ internal static partial class ShipSwitch
 
     public const string LooksDifferent = "Something changed since this preview, so nothing was done. Look at it again: it's up to date now.";
 
+    public const string SomebodyChanged = "Somebody on this list has changed in SHIP, please look again.";
+
     /// <summary>What a step says while an earlier one has to be done first.</summary>
     public const string First = "First finish the steps above.";
 
@@ -311,9 +313,11 @@ internal static partial class ShipSwitch
             ShipCopy.RememberNested(settings, copy.Groups!);
             await store.SaveAsync(ShipDirectorySettings.Section, settings, cancellationToken);
             await store.SaveAsync(ShipDirectoryState.Section, new ShipDirectoryState { Issuer = issuer, Cursor = snapshot.Cursor, CursorAt = now, SnapshotAt = now }, cancellationToken);
+            // The preview was checked with who each one is in SHIP (Fingerprint), and it's that person who was ticked.
+            List<ShipTick> ticked = [.. agreed!.Rows.Where(r => r.NeedsTick && allowed.Contains(r.AccountId!.Value)).Select(ShipTick.Of).OfType<ShipTick>()];
             try
             {
-                await ShipFollower.ApplyAsync(db, store, now, new ShipApproval([], allowed) { AllLosses = true }, cancellationToken);
+                await ShipFollower.ApplyAsync(db, store, now, new ShipApproval([], ticked) { AllLosses = true }, cancellationToken);
             }
             catch (ShipFeedException exception)
             {
@@ -388,8 +392,14 @@ internal static partial class ShipSwitch
             return new(StatusCodes.Status409Conflict, exception.Message);
         }
 
+        // One that isn't right any more stops all of it: whoever ticked them looks at the whole list again.
+        if (approval.Matches.Any(t => waiting.Matches.Any(r => r.AccountId == t.UserId && r.ShipId != t.ShipId)))
+        {
+            return new(StatusCodes.Status409Conflict, SomebodyChanged);
+        }
+
         if (approval.Losses.Count + approval.Matches.Count == 0 ||
-            approval.Losses.Any(l => !waiting.Held.Any(r => r.AccountId == l.UserId && r.After == l.After)) || approval.Matches.Any(m => !waiting.Matches.Any(r => r.AccountId == m)))
+            approval.Losses.Any(l => !waiting.Held.Any(r => r.AccountId == l.UserId && r.After == l.After)) || approval.Matches.Any(t => !waiting.Matches.Any(r => ShipTick.Of(r) == t)))
         {
             return new(StatusCodes.Status409Conflict, LooksDifferent);
         }
@@ -405,7 +415,8 @@ internal static partial class ShipSwitch
         }
 
         await ShipFollower.ApplyAsync(db, store, now, approval, cancellationToken);
-        var names = waiting.Held.Where(r => approval.Losses.Any(l => l.UserId == r.AccountId)).Concat(waiting.Matches.Where(r => approval.Matches.Contains(r.AccountId!.Value))).Select(r => $"'{r.Name}'").ToList();
+        var names = waiting.Held.Where(r => approval.Losses.Any(l => l.UserId == r.AccountId)).Select(r => $"'{r.Name}'")
+            .Concat(waiting.Matches.Where(approval.IsTicked).Select(r => $"'{r.Name}' is {r.ShipId} in SHIP")).ToList();
         AdminAudit.Add(db, caller, time, ApprovedAction, string.Join(", ", names.Take(30)) + (names.Count > 30 ? " and more" : null));
         await db.SaveChangesAsync(cancellationToken);
         return null;

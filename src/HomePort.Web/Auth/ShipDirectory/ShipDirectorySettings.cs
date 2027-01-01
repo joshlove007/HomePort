@@ -59,6 +59,9 @@ internal sealed class ShipDirectoryState
     /// <summary>The accounts an Admin was told about because somebody in SHIP has the same user name.</summary>
     public List<int> Matches { get; set; } = [];
 
+    /// <summary>The same accounts, each with that person. Empty when an earlier version saved this.</summary>
+    public List<ShipTick> MatchedPeople { get; set; } = [];
+
     /// <summary>The levels an Admin has already been told about, because a group is missing from SHIP's answer.</summary>
     public List<ShipFrozenLevel> Frozen { get; set; } = [];
 }
