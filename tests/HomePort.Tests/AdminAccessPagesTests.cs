@@ -61,6 +61,8 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
             Microsoft.AspNetCore.Components.ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(ShipLockNote.Unlock)] = unlock }))).ToHtmlString());
 
         Assert.Contains("Locked in SHIP", html, StringComparison.Ordinal);
+        // In a window of its own: the dialog may hold changes.
+        Assert.Equal(mayUnlock, html.Contains("target=\"_blank\"", StringComparison.Ordinal));
         Assert.Equal(mayUnlock, html.Contains("href=\"/tab/SHIP?at=", StringComparison.Ordinal));
         Assert.Equal(!mayUnlock, html.Contains("Somebody with admin rights in SHIP", StringComparison.Ordinal));
     }

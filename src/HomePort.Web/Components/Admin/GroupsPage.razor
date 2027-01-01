@@ -29,7 +29,7 @@
 </Actions>
 <ChildContent>
 
-@if (_shipAddress is not null && NewInShip is null)
+@if (_shipAddress is not null && !_opensGroups)
 {
     <InShip Address="@_shipAddress" Ship="_ship">
         Who is in a group is changed in SHIP.
@@ -250,6 +250,9 @@ else
     }
 
     // The page to add a group of people on, for whoever may.
+    // Whether a group of SHIP's opens from here, in its card or on its page: who is in it can be changed there.
+    private bool _opensGroups => _access.SeesButtons && _ship is { } ship && (ship.GroupCard is not null || ship.Group(Guid.AllBitsSet, "groups") is not null);
+
     private ShipLink? NewInShip => _access.SeesButtons ? _ship?.NewGroup("groups") : null;
 
     // SHIP's card for a group, as Users has one for a person.

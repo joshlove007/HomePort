@@ -357,8 +357,7 @@
     private DockStatusSource? _status;
     private bool _objectGuids;
 
-    // An app HomePort doesn't follow has accounts of its own, so its name stays.
-    private string StatusTitle(DockStatusSource status) => _following ? "Status" : $"Status in {status.TabName}";
+    private string StatusTitle(DockStatusSource status) => status.Title(_ship?.Origin);
 
     private string? StatusId(UserRow row) => _access.SeesDirectory ? row.Ship?.Id.ToString("D") : StatusId(row.User);
 
@@ -614,8 +613,8 @@
     private Task RunAsync(UserRow row, UserMenuItem item) => UserMenu.RunAsync(item, AskAsync, () => item.Action switch
     {
         UserAction.ResetPassword => ResetPasswordAsync(row.User),
-        UserAction.Unlock => LetInAsync(row.User, form => form.Locked = false, $"Unlocked {row.User.Username}"),
-        UserAction.Unblock => LetInAsync(row.User, form => form.Disabled = false, $"Enabled {row.User.Username}"),
+        UserAction.Unlock => LetInAsync(row.User, unlock: true),
+        UserAction.Unblock => LetInAsync(row.User, unlock: false),
         UserAction.SignOutEverywhere => SignOutEverywhereAsync(row.User),
         UserAction.ResetTwoFactor => ResetTwoFactorAsync(row.User),
         UserAction.LinkDirectory => LinkDirectoryAsync(row.User),
@@ -669,21 +668,8 @@
             await UserFormSave.GuardAsync(services, caller, id, form, () =>
                 UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), CancellationToken.None), "Saved");
 
-    // Everything else as it is now, not as the list last read it.
-    private Task<AdminError?> LetInAsync(User user, Action<UserForm> change, string done) =>
-        ChangeInScopeAsync(async (services, caller) =>
-        {
-            var db = services.GetRequiredService<HomePortDb>();
-            if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == user.Id) is not { } now)
-            {
-                return new AdminError(StatusCodes.Status404NotFound, "User was not found");
-            }
-
-            var form = UserForm.From(now);
-            change(form);
-            return await UserFormSave.GuardAsync(services, caller, user.Id, form, () =>
-                UserFormSave.UpdateAsync(db, services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, user.Id, form, Time, CancellationToken.None), CancellationToken.None);
-        }, done);
+    private Task<AdminError?> LetInAsync(User user, bool unlock) =>
+        ChangeAsync((db, caller) => UserFormSave.LetInAsync(db, caller, user.Id, unlock, Time, CancellationToken.None), $"{(unlock ? "Unlocked" : "Enabled")} {user.Username}");
 
     private async Task ResetPasswordAsync(User user)
     {
