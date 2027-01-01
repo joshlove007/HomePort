@@ -154,7 +154,7 @@ internal static class ForwardAuthCaller
     private static Task<ForwardAuthGeneration> GenerationAsync(HttpContext http, ForwardAuthCache cache, HomePortDb db) =>
         cache.GenerationAsync(
             http.RequestServices.GetRequiredService<DatabaseVersion>().Read(db),
-            () => AccessGeneration.ReadSharedAsync(db, CancellationToken.None));
+            () => SharedAccessStamp.ReadSharedAsync(db, CancellationToken.None));
 
     private static DateTimeOffset Earliest(DateTimeOffset session, DateTimeOffset? cookie) =>
         cookie is { } value && value < session ? value : session;

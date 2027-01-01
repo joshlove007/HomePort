@@ -126,12 +126,12 @@ internal static class AdminNav
         foreach (var (type, nav, route) in pages)
         {
             // Pages say who may open them; the menu hides what the caller can't open anyway.
-            var maxLevel = type.GetCustomAttribute<RequireGroupAttribute>()?.MaxLevel ?? Data.GroupLevels.AnySignedIn;
+            var maxLevel = type.GetCustomAttribute<RequireGroupAttribute>()?.MaxLevel ?? GroupLevels.AnySignedIn;
             var parent = nav!.Parent ?? (nav.Group == HomepageGroup ? HomepagePath : null);
             items.Add(new AdminNavItem(nav.Title, nav.Icon, nav.Group, nav.Order, route!, maxLevel, nav.EditsRefresh, nav.Logo, nav.GroupsWidgets, parent));
             items.AddRange(type.GetCustomAttributes<AdminNavSectionAttribute>().Select(section => new AdminNavItem(
                 section.Title, section.Icon ?? nav.Icon, nav.Group, nav.Order, section.Href,
-                section.AdminsOnly ? Data.GroupLevels.Admin : maxLevel, Parent: route, IsSection: true)));
+                section.AdminsOnly ? GroupLevels.Admin : maxLevel, Parent: route, IsSection: true)));
         }
 
         return [.. items.OrderBy(item => item.Order).ThenBy(item => item.Title, StringComparer.OrdinalIgnoreCase)];

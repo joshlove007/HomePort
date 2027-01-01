@@ -18,7 +18,7 @@ namespace HomePort.Import;
 public sealed record ImportJoining(int Level, string Group, string? InOrganizr, IReadOnlyList<string> People, IReadOnlyList<string> Apps, IReadOnlyList<string> Tabs)
 {
     /// <summary>Admins and Co-Admins (however the group is called) get HomePort's admin pages too.</summary>
-    public bool OpensAdmin => Level <= Data.GroupLevels.CoAdmin;
+    public bool OpensAdmin => Level <= GroupLevels.CoAdmin;
 
     public string PeopleText => People.Count == 1 ? "1 person" : string.Create(CultureInfo.InvariantCulture, $"{People.Count} people");
 

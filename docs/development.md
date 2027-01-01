@@ -64,6 +64,14 @@ The look HomePort shares with the other OwnWaters apps lives in
 [design](https://github.com/joshlove007/OwnWaters/blob/main/docs/design-common-library.md)) and comes in as a git
 submodule at `external/OwnWaters`, pinned to the commit of a `lib-v*` tag. HomePort.Web builds it as a project reference.
 
+So do the accounts (`src/OwnWaters.Identity`, used by HomePort.Data): the entities for users, groups, sessions, invites,
+external logins, account tokens, known devices and identifiers with their mapping, `AccountLookup`, `AccessGeneration`,
+`HostNames`, and the names of cookies, secrets and Data Protection purposes (`IdentityProtectionNames.HomePort`). HomePort
+gives it the database, the settings and secret stores, the audit log, the shared stamp and the session cookie's names
+(`AddHomePortData`, `AddHomePortAuth`). Migrations stay in HomePort. So do the rules for the second step
+(`SecondStepRules`), for what confirms a change (`ConfirmRules`), for what a token may change (`TokenFields`) and for
+which secret files may be read (`SecretFileRule`).
+
 - **A missing submodule** stops restore, build, run and test with the command to run (`Directory.Build.targets`), and the
   Docker build in its first step.
 - **After a pull or a branch switch** that moves the pointer, run `git submodule update --init` again: git doesn't move it
@@ -94,6 +102,9 @@ submodule at `external/OwnWaters`, pinned to the commit of a `lib-v*` tag. HomeP
 - **It builds by its own rules** (its `Directory.Build.props`, `Directory.Packages.props` and `.editorconfig`). HomePort may
   use a newer package than the library does, never an older one. App settings such as `InvariantGlobalization` are
   HomePort's own: CI's `--check-text` checks the image.
+- **The Docker image copies the library's build files by name:** when the library gets another one at its root, add it to the
+  `cp --parents` line in `docker/Dockerfile`, next to `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`,
+  `global.json` and `.editorconfig`, or HomePort's own file applies to the library there.
 - **Which commit an image has:** its label `io.github.joshlove007.ownwaters.revision`
   (`docker inspect`); HomePort's own commit is in its version.
 
@@ -299,11 +310,11 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   its button does, `CanEnter` is what else the button waits for, and `Why` says why it asks when the page doesn't. A new page
   or route that asks also goes in `ConfirmedChanges`, the list Admin › Sign-in shows (`AdminConfirmListTests`).
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
-  address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
+  address when exactly one account has it (`AccountLookup.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
   directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
   and new SSO accounts refuse a user name or address that is another account's user name, principal name or primary
-  address (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
+  address (`AccountLookup.TakenByAsync`). Both compare identifiers with one rule, `AccountLookup.Key` (trimmed, Unicode NFC,
   invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. The keys are in `UserIdentifiers`,
   which every start brings in line with the accounts (`UserIdentifier.FillAsync`). An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
@@ -344,7 +355,7 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   (`LdapSignIn.Refused`, not a TLS, certificate, busy or unavailable failure). `DirectoryPasswordCopy.RecordAllAsync`
   runs after migrations so what only the audit log shows is kept past retention.
 - "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`; it
-  finds the account like sign-in does (`UserIdentity.FindForSignInAsync`, then the account's own user name for the
+  finds the account like sign-in does (`AccountLookup.FindForSignInAsync`, then the account's own user name for the
   lookup) and applies the same exemptions as sign-in before it says anything. With the mapping off it still says what
   the mapping would do, but the outcome fields (`groupId`, `denied`, `account`) are what sign-in really does.
 - Saving asks for a confirmation whenever who becomes a Co-Admin or Admin may change (`DirectoryGroupsAdmin.NeedsConfirmation`,
@@ -427,7 +438,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   account only exists once the link is used).
 - **Password reset** (`SelfService/PasswordRecovery.cs`): `/signin/recover` and the compat `POST /api/v2/users/recover`
   call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. That finds accounts with
-  `UserIdentity.HoldersAsync` (user name, principal name, primary address), then `ListingAsync` (other addresses),
+  `AccountLookup.HoldersAsync` (user name, principal name, primary address), then `ListingAsync` (other addresses),
   and mails every address of each.
   `RecoveryKind` decides per
   account (eligible, directory, single sign-on, admin while `recoveryForAdmins` is off, blocked, no usable email),
@@ -437,7 +448,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
 - **Registration** (`SelfService/Registration.cs`, section `signin.selfservice`, secret `signin.registrationPassword`):
   off by default. New accounts get `AuthSource = "register"` (`Registration.AuthSource`), `IdentifiersTrusted =
   false`, and a group from `Registration.GroupAsync` (never Admin, Co-Admin or Guest; null closes registration). Name
-  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` (`UserIdentity.TakenByAsync`: anyone's user
+  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` (`AccountLookup.TakenByAsync`: anyone's user
   name, principal name or primary address) plus directory link subjects. Directory sign-in
   refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
 - **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,

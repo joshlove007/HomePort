@@ -30,6 +30,15 @@ internal static class AuthSetup
 
     public static void AddHomePortAuth(this WebApplicationBuilder builder, HomePortOptions options)
     {
+        // First, so its startup check runs before anything that listens or works in the background.
+        builder.Services.AddSingleton<ISessionCookieNames, SessionCookieNames>();
+        builder.Services.AddOwnWatersIdentity(options.ResolvedDataPath, identity =>
+        {
+            identity.AppName = "HomePort";
+            identity.ProtectionNames = IdentityProtectionNames.HomePort;
+            identity.SecretFiles = new() { Roots = [new HomePort.Data.SecretFileRule(options.SecretFileFolder, options.ResolvedDataPath).Folder] };
+        });
+
         builder.Services.AddAuthentication(Scheme)
             .AddCookie(Scheme, cookie =>
             {

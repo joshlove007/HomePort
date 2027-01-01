@@ -30,7 +30,7 @@ internal static class SkippedValues
                 continue;
             }
 
-            var ids = await UserIdentity.HoldersAsync(db, row.Value, 4, cancellationToken);
+            var ids = await AccountLookup.HoldersAsync(db, row.Value, 4, cancellationToken);
             var holders = await db.Users.AsNoTracking()
                 .Where(u => ids.Contains(u.Id) && u.Id != userId)
                 .OrderBy(u => u.Id)

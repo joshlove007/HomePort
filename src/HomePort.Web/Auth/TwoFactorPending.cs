@@ -20,7 +20,7 @@ internal sealed class TwoFactorPending(TimeProvider time, IDataProtectionProvide
     public const long MaxTotalPhotoBytes = 32L * 1024 * 1024;
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
-    private readonly IDataProtector _protector = dataProtection.CreateProtector("HomePort.SignIn.TwoFactorPending");
+    private readonly IDataProtector _protector = dataProtection.CreateProtector(IdentityProtectionNames.HomePort.TwoFactorPendingPurpose);
     private readonly Dictionary<string, Stored> _byKey = new(StringComparer.Ordinal);
     private readonly Dictionary<int, List<string>> _byUser = [];
     private readonly Lock _lock = new();

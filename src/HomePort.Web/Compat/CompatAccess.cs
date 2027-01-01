@@ -44,7 +44,7 @@ internal static class CompatCaller
     {
         if (ApiTokens.ApiTokenAuth.Covering(context) is { } token)
         {
-            return new CurrentUser(null, token.Username, Data.GroupLevels.Admin, null)
+            return new CurrentUser(null, token.Username, GroupLevels.Admin, null)
             {
                 IsScopedToken = !token.Scopes.Contains(ApiTokens.ApiTokenScopes.Admin),
             };
@@ -56,6 +56,6 @@ internal static class CompatCaller
             return user;
         }
 
-        return user.IsSignedIn ? user with { GroupId = Data.GroupLevels.Admin } : new CurrentUser(null, ApiKeyUsername, Data.GroupLevels.Admin, null);
+        return user.IsSignedIn ? user with { GroupId = GroupLevels.Admin } : new CurrentUser(null, ApiKeyUsername, GroupLevels.Admin, null);
     }
 }

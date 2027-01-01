@@ -187,8 +187,8 @@ public sealed class DatabaseTests
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
-        var first = await DatabaseSetup.ClearReservedEmailsAsync(db, TimeProvider.System, logger, cancel);
-        var second = await DatabaseSetup.ClearReservedEmailsAsync(db, TimeProvider.System, logger, cancel);
+        var first = await IdentityStartup.ClearReservedEmailsAsync(db, new IdentityAudit(), TimeProvider.System, logger, cancel);
+        var second = await IdentityStartup.ClearReservedEmailsAsync(db, new IdentityAudit(), TimeProvider.System, logger, cancel);
 
         Assert.Equal(1, first);
         Assert.Equal(0, second);
@@ -538,7 +538,7 @@ public sealed class DatabaseTests
 
         await using var after = Open();
         Assert.Equal(1, await after.UserIdentifiers.CountAsync(cancel));
-        Assert.Equal("Zo\u00eb", (await HomePort.Web.Users.Identity.UserIdentity.FindForSignInAsync(after, "Zo\u00eb", cancel))?.Username);
+        Assert.Equal("Zo\u00eb", (await AccountLookup.FindForSignInAsync(after, "Zo\u00eb", cancel))?.Username);
 
         HomePortDb Open() => new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={file};Pooling=False").Options);
     }

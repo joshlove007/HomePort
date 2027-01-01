@@ -5,4 +5,10 @@
     <Error Condition="!Exists('$(MSBuildThisFileDirectory)external/OwnWaters/src')" Code="HOMEPORT001"
            Text="The shared OwnWaters library is missing. Run this in the HomePort folder, then build again: git submodule update --init" />
   </Target>
+
+  <!-- The shared accounts code is used everywhere but in the integrations, which know nothing of HomePort's data. -->
+  <ItemGroup Condition="'$(ImplicitUsings)' == 'enable' And $(MSBuildProjectName.StartsWith('HomePort.')) And '$(MSBuildProjectName)' != 'HomePort.Integrations'">
+    <Using Include="OwnWaters" />
+    <Using Include="OwnWaters.Identity" />
+  </ItemGroup>
 </Project>

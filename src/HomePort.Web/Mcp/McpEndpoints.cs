@@ -22,7 +22,7 @@ internal static class McpEndpoints
     {
         app.MapMethods(Path, ["GET", "POST"], HandleAsync)
             .RequireAuthorization(policy => policy.AddAuthenticationSchemes(AgentAuth.Scheme).RequireAuthenticatedUser())
-            .WithMetadata(new AdminApiAccess(AgentScopes.AnyToken, HomePort.Data.GroupLevels.Admin, AdminRisk.Normal))
+            .WithMetadata(new AdminApiAccess(AgentScopes.AnyToken, OwnWaters.Identity.GroupLevels.Admin, AdminRisk.Normal))
             .RequireRateLimiting(AdminApiRateLimits.Policy)
             .ExcludeFromDescription();
     }

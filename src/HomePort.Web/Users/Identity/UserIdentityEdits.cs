@@ -60,7 +60,7 @@ internal static class UserIdentityEdits
                 return new AdminError(StatusCodes.Status409Conflict, "A long sign-in name can't contain spaces or control characters");
             }
 
-            if (await UserIdentity.TakenByAsync(db, trimmed, user.Id, cancellationToken) is not null)
+            if (await AccountLookup.TakenByAsync(db, trimmed, user.Id, cancellationToken) is not null)
             {
                 return new AdminError(StatusCodes.Status409Conflict, $"Long sign-in name: {trimmed} is already taken");
             }

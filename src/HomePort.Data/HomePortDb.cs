@@ -7,7 +7,7 @@ namespace HomePort.Data;
 /// The HomePort database. Endpoints and pages use it directly (no repository layer). All times are UTC.
 /// Schema changes go through the coordinator, see docs/development.md.
 /// </summary>
-public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext(options)
+public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext(options), IIdentityDb
 {
     public DbSet<User> Users => Set<User>();
 
@@ -81,111 +81,34 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<ShipAccount> ShipAccounts => Set<ShipAccount>();
 
-    // An account's identifier rows are read and written in one write-locked transaction (the caller's, else one of its
-    // own), so two saves changing the same account at once can't both keep the key they wrote.
-    public override int SaveChanges(bool acceptAllChangesOnSuccess)
-    {
-        using var transaction = Database.CurrentTransaction is null && UserIdentifier.HasChanges(this)
-            ? Database.BeginTransaction(System.Data.IsolationLevel.Serializable)
-            : null;
-        try
-        {
-            UserIdentifier.SyncAsync(this, async: false, CancellationToken.None).GetAwaiter().GetResult();
-            if (transaction is null)
-            {
-                return base.SaveChanges(acceptAllChangesOnSuccess);
-            }
+    /// <summary>What waits for the current save or transaction (<see cref="AccessChanged"/>, <see cref="OnCommit"/>).</summary>
+    public AccessChangeHooks AccessHooks { get; } = new();
 
-            // Changes count as saved only once the transaction is committed, so a failed commit leaves them to save again.
-            var saved = base.SaveChanges(acceptAllChangesOnSuccess: false);
-            transaction.Commit();
-            if (acceptAllChangesOnSuccess)
-            {
-                ChangeTracker.AcceptAllChanges();
-            }
+    // The library keeps every account's identifier rows in step with it, in one transaction with the save.
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) =>
+        OwnWatersIdentityDb.SaveChanges(this, acceptAllChangesOnSuccess, base.SaveChanges);
 
-            return saved;
-        }
-        finally
-        {
-            UserIdentifier.Forget(this);
-        }
-    }
-
-    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
-    {
-        await using var transaction = Database.CurrentTransaction is null && UserIdentifier.HasChanges(this)
-            ? await Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
-            : null;
-        try
-        {
-            await UserIdentifier.SyncAsync(this, async: true, cancellationToken);
-            if (transaction is null)
-            {
-                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
-            }
-
-            // Changes count as saved only once the transaction is committed, so a failed commit leaves them to save again.
-            // Once written, the commit isn't abandoned because the caller went away.
-            var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess: false, cancellationToken);
-            await transaction.CommitAsync(CancellationToken.None);
-            if (acceptAllChangesOnSuccess)
-            {
-                ChangeTracker.AcceptAllChanges();
-            }
-
-            return saved;
-        }
-        finally
-        {
-            UserIdentifier.Forget(this);
-        }
-    }
-
-    private readonly List<(Guid Transaction, Action Run)> _onCommit = [];
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) =>
+        OwnWatersIdentityDb.SaveChangesAsync(this, acceptAllChangesOnSuccess, base.SaveChangesAsync, cancellationToken);
 
     /// <summary>
     /// Runs <paramref name="action"/> once the current transaction commits, never when it's rolled back or abandoned: for
     /// what mustn't happen over a change that didn't, such as an email about it.
     /// </summary>
-    public void OnCommit(Action action) =>
-        _onCommit.Add(((Database.CurrentTransaction ?? throw new InvalidOperationException("OnCommit needs a transaction.")).TransactionId, action));
-
-    /// <summary>Called by <see cref="AccessGeneration.Interceptor"/> when a transaction commits or rolls back.</summary>
-    internal void TransactionEnded(Guid transaction, bool committed)
-    {
-        var due = committed ? _onCommit.Where(pending => pending.Transaction == transaction).ToList() : [];
-        // Anything else was left by a transaction that was abandoned.
-        _onCommit.Clear();
-        foreach (var (_, run) in due)
-        {
-            run();
-        }
-    }
+    public void OnCommit(Action action) => AccessHooks.OnCommit(this, action);
 
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
     /// through <c>SaveChanges</c> are noticed on their own. See <see cref="AccessGeneration"/>.
     /// </summary>
-    public void AccessChanged()
-    {
-        AccessGeneration.Bump();
-        AccessChangePending |= Database.CurrentTransaction is not null;
-    }
-
-    /// <summary>An access change waits for its save or transaction commit to bump <see cref="AccessGeneration"/>.</summary>
-    internal bool AccessChangePending { get; set; }
+    public void AccessChanged() => AccessHooks.AccessChanged(this);
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
-        optionsBuilder.AddInterceptors(AccessGeneration.Interceptor.Instance);
+        optionsBuilder.AddInterceptors(AccessGeneration.Interceptor);
 
-    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
-    {
-        // SQLite has no time zone, so values come back as Unspecified; mark them UTC again on the way out.
-        configurationBuilder.Properties<DateTime>().HaveConversion<UtcConverter>();
-        configurationBuilder.Properties<DateTime?>().HaveConversion<UtcConverter>();
-    }
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) =>
+        configurationBuilder.ApplyOwnWatersConventions();
 
     /// <summary>
     /// <c>Owner</c> (stored as <c>homeport</c>, <c>rigging</c>, <c>ship</c> or <c>external</c>, <c>homeport</c> by default) and
@@ -205,26 +128,10 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        // Users, groups, sessions, external logins, account tokens, invites, known devices and user identifiers.
+        modelBuilder.ApplyOwnWatersIdentity();
+
         // NOCASE makes SQLite compare (and enforce uniqueness) without regard to ASCII case, like Organizr.
-        modelBuilder.Entity<User>(user =>
-        {
-            user.Property(u => u.Username).UseCollation("NOCASE");
-            user.HasIndex(u => u.Username).IsUnique();
-            user.Property(u => u.Email).UseCollation("NOCASE");
-            user.HasIndex(u => u.Email);
-            user.Property(u => u.IsLocalAccount).HasDefaultValue(false);
-            // Unique when set (SQLite allows any number of NULLs in a unique index).
-            user.Property(u => u.PrincipalName).UseCollation("NOCASE");
-            user.HasIndex(u => u.PrincipalName).IsUnique();
-        });
-
-        modelBuilder.Entity<Group>(group =>
-        {
-            group.Property(g => g.Name).UseCollation("NOCASE");
-            group.HasIndex(g => g.Name).IsUnique();
-            group.HasData(DefaultGroups);
-        });
-
         modelBuilder.Entity<Category>(category =>
         {
             category.HasIndex(c => c.CategoryId).IsUnique();
@@ -245,13 +152,6 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             category.HasIndex(c => c.CategoryId).IsUnique();
             category.Property(c => c.Name).UseCollation("NOCASE");
             category.HasIndex(c => c.Name).IsUnique();
-        });
-
-        modelBuilder.Entity<ExternalLogin>(login =>
-        {
-            login.HasIndex(l => new { l.Provider, l.Issuer, l.Subject }).IsUnique();
-            // One identity per provider per user, so two sign-ins racing can't both attach one.
-            login.HasIndex(l => new { l.UserId, l.Provider }).IsUnique();
         });
 
         modelBuilder.Entity<AuditEntry>(audit =>
@@ -290,19 +190,6 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
         modelBuilder.Entity<GateHandshakeCode>().HasIndex(c => c.Expires);
 
-        modelBuilder.Entity<AccountToken>(token =>
-        {
-            token.HasIndex(t => t.TokenHash).IsUnique();
-            token.HasIndex(t => t.Expires);
-            token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<Invite>(invite =>
-        {
-            invite.HasIndex(i => i.CodeHash).IsUnique();
-            invite.HasIndex(i => i.CreatedByUserId);
-        });
-
         modelBuilder.Entity<ChatMessage>(message =>
         {
             message.HasIndex(m => m.Time);
@@ -313,12 +200,6 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
         modelBuilder.Entity<SecurityAlertDelivery>().HasIndex(d => d.Time);
         modelBuilder.Entity<SecurityAlertDelivery>().HasIndex(d => d.AlertId);
-
-        modelBuilder.Entity<KnownDevice>(device =>
-        {
-            device.HasIndex(d => new { d.UserId, d.Key }).IsUnique();
-            device.HasOne<User>().WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
-        });
 
         modelBuilder.Entity<ApiToken>(token =>
         {
@@ -403,19 +284,4 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             account.HasOne<User>().WithOne().HasForeignKey<ShipAccount>(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }
-
-    /// <summary>The groups every install starts with, at Organizr's levels.</summary>
-    internal static readonly Group[] DefaultGroups =
-    [
-        new() { Id = GroupLevels.Admin, Name = "Admin" },
-        new() { Id = GroupLevels.CoAdmin, Name = "Co-Admin" },
-        new() { Id = GroupLevels.SuperUser, Name = "Super User" },
-        new() { Id = GroupLevels.PowerUser, Name = "Power User" },
-        new() { Id = GroupLevels.User, Name = "User", IsDefault = true },
-        new() { Id = GroupLevels.Guest, Name = "Guest" },
-    ];
-
-    private sealed class UtcConverter() : ValueConverter<DateTime, DateTime>(
-        value => value.Kind == DateTimeKind.Utc ? value : value.ToUniversalTime(),
-        value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
 }

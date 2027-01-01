@@ -550,7 +550,8 @@
       "homeport.data": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )"
+          "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )",
+          "OwnWaters.Identity": "[0.2.0, )"
         }
       },
       "homeport.import": {
@@ -573,11 +574,17 @@
           "Microsoft.Bcl.Cryptography": "[11.0.1, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
           "MudBlazor": "[9.17.0, )",
-          "OwnWaters.UI": "[1.0.0, )",
+          "OwnWaters.UI": "[0.2.0, )",
           "QRCoder": "[1.10.0, )",
           "System.DirectoryServices.Protocols": "[11.0.1, )",
           "YamlDotNet": "[18.1.2, )",
           "Yarp.ReverseProxy": "[2.3.0, )"
+        }
+      },
+      "ownwaters.identity": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )"
         }
       },
       "ownwaters.ui": {

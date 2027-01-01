@@ -208,7 +208,7 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         using var own = new HomePortFactory();
         await own.UpdateAsync(async db =>
         {
-            db.Groups.AddRange(new HomePort.Data.Group { Id = 5, Name = "Family" }, new HomePort.Data.Group { Id = 6, Name = "Friends" });
+            db.Groups.AddRange(new OwnWaters.Identity.Group { Id = 5, Name = "Family" }, new OwnWaters.Identity.Group { Id = 6, Name = "Friends" });
             await db.SaveChangesAsync(Cancel);
         });
         var onlyFriends = await AddAsync(own, "For friends only", [6]);
@@ -220,7 +220,7 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         // The next custom group gets the free id 6 again.
         await own.UpdateAsync(async db =>
         {
-            db.Groups.Add(new HomePort.Data.Group { Id = 6, Name = "Newcomers" });
+            db.Groups.Add(new OwnWaters.Identity.Group { Id = 6, Name = "Newcomers" });
             await db.SaveChangesAsync(Cancel);
         });
         using var newcomer = await own.SignedInClientAsync(await own.AddUserAsync("newcomer", 6));
