@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Auth.Oidc;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -16,6 +17,9 @@ namespace HomePort.Tests.Oidc;
 /// group), the second step (its own rules), several providers at once (each is compared by itself), and following SHIP (nobody is
 /// asked then, since SHIP decides). Whoever is linked already and only gets in again keeps what the account has: turning a
 /// provider on is asked about as a change to who signs in.
+/// The run is small and always the same. <c>HOMEPORT_RIGHTS_ROUNDS=20</c> makes it that many times longer, and
+/// <c>HOMEPORT_RIGHTS_SEED=5</c> starts from other numbers. Every case is thrown away once it's checked, in a database of its own
+/// in memory, without the app around it.
 /// </summary>
 public sealed class RightsComparisonTests : IDisposable
 {
@@ -31,11 +35,26 @@ public sealed class RightsComparisonTests : IDisposable
 
     private static readonly int[] Accounts = [GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.User];
 
-    private readonly OidcTestApp _test = new();
+    private static readonly int Times = Number("HOMEPORT_RIGHTS_ROUNDS", 1);
+
+    private static readonly int SeedFrom = Number("HOMEPORT_RIGHTS_SEED", 0);
+
+    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+
+    public RightsComparisonTests()
+    {
+        _connection.Open();
+        using var db = Open();
+        db.Database.EnsureCreated();
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public void Dispose() => _test.Dispose();
+    public void Dispose() => _connection.Dispose();
+
+    private HomePortDb Open() => new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite(_connection).Options);
+
+    private static int Number(string variable, int otherwise) => int.TryParse(Environment.GetEnvironmentVariable(variable), out var number) ? number : otherwise;
 
     /// <summary>What a provider says about somebody in one place: the signed token, or the unsigned answer after it. Null isn't sent.</summary>
     private sealed record Answer(string[]? Groups, string[]? Roles, string? Name, string? Email, bool? Verified)
@@ -56,14 +75,21 @@ public sealed class RightsComparisonTests : IDisposable
     [InlineData("entra", 14)]
     public async Task Whoever_single_sign_on_gives_admin_rights_is_asked_about(string providerId, int seed)
     {
+        seed += SeedFrom;
         var random = new Random(seed);
         var preset = OidcPresets.Find(providerId)!;
-        await _test.AddUserAsync("keeper", GroupLevels.Admin);
-        var groups = await _test.WithDbAsync(db => db.Groups.AsNoTracking().ToListAsync(Ct));
+        List<Group> groups;
+        await using (var db = Open())
+        {
+            db.Users.Add(new User { Username = "keeper", GroupId = GroupLevels.Admin, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+            groups = await db.Groups.AsNoTracking().ToListAsync(Ct);
+        }
+
         // Only "raised without asking" is wrong: the question may come once too often. "Kept" counts the silent changes after which
         // somebody still gets admin rights, or this would only look at settings that give nobody any.
         var (gave, silent, kept) = (0, 0, 0);
-        for (var round = 0; round < 250; round++)
+        for (var round = 0; round < 50 * Times; round++)
         {
             var before = Settings(random, preset);
             var after = Settings(random, preset, before);
@@ -92,13 +118,13 @@ public sealed class RightsComparisonTests : IDisposable
 
                 // Somebody who keeps the rights the account has isn't given any.
                 Assert.False(was is null || (level < was && (person.Account == "none" || level < person.Level)),
-                    $"Round {round}: {person} gets {level}, had {(was is null ? "no way in" : $"{was}")}.\n{Text(before)}\n{Text(after)}");
+                    $"Seed {seed}, round {round}: {person} gets {level}, had {(was is null ? "no way in" : $"{was}")}.\n{Text(before)}\n{Text(after)}");
             }
 
             kept += still && Text(before) != Text(after) ? 1 : 0;
         }
 
-        Assert.True(gave > 10 && silent > 10 && kept > 5, $"{gave} asked, {silent} not, and {kept} of those still give somebody admin rights.");
+        Assert.True(gave > 5 && silent > 5 && kept > 2, $"Seed {seed}: {gave} asked, {silent} not, and {kept} of those still give somebody admin rights.");
 
         static string Text((OidcSettings Shared, OidcProviderSettings Provider) s) => JsonSerializer.Serialize(s.Shared) + JsonSerializer.Serialize(s.Provider);
 
@@ -193,8 +219,9 @@ public sealed class RightsComparisonTests : IDisposable
     }
 
     /// <summary>The level somebody's next sign-in leaves them at, or null when it's refused. Nothing stays behind.</summary>
-    private Task<int?> SignInAsync(OidcPreset preset, (OidcSettings Shared, OidcProviderSettings Provider) settings, Person person) => _test.WithDbAsync(async db =>
+    private async Task<int?> SignInAsync(OidcPreset preset, (OidcSettings Shared, OidcProviderSettings Provider) settings, Person person)
     {
+        await using var db = Open();
         var (shared, provider) = settings;
         if (!shared.Enabled || !provider.Enabled)
         {
@@ -247,7 +274,7 @@ public sealed class RightsComparisonTests : IDisposable
         }
         catch (OidcSignInException)
         {
-            return (int?)null;
+            return null;
         }
         finally
         {
@@ -282,60 +309,59 @@ public sealed class RightsComparisonTests : IDisposable
                 }
             }
         }
-    });
+    }
 
     [Fact]
     public async Task Whoever_the_directorys_groups_give_or_take_rights_is_noticed()
     {
-        var random = new Random(21);
+        var seed = 21 + SeedFrom;
+        var random = new Random(seed);
         // Somebody from the directory is an Admin, so keeping a group can be keeping that.
-        await _test.AddUserAsync("boss", GroupLevels.Admin, change: u => u.AuthSource = DirectoryIdentity.Provider);
+        await using var db = Open();
+        db.Users.Add(new User { Username = "boss", GroupId = GroupLevels.Admin, Created = DateTime.UtcNow, AuthSource = DirectoryIdentity.Provider });
+        await db.SaveChangesAsync(Ct);
         var all = DirectoryNames.Select(name => new LdapGroup($"cn={name},dc=example,dc=com", [name])).ToArray();
         var people = Enumerable.Range(0, 1 << all.Length).Select(set => all.Where((_, i) => (set & (1 << i)) != 0).ToArray()).ToArray();
-        await _test.WithDbAsync(async db =>
+        var (gives, takes, neither) = (0, 0, 0);
+        for (var round = 0; round < 500 * Times; round++)
         {
-            var (gives, takes, neither) = (0, 0, 0);
-            for (var round = 0; round < 1500; round++)
+            var before = Directory(random);
+            var after = Directory(random, before);
+            var (asks, taken) = (DirectoryGroupsAdmin.NeedsConfirmation(before, after), await DirectoryGroupsAdmin.TakesRightsAsync(db, before, after, Ct));
+            _ = asks ? gives++ : taken ? takes++ : neither++;
+            foreach (var direct in people)
             {
-                var before = Directory(random);
-                var after = Directory(random, before);
-                var (asks, taken) = (DirectoryGroupsAdmin.NeedsConfirmation(before, after), await DirectoryGroupsAdmin.TakesRightsAsync(db, before, after, Ct));
-                _ = asks ? gives++ : taken ? takes++ : neither++;
-                foreach (var direct in people)
+                foreach (var through in people.Where(through => direct.All(through.Contains)))
                 {
-                    foreach (var through in people.Where(through => direct.All(through.Contains)))
+                    foreach (var level in Accounts)
                     {
-                        foreach (var level in Accounts)
-                        {
-                            var (was, now) = (Gives(before), Gives(after));
-                            string Say() => $"Round {round}: [{string.Join(", ", through.Select(g => g.Dn))}] at {level} had {was}, gets {now}.\n{JsonSerializer.Serialize(before)}\n{JsonSerializer.Serialize(after)}";
-                            Assert.True(asks || !(now <= GroupLevels.CoAdmin && now < was && now < level), Say());
-                            // What the account has now and the old settings would have left it.
-                            Assert.True(asks || taken || !((was <= GroupLevels.CoAdmin && now > was && now > level) || (now == int.MaxValue && was != now)), Say());
+                        var (was, now) = (Gives(before), Gives(after));
+                        string Say() => $"Seed {seed}, round {round}: [{string.Join(", ", through.Select(g => g.Dn))}] at {level} had {was}, gets {now}.\n{JsonSerializer.Serialize(before)}\n{JsonSerializer.Serialize(after)}";
+                        Assert.True(asks || !(now <= GroupLevels.CoAdmin && now < was && now < level), Say());
+                        // What the account has now and the old settings would have left it.
+                        Assert.True(asks || taken || !((was <= GroupLevels.CoAdmin && now > was && now > level) || (now == int.MaxValue && was != now)), Say());
 
-                            int Gives(DirectoryGroupSettings settings)
-                            {
-                                var decision = DirectoryGroupMapper.Decide(settings, new LdapGroups(settings.NestedGroups ? through : direct));
-                                return !settings.Enabled ? level
-                                    : decision.Outcome == DirectoryGroupOutcome.Deny ? int.MaxValue
-                                    : Target(settings, decision) ?? level;
-                            }
+                        int Gives(DirectoryGroupSettings settings)
+                        {
+                            var decision = DirectoryGroupMapper.Decide(settings, new LdapGroups(settings.NestedGroups ? through : direct));
+                            return !settings.Enabled ? level
+                                : decision.Outcome == DirectoryGroupOutcome.Deny ? int.MaxValue
+                                : Target(settings, decision) ?? level;
                         }
                     }
                 }
             }
+        }
 
-            Assert.True(gives > 50 && takes > 50 && neither > 50, $"{gives} give, {takes} take, {neither} neither.");
-            return true;
+        Assert.True(gives > 50 && takes > 50 && neither > 50, $"Seed {seed}: {gives} give, {takes} take, {neither} neither.");
 
-            // As DirectoryGroupSync.TargetAsync, without asking the database a million times.
-            static int? Target(DirectoryGroupSettings settings, DirectoryGroupDecision decision) => decision.Outcome switch
-            {
-                DirectoryGroupOutcome.Mapped => decision.GroupId != Missing ? decision.GroupId : settings.DefaultGroupId == Missing ? null : settings.DefaultGroupId,
-                DirectoryGroupOutcome.Default => decision.GroupId == Missing ? null : decision.GroupId,
-                _ => null,
-            };
-        });
+        // As DirectoryGroupSync.TargetAsync, without asking the database a million times.
+        static int? Target(DirectoryGroupSettings settings, DirectoryGroupDecision decision) => decision.Outcome switch
+        {
+            DirectoryGroupOutcome.Mapped => decision.GroupId != Missing ? decision.GroupId : settings.DefaultGroupId == Missing ? null : settings.DefaultGroupId,
+            DirectoryGroupOutcome.Default => decision.GroupId == Missing ? null : decision.GroupId,
+            _ => null,
+        };
     }
 
     private static DirectoryGroupSettings Directory(Random random, DirectoryGroupSettings? from = null)

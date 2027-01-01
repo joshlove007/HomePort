@@ -29,9 +29,11 @@ internal static class SigninSettingsAdmin
         // Those two have pages of their own.
         var directory = Copy(ldap);
         (directory.Attributes, directory.Groups) = (storedLdap.Attributes, storedLdap.Groups);
-        return !Same(wording, form) || !Same(directory, storedLdap) ||
-            (!SecretStore.KeepsStored(bindPassword) && (hasBindPassword || !string.IsNullOrEmpty(bindPassword)));
+        return !Same(wording, form) || !Same(directory, storedLdap) || ChangesSecret(bindPassword, hasBindPassword);
     }
+
+    private static bool ChangesSecret(string? submitted, bool stored) =>
+        !SecretStore.KeepsStored(submitted) && (stored || !string.IsNullOrEmpty(submitted));
 
     /// <summary>Saves the page's form. <paramref name="moved"/> hears how many directory accounts went to the new address.</summary>
     /// <param name="reenter">What to say when the stored lookup password may not go to the new servers.</param>
@@ -60,16 +62,36 @@ internal static class SigninSettingsAdmin
         after.UsedForSignIn && (!before.UsedForSignIn || PasswordSignIn.DirectoryIssuer(before) != PasswordSignIn.DirectoryIssuer(after) ||
             before.UserPrefix != after.UserPrefix || before.UserSuffix != after.UserSuffix);
 
-    /// <summary>What the page asks before it saves <paramref name="form"/>, or null (<see cref="DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync"/>).</summary>
-    public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, LdapSettings form, CancellationToken cancellationToken)
+    /// <summary>What the page asks before it saves <paramref name="form"/>, or null (<see cref="QuestionAsync(IServiceProvider, LdapSettings, LdapSettings, string?, CancellationToken)"/>).</summary>
+    public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, LdapSettings form, string? bindPassword, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var stored = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        return await QuestionAsync(scope.ServiceProvider, stored, form, bindPassword, cancellationToken);
+    }
+
+    /// <summary>
+    /// Who gets admin rights when the directory's settings become <paramref name="form"/>, or null
+    /// (<see cref="DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync"/>). The page and the admin API ask the same.
+    /// </summary>
+    /// <param name="bindPassword">As typed: masked or null keeps the stored one, empty clears it.</param>
+    public static async Task<string?> QuestionAsync(
+        IServiceProvider services, LdapSettings stored, LdapSettings form, string? bindPassword, CancellationToken cancellationToken)
+    {
         var after = Copy(form);
-        // The mapping has a page of its own; the save keeps what that saved.
-        after.Groups = stored.Groups;
-        return await DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync(db, stored, after, cancellationToken);
+        // Those two have pages of their own; the save keeps what they saved.
+        (after.Attributes, after.Groups) = (stored.Attributes, stored.Groups);
+        return ChangesSecret(bindPassword, await services.GetRequiredService<SecretStore>().ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) || !Same(Comparable(stored), Comparable(after))
+            ? await DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync(services.GetRequiredService<HomePortDb>(), stored, after, cancellationToken)
+            : null;
+
+        // The page writes several servers as one each, where an import may have left them in one text.
+        static LdapSettings Comparable(LdapSettings ldap)
+        {
+            var copy = Copy(ldap);
+            copy.Hosts = [.. ldap.Hosts.SelectMany(hosts => hosts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
+            return copy;
+        }
     }
 
     internal static AdminError NoAdminLeft(string message) => new(StatusCodes.Status409Conflict, message, Code: "signin.no-admin-left");

@@ -402,7 +402,7 @@ internal static partial class SettingsApiEndpoints
         ldap.DirectoryType = next.DirectoryType!;
         ldap.VerifyCertificate = next.VerifyCertificate;
         if ((WhoSignsIn(call, SigninSettingsAdmin.ChangesWhoSignsIn(stored, ldap) ? ["the directory"] : [], body)
-            ?? AdminRights(call, await DirectoryGroupsAdmin.GivesAdminRightsAsync(call.Db, stored, ldap, cancellationToken), body)) is { } unasked)
+            ?? AdminRights(call, await SigninSettingsAdmin.QuestionAsync(call.Services, stored, ldap, body.BindPassword, cancellationToken), body)) is { } unasked)
         {
             return unasked;
         }

@@ -186,19 +186,20 @@ internal static class DirectoryGroupsAdmin
     }
 
     /// <summary>
-    /// Who gets admin rights when the directory itself changes from <paramref name="before"/> to <paramref name="after"/>, in
-    /// words, or null: other servers decide whose password counts, for Admins too, and the mapping counts now or is read
-    /// from another directory.
+    /// Who can have admin rights through the directory once it's changed from <paramref name="before"/> to
+    /// <paramref name="after"/>, in words, or null when nobody can. Any change to it can mean other people or other groups, so
+    /// it isn't asked which one this is: a list of the settings that matter would miss the next one.
     /// </summary>
     internal static async Task<string?> GivesAdminRightsAsync(HomePortDb db, LdapSettings before, LdapSettings after, CancellationToken cancellationToken)
     {
-        if (!SigninSettingsAdmin.ChangesWhoSignsIn(before, after))
+        // Off, or without a server, nobody is looked up there. The mapping also counts when the accounts are read again without a sign-in.
+        if (!after.Enabled || !after.IsConfigured)
         {
             return null;
         }
 
-        var admins = before.UsedForSignIn ||
-            await db.Users.AnyAsync(u => u.GroupId <= GroupLevels.CoAdmin && u.AuthSource == DirectoryIdentity.Provider && !u.IsLocalAccount, cancellationToken);
+        var admins = after.UsedForSignIn && (before.UsedForSignIn ||
+            await db.Users.AnyAsync(u => u.GroupId <= GroupLevels.CoAdmin && u.AuthSource == DirectoryIdentity.Provider && !u.IsLocalAccount, cancellationToken));
         var parts = new[]
         {
             admins ? "whoever runs the directory decides whose password counts, for Admins and Co-Admins who sign in with it too" : null,
@@ -216,8 +217,11 @@ internal static class DirectoryGroupsAdmin
             return null;
         }
 
-        var mappings = settings.Mappings.Where(m => privilegedDefault || Privileged(m.Value)).Select(m => new KeyValuePair<string, int>(m.Key.Trim(), m.Value));
-        return JsonSerializer.Serialize(new { settings.NestedGroups, settings.DenyWhenNoMatch, settings.DefaultGroupId, Mappings = mappings.ToList() });
+        // All of it but the mappings that don't matter, so a new setting counts by itself.
+        var deciding = JsonSerializer.SerializeToNode(settings)!.AsObject();
+        deciding[nameof(settings.Mappings)] = JsonSerializer.SerializeToNode(
+            settings.Mappings.Where(m => privilegedDefault || Privileged(m.Value)).Select(m => new KeyValuePair<string, int>(m.Key.Trim(), m.Value)));
+        return deciding.ToJsonString();
     }
 
     private static bool Privileged(int groupId) => groupId <= GroupLevels.CoAdmin;

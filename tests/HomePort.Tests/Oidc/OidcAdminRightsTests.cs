@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Users.Identity;
 
 namespace HomePort.Tests.Oidc;
 
@@ -82,6 +83,61 @@ public sealed class OidcAdminRightsTests
         Assert.StartsWith("With these settings, everyone in \"Owners\" becomes an Admin at their next single sign-on. Admins control", Ask(before, after), StringComparison.Ordinal);
         Assert.Null(Ask(after, before));
         Assert.Null(Ask(after, after));
+    }
+
+    [Fact]
+    public void Every_setting_is_asked_about_or_known_to_give_nobody_rights()
+    {
+        // A new setting makes this fail: decide whether it can change who somebody is, their groups or what those give. If it
+        // can, it belongs in OidcAdminRights; if it can't, here.
+        Assert.Equal(
+            [nameof(OidcSettings.AutoRedirect), nameof(OidcSettings.AutoRedirectLogoutUrl), nameof(OidcSettings.AutoRedirectProvider)],
+            Silent((shared, _) => shared));
+        Assert.Equal(
+            [
+                nameof(OidcProviderSettings.BackChannelChosen), nameof(OidcProviderSettings.BackChannelLogout), nameof(OidcProviderSettings.ClientAuth),
+                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.Name),
+                nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
+                nameof(OidcProviderSettings.TwoFactor), nameof(OidcProviderSettings.TwoFactorAcr),
+            ],
+            Silent((_, provider) => provider));
+
+        static string[] Silent(Func<OidcSettings, OidcProviderSettings, object> which)
+        {
+            var type = which(new(), new()).GetType();
+            return [.. type.GetProperties().Where(p => p.CanWrite).Where(property =>
+            {
+                var before = Linking();
+                var after = Linking((shared, provider) =>
+                {
+                    var target = which(shared, provider);
+                    property.SetValue(target, Other(property.PropertyType, property.GetValue(target), property.Name));
+                });
+                // One way round is enough: a switch may only give rights when it goes on.
+                return Ask(before, after) is null && Ask(after, before) is null;
+            }).Select(p => p.Name).Order(StringComparer.Ordinal)];
+        }
+
+        static object? Other(Type type, object? value, string name) => value switch
+        {
+            _ when type == typeof(int?) => GroupLevels.CoAdmin,
+            bool on => !on,
+            int number => number + 1,
+            Dictionary<string, int> => new Dictionary<string, int> { ["Staff"] = GroupLevels.Admin },
+            IdentityMapping => new IdentityMapping { Email = "other" },
+            _ when name == nameof(OidcProviderSettings.UpdateGroupsOnLogin) => OidcProviderSettings.UpdateOn,
+            _ when type == typeof(string) => "other",
+            _ when type == typeof(List<string>) => new List<string> { "other" },
+            _ when type == typeof(DateOnly?) => new DateOnly(2030, 1, 1),
+            _ when type == typeof(DateTime?) => new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            _ => throw new InvalidOperationException($"{name} is a {type}: say here what to change it to."),
+        };
+
+        static OidcConfig Linking(Action<OidcSettings, OidcProviderSettings>? edit = null) => Config((shared, provider) =>
+        {
+            (shared.GroupMappings, provider.LinkAdmins) = (Owners, true);
+            edit?.Invoke(shared, provider);
+        });
     }
 
     [Fact]

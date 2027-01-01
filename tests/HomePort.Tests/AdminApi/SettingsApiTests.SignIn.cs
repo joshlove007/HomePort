@@ -63,7 +63,8 @@ public sealed partial class SettingsApiTests
         Assert.All(all, a => Assert.DoesNotContain("made-up", a.Detail, StringComparison.Ordinal));
         Assert.DoesNotContain("example", entry.Detail, StringComparison.Ordinal);
 
-        using var again = await PatchAsync(area, token, body, newTag);
+        // Any change to a directory in use asks, and a password sent again is one.
+        using var again = await PatchAsync(area, token, area == "directory" ? body[..^1] + ""","giveAdminRights":true}""" : body, newTag);
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         Assert.Equal(area is "directory" or Generic or "recovery" ? 2 : 1, (await _factory.AuditAsync(SignInChanges.ByTokenAction)).Count);
     }
@@ -305,7 +306,7 @@ public sealed partial class SettingsApiTests
         var etag = saved.Headers.ETag!.ToString();
         foreach (var body in new[]
         {
-            """{"verifyCertificate":false,"bindPassword":"made-up"}""",
+            """{"verifyCertificate":false,"bindPassword":"made-up","giveAdminRights":true}""",
             """{"useSsl":false,"hosts":["ldap://dc.example.com"],"bindPassword":"made-up","changesWhoSignsIn":true,"giveAdminRights":true}""",
         })
         {
@@ -362,7 +363,13 @@ public sealed partial class SettingsApiTests
         }
 
         Assert.Equal(etag, (await GetAsync("directory", token)).ETag);
-        using var other = await PatchAsync("directory", token, """{"bindUsername":"lookup"}""", etag);
+        foreach (var body in new[] { """{"bindUsername":"lookup"}""", """{"bindPassword":"made-up"}""", """{"directoryType":"openLdap"}""", """{"useStartTls":true}""" })
+        {
+            using var unasked = await PatchAsync("directory", token, body, etag);
+            await AssertRefusedAsync(unasked, HttpStatusCode.Conflict, "signin.gives-admin-rights");
+        }
+
+        using var other = await PatchAsync("directory", token, """{"bindUsername":"lookup","giveAdminRights":true}""", etag);
         Assert.Equal(HttpStatusCode.OK, other.StatusCode);
         using var meant = await PatchAsync("directory", token, """{"baseDn":"ou=other,dc=example,dc=com","changesWhoSignsIn":true,"giveAdminRights":true}""", other.Headers.ETag!.ToString());
         Assert.Equal(HttpStatusCode.OK, meant.StatusCode);
@@ -376,10 +383,53 @@ public sealed partial class SettingsApiTests
         // The page's form may hold an older mapping: the stored one counts.
         LdapSettings Form(string host) => new() { Enabled = true, Mode = LdapSettings.Both, Hosts = [host], UseSsl = true };
 
-        Assert.Null(await SigninSettingsAdmin.QuestionAsync(scopes, Form("ldaps://dc.example.com"), Cancel));
-        var question = await SigninSettingsAdmin.QuestionAsync(scopes, Form("ldaps://other.example.com"), Cancel);
+        Assert.Null(await SigninSettingsAdmin.QuestionAsync(scopes, Form("ldaps://dc.example.com"), null, Cancel));
+        var question = await SigninSettingsAdmin.QuestionAsync(scopes, Form("ldaps://other.example.com"), null, Cancel);
         Assert.Contains("decides whose password counts, for Admins and Co-Admins", question, StringComparison.Ordinal);
         Assert.Contains("\"Bosses\" becomes an Admin", question, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_setting_of_the_directory_asks_while_it_can_give_admin_rights()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        static LdapSettings Saved(string mode) => new()
+        {
+            Enabled = true, Mode = mode, Hosts = ["ldaps://dc.example.com"], BaseDn = "dc=example,dc=com",
+            Groups = new() { Enabled = true, NestedGroups = true, Mappings = new() { ["Owners"] = GroupLevels.Admin } },
+        };
+        Task<string?> AskAsync(LdapSettings before, LdapSettings after, string? password = null) =>
+            SigninSettingsAdmin.QuestionAsync(scope.ServiceProvider, before, after, password, Cancel);
+
+        // Also while it only reads groups (internal). The mapping and the attributes have pages of their own.
+        foreach (var mode in new[] { LdapSettings.Both, LdapSettings.Internal })
+        {
+            string[] elsewhere = [nameof(LdapSettings.Attributes), nameof(LdapSettings.Groups), nameof(LdapSettings.Other)];
+            foreach (var property in typeof(LdapSettings).GetProperties().Where(p => p.CanWrite && !elsewhere.Contains(p.Name)))
+            {
+                var changed = Saved(mode);
+                property.SetValue(changed, property.GetValue(changed) switch
+                {
+                    bool on => !on,
+                    List<string> => new List<string> { "ldaps://other.example.com" },
+                    string when property.Name == nameof(LdapSettings.Mode) => LdapSettings.External,
+                    string => "other",
+                    var value => throw new InvalidOperationException($"{property.Name} is new, a {value?.GetType()}: change it here too."),
+                });
+
+                // Only switching the directory off gives nobody anything; switching it on asks.
+                var off = property.Name == nameof(LdapSettings.Enabled);
+                Assert.True((off ? await AskAsync(changed, Saved(mode)) : await AskAsync(Saved(mode), changed)) is not null, $"{property.Name} doesn't ask ({mode}).");
+            }
+
+            Assert.Contains("\"Owners\"", await AskAsync(Saved(mode), Saved(mode), "made-up"), StringComparison.Ordinal);
+            Assert.Null(await AskAsync(Saved(mode), Saved(mode)));
+            Assert.Null(await AskAsync(Saved(mode), Saved(mode), SecretStore.Masked));
+        }
+
+        var nobody = Saved(LdapSettings.Internal);
+        nobody.Groups.Mappings = new() { ["Friends"] = GroupLevels.User };
+        Assert.Null(await AskAsync(nobody, new() { Enabled = true, Hosts = ["ldaps://other.example.com"] }));
     }
 
     [Fact]

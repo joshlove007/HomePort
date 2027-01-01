@@ -482,8 +482,9 @@ token needs **`signin:write`** instead of `config:apply`.
   were: the first one counts.
 - **Who signs in:** a new provider, turning one on, or another address, tenant or client for it is `409`
   `signin.changes-who-signs-in`. So is a directory that starts to check passwords, or one in use that gets other servers, another
-  port, `baseDn`, `userPrefix` or `userSuffix`. Send `"changesWhoSignsIn": true` if it's meant. Moving a directory in use needs
-  `giveAdminRights` as well: it decides whose password counts for Admins too.
+  port, `baseDn`, `userPrefix` or `userSuffix`. Send `"changesWhoSignsIn": true` if it's meant. Every change to a directory in use,
+  a new `bindPassword` too, needs `giveAdminRights` as well: it decides whose password counts for Admins too. So does one that
+  only reads groups, while a mapping or the default group gives admin rights.
 - **Trust stays with the old address:** when a provider's address, tenant or client changes, `trustProviderTwoFactor`,
   `linkAdmins` and `trustUsernames` go off and `twoFactorAcr` is emptied. `pinnedKeys` stay. `trustProviderTwoFactor` is also off
   after a token sets up a provider or turns one on, and for every provider that's on when a token turns on single sign-on as a

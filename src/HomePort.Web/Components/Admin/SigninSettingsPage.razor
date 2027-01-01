@@ -485,7 +485,7 @@
                 return;
             }
 
-            if (await SigninSettingsAdmin.QuestionAsync(Scopes, form.Ldap, CancellationToken.None) is { } question &&
+            if (await SigninSettingsAdmin.QuestionAsync(Scopes, form.Ldap, form.BindPassword, CancellationToken.None) is { } question &&
                 !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?",
                     question + " Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.", "Confirm")))
             {
