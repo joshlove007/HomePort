@@ -231,9 +231,17 @@ internal static class Sessions
             return;
         }
 
+        var first = false;
         foreach (var session in ahead)
         {
-            _refused[session] = true;
+            first |= _refused.TryAdd(session, true);
+        }
+
+        if (first)
+        {
+            // At once, in case it can't be saved yet: an app may remember the person from before the clock went back. What's
+            // read from here on refuses them too. Only the first time, or one such session would keep emptying the caches.
+            db.AccessChanged();
         }
 
         if (db.Database.CurrentTransaction is not null)

@@ -127,9 +127,40 @@ public sealed class SessionClockTests : IDisposable
         Assert.Equal([id], await _test.WithDbAsync(db => db.Sessions.Where(s => s.Revoked).Select(s => s.Id).ToListAsync(Ct)));
     }
 
-    private static async Task<HttpStatusCode> OpenAsync(HttpClient client)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_app_answers_no_from_the_refusal_on_also_while_it_cant_be_saved(bool inAChange)
     {
-        using var page = await client.GetAsync(Page, Ct);
+        var app = new Uri("/api/v2/auth/4", UriKind.Relative);
+        var user = await _test.AddUserAsync("alice", GroupLevels.User);
+        _test.Time.ClockSet = TimeSpan.FromHours(1);
+        using var client = await _test.SignedInClientAsync(user);
+        // Remembered for the next requests, whose clock says it's still fresh.
+        Assert.Equal(HttpStatusCode.OK, await OpenAsync(client, app));
+        var id = await _test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
+
+        _test.Time.ClockSet = TimeSpan.Zero;
+        await _test.WithDbAsync(async db =>
+        {
+            // Holds the database: a read in this change doesn't save, and one beside it can't.
+            await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, Ct);
+            Assert.Equal(default, inAChange
+                ? await Sessions.ReadAsync(db, id, Now, Ct)
+                : await _test.WithDbAsync(other => Sessions.ReadAsync(other, id, Now, Ct)));
+            Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(client, app));
+            Assert.False(await db.Sessions.Where(s => s.Id == id).Select(s => s.Revoked).SingleAsync(Ct));
+            return 0;
+        });
+
+        // Once it can be saved, the next request does.
+        Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(client, app));
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.Where(s => s.Id == id).Select(s => s.Revoked).SingleAsync(Ct)));
+    }
+
+    private static async Task<HttpStatusCode> OpenAsync(HttpClient client, Uri? address = null)
+    {
+        using var page = await client.GetAsync(address ?? Page, Ct);
         return page.StatusCode;
     }
 }

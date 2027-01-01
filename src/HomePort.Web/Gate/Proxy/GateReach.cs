@@ -1,3 +1,4 @@
+using System.Text;
 using HomePort.Data;
 
 namespace HomePort.Web.Gate.Proxy;
@@ -5,6 +6,7 @@ namespace HomePort.Web.Gate.Proxy;
 /// <summary>
 /// Whether a change lets somebody reach a path of an app without signing in who couldn't before, on the LAN or away from
 /// it, asked of the gate's own rules (<see cref="GatePathRules.Access"/>) for the app as it was and as it will be.
+/// It may say yes once too often, never no when it isn't sure.
 /// </summary>
 internal static class GateReach
 {
@@ -23,7 +25,17 @@ internal static class GateReach
         }
 
         var then = before is null || (after.Enabled && !before.Enabled) ? null : Route(before);
-        return Probes(then is null ? [now] : [then, now]).Any(path =>
+        if (then is not null && SameRules(then, now))
+        {
+            return false;
+        }
+
+        if (Named(then is null ? [now] : [then, now]) is not { } named)
+        {
+            return true;
+        }
+
+        return Probes(named).Any(path =>
         {
             var (lan, away) = Free(now, path);
             if (!lan && !away)
@@ -38,6 +50,10 @@ internal static class GateReach
         static GateRoute? Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0);
     }
 
+    private static bool SameRules(GateRoute then, GateRoute now) =>
+        then.Mode == now.Mode && then.PathPrefixes.SequenceEqual(now.PathPrefixes, StringComparer.Ordinal) &&
+        then.PathRules.Select(rule => (rule.Prefix, rule.Access, rule.MinGroupId)).SequenceEqual(now.PathRules.Select(rule => (rule.Prefix, rule.Access, rule.MinGroupId)));
+
     private static (bool Lan, bool Away) Free(GateRoute route, string path)
     {
         var access = GatePathRules.Access(route, new PathString(path));
@@ -45,67 +61,57 @@ internal static class GateReach
     }
 
     /// <summary>
+    /// The paths the rules name, or null when a few probes can't cover every answer: two of them, or the start of two,
+    /// differ only in capitals (a request can then match one rule as written and another ignoring case, in many ways),
+    /// one has letters whose capitals aren't plain, or one can't be read.
+    /// </summary>
+    private static List<string[]>? Named(GateRoute[] routes)
+    {
+        var named = new List<string[]> { Array.Empty<string>() };
+        var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in routes.SelectMany(route => route.PathRules.Select(rule => rule.Prefix).Concat(route.PathPrefixes)))
+        {
+            if (!Ascii.IsValid(path) || GatePathRules.Segments(path) is not { } segments)
+            {
+                return null;
+            }
+
+            for (var length = 1; length <= segments.Length; length++)
+            {
+                var start = string.Join('/', segments[..length]);
+                if (!written.TryAdd(start, start) && written[start] != start)
+                {
+                    return null;
+                }
+            }
+
+            named.Add(segments);
+        }
+
+        return named;
+    }
+
+    /// <summary>
     /// One path for each way the rules can answer. An answer depends on the longest rule that matches ignoring case and on
     /// the longest one that matches as written, so each named path is asked about with its start written as each rule above
-    /// it has it and the rest both as named and as nobody has it, and with a page below it.
+    /// it has it and the rest both as named and in other capitals, and with a page below it.
     /// </summary>
-    private static HashSet<string> Probes(GateRoute[] routes)
+    private static HashSet<string> Probes(List<string[]> named)
     {
-        List<string[]> named =
-        [
-            [],
-            .. routes.SelectMany(route => route.PathRules.Select(rule => rule.Segments)),
-            .. routes.SelectMany(route => route.PathPrefixes).Select(GatePathRules.Segments).OfType<string[]>(),
-        ];
-        named = [.. named.DistinctBy(segments => string.Join('/', segments), StringComparer.Ordinal)];
-        var paths = named.Select(segments => string.Join('/', segments)).ToHashSet(StringComparer.Ordinal);
-        var spellings = named.SelectMany(segments => segments).ToHashSet(StringComparer.Ordinal);
-
         var probes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in named)
         {
-            var unnamed = path.Select(segment => Spellings(segment).FirstOrDefault(way => !spellings.Contains(way))).ToArray();
-            foreach (var start in named.Where(start => start.Length <= path.Length && start.Zip(path).All(pair => string.Equals(pair.First, pair.Second, StringComparison.OrdinalIgnoreCase))))
+            foreach (var start in named.Where(start => start.Length <= path.Length && start.SequenceEqual(path.Take(start.Length), StringComparer.Ordinal)))
             {
-                Add([.. start, .. path.Skip(start.Length)]);
-                var other = start.ToList();
-                for (var i = start.Length; i < path.Length; i++)
-                {
-                    // Every spelling of a short name may be taken; then one that at least doesn't end a named path here.
-                    other.Add(unnamed[i] ?? Spellings(path[i]).FirstOrDefault(way => !paths.Contains(string.Join('/', [.. other, way]))) ?? path[i]);
-                }
-
-                Add(other);
+                var probe = "/" + string.Join('/', [.. start, .. path.Skip(start.Length).Select(OtherCapitals)]);
+                probes.Add(probe);
+                probes.Add($"{probe.TrimEnd('/')}/{PageBelow}");
             }
         }
 
         return probes;
-
-        void Add(IReadOnlyCollection<string> segments)
-        {
-            probes.Add("/" + string.Join('/', segments));
-            probes.Add("/" + string.Join('/', [.. segments, PageBelow]));
-        }
     }
 
-    /// <summary>The segment as it is and with its letters in upper and lower case every other way (the first few letters of a long one).</summary>
-    private static IEnumerable<string> Spellings(string segment)
-    {
-        var letters = Enumerable.Range(0, segment.Length).Where(i => Other(segment[i]) != segment[i]).Take(16).ToArray();
-        for (var ways = 0; ways < 1 << letters.Length; ways++)
-        {
-            var chars = segment.ToCharArray();
-            for (var bit = 0; bit < letters.Length; bit++)
-            {
-                if (((ways >> bit) & 1) == 1)
-                {
-                    chars[letters[bit]] = Other(chars[letters[bit]]);
-                }
-            }
-
-            yield return new string(chars);
-        }
-
-        static char Other(char letter) => char.IsUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter);
-    }
+    private static string OtherCapitals(string segment) =>
+        string.Concat(segment.Select(letter => char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter)));
 }

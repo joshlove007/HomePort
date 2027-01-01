@@ -19,7 +19,7 @@ public sealed class GateOpensMoreTests
     [InlineData(GateMode.Gate, "/admin=SignIn", "/admin=App", false)]
     [InlineData(GateMode.Lan, "/admin=SignIn", "/admin/users=SignIn", true)]
     [InlineData(GateMode.Lan, "/admin/users=SignIn", "/admin=SignIn", false)]
-    [InlineData(GateMode.Lan, "/admin=SignIn", "/Admin=SignIn", false)]
+    [InlineData(GateMode.Lan, "/admin=SignIn", "/Admin=SignIn", true)]
     [InlineData(GateMode.Lan, "/admin=SignIn", "/admin=LanOnly", true)]
     // Under and over another rule.
     [InlineData(GateMode.Gate, "/a=LanOnly,/a/b=SignIn", "/a=LanOnly", true)]
@@ -37,6 +37,13 @@ public sealed class GateOpensMoreTests
     [InlineData(GateMode.Gate, "/feed=LanOnly", "", false)]
     [InlineData(GateMode.Gate, "", "/feed=LanOnly", true)]
     [InlineData(GateMode.Gate, "", "/feed=Public", true)]
+    // With rules that differ only in capitals, also in part, any change to them asks, whatever it does.
+    [InlineData(GateMode.Open, "/a=SignIn,/a/u/b=Public,/A/u/b/c=Public,/z/U=Public", "/A=SignIn,/a/u/B=SignIn,/A/u/b/c=Public,/z/U=Public", true)]
+    [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public", "/a/b=SignIn,/A/c=Public", true)]
+    [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public", "/a/b=Public", true)]
+    [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public", "/a/b=Public,/A/c=Public", false)]
+    // So do letters whose capitals aren't plain.
+    [InlineData(GateMode.Gate, "/\u00fcber=SignIn", "", true)]
     // Spelled another way, a path gets the answers of both rules.
     [InlineData(GateMode.Gate, "/feed=LanOnly", "/Feed=LanOnly", true)]
     public void Taking_a_sign_in_away_asks(GateMode mode, string before, string after, bool asks) =>
@@ -72,31 +79,51 @@ public sealed class GateOpensMoreTests
         Assert.True(Asks(App(GateMode.Lan, "/admin=SignIn", on: false), App(GateMode.Lan, "", on: false)));
 
     [Fact]
-    public void It_agrees_with_asking_the_gate_for_every_path()
+    public void It_agrees_with_asking_the_gate_for_every_path_and_with_mixed_capitals_rather_asks_too_often()
     {
         string[] names = ["a", "A", "b", "B"];
         string[] paths = ["/", .. names.SelectMany(a => (string[])[$"/{a}", .. names.SelectMany(b => (string[])[$"/{a}/{b}", .. names.Select(c => $"/{a}/{b}/{c}")])])];
         string[] asked = [.. paths, .. paths.Select(path => path.TrimEnd('/') + "/other"), "/%", "/a//b"];
-        string[] prefixes = [.. paths.Where(path => path.Count(c => c == '/') < 3)];
+        string[] all = [.. paths.Skip(1)];
         var random = new Random(20261231);
-        var (opened, same) = (0, 0);
-        for (var round = 0; round < 3000; round++)
+        var (opened, same, mixed) = (0, 0, 0);
+        for (var round = 0; round < 6000; round++)
         {
+            // Half the rounds write each letter one way only.
+            string[] kept = random.GetItems(["ab", "aB", "Ab", "AB"], 1);
+            var prefixes = round % 2 == 0 ? all : [.. all.Where(path => path.All(c => c == '/' || kept[0].Contains(c)))];
             var mode = random.GetItems([GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open], 1)[0];
-            var (before, after) = (Any(mode), Any(mode));
+            var (before, after) = (Any(mode, prefixes, random), Any(mode, prefixes, random));
             var (then, now) = (Route(before), Route(after));
             var words = $"{mode}: {Words(before)} -> {Words(after)}";
             var expected = asked.Where(path => Free(now, path).Except(Free(then, path)).Any()).ToList();
 
-            Assert.True(expected.Count > 0 == Asks(before, after), $"{words}: {string.Join(' ', expected.Take(5))}");
+            var mixes = MixesCapitals([.. Named(before), .. Named(after)]);
+            var asks = Asks(before, after);
+            if (mixes)
+            {
+                Assert.True(asks || expected.Count == 0, $"{words}: {string.Join(' ', expected.Take(5))}");
+                mixed++;
+                continue;
+            }
+
+            Assert.True(expected.Count > 0 == asks, $"{words}: {string.Join(' ', expected.Take(5))}");
             _ = expected.Count > 0 ? opened++ : same++;
         }
 
-        Assert.True(opened > 300 && same > 300, $"{opened} opened something, {same} didn't");
+        Assert.True(opened > 300 && same > 300 && mixed > 300, $"{opened} opened something, {same} didn't, {mixed} mixed capitals");
 
-        GatedApp Any(GateMode mode) => App(mode,
-            string.Join(',', random.GetItems(prefixes, random.Next(4)).DistinctBy(p => p.ToUpperInvariant()).Select(p => $"{p}={random.GetItems(Enum.GetValues<GatePathAccess>(), 1)[0]}")),
+        static GatedApp Any(GateMode mode, string[] prefixes, Random random) => App(mode,
+            string.Join(',', random.GetItems(prefixes, random.Next(5)).DistinctBy(p => p.ToUpperInvariant()).Select(p => $"{p}={random.GetItems(Enum.GetValues<GatePathAccess>(), 1)[0]}")),
             mode == GateMode.Paths ? [.. random.GetItems(prefixes, random.Next(1, 3)).DistinctBy(p => p.ToUpperInvariant())] : []);
+
+        static IEnumerable<string> Named(GatedApp app) => [.. app.PathPrefixes, .. app.PathRules.Select(r => r.Prefix)];
+
+        static bool MixesCapitals(string[] named)
+        {
+            string[] starts = [.. named.SelectMany(path => Enumerable.Range(1, path.Length).Where(end => end == path.Length || path[end] == '/').Select(end => path[..end])).Distinct()];
+            return starts.Distinct(StringComparer.OrdinalIgnoreCase).Count() < starts.Length;
+        }
 
         static string Words(GatedApp app) => $"[{string.Join(' ', app.PathPrefixes)}] {string.Join(' ', app.PathRules.Select(r => $"{r.Prefix}={r.Access}"))}";
 
