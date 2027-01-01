@@ -127,7 +127,7 @@ internal static class CompatCookies
 
         var domain = suggestion.TrimStart('.');
         var name = host.Trim().TrimEnd('.').ToLowerInvariant();
-        return domain.Contains('.', StringComparison.Ordinal) && (name == domain || name.EndsWith("." + domain, StringComparison.Ordinal))
+        return domain.Contains('.', StringComparison.Ordinal) && !PublicSuffixList.Default.IsSuffix(domain) && (name == domain || name.EndsWith("." + domain, StringComparison.Ordinal))
             ? suggestion
             : null;
     }

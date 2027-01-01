@@ -141,6 +141,18 @@ public sealed class DockCookieScopeTests : IClassFixture<DockCookieScopeTests.Fi
     [InlineData("homepage.example.com", "ship.example.net", false)]
     [InlineData("192.168.1.10", "192.168.1.11", false)]
     [InlineData("localhost", "ship.example.com", false)]
-    public void Same_site_is_a_heuristic_on_the_last_labels(string a, string b, bool same) =>
+    [InlineData("example-portal.duckdns.org", "example-ship.duckdns.org", false)]
+    [InlineData("homepage.example.duckdns.org", "ship.example.duckdns.org", true)]
+    public void Same_site_is_what_browsers_make_of_it(string a, string b, bool same) =>
         Assert.Equal(same, DockSites.SameSite(a, b));
+
+    [Theory]
+    [InlineData("https://homepage.example.com", "https://ship.example.com:8443", true)]
+    [InlineData("http://homepage.example.com:8080", "http://ship.example.com", true)]
+    [InlineData("http://homepage.example.com", "https://ship.example.com", false)]
+    [InlineData("https://192.168.1.10", "https://192.168.1.10:8443", true)]
+    [InlineData("https://[2001:db8::1]", "https://[2001:db8::1]:8443", true)]
+    [InlineData("https://homepage.b\u00fccher.example", "https://ship.xn--bcher-kva.example", true)]
+    public void The_scheme_counts_for_a_site_and_the_port_does_not(string a, string b, bool same) =>
+        Assert.Equal(same, DockSites.SameSite(new Uri(a), new Uri(b)));
 }

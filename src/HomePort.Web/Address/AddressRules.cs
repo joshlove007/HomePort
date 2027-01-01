@@ -113,8 +113,12 @@ internal static class AddressRules
         return values.Count > MaxEntries ? (values, $"At most {MaxEntries} entries.") : (values, null);
     }
 
-    /// <summary>A parent domain of at least two labels that people can't share with strangers, with its leading dot.</summary>
-    public static (string Value, string? Error) CookieDomain(string value)
+    /// <summary>
+    /// A parent domain of at least two labels that people can't share with strangers, with its leading dot. One that's
+    /// <paramref name="inUse"/> already isn't held against the public suffix list, which HomePort didn't always have:
+    /// browsers refuse cookies for a shared domain themselves.
+    /// </summary>
+    public static (string Value, string? Error) CookieDomain(string value, bool inUse = false)
     {
         var domain = GateSettings.NormalizeHostName(value).TrimStart('.');
         if (domain.Length == 0)
@@ -128,10 +132,18 @@ internal static class AddressRules
         }
 
         // co.uk, ddns.net: other people have names there too, and would get these cookies.
-        return CompatCookies.IsSharedSuffix(domain) || DockSites.Site("a." + domain) != DockSites.Site("b." + domain)
+        return CompatCookies.IsSharedSuffix(domain) || !DockSites.LookedLikeOneSite("a." + domain, "b." + domain) || (!inUse && PublicSuffixList.Default.IsSuffix(domain))
             ? (value, $"{domain} is shared with other people, who would get the sign-in cookies. Use your own name under it.")
             : ("." + domain, null);
     }
+
+    /// <summary>
+    /// What an Admin should know about a cookie domain that's in use, from the page or from Compose, when many people share
+    /// it; otherwise null. HomePort goes on with it as before.
+    /// </summary>
+    public static string? SharedCookieDomain(string? domain) => domain?.Trim().Trim('.') is { Length: > 0 } name && PublicSuffixList.Default.IsSuffix(name)
+        ? $"The cookie domain .{name} is shared with other people, so browsers refuse its cookies. Use your own name under it, or leave it empty."
+        : null;
 
     /// <summary>
     /// Checks <paramref name="next"/> (what would be saved) against what is in use and what else HomePort has set up.
@@ -168,8 +180,14 @@ internal static class AddressRules
 
         if (next.CookieDomain is { } typedDomain)
         {
-            (next.CookieDomain, var error) = CookieDomain(typedDomain);
+            var inUse = AddressSnapshot.SameDomain(typedDomain, now.CookieDomain);
+            (next.CookieDomain, var error) = CookieDomain(typedDomain, inUse);
             Note(errors, CookieDomainField, error);
+        }
+        else if (options.Compose.CookieDomain is { } composeDomain && !AddressSnapshot.SameDomain(composeDomain, now.CookieDomain))
+        {
+            // Going back to Compose's is a new choice like any other. Only one that's in use already stays as it is.
+            Note(errors, CookieDomainField, CookieDomain(composeDomain).Error);
         }
 
         if (next.AdditionalHosts is { } typedHosts)
@@ -188,6 +206,11 @@ internal static class AddressRules
         var host = url is null ? null : GateSettings.NormalizeHostName(url.HostName());
         var origin = url is null ? null : GateFramingRewrite.Origin(url);
         var domain = string.IsNullOrWhiteSpace(values.CookieDomain) ? null : values.CookieDomain;
+        if (SharedCookieDomain(domain) is { } shared)
+        {
+            // In use already, so a note: nobody has to accept it to change something else.
+            notes.Add(shared);
+        }
 
         var gated = await db.GatedApps.AsNoTracking().Where(app => app.PathPrefix == null).Select(app => new { Name = "a gated app", app.Host }).ToListAsync(cancellationToken);
         var docks = await DockApps.LoadAsync(store, cancellationToken);
