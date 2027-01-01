@@ -502,6 +502,7 @@ public sealed partial class SettingsApiTests
         await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
         var (token, _, _) = await SignInTokenAsync(high: true);
         var (_, etag) = await GetAsync(Generic, token);
+        Assert.Null(await ConnectionChangedAsync());
 
         // Asking for it to stay on, or for the second step, doesn't help a token.
         using var moved = await PatchAsync(Generic, token, body[..^1] + ""","linkAdmins":true,"trustProviderTwoFactor":true,"changesWhoSignsIn":true}""", etag);
@@ -516,6 +517,22 @@ public sealed partial class SettingsApiTests
         Assert.Contains("trustProviderTwoFactor", Assert.Single(await _factory.AuditAsync(SignInChanges.ByTokenAction)).Detail, StringComparison.Ordinal);
         Assert.EndsWith("; switched off with it: linking Admin and Co-Admin accounts automatically, linking people by their user name and the acr value that means multi-factor",
             Assert.Single(await _factory.AuditAsync(OidcAdminActions.ProviderAction)).Detail, StringComparison.Ordinal);
+
+        // Sessions from before it are never named to the new one. Nobody reads or sets that time here.
+        var changed = Assert.NotNull(await ConnectionChangedAsync());
+        Assert.Equal(DateTime.UtcNow, changed, TimeSpan.FromMinutes(1));
+        Assert.False(view.TryGetProperty(OidcConnection.Property, out _));
+        using var set = await PatchAsync(Generic, token, """{"connectionChanged":"2020-01-01T00:00:00Z"}""", (await GetAsync(Generic, token)).ETag);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, set.StatusCode);
+        using var named = await PatchAsync(Generic, token, """{"name":"Id"}""", (await GetAsync(Generic, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, named.StatusCode);
+        Assert.Equal(changed, await ConnectionChangedAsync());
+
+        async Task<DateTime?> ConnectionChangedAsync()
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return (await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("generic"), TestContext.Current.CancellationToken)).ConnectionChanged;
+        }
     }
 
     [Theory]

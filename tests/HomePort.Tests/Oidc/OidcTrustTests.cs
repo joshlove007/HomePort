@@ -14,6 +14,9 @@ namespace HomePort.Tests.Oidc;
 /// <summary>What HomePort believes from a provider: which names and emails may link existing accounts, and over what.</summary>
 public sealed class OidcTrustTests : IDisposable
 {
+    // What a provider set up by the tests has.
+    private static readonly string Connection = OidcConnection.IdOf(new OidcProviderSettings());
+
     private readonly OidcTestApp _test = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -447,27 +450,27 @@ public sealed class OidcTrustTests : IDisposable
         var now = DateTime.UtcNow;
 
         var (found, planned) = await _test.WithDbAsync(async db => (
-            await OidcAccounts.FindOrLinkAsync(db, settings, "keycloak", "Keycloak", identity, null, false, false, now, NullLogger.Instance, Ct),
+            await OidcAccounts.FindOrLinkAsync(db, settings, "keycloak", Connection, "Keycloak", identity, null, false, false, now, NullLogger.Instance, Ct),
             await OidcAccounts.NewAccountAsync(db, settings, "Keycloak", identity, null, now, Ct)));
         Assert.Null(found);
         Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
 
         // Judged for another group than it would get now: nothing is made.
         await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
-            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, new User { Username = planned.Username, GroupId = GroupLevels.Admin }, now, () => false, Ct)));
+            OidcAccounts.CreateAsync(db, settings, "keycloak", Connection, "Keycloak", identity, null, new User { Username = planned.Username, GroupId = GroupLevels.Admin }, now, () => false, Ct)));
         Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
 
         // The provider logged this sign-in out meanwhile: nothing is made either.
         await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
-            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, () => true, Ct)));
+            OidcAccounts.CreateAsync(db, settings, "keycloak", Connection, "Keycloak", identity, null, planned, now, () => true, Ct)));
         Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "newbie", Ct)));
 
-        var made = await _test.WithDbAsync(db => OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, () => false, Ct));
+        var made = await _test.WithDbAsync(db => OidcAccounts.CreateAsync(db, settings, "keycloak", Connection, "Keycloak", identity, null, planned, now, () => false, Ct));
         Assert.Equal((planned.Username, planned.GroupId), (made.Username, made.GroupId));
 
         // A second sign-in of the same person judged at the same time as a new account: it never lands on the one just made.
         var error = await Assert.ThrowsAsync<OidcSignInException>(() => _test.WithDbAsync(db =>
-            OidcAccounts.CreateAsync(db, settings, "keycloak", "Keycloak", identity, null, planned, now, () => false, Ct)));
+            OidcAccounts.CreateAsync(db, settings, "keycloak", Connection, "Keycloak", identity, null, planned, now, () => false, Ct)));
         Assert.Contains("Please try again", error.Message, StringComparison.Ordinal);
         Assert.Equal(1, await _test.WithDbAsync(db => db.Users.CountAsync(u => u.Username == "newbie", Ct)));
         Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "user.create" && a.UserId == made.Id, Ct)));
@@ -493,7 +496,7 @@ public sealed class OidcTrustTests : IDisposable
             competitor = await Assert.ThrowsAsync<SqliteException>(() => insert.ExecuteNonQueryAsync(Ct));
         }))
         {
-            var user = await OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, false, DateTime.UtcNow, NullLogger.Instance, Ct);
+            var user = await OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", Connection, "Keycloak", identity, null, false, false, DateTime.UtcNow, NullLogger.Instance, Ct);
             Assert.Equal(carol.Id, user!.Id);
         }
 
@@ -514,7 +517,7 @@ public sealed class OidcTrustTests : IDisposable
         await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, carol.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
-                OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, false, DateTime.UtcNow, NullLogger.Instance, Ct));
+                OidcAccounts.FindOrLinkAsync(db, new OidcSettings(), "keycloak", Connection, "Keycloak", identity, null, false, false, DateTime.UtcNow, NullLogger.Instance, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 
@@ -523,7 +526,7 @@ public sealed class OidcTrustTests : IDisposable
         await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, dave.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
-                OidcAccounts.LinkToAsync(db, "keycloak", "Keycloak", identity with { Subject = "sub-dave" }, dave.Id, session, dave.SecurityStamp, DateTime.UtcNow, Ct));
+                OidcAccounts.LinkToAsync(db, "keycloak", Connection, "Keycloak", identity with { Subject = "sub-dave" }, dave.Id, session, dave.SecurityStamp, DateTime.UtcNow, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 

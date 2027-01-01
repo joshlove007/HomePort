@@ -16,9 +16,9 @@ internal static partial class ShipAccountSignIn
     // Longer than SHIP needs. When it takes longer still, the last good copy decides.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
-    /// <summary>The account of the person SHIP signed in, linked to this identity. Throws when they can't sign in.</summary>
+    /// <summary>The account of the person SHIP signed in, linked to this identity. Throws when they can't sign in, or the provider no longer has the <paramref name="connection"/> that answered.</summary>
     public static async Task<User> FindAsync(
-        IServiceProvider services, HomePortDb db, string providerId, OidcIdentity identity, DateTime now, CancellationToken cancellationToken)
+        IServiceProvider services, HomePortDb db, string providerId, string connection, OidcIdentity identity, DateTime now, CancellationToken cancellationToken)
     {
         await CheckProviderAsync(db, providerId, identity.Issuer, cancellationToken);
         var id = IdOf(identity);
@@ -38,6 +38,7 @@ internal static partial class ShipAccountSignIn
 
         await FollowAsync(services, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await OidcConnection.CheckAsync(db, providerId, connection, cancellationToken);
         var person = await db.ShipPeople.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
             ?? throw new OidcSignInException(!await db.ShipPeople.AnyAsync(cancellationToken)
                 ? $"HomePort couldn't read SHIP's people yet, so nobody can sign in with SHIP right now. An admin can get in with the Local account at {LocalAccount.SignInPath}."

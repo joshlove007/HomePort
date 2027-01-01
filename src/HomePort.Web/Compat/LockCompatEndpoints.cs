@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Plex;
 using HomePort.Web.Users;
@@ -54,7 +55,7 @@ internal static class LockCompatEndpoints
     }
 
     private static async Task<IResult> UnlockAsync(
-        HttpContext http, HomePortDb db, PasswordSignIn signIn, SignInHooks hooks, SignInThrottle throttle, SettingsStore settings, TimeProvider time, CancellationToken cancellationToken)
+        HttpContext http, HomePortDb db, PasswordSignIn signIn, SignInHooks hooks, SignInThrottle throttle, SettingsStore settings, ShipActivity activity, TimeProvider time, CancellationToken cancellationToken)
     {
         if (ScreenLock.LockedSessionId(http) is not { } sessionId)
         {
@@ -77,7 +78,7 @@ internal static class LockCompatEndpoints
         }
 
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (await PasswordChange.OfferAsync(db, user, ldap, cancellationToken) == PasswordChangeOffer.NoPassword || await Auth.ShipDirectory.ShipMode.FollowsAsync(db, user, cancellationToken))
+        if (await PasswordChange.OfferAsync(db, user, ldap, cancellationToken) == PasswordChangeOffer.NoPassword || await ShipMode.FollowsAsync(db, user, cancellationToken))
         {
             return OrganizrResponse.Error("This account has no password. Sign in again instead.", StatusCodes.Status409Conflict);
         }
@@ -98,8 +99,8 @@ internal static class LockCompatEndpoints
         // Read now, not before the password check: a directory bind can take a while, and the session may expire meanwhile.
         // The stamp the password was checked under must still hold, as for a sign-in (PasswordSignIn.CompleteAsync), and
         // an imported Organizr token's account must still be in the group the token was issued for (else it's revoked).
-        if (!await ScreenLock.SetAsync(db, sessionId, user.Id, locked: false, time.GetUtcNow().UtcDateTime, cancellationToken,
-                check.Stamp ?? check.User!.SecurityStamp, ScreenLock.LockedIssuedGroupId(http)))
+        if (!await activity.UnlockAsync(sessionId, () => ScreenLock.SetAsync(db, sessionId, user.Id, locked: false, time.GetUtcNow().UtcDateTime, cancellationToken,
+                check.Stamp ?? check.User!.SecurityStamp, ScreenLock.LockedIssuedGroupId(http))))
         {
             return OrganizrResponse.NotAuthorized();
         }

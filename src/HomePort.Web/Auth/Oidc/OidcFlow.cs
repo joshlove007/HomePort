@@ -69,6 +69,7 @@ internal static partial class OidcFlow
             StayOnError = options?.StayOnError == true,
             SecondStepFor = options?.SecondStepFor,
             SecondStepKey = options?.SecondStepKey,
+            Connection = OidcConnection.IdOf(provider),
         };
         pending.Save(http);
 
@@ -252,7 +253,8 @@ internal static partial class OidcFlow
         }
 
         var store = services.GetRequiredService<SettingsStore>();
-        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        var snapshot = await OidcSnapshot.ReadAsync(services, providerId, cancellationToken);
+        var config = snapshot.Config;
         var settings = config.Global;
         if (!config.IsUsable(providerId))
         {
@@ -262,14 +264,14 @@ internal static partial class OidcFlow
         var preset = OidcPresets.Find(providerId)!;
         var provider = config.GetProvider(providerId);
         var name = preset.NameFor(provider);
-        var redeemed = await RedeemAsync(http, config, preset, provider, pending, code);
+        var redeemed = await RedeemAsync(http, snapshot, preset, provider, pending, code);
         var (tokens, claims, identity) = (redeemed.Tokens, redeemed.Claims, redeemed.Identity);
         var db = services.GetRequiredService<HomePortDb>();
         var now = Now(http).UtcDateTime;
 
         if (pending.LinkUserId is { } linkUserId)
         {
-            return await AccountLinkEndpoints.AnsweredAsync(http, providerId, name, identity, linkUserId, pending.LinkTicket);
+            return await AccountLinkEndpoints.AnsweredAsync(http, providerId, name, identity, linkUserId, pending);
         }
 
         // What the provider says about the person's display name, principal name and addresses (the identity mapping).
@@ -305,12 +307,12 @@ internal static partial class OidcFlow
         }
 
         var user = following
-            ? await ShipAccountSignIn.FindAsync(services, db, providerId, identity, now, cancellationToken)
+            ? await ShipAccountSignIn.FindAsync(services, db, providerId, snapshot.Connection, identity, now, cancellationToken)
             : await OidcAccounts.FindOrLinkAsync(
-                db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken, onLinked: Announce);
+                db, settings, providerId, snapshot.Connection, name, accountIdentity, redeemed.MappedGroup, updateGroups: false, provider.LinkAdmins, now, accountsLogger, cancellationToken, onLinked: Announce);
         if (following)
         {
-            await services.GetRequiredService<ShipRoles>().RememberAsync(user!.Id, identity.Issuer, claims, cancellationToken);
+            await services.GetRequiredService<ShipRoles>().RememberAsync(user!.Id, providerId, snapshot.Connection, identity.Issuer, claims, cancellationToken);
         }
 
         // Asked in place of a HomePort code: only that person, signed in at SHIP just now with a second step, gets in with it.
@@ -336,7 +338,7 @@ internal static partial class OidcFlow
             ? newAccount!.GroupId
             : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
-            identity.Issuer, identity.Subject, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
+            identity.Issuer, identity.Subject, snapshot.Connection, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
         // An account found but not linked yet is an admin the provider may link, once the second step passes.
         var linkingAdmin = user is not null && !await db.ExternalLogins.AnyAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -420,7 +422,7 @@ internal static partial class OidcFlow
         if (user is null)
         {
             user = await OidcAccounts.CreateAsync(
-                db, settings, providerId, name, accountIdentity, redeemed.MappedGroup, newAccount!, now, LoggedOut(services, info, account), cancellationToken);
+                db, settings, providerId, snapshot.Connection, name, accountIdentity, redeemed.MappedGroup, newAccount!, now, LoggedOut(services, info, account), cancellationToken);
             stamp = user.SecurityStamp;
             RememberClaims(user);
         }
@@ -456,7 +458,8 @@ internal static partial class OidcFlow
     /// stamp must still be <paramref name="expectedStamp"/>
     /// (as when the sign-in or its two-factor challenge was checked), and the provider mustn't have logged it out meanwhile
     /// (<see cref="OidcRecentLogouts"/>, its sid or the person): both are checked before the mapping is saved and again
-    /// once the session exists, which is then revoked at once and false returned. Throws
+    /// once the session exists, which is then revoked at once and false returned. Nothing is saved once the provider has
+    /// another connection than the one that answered (<see cref="OidcConnection.CheckAsync"/>). Throws
     /// <see cref="OidcSignInException"/> when the account can't sign in any more, or the group it lands in needs a second
     /// step this sign-in didn't have.
     /// </summary>
@@ -472,15 +475,17 @@ internal static partial class OidcFlow
         var provider = config.GetProvider(info.ProviderId);
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
-        // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
-        Task<bool> MayFinishAsync() => ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken);
+
+        // HomePort started following SHIP meanwhile. An Admin is only linked by name when it doesn't.
+        async Task<bool> MayFinishAsync() =>
+            await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken);
         if (!await MayFinishAsync())
         {
             throw new OidcSignInException(EndedWhileFinishing);
         }
 
         var (group, stamp) = await OidcAccounts.RefreshAsync(
-            db, config.Global, info.ProviderId, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
+            db, config.Global, info.ProviderId, account.Connection, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut,
             // Only while the provider may still link admins.
             linkAdminVouched: provider.LinkAdmins ? account.LinkAdminVouched : null,
@@ -502,9 +507,10 @@ internal static partial class OidcFlow
             {
                 info.ApplyTo(session, now);
                 SignInProof.Began(session, user, now, code, provider.TwoFactorAcr);
-            });
-        // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that ran meanwhile
-        // can't have missed it.
+            },
+            check: () => OidcConnection.CheckAsync(db, info.ProviderId, account.Connection, cancellationToken));
+        // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that came
+        // meanwhile can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
         if (stampNow != expectedStamp || loggedOut() || !await MayFinishAsync())
         {
@@ -518,7 +524,7 @@ internal static partial class OidcFlow
         if (account.Attributes is { } attributes &&
             await IdentitySync.ApplyAsync(
                 services.GetRequiredService<IServiceScopeFactory>(), user.Id, info.ProviderId, new IdentityLink(info.ProviderId, account.Issuer, account.Subject), attributes,
-                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync)), cancellationToken) is { } snapshot)
+                services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync)), cancellationToken, account.Connection) is { } snapshot)
         {
             IdentitySync.Refresh(db, user, snapshot);
         }
@@ -543,9 +549,38 @@ internal static partial class OidcFlow
     /// Redeems the code and checks everything the provider sent: the ID token (signature against the pinned keys, issuer,
     /// audience, expiry, nonce), userinfo, and the groups (from Microsoft Graph when Entra's token has too many).
     /// Throws <see cref="OidcSignInException"/>, or <see cref="OidcProviderUnreachableException"/> when it's worth trying later.
+    /// It's an <see cref="OidcConnectionChangedException"/> whenever the provider's connection changed since <paramref name="pending"/>
+    /// began, whatever the old one answered.
     /// </summary>
-    internal static async Task<Redeemed> RedeemAsync(HttpContext http, OidcConfig config, OidcPreset preset, OidcProviderSettings provider, OidcPending pending, string code)
+    internal static async Task<Redeemed> RedeemAsync(HttpContext http, OidcSnapshot snapshot, OidcPreset preset, OidcProviderSettings provider, OidcPending pending, string code)
     {
+        if (pending.Connection != snapshot.Connection)
+        {
+            throw new OidcConnectionChangedException();
+        }
+
+        Task CheckConnectionAsync() =>
+            OidcConnection.CheckAsync(http.RequestServices.GetRequiredService<HomePortDb>(), preset.Id, snapshot.Connection, http.RequestAborted);
+        Redeemed redeemed;
+        try
+        {
+            redeemed = await AskAsync(http, snapshot, preset, provider, pending, code, CheckConnectionAsync);
+        }
+        catch (OidcSignInException exception) when (exception is not OidcConnectionChangedException)
+        {
+            // A refusal from a provider HomePort no longer uses says nothing about anybody.
+            await CheckConnectionAsync();
+            throw;
+        }
+
+        await CheckConnectionAsync();
+        return redeemed;
+    }
+
+    private static async Task<Redeemed> AskAsync(
+        HttpContext http, OidcSnapshot snapshot, OidcPreset preset, OidcProviderSettings provider, OidcPending pending, string code, Func<Task> checkConnection)
+    {
+        var config = snapshot.Config;
         var cancellationToken = http.RequestAborted;
         Task<OidcSender> WhoAsync() => OidcRefusals.WhoAsync(http, config, preset, provider);
         var client = Client(http);
@@ -573,8 +608,10 @@ internal static partial class OidcFlow
             ["client_id"] = clientId,
             ["code_verifier"] = pending.Verifier,
         };
-        await AddClientAuthenticationAsync(http, preset, provider, discovery, form);
+        AddClientAuthentication(http, preset, provider, snapshot.Secret, discovery, form);
 
+        // Once more before anything secret leaves: an address HomePort no longer uses doesn't get its old secret or the code either.
+        await checkConnection();
         var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
         await KnownIssuers.RememberAsync(http.RequestServices, http.RequestServices.GetRequiredService<HomePortDb>(), preset, provider, discovery.Issuer, cancellationToken);
@@ -613,7 +650,7 @@ internal static partial class OidcFlow
     /// Entra with a certificate signs a client assertion; a public client sends nothing (PKCE alone); otherwise the secret
     /// goes in the form (<c>client_secret_post</c>) if there is one.
     /// </summary>
-    private static async Task AddClientAuthenticationAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider, OidcDiscovery discovery, Dictionary<string, string> form)
+    private static void AddClientAuthentication(HttpContext http, OidcPreset preset, OidcProviderSettings provider, string? secret, OidcDiscovery discovery, Dictionary<string, string> form)
     {
         if (preset.IsEntra && provider.UsesCertificate)
         {
@@ -625,14 +662,7 @@ internal static partial class OidcFlow
             return;
         }
 
-        if (provider.IsPublicClient)
-        {
-            return;
-        }
-
-        var secrets = http.RequestServices.GetRequiredService<SecretStore>();
-        var fileReference = string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? null : provider.ClientSecretFile.Trim();
-        if (await secrets.ResolveAsync(OidcProviderSettings.SecretName(preset.Id), fileReference, http.RequestAborted) is { Length: > 0 } secret)
+        if (!provider.IsPublicClient && !string.IsNullOrEmpty(secret))
         {
             form["client_secret"] = secret;
         }
