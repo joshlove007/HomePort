@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using HomePort.Web.Dock;
 using HomePort.Web.Hosting;
 
 namespace HomePort.Tests;
@@ -7,6 +8,8 @@ public sealed class PublicSuffixListTests
 {
     // Pinned in src/HomePort.Web/Hosting/PublicSuffixes/README.md too; SHIP has the same file.
     private const string Sha256 = "7ecd6f01abce58910eafb7c4c6995ef2110c2bb1c492e25744cc0c9f4546d041";
+
+    private static readonly DateOnly Listed = new(2026, 12, 23);
 
     [Fact]
     public void The_list_is_the_pinned_file_unchanged()
@@ -110,9 +113,10 @@ public sealed class PublicSuffixListTests
     [InlineData("2026-12-23", "2027-06-20", "Current")]
     [InlineData("2026-12-23", "2027-06-21", "Old")]
     [InlineData("2026-12-23", "2027-12-22", "Old")]
-    [InlineData("2026-12-23", "2027-12-23", "Outdated")]
+    [InlineData("2026-12-23", "2027-12-23", "Old")]
+    [InlineData("2026-12-23", "2027-12-24", "Outdated")]
     [InlineData(null, "2026-12-23", "Outdated")]
-    public void A_list_is_old_after_180_days_and_outdated_after_a_year_or_without_a_date(string? date, string today, string age)
+    public void A_list_is_old_from_180_days_and_outdated_after_365_or_without_a_date(string? date, string today, string age)
     {
         var culture = System.Globalization.CultureInfo.InvariantCulture;
 
@@ -138,13 +142,48 @@ public sealed class PublicSuffixListTests
     [InlineData("https://a.b.kawasaki.jp", "https://c.b.kawasaki.jp", false)]
     [InlineData("https://a.city.kawasaki.jp", "https://b.city.kawasaki.jp", true)]
     [InlineData("https://home.example.com.", "https://ship.example.com", false)]
-    [InlineData("https://home.example.com.", "https://ship.example.com.", true)]
+    [InlineData("https://home.example.com.", "https://ship.example.com.", false)]
     [InlineData("http://home.example.com", "https://ship.example.com/", false)]
-    [InlineData("http://home.example.com", "http://ship.example.com/", true)]
+    [InlineData("http://home.example.com", "http://ship.example.com/", false)]
+    [InlineData("https://192.0.2.10", "https://192.0.2.10:8443", false)]
+    [InlineData("https://[2001:db8::1]", "https://[2001:db8::1]:8443", false)]
+    [InlineData("https://home", "https://home:8443", false)]
+    [InlineData("https://github.io", "https://github.io:8443", false)]
     [InlineData("https://192.168.1.10", "https://192.168.1.10.", false)]
     [InlineData("https://xn--bcher-kva.example", "https://shop.b\u00fccher.example", true)]
     public void The_same_pairs_are_one_site_as_in_SHIP(string host, string app, bool same) =>
-        Assert.Equal(same, HomePort.Web.Dock.DockSites.SameSite(new Uri(host), new Uri(app)));
+        Assert.Equal(same, DockSites.ForDocking(new Uri(app), new Uri(host), Listed, Listed) == DockSite.Same);
+
+    // What browsers do: status, badges and the request header go by this, whatever the docking question says.
+    [Theory]
+    [InlineData("https://home.example.com.", "https://ship.example.com.", "NoDomain")]
+    [InlineData("http://home.example.com", "http://ship.example.com", "NotHttps")]
+    [InlineData("https://192.0.2.10", "https://192.0.2.10:8443", "NoDomain")]
+    [InlineData("https://home", "https://home:8443", "NoDomain")]
+    [InlineData("https://github.io", "https://github.io:8443", "NoDomain")]
+    public void Browsers_say_one_site_where_docking_still_asks(string host, string app, string answer)
+    {
+        Assert.True(DockSites.SameSite(new Uri(host), new Uri(app)));
+        Assert.Equal(answer, DockSites.ForDocking(new Uri(app), new Uri(host), Listed, Listed).ToString());
+    }
+
+    [Fact]
+    public void An_old_list_warns_and_an_outdated_one_only_makes_docking_ask()
+    {
+        var (app, host) = (new Uri("https://ship.example.com"), new Uri("https://home.example.com"));
+
+        Assert.Null(DockSites.ListWarning(Listed, Listed.AddDays(179)));
+        Assert.Contains("getting old", DockSites.ListWarning(Listed, Listed.AddDays(180)), StringComparison.Ordinal);
+        Assert.Contains("getting old", DockSites.ListWarning(Listed, Listed.AddDays(365)), StringComparison.Ordinal);
+        Assert.Contains("out of date", DockSites.ListWarning(Listed, Listed.AddDays(366)), StringComparison.Ordinal);
+        Assert.Contains("out of date", DockSites.ListWarning(null, Listed), StringComparison.Ordinal);
+
+        Assert.Equal(DockSite.Same, DockSites.ForDocking(app, host, Listed, Listed.AddDays(365)));
+        Assert.Equal(DockSite.Unknown, DockSites.ForDocking(app, host, Listed, Listed.AddDays(366)));
+        Assert.Equal(DockSite.Unknown, DockSites.ForDocking(app, host, null, Listed));
+        // Two sites are two sites, however old the list is.
+        Assert.Equal(DockSite.Different, DockSites.ForDocking(new Uri("https://ship.example.net"), host, Listed, Listed.AddDays(366)));
+    }
 
     [Theory]
     [InlineData("alice.duckdns.org", "bob.duckdns.org", "duckdns.org")]

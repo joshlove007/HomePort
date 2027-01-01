@@ -26,10 +26,14 @@
             {
                 <div class="mt-1"><span class="hp-chip hp-chip-warning">Weaker isolation</span> HomePort's sign-in still reaches this app's address (the cookie domain on Address and network).</div>
             }
-            @if (_snapshot is { SameSiteRequired: true } && !DockSites.SameSite(new Uri(dock.Origin), Host))
+            @if (_snapshot is { SameSiteRequired: true } && SiteOf(dock.Origin) is var site and not DockSite.Same)
             {
                 <div class="mt-1">
-                    @if (PublicSuffixList.Default.SharedParent(new Uri(dock.Origin).HostName(), HostName) is { } parent)
+                    @if (site != DockSite.Different)
+                    {
+                        <text>@NotSure(site, _snapshot.Name),</text>
+                    }
+                    else if (PublicSuffixList.Default.SharedParent(new Uri(dock.Origin).HostName(), HostName) is { } parent)
                     {
                         <text>This app and HomePort are both under @parent, which many people share. Browsers treat them as different sites,</text>
                     }
@@ -37,12 +41,17 @@
                     {
                         <text>Browsers treat this app and HomePort as different sites,</text>
                     }
-                    so people may need "Open in a new window" to sign in. To fix that, put both under one domain of your own, with https.
+                    so people may need "Open in a new window" to sign in.
+                    @(site == DockSite.Unknown ? "Updating HomePort fixes that." : "To fix that, put both under one domain of your own, with https.")
                 </div>
             }
             @if (dock.Gated)
             {
                 <div class="mt-1"><span class="hp-chip hp-chip-warning">Gated</span> HomePort serves this app through its own gate and can see everything it shows.</div>
+            }
+            @if (IsAdmin && ListWarning is { } oldList)
+            {
+                <div class="mt-1 mud-text-secondary">@oldList</div>
             }
             @if (_gatePause is { } gatePause)
             {
@@ -186,10 +195,15 @@
                     <p class="hp-choice-hint mb-0">Not grantable, so ignored: @string.Join(", ", ignored).</p>
                 }
             </fieldset>
-            @if (manifest.SameSiteRequired && !_sameSite)
+            @if (manifest.SameSiteRequired && _site != DockSite.Same)
             {
                 <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true">
-                    @if (PublicSuffixList.Default.SharedParent(AppHost, HostName) is { } parent)
+                    @if (_site != DockSite.Different)
+                    {
+                        <text>@NotSure(_site, manifest.Name), so people may need "Open in a new window" to sign in.
+                        @(_site == DockSite.Unknown ? null : "Names under a domain of your own with https work best, for example https://home.example.com and https://ship.example.com.")</text>
+                    }
+                    else if (PublicSuffixList.Default.SharedParent(AppHost, HostName) is { } parent)
                     {
                         <text>HomePort and @manifest.Name are both under <strong>@parent</strong>, which many people share (it's on the Public Suffix List, like a dynamic DNS service).
                         Browsers treat them as different sites, so people will need "Open in a new window" to sign in.
@@ -202,6 +216,10 @@
                     }
                 </MudAlert>
                 <MudCheckBox T="bool" @bind-Value="_otherSiteAccepted" Dense="true" Color="Color.Primary" Label="@($"Dock {manifest.Name} anyway")" />
+            }
+            @if (IsAdmin && ListWarning is { } oldList)
+            {
+                <p class="hp-choice-hint mb-0">@oldList</p>
             }
             @if (_cookies.Count > 0 && _gate?.Gated != true)
             {
@@ -379,7 +397,7 @@
     private static IEnumerable<DockChoice> OfferedSurfaces(DockManifest manifest) =>
         manifest.Capabilities.Contains("surfaces") ? DockGrants.Surfaces.Where(c => manifest.Surfaces.Any(s => s.Name == c.Token)) : [];
     private IReadOnlyList<ReachingCookie> _cookies = [];
-    private bool _sameSite;
+    private DockSite _site;
     private bool _otherSiteAccepted;
     private bool _acceptCookies;
     private bool _gatedAcknowledged;
@@ -392,6 +410,19 @@
     private string HostOrigin => DockRules.Origin(Host);
 
     private string HostName => Host.HostName();
+
+    private DateOnly Today => DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime);
+
+    private string? ListWarning => DockSites.ListWarning(PublicSuffixList.Date, Today);
+
+    private DockSite SiteOf(string origin) => DockSites.ForDocking(new Uri(origin), Host, PublicSuffixList.Date, Today);
+
+    private static string NotSure(DockSite site, string name) => site switch
+    {
+        DockSite.NotHttps => $"{name} and HomePort don't use https",
+        DockSite.NoDomain => $"{name} and HomePort aren't on names under a domain of your own",
+        _ => $"HomePort can't tell whether {name} shares a site with it, because its list of shared domain names is out of date",
+    };
 
     private string AppHost => _manifest is null ? string.Empty : new Uri(_manifest.Origin).HostName();
 
@@ -410,7 +441,7 @@
         : _hostProblem is not null ? $"Open HomePort at {HostOrigin} to dock {manifest.Name}."
         : _gate is not null && DockGate.Refusal(_gate, manifest, true) is not null ? $"{manifest.Name} can't be docked as it is: see the message above."
         : _gate?.Gated == true && !_gatedAcknowledged ? $"First tick \u201cI understand that HomePort can see everything {manifest.Name} shows\u201d above."
-        : manifest.SameSiteRequired && !_sameSite && !_otherSiteAccepted ? $"First tick \u201cDock {manifest.Name} anyway\u201d above."
+        : manifest.SameSiteRequired && _site != DockSite.Same && !_otherSiteAccepted ? $"First tick \u201cDock {manifest.Name} anyway\u201d above."
         : _gate?.Gated != true && _cookies.Any(c => c.SignIn) && !_acceptCookies ? $"First tick the box above that accepts that {manifest.Name} receives HomePort sign-ins."
         : null;
 
@@ -657,7 +688,7 @@
     {
         _manifest = manifest;
         _manifestFor = address;
-        _sameSite = DockSites.SameSite(new Uri(manifest.Origin), Host);
+        _site = SiteOf(manifest.Origin);
         _gate = await DockGate.ReadAsync(services, new Uri(manifest.Origin), Host, CancellationToken.None);
         _cookies = _gate.Gated ? [] : await DockSites.ReachingCookiesAsync(services, AppHost, CancellationToken.None);
         _hostProblem = Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var configured) &&

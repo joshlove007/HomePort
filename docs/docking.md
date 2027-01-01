@@ -19,6 +19,8 @@ Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-D
   "Open in a new window". Two names under a dynamic DNS provider's domain, such as `duckdns.org` or `synology.me`, are two
   sites: many people share those. HomePort goes by the same list as browsers
   (the Public Suffix List), so names under a shared parent that isn't on it, such as `cloudapp.azure.com`, count as one site.
+  The list comes with HomePort: after 180 days without an update, an Admin reads in the tab's dock settings that
+  it's getting old. After a year HomePort asks before docking an app that needs the same site. Docked apps go on working.
 - **Check `HomePort__CookieDomain`.** If it covers the app's address (for example `.example.com` while the app is
   `ship.example.com`), browsers would also send the app HomePort's sign-in cookies. HomePort lists them when you dock,
   and you either narrow the cookie domain or accept "weaker isolation" for that app. The tab then shows

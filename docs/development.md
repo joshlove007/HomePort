@@ -1075,7 +1075,9 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   gated acknowledgement. Cookie scope (`DockSites.ReachingCookiesAsync`): anything on
   `HomePort__CookieDomain` that covers the app's host is listed, and a HomePort sign-in among it needs the admin's
   "weaker isolation" acceptance. Same site is what browsers make of it, by the public suffix
-  list in `src/HomePort.Web/Hosting/PublicSuffixes` (its README says how to update it). Gated docking and a cookie domain from
+  list in `src/HomePort.Web/Hosting/PublicSuffixes` (its README says how to update it). The question before docking and
+  the hint on a docked tab go by the spec's stricter rule (`DockSites.ForDocking`: both https, a domain of somebody's own, a list
+  of at most 365 days); nothing else depends on the list's age. Gated docking and a cookie domain from
   before HomePort had the list go on.
   The pairing URL also carries the ticked browser features (`permissions`, 1.1). One app per origin
   (`DockApps.ConflictAsync`, checked when the editor looks, at Start, and again inside Finish's transaction): another

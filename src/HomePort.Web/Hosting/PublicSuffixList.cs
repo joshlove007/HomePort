@@ -10,7 +10,7 @@ internal enum PublicSuffixListAge
     /// <summary>From 180 days: an Admin should hear about it.</summary>
     Old,
 
-    /// <summary>From 365 days, or nobody knows.</summary>
+    /// <summary>After more than 365 days, or nobody knows.</summary>
     Outdated,
 }
 
@@ -45,7 +45,7 @@ internal sealed class PublicSuffixList
     public static PublicSuffixListAge AgeOf(DateOnly? date, DateOnly today) => date is not { } day ? PublicSuffixListAge.Outdated
         : (today.DayNumber - day.DayNumber) switch
         {
-            >= 365 => PublicSuffixListAge.Outdated,
+            > 365 => PublicSuffixListAge.Outdated,
             >= 180 => PublicSuffixListAge.Old,
             _ => PublicSuffixListAge.Current,
         };
