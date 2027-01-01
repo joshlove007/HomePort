@@ -400,6 +400,8 @@ h1:focus {
   margin: 0;
 }
 
+.hp-dock-surface:not([data-frame-hint="forgotten"]) .hp-dock-surface-pair,
+.hp-dock-surface[data-dock-trying] .hp-dock-surface-pair,
 .hp-dock-surface:not([data-state="nohello"]) .hp-dock-surface-ways {
   display: none;
 }
@@ -495,6 +497,21 @@ h1:focus {
 
 .hp-dock-status-note {
   margin: 0;
+}
+
+/* The app offers no second factor at all: one warning on its own line, in the chips' warning colour. */
+.hp-dock-status-mfa {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid #d97706;
+  border-radius: 4px;
+  background: color-mix(in srgb, #d97706 12%, transparent);
+  font-size: .875rem;
+}
+
+.hp-dock-status-mfa a {
+  text-decoration: underline;
 }
 
 /* A docked app's page after its name (js/dock-ui.js): quieter than the name, cut first when room runs out. */
@@ -1721,6 +1738,13 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   gap: 6px;
 }
 
+/* With "Pair again" beside it, opening the app elsewhere is the second choice. */
+.hp-pane-actions .hp-button:not([hidden]) + [data-hp-pane-newwindow] {
+  border: 1px solid var(--hp-border);
+  background: none;
+  color: var(--hp-text);
+}
+
 .hp-button .hp-newwindow {
   color: inherit;
 }
@@ -1763,6 +1787,7 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 }
 
 .hp-link-button[hidden],
+.hp-pane-actions .hp-button[hidden],
 .hp-pane-failed .hp-button-outlined[hidden],
 .hp-pane[data-reason="insecure"] [data-hp-retry],
 .hp-pane[data-reason="homeport"] .hp-pane-card [data-hp-pane-newwindow] {

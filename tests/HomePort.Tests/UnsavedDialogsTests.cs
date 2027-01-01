@@ -1,6 +1,7 @@
 using HomePort.Web.Components.Admin;
 using OwnWaters.UI.Theme;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Routing;
 using MudBlazor;
 
 namespace HomePort.Tests;
@@ -64,6 +65,23 @@ public sealed class UnsavedDialogsTests
         Assert.Empty(lab.Questions);
     }
 
+    [Theory]
+    [InlineData(true, true, false, true, 1)]
+    [InlineData(true, true, true, false, 1)]
+    [InlineData(true, false, false, true, 0)]
+    [InlineData(false, true, false, true, 0)]
+    public async Task A_link_inside_the_dialog_asks_before_edits_go_and_Back_doesnt(bool link, bool edited, bool keep, bool leaves, int questions)
+    {
+        var lab = new Lab();
+        var context = new LocationChangingContext { TargetLocation = "/admin/tabs?edit=7&pair=again", IsNavigationIntercepted = link };
+
+        var left = UnsavedDialogs.MayLeaveAsync(lab.Dialogs, new Editor { HasUnsavedEdits = edited }, context);
+        Assert.Equal(questions, lab.Questions.Count);
+        lab.Questions.ForEach(question => question.Dismiss(keep ? DialogResult.Cancel() : DialogResult.Ok(true)));
+
+        Assert.Equal(leaves, await left);
+    }
+
     [Fact]
     public void An_optional_field_typed_in_and_emptied_again_is_no_edit()
     {
@@ -117,6 +135,8 @@ public sealed class UnsavedDialogsTests
         }
 
         public TestNavigation Navigation { get; } = new();
+
+        public IDialogService Dialogs => _dialogs;
 
         public List<IDialogReference> Questions { get; } = [];
 

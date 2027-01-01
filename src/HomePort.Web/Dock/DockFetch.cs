@@ -45,6 +45,9 @@ internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : cla
     /// <summary>The app answered and said no (framing refused), as opposed to no usable answer at all.</summary>
     public bool Refused { get; init; }
 
+    /// <summary>The app's own page names who may show it, and HomePort isn't one of them: a stricter <see cref="Refused"/>, never from X-Frame-Options or an error page alone.</summary>
+    public bool LeavesHostOut { get; init; }
+
     /// <summary>For a look at an address: what kind of nothing it found.</summary>
     public DockMiss Miss { get; init; }
 
@@ -273,15 +276,24 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         return new(null, "The app redirected too many times while HomePort checked it.");
     }
 
+    /// <summary>
+    /// Whether <paramref name="check"/> shows that the docked <paramref name="app"/> no longer knows HomePort: its page leaves
+    /// HomePort out, and the app itself is there. A page in its place (maintenance, a proxy's default site) has no manifest of its.
+    /// </summary>
+    public async Task<bool> ForgotAsync(DockFetchResult<DockFraming> check, DockApp app, DockManifest manifest, Uri host, CancellationToken cancellationToken) =>
+        check.LeavesHostOut && (await ManifestAsync(new Uri(app.ManifestBase ?? app.Origin), host, cancellationToken)).Value?.Id == manifest.Id;
+
     /// <summary>What a page's headers say about being framed by <paramref name="host"/>: allowed only by an explicit CSP <c>frame-ancestors</c>.</summary>
     internal static DockFetchResult<DockFraming> Judge(HttpResponseMessage response, Uri app, Uri host)
     {
         var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
         var lists = FrameCheck.FrameAncestors(policies);
-        if (lists.Count == 0 && (int)response.StatusCode >= 500)
+        if (!response.IsSuccessStatusCode && (lists.Count == 0 || !lists.All(sources => FrameCheck.SourcesAllow(sources, app, host))))
         {
-            // An error page, often a reverse proxy's while the app is down: it says nothing about the pairing.
-            return new(null, $"{app.HostName()} isn't answering right now (error {(int)response.StatusCode}). Try again in a moment.") { Miss = DockMiss.Unreachable };
+            // An error page, often a reverse proxy's (with its own headers) while the app is down: it says nothing about the pairing.
+            return new(null, (int)response.StatusCode >= 500
+                ? $"{app.HostName()} isn't answering right now (error {(int)response.StatusCode}). Try again in a moment."
+                : $"{app.HostName()} answered with error {(int)response.StatusCode} instead of its page, so HomePort can't tell whether it may show it. Check that the app is running, then try again.") { Miss = DockMiss.Unreachable };
         }
 
         if (lists.Count == 0)
@@ -295,7 +307,11 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         if (!lists.All(sources => FrameCheck.SourcesAllow(sources, app, host)))
         {
-            return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.") { Refused = true };
+            return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.")
+            {
+                Refused = true,
+                LeavesHostOut = true,
+            };
         }
 
         // Allowed, but maybe by a wildcard that lets any site show it.

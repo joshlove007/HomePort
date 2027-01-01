@@ -9,8 +9,10 @@
 //   badge     { badge: { count?, tone, label, reason? } | null }.  results   { requestId, query, items: [{ kind, label, detail?, path }], late? }.
 //   shortcut  Ctrl+K inside the app, while its frame has focus.  reset     a new document: forget sections and badge.
 //   open      { path }: a card is about to open that page in the app's tab.
+//   forgotten the app no longer knows HomePort (Dock/DockKnown.cs), after a nohello.  known  it does (again), it told the server.
 //   nohello   no hello within 4 s of the frame's load (again after each try that fails, see "Trying again").
 // API (window.HomePortDock): docked(pane), state(pane), granted(pane, token), navigate(pane, path), search(query),
+//   refusal(pane), clearRefusal(pane), recheck(pane): see "What is known against showing it".
 //   leaveAlone(pane), loadAgain(frame, url), dropQueued(), cancelSearch(), searchPanes(), searchLimits(pane), cleanPath(path, origin), cleanText(text, limit).
 (() => {
   'use strict';
@@ -158,6 +160,8 @@
         noLoad: 0,
         // Trying again: null, or { tries, timer, due, over, loading, at }.
         retry: null,
+        // Counts the times somebody gave the frame an address, so an answer about an earlier one is dropped.
+        starts: 0,
         // Since the frame got its address: it said hello, or somebody clicked into it.
         spoke: false,
         touched: false,
@@ -240,6 +244,12 @@
     }
     s.spoke = true;
     forgetTries(pane);
+    // The app itself says it works. The server asks it too before it drops what it kept.
+    if (refusal(pane)) {
+      clearRefusal(pane);
+      questions.delete(pane.dataset.tabId);
+      askKnown(pane.dataset.tabId);
+    }
     s.version = Math.max(...common);
     s.name = cleanText(app.name, 120);
     s.granted = s.allowed.filter(token => offered.includes(token));
@@ -468,6 +478,22 @@
     handlers[data.type](pane, data, s);
   });
 
+  // --- What is known against showing it ---------------------------------------------------------------------------
+  // One mark, data-frame-hint, for a tab's pane and a card: "blocked" (the server's, from a frame check) or "forgotten"
+  // (the app no longer knows HomePort; the server's, or setForgotten's). It stays through reloads, closing the tab, and
+  // Try again, until clearRefusal: the app says hello, or a check finds it's fine. Everything else, portal.js too, only
+  // asks refusal().
+  const refusal = pane => pane.dataset.frameHint || null;
+  const isForgotten = pane => refusal(pane) === 'forgotten';
+  const setForgotten = pane => {
+    pane.dataset.frameHint = 'forgotten';
+    giveUp(pane);
+    emit(pane, 'forgotten', {});
+  };
+  const clearRefusal = pane => {
+    delete pane.dataset.frameHint;
+  };
+
   // --- Trying again -----------------------------------------------------------------------------------------------
   // An app that restarts answers nobody for a moment, and the frame keeps whatever came instead. A few tries, further
   // and further apart, load it again: only while the page is looked at, sooner when somebody comes back to it or the
@@ -479,7 +505,7 @@
     if (isSurface(pane)) {
       pane.dataset.state = 'nohello';
       const said = pane.querySelector('[data-dock-said]');
-      const text = trying ? said?.dataset.trying : said?.dataset.gaveUp;
+      const text = trying ? said?.dataset.trying : isForgotten(pane) ? said?.dataset.forgotten : said?.dataset.gaveUp;
       // Only a change is written, so a screen reader hears it once and not at every try.
       if (said && said.textContent !== text) {
         said.textContent = text;
@@ -616,6 +642,52 @@
     }
   };
 
+  // HomePort's server can ask the app itself whether it still knows HomePort: "known", "forgotten", or anything else for no
+  // clear answer. Several cards of one app share a question.
+  const KNOWN_MS = 5000;
+  const questions = new Map();
+  const askKnown = id => {
+    const last = questions.get(id);
+    if (last && performance.now() - last.at < KNOWN_MS) {
+      return last.answer;
+    }
+    const answer = fetch(`/api/dock/${encodeURIComponent(id)}/known`, { method: 'GET', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(response => (response?.ok ? response.json() : null))
+      .then(body => body?.state)
+      .catch(() => null);
+    questions.set(id, { at: performance.now(), answer });
+    return answer;
+  };
+  const foundKnown = pane => {
+    clearRefusal(pane);
+    emit(pane, 'known', {});
+  };
+  // For a pane that came with the mark: the app may have been paired again since.
+  const recheck = pane => askKnown(pane.dataset.tabId).then(known => {
+    if (known === 'known' && isForgotten(pane)) {
+      foundKnown(pane);
+    }
+  });
+  // Why no hello came. When the app forgot HomePort, trying again won't help, so that ends.
+  const askWhy = pane => {
+    const s = state(pane);
+    const { starts } = s;
+    if (!pane.dataset.tabId) {
+      return;
+    }
+    askKnown(pane.dataset.tabId).then(known => {
+      // Meanwhile it said hello, or somebody started over.
+      if (s.starts !== starts || s.welcomed || !s.retry || s.retry.loading) {
+        return;
+      }
+      if (known === 'forgotten') {
+        setForgotten(pane);
+      } else if (known === 'known' && isForgotten(pane)) {
+        foundKnown(pane);
+      }
+    });
+  };
+
   const noHello = pane => {
     const s = state(pane);
     clearTimeout(s.noHello);
@@ -634,6 +706,7 @@
     }
     emit(pane, 'reset', {});
     emit(pane, 'nohello', {});
+    askWhy(pane);
   };
 
   // A frame that somebody else gave an address (the tab was opened, reloaded or closed, a card was drawn): a new start.
@@ -644,6 +717,7 @@
       return;
     }
     forgetTries(pane);
+    s.starts += 1;
     s.spoke = false;
     s.touched = false;
     s.byItself = false;
@@ -658,10 +732,11 @@
   };
 
   // Somebody or the network came back. After the last try, one more each time, without a word unless it works; for a tab
-  // only with the network, since what its frame shows may be a page somebody is reading.
+  // only with the network, since what its frame shows may be a page somebody is reading. Not for an app that no longer
+  // knows HomePort: that only changes when somebody pairs them again, so it waits for Try again.
   const cameBack = event => hosts().forEach(pane => {
     const { retry } = state(pane);
-    if (retry && !retry.loading && (!retry.over || isSurface(pane) || event.type === 'online') && (retry.due || performance.now() - retry.at >= RETRY_GAP_MS) && mayTry(pane)) {
+    if (retry && !(retry.over && isForgotten(pane)) && !retry.loading && (!retry.over || isSurface(pane) || event.type === 'online') && (retry.due || performance.now() - retry.at >= RETRY_GAP_MS) && mayTry(pane)) {
       tryNow(pane);
     }
   });
@@ -906,6 +981,9 @@
     granted: grantedTo,
     navigate,
     leaveAlone,
+    refusal,
+    clearRefusal,
+    recheck,
     // For any tab's frame. The address may stay the same, which nobody else would notice as a new start.
     loadAgain: (frame, url) => {
       loadAgain(frame, url);
