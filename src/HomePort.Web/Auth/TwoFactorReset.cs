@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 
@@ -43,6 +44,11 @@ internal static class TwoFactorReset
                 {
                     return Results.Text(error.Message, statusCode: error.Status);
                 }
+            }
+
+            if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+            {
+                return Results.Text(SaveCheck.PageMessage, statusCode: gone.Status);
             }
 
             return await ResetAsync(db, secrets, time, id, caller, http.RequestAborted) ? Results.NoContent() : Results.NotFound();

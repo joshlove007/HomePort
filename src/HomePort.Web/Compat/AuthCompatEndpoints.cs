@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
@@ -141,6 +142,11 @@ internal static class AuthCompatEndpoints
 
     private static async Task<IResult> RevokeAsync(string id, HttpContext http, HomePortDb db, CancellationToken cancellationToken)
     {
+        if (await SaveCheck.RefusalAsync(db, cancellationToken) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         if (CurrentUser.From(http).Id is { } userId)
         {
             var sessionIds = await db.Sessions.Where(s => s.UserId == userId && !s.Revoked).Select(s => s.Id).ToListAsync(cancellationToken);

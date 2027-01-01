@@ -149,6 +149,11 @@ internal static partial class PlexSsoEndpoints
             return Results.Unauthorized();
         }
 
+        if (await SaveCheck.RefusalAsync(db, cancellationToken) is not null)
+        {
+            return ToSignIn();
+        }
+
         var name = PlexSsoSettings.TokenSecretName(userId);
         if (await db.Secrets.AnyAsync(s => s.Name == name, cancellationToken))
         {

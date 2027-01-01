@@ -8,14 +8,18 @@ namespace HomePort.Web.Admin;
 
 /// <summary>
 /// Whether the caller of the request that is running may still make its change: asked under the write lock by
-/// <see cref="AdminWrite"/>, and by the few changes with a transaction of their own, and once a body has arrived
-/// (<see cref="RequestBody"/>). A token must still work (as <see cref="ApiTokenAuth"/> checks it) with the scopes and owner
-/// limit it came with, the Organizr API key must still be the install's, and a person's session must still be active in a
+/// <see cref="AdminWrite"/>, by the few changes with a transaction of their own, just before one that isn't in the database
+/// (a file, another app), and once a body has arrived (<see cref="RequestBody"/>). A token must still work (as <see cref="ApiTokenAuth"/> checks it) with the scopes and owner
+/// limit it came with, the Organizr API key must still be the install's (and a session sent along still active, because the
+/// request acts as its person), and a person's session must still be active in a
 /// group at least as high. Null outside a request (the command line, background work) and for somebody not signed in. A
 /// page's own connection asks for itself (<c>AdminPage.ResolveCallerAsync</c>).
 /// </summary>
 internal static class SaveCheck
 {
+    /// <summary>The refusal in words, for HomePort's own pages.</summary>
+    public const string PageMessage = "You're signed out or your group changed, so nothing was changed. Reload the page.";
+
     private const string RefusedItem = "homeport:refused-at-save";
 
     /// <summary>The refusal for the request running on this flow; null when its change may go on.</summary>
@@ -58,20 +62,23 @@ internal static class SaveCheck
                 : AdminError.NotAuthorized;
         }
 
+        var person = CurrentUser.From(http);
         if (ApiTokenScopes.IsApiRequest(http) && CompatSession.IsApiKey(http))
         {
-            return await CompatSession.IsStillApiKeyAsync(http, cancellationToken) ? null : AdminError.NotAuthorized;
+            // The key gives the level, a session that came along the person: their own account, and the name in the audit log.
+            return await CompatSession.IsStillApiKeyAsync(http, cancellationToken) && (!person.IsSignedIn || await ActiveAsync(db, person, now, cancellationToken) is not null)
+                ? null
+                : AdminError.NotAuthorized;
         }
 
-        var person = CurrentUser.From(http);
         if (!person.IsSignedIn)
         {
             return null;
         }
 
-        var active = person.SessionId is { } id ? await Sessions.FindActiveAsync(db, id, now, cancellationToken) : null;
+        var active = await ActiveAsync(db, person, now, cancellationToken);
         var onAdminApi = http.GetEndpoint()?.Metadata.GetMetadata<AdminApiAccess>() is not null;
-        return active is null || active.UserId != person.Id
+        return active is null
             ? onAdminApi ? new AdminError(StatusCodes.Status401Unauthorized, "Your session has ended, so nothing was changed. Sign in again.", Code: "auth.required") : AdminError.NotAuthorized
             : !GroupLevels.Allows(active.GroupId, person.GroupId)
                 ? onAdminApi ? new AdminError(StatusCodes.Status403Forbidden, "Your group changed, so nothing was changed. Try again.", Code: "auth.level") : AdminError.NotAuthorized
@@ -80,6 +87,10 @@ internal static class SaveCheck
 
     /// <summary>A Blazor page's connection: it lasts longer than any answer, and each change there checks its own caller.</summary>
     internal static bool IsPageConnection(HttpContext http) => http.Request.Path.StartsWithSegments("/_blazor");
+
+    /// <summary>The person's session, when it still works and is still theirs.</summary>
+    private static async Task<Sessions.ActiveSession?> ActiveAsync(HomePortDb db, CurrentUser person, DateTime now, CancellationToken cancellationToken) =>
+        person.SessionId is { } id && await Sessions.FindActiveAsync(db, id, now, cancellationToken) is { } active && active.UserId == person.Id ? active : null;
 
     private static async Task<AdminError?> TokenRefusalAsync(
         HttpContext http, HomePortDb db, int id, IEnumerable<string> scopes, ItemOwner? ownerScope, DateTime now, CancellationToken cancellationToken)

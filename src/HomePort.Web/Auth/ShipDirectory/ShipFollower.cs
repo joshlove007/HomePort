@@ -64,7 +64,7 @@ internal static class ShipFollower
             return;
         }
 
-        await AdminWrite.RunAsync(db, async () =>
+        await AdminWrite.RunUpkeepAsync(db, async () =>
         {
             if (!await IsOnAsync())
             {

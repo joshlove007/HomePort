@@ -67,7 +67,7 @@ internal sealed class RequestBody(HttpContext http, Stream inner, TimeSpan? limi
         }
         else
         {
-            await Results.Text("You're signed out or your group changed, so nothing was changed. Reload the page.", statusCode: Refusal!.Status).ExecuteAsync(http);
+            await Results.Text(SaveCheck.PageMessage, statusCode: Refusal!.Status).ExecuteAsync(http);
         }
     }
 

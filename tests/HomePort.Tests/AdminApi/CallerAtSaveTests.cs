@@ -27,7 +27,7 @@ public sealed class HalfwayFixture : IDisposable
         TestServices = services =>
         {
             services.AddTransient<IStartupFilter>(_ => new Filter(this));
-            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(new Transactions(this)));
+            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(new Transactions(this), new SessionReads(this)));
         },
     };
 
@@ -39,7 +39,26 @@ public sealed class HalfwayFixture : IDisposable
     /// <summary>Runs once, just before the next write transaction takes the lock.</summary>
     public Func<Task>? BeforeLock { get; set; }
 
+    /// <summary>Runs once, just before a request that is past signing in looks at its session again.</summary>
+    public Func<Task>? BeforeCheck { get; set; }
+
     public void Dispose() => Factory.Dispose();
+
+    private sealed class SessionReads(HalfwayFixture fixture) : DbCommandInterceptor
+    {
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (fixture.BeforeCheck is { } before && command.CommandText.Contains("FROM \"Sessions\"", StringComparison.Ordinal) &&
+                new HttpContextAccessor().HttpContext?.User.Identity?.IsAuthenticated == true)
+            {
+                fixture.BeforeCheck = null;
+                await before();
+            }
+
+            return result;
+        }
+    }
 
     private sealed class Transactions(HalfwayFixture fixture) : DbTransactionInterceptor
     {

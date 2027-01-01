@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.Features;
@@ -105,6 +106,16 @@ internal static class AvatarEndpoints
         var current = caller.Id is { } id
             ? await db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => new { u.Id, u.Username, u.Image }).FirstOrDefaultAsync(cancellationToken)
             : null;
+        if (await SaveCheck.RefusalAsync(db, cancellationToken) is { } gone)
+        {
+            if (reference is not null)
+            {
+                files.Delete(reference);
+            }
+
+            return Results.Text(SaveCheck.PageMessage, statusCode: gone.Status);
+        }
+
         var changed = current is null
             ? 0
             : await db.Users.Where(u => u.Id == current.Id && u.Image == current.Image).ExecuteUpdateAsync(u => u.SetProperty(x => x.Image, reference), cancellationToken);

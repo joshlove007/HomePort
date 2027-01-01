@@ -83,8 +83,17 @@ internal static class ChatRules
             Username = await NameOfAsync(db, caller, cancellationToken),
             Text = cleaned,
         };
-        db.ChatMessages.Add(message);
-        await db.SaveChangesAsync(cancellationToken);
+        var error = await AdminWrite.RunAsync(db, async () =>
+        {
+            db.ChatMessages.Add(message);
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return (null, error);
+        }
+
         services.GetRequiredService<ChatHub>().Publish(new ChatEvent("message", View(message)));
         return (message, null);
     }
@@ -97,16 +106,25 @@ internal static class ChatRules
         }
 
         var db = services.GetRequiredService<HomePortDb>();
-        if (await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == id, cancellationToken) is not { } message)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return new AdminError(StatusCodes.Status404NotFound, "That message is gone already");
+            if (await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == id, cancellationToken) is not { } message)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "That message is gone already");
+            }
+
+            db.ChatMessages.Remove(message);
+            // Never the text: it's someone else's words.
+            AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "chat.delete",
+                string.Create(CultureInfo.InvariantCulture, $"Chat message {message.Id} by '{message.Username}' from {message.Time:yyyy-MM-dd HH:mm} UTC"));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (error is not null)
+        {
+            return error;
         }
 
-        db.ChatMessages.Remove(message);
-        // Never the text: it's someone else's words.
-        AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "chat.delete",
-            string.Create(CultureInfo.InvariantCulture, $"Chat message {message.Id} by '{message.Username}' from {message.Time:yyyy-MM-dd HH:mm} UTC"));
-        await db.SaveChangesAsync(cancellationToken);
         services.GetRequiredService<ChatHub>().Publish(new ChatEvent("delete", new { id }));
         return null;
     }

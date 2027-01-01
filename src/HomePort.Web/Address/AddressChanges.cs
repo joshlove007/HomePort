@@ -182,7 +182,7 @@ internal sealed partial class AddressChanges(
             await using (var scope = scopes.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-                await AdminWrite.RunAsync(db, async () =>
+                await AdminWrite.RunUpkeepAsync(db, async () =>
                 {
                     var (settings, _, _) = await AddressSettings.ReadAsync(db, CancellationToken.None);
                     if (settings.Pending is { Extended: false } pending && pending.Id == change.Id && pending.Id != _undone && !Expired(pending))
@@ -432,7 +432,7 @@ internal sealed partial class AddressChanges(
     internal static async Task UndoExpiredAsync(IServiceProvider services, string id, DateTime now, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
-        await AdminWrite.RunAsync(db, async () =>
+        await AdminWrite.RunUpkeepAsync(db, async () =>
         {
             var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
             if (settings.Pending?.Id == id)
