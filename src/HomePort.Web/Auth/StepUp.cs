@@ -267,9 +267,12 @@ internal static class StepUp
         return linked.Any(id => !IsReadable(empty, id, config.GetProvider(id)));
     }
 
-    // Stored as null, which reads like settings nobody ever saved.
+    // Stored as null, which reads like settings nobody ever saved. About SHIP that only matters with a Local account: without
+    // one HomePort can't be following it.
     private static async Task<HashSet<string>> EmptyAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        await db.Settings.AsNoTracking().Where(s => s.Json.Trim() == "null").Select(s => s.Name).ToHashSetAsync(cancellationToken);
+        await db.Settings.AsNoTracking()
+            .Where(s => s.Json.Trim() == "null" && (s.Name != ShipDirectory.ShipDirectorySettings.Section || db.Users.Any(u => u.IsLocalAccount)))
+            .Select(s => s.Name).ToHashSetAsync(cancellationToken);
 
     // Without a client ID nobody signs in there, and a null one is from an edit by hand.
     private static bool IsReadable(HashSet<string> empty, string providerId, OidcProviderSettings provider) =>
