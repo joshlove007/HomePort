@@ -229,27 +229,58 @@
   }
 }
 
-/* In a card, and next to the admin menu on a small laptop, a long address wraps: it stays readable without a mouse and
-   doesn't push the row's actions off the screen. */
-@media (max-width: 1279.98px) {
-  .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
-    overflow-wrap: anywhere;
-    white-space: normal;
+/* A long address wraps when there's no room for it: it stays readable without a mouse and doesn't push the row's actions off
+   the screen. */
+.hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* The users table. Names of people, groups and sign-in providers are whatever somebody typed, so every cell may shrink,
+   what's in it may break anywhere and pills grow in height. Times, buttons and status words never break inside a word. */
+.hp-users-table .mud-table-body .mud-table-cell,
+.hp-users-table .mud-table-body .mud-table-cell > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hp-users-table .mud-table-body .hp-access-pill {
+  max-width: 100%;
+  border-radius: 11px;
+  height: auto;
+  min-height: 22px;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.hp-users-table .mud-table-body .mud-table-cell:is([data-label="Last active"], .hp-access-actions, :has(.hp-dock-status)),
+.hp-users-table .mud-table-body .mud-table-cell:is([data-label="Last active"], .hp-access-actions, :has(.hp-dock-status)) > * {
+  overflow-wrap: normal;
+}
+
+/* As a table, the columns keep room for a short name, "Co-Admin", "Can't sign in with SHIP" and "Active just". */
+@media (min-width: 960.02px) {
+  .hp-users-table .mud-table-body .mud-table-cell[data-label="Person"] {
+    min-width: 12.65rem;
+  }
+
+  .hp-users-table .mud-table-body .mud-table-cell[data-label="Group"] {
+    min-width: 5.87rem;
+  }
+
+  .hp-users-table .mud-table-body .mud-table-cell[data-label="Signs in with"] {
+    min-width: 10.45rem;
+  }
+
+  .hp-users-table .mud-table-body .mud-table-cell[data-label="Last active"] {
+    min-width: 4.8rem;
   }
 }
 
-/* Also on a wider screen with a docked app's status column (js/dock-status.js): the actions would cover its words. An
-   address of an ordinary length stays on one line. */
-@media (min-width: 960px) {
+/* With a docked app's status column (js/dock-status.js) the other columns leave room for a name. */
+@media (min-width: 1280px) {
   .hp-access-table:has(.hp-dock-status) .mud-table-cell[data-label="Person"] .hp-access-person-text {
     min-width: 10.5rem;
-  }
-}
-
-@media (min-width: 1280px) {
-  .hp-access-table:has(.hp-dock-status) .mud-table-cell[data-label="Person"] .hp-access-person-email {
-    overflow-wrap: anywhere;
-    white-space: normal;
   }
 }
 
@@ -272,6 +303,69 @@
 
   .hp-access-table .hp-access-time {
     white-space: normal;
+  }
+}
+
+/* With a status column too there's no room for a table beside the admin menu. Each person takes two lines, in columns that
+   line up: who, their status and the actions, then group, sign-in and last active. MudBlazor's cards end at 960px. */
+@media (min-width: 960.02px) and (max-width: 1279.98px) {
+  .hp-access-table:has(.hp-dock-status) :is(.mud-table-root, .mud-table-body) {
+    display: block;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The status filters hide rows with "hidden". */
+  .hp-access-table:has(.hp-dock-status) .mud-table-body .mud-table-row:not([hidden]) {
+    display: grid;
+    grid-template-columns: 8rem 10.5rem minmax(0, 1fr) 13rem 6rem;
+    gap: 4px 8px;
+    align-items: center;
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--mud-palette-table-lines);
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-body .mud-table-row:last-child {
+    border-bottom: 0;
+  }
+
+  .hp-users-table:has(.hp-dock-status) .mud-table-body .mud-table-row > .mud-table-cell[data-label] {
+    min-width: 0;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-body .mud-table-row > .mud-table-cell {
+    position: static;
+    grid-row: 2;
+    width: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-body .mud-table-row > .mud-table-cell[data-label="Person"] {
+    grid-area: 1 / 1 / 2 / 4;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-cell[data-label="Person"] .hp-access-person-email {
+    max-width: none;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-body .mud-table-row > .mud-table-cell:has(.hp-dock-status) {
+    grid-area: 1 / 4 / 2 / 5;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-body .mud-table-row > .mud-table-cell.hp-access-actions {
+    grid-area: 1 / 5 / 3 / 6;
+  }
+
+  .hp-access-table:has(.hp-dock-status) .mud-table-body .mud-table-row > .mud-table-cell[data-label="Last active"] {
+    grid-column: 3 / 5;
   }
 }
 
