@@ -40,7 +40,8 @@ internal static class GateReach
         ];
         var sure = IsSure(named);
         List<string> anyone = [], lan = [];
-        foreach (var (shown, probe) in Probes(named, sure))
+        var page = Unnamed(named);
+        foreach (var (shown, probe) in Probes(named, sure, page))
         {
             var free = Free(now, probe);
             var was = then is null ? default : Free(then, probe);
@@ -54,7 +55,7 @@ internal static class GateReach
             }
         }
 
-        const string everything = "/" + PageBelow;
+        var everything = "/" + page;
         return new GateReached(
             [.. anyone.Distinct(StringComparer.OrdinalIgnoreCase)],
             [.. lan.Except(anyone, StringComparer.OrdinalIgnoreCase)],
@@ -65,6 +66,18 @@ internal static class GateReach
             Changed: sure ? [] : Changed(before, after, named));
 
         static GateRoute? Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0);
+    }
+
+    // A page that no rule names, before or after, whatever its capitals.
+    private static string Unnamed(string[] named)
+    {
+        var page = PageBelow;
+        while (named.Any(path => path.Contains(page, StringComparison.OrdinalIgnoreCase)))
+        {
+            page += "-x";
+        }
+
+        return page;
     }
 
     // The paths whose rules changed; with only another mode, all of them.
@@ -124,7 +137,7 @@ internal static class GateReach
     /// start written as each rule above it has it and the rest both as named and in other capitals, and with a page below
     /// it. When that can't cover everything (<see cref="IsSure"/>), the usual other spellings are asked about too.
     /// </summary>
-    private static IEnumerable<(string Shown, string Probe)> Probes(string[] named, bool sure)
+    private static IEnumerable<(string Shown, string Probe)> Probes(string[] named, bool sure, string page)
     {
         var asked = new HashSet<string>(StringComparer.Ordinal);
         string[][] starts = [.. named.Select(GatePathRules.Segments).OfType<string[]>(), []];
@@ -147,14 +160,14 @@ internal static class GateReach
                 // A path that looks like it holds a secret keeps its own spelling, which the audit log knows not to write.
                 var shown = AuditRedaction.LooksSecret(path) ? path : spelling;
                 yield return (shown, spelling);
-                yield return (shown, $"{spelling.TrimEnd('/')}/{PageBelow}");
+                yield return (shown, $"{spelling.TrimEnd('/')}/{page}");
             }
         }
 
         if (!named.Contains("/"))
         {
             yield return ("/", "/");
-            yield return ("/", "/" + PageBelow);
+            yield return ("/", "/" + page);
         }
     }
 
@@ -226,7 +239,8 @@ internal static class GateReach
     {
         GateMode.Open => true,
         GateMode.Lan or GateMode.LanOnly => lan,
-        GateMode.Paths => somePaths,
+        // "/" in the list protects every path.
+        GateMode.Paths => somePaths && !route.PathPrefixes.Contains("/"),
         _ => false,
     };
 

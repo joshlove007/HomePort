@@ -159,9 +159,23 @@ public sealed class GateOpensMoreTests
     [InlineData(GateMode.Lan, "/a/b=Public", "/a/b=Public,/A/c=SignIn", "")]
     [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public,/admin=SignIn", "/a/b=Public,/A/c=Public", "")]
     [InlineData(GateMode.Open, "/a/b=SignIn,/A/c=SignIn", "/a/b=SignIn,/A/c=SignIn,/A/d=SignIn", "")]
+    // A rule for the page it asks about itself, in any capitals, is a path like any other.
+    [InlineData(GateMode.Open, "/homeport-check=SignIn", "", "public-paths: 1 path made public, open without signing in to HomePort: /homeport-check")]
+    [InlineData(GateMode.Open, "/HomePort-Check=SignIn,/homeport-check-x=SignIn", "/homeport-check-x=SignIn", "public-paths: 1 path made public, open without signing in to HomePort: /HomePort-Check")]
     public void The_entry_says_what_the_question_was_about(GateMode mode, string before, string after, string entries)
     {
         var opening = Opening(App(mode, before), App(mode, after));
+
+        Assert.NotNull(opening);
+        Assert.Equal(entries, Words(opening));
+    }
+
+    [Theory]
+    [InlineData("/", "")]
+    [InlineData("/docs", "public-paths: 1 path made public, open without signing in to HomePort: /a")]
+    public void A_protected_root_leaves_no_open_paths(string needsSignIn, string entries)
+    {
+        var opening = Opening(App(GateMode.Paths, "/a=SignIn,/A/b=SignIn", [needsSignIn]), App(GateMode.Paths, "/A/b=SignIn", [needsSignIn]));
 
         Assert.NotNull(opening);
         Assert.Equal(entries, Words(opening));
