@@ -13,6 +13,9 @@ internal sealed record AdminError(int Status, string Message, object? Data = nul
     /// <summary>For the admin API's <c>detail</c>, where its contract promises one: what it's about and what to do.</summary>
     public string? Detail { get; init; }
 
+    /// <summary>Set when it only means that the person has to confirm it's them first: what a page asks for.</summary>
+    public Auth.ConfirmAsk? Ask { get; init; }
+
     /// <summary>More members its contract promises, such as <c>name</c>. Never a secret.</summary>
     public IDictionary<string, object?>? Extra { get; init; }
 

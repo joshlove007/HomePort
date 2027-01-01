@@ -106,11 +106,12 @@ public abstract class AdminPage : ComponentBase
 
     /// <summary>
     /// <see cref="ChangeAsync"/> for changes that need more of the scope than the database (<c>SecretStore</c>,
-    /// <c>SettingsStore</c>); they share its database, so the same transaction covers them.
+    /// <c>SettingsStore</c>); they share its database, so the same transaction covers them. When it asks the person to confirm
+    /// it's them, <see cref="ConfirmBox"/> does, and <paramref name="change"/> runs again from the start.
     /// </summary>
     private protected async Task<AdminError?> ChangeInScopeAsync(Func<IServiceProvider, CurrentUser, Task<AdminError?>> change, string success)
     {
-        var error = await RunAsCallerAsync(Scopes, Caller, Time, change);
+        var error = await ConfirmBox.RunAsync(Dialogs, () => RunAsCallerAsync(Scopes, Caller, Time, change));
         if (error is not null)
         {
             await ShowRefusalAsync(error);
@@ -120,19 +121,23 @@ public abstract class AdminPage : ComponentBase
     }
 
     /// <summary>
-    /// <see cref="ChangeInScopeAsync"/> for a change that asks the person to confirm it's them, always or only sometimes: it
-    /// calls <see cref="AdminCall.ConfirmAsync"/> when it does, and a dialog with <paramref name="message"/>
-    /// asks for what's missing. <paramref name="reset"/> runs before each try, for what a refused one left behind.
+    /// <see cref="ChangeInScopeAsync"/> for a change that calls <see cref="AdminCall.ConfirmAsync"/>, once or more, when it asks
+    /// the person to confirm it's them; the box then says <paramref name="message"/> too. <paramref name="reset"/> runs before
+    /// each try, for what a refused one left behind.
     /// </summary>
-    private protected async Task<AdminError?> ChangeConfirmedAsync(
-        string message, Func<AdminCall, Task<AdminError?>> change, string success, string yes = "Save", Action? reset = null)
+    private protected async Task<AdminError?> ChangeConfirmedAsync(string message, Func<AdminCall, Task<AdminError?>> change, string success, Action? reset = null)
     {
-        var error = await ConfirmYouDialog.TryAsync(Dialogs, message, yes, confirmation =>
+        var error = await ConfirmBox.RunAsync(Dialogs, () =>
         {
             reset?.Invoke();
             return RunAsCallerAsync(Scopes, Caller, Time, (services, caller) =>
-                change(AdminCall.ForPage(services, caller) with { Confirmation = confirmation }));
-        }, ShowRefusalAsync);
+                change(AdminCall.ForPage(services, caller) with { Confirmation = new Confirmation(null) }));
+        }, message);
+        if (error is not null)
+        {
+            await ShowRefusalAsync(error);
+        }
+
         return await FinishAsync(error, success);
     }
 

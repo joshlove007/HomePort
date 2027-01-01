@@ -85,7 +85,7 @@ internal static class AuthCompatEndpoints
             }
         }
 
-        return await signIn.CompleteAsync(http, settings, check, password, remember: body.ContainsKey("remember"), cancellationToken, stamp)
+        return await signIn.CompleteAsync(http, settings, check, password, remember: body.ContainsKey("remember"), cancellationToken, stamp, stamp is null ? null : body.GetValueOrDefault("tfaCode"))
             ? OrganizrResponse.Success()
             : OrganizrResponse.Error("User credentials incorrect", StatusCodes.Status401Unauthorized);
     }

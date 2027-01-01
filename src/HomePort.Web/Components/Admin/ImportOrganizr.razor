@@ -378,13 +378,13 @@
         }
     }
 
-    private Task DryRunAsync() => RunAsync(apply: false, null);
+    private Task DryRunAsync() => RunAsync(apply: false);
 
     private async Task ApplyAsync()
     {
         await ConfirmYouDialog.AskAsync(Dialogs, "Import from Organizr?",
             "Organizr's accounts, with their passwords and groups, and its sign-in settings come into HomePort.",
-            "Import", code => RunAsync(apply: true, code));
+            "Import", () => RunAsync(apply: true));
         if (_report?.Applied == true)
         {
             _uploads.Delete();
@@ -395,7 +395,7 @@
     }
 
     // False when the person hasn't confirmed it's them: nothing ran, and the dialog stays open.
-    private async Task<bool> RunAsync(bool apply, string? code)
+    private async Task<bool> RunAsync(bool apply)
     {
         _busy = true;
         _error = null;
@@ -423,8 +423,13 @@
             string? error;
             if (apply)
             {
-                (report, error, var refused) = await ImportRunner.ApplyAsync(
-                    ScopeFactory, user, Time, code, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
+                (report, error) = (null, null);
+                var refused = await ConfirmBox.RunAsync(Dialogs, async () =>
+                {
+                    (report, error, var unconfirmed) = await ImportRunner.ApplyAsync(
+                        ScopeFactory, user, Time, null, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
+                    return unconfirmed;
+                });
                 if (refused is not null)
                 {
                     Snackbar.Add(refused.Message, Severity.Error);

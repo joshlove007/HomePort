@@ -178,8 +178,8 @@
         {
             _form!.RefreshMs = _refreshSeconds * 1000;
             var (form, token) = (_form, _token);
-            // Asks only for a connection that isn't the saved one.
-            await ConfirmYouDialog.TryAsync(Dialogs, ConfirmWords, "Test", async confirmation =>
+            // Asks only for a connection that isn't the saved one. Not confirmed, _test says that nothing was sent.
+            await ConfirmBox.RunAsync(Dialogs, async () =>
             {
                 // A fresh scope per test; the caller is checked again first, as for every change.
                 await using var scope = ScopeFactory.CreateAsyncScope();
@@ -190,11 +190,11 @@
                     return null;
                 }
 
-                var call = AdminCall.ForPage(scope.ServiceProvider, caller) with { Confirmation = confirmation };
+                var call = AdminCall.ForPage(scope.ServiceProvider, caller) with { Confirmation = new Confirmation(null) };
                 var (ok, message, refused) = await ShipAdmin.TestAsync(call, form, token, CancellationToken.None);
                 _test = refused is null ? (ok, message) : (false, "Nothing was sent to SHIP: confirm it's you to test another address or token file.");
                 return refused;
-            }, ShowRefusalAsync);
+            }, ConfirmWords);
         }
         catch (Exception)
         {

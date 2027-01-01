@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Import;
 using HomePort.Integrations;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Mail;
@@ -99,7 +100,7 @@ internal static class OpsCompatEndpoints
         if (CompatCaller.IsPerson(http, caller))
         {
             var (stamp, unconfirmed) = await Auth.Oidc.SignInProof.ForApiAsync(
-                http, caller, form["code"], form["current_password"], "changing the CA HomePort trusts", passwordField: "current_password");
+                http, caller, ConfirmGroup.Apps, form["code"], form["current_password"], "changing the CA HomePort trusts", passwordField: "current_password");
             db.ChangeTracker.Clear();
             if ((unconfirmed ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, stamp, http.RequestAborted)) is { } refused)
             {

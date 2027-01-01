@@ -162,7 +162,7 @@ else
         try
         {
             await ChangeConfirmedAsync("These decide which names and email addresses people get. Password reset links go to those addresses.",
-                call => SaveAsync(call.Services, call.Caller, Time, changed, call.ConfirmAsync), "User attributes saved");
+                call => SaveAsync(call.Services, call.Caller, Time, changed, token => call.ConfirmAsync(ConfirmGroup.People, token)), "User attributes saved");
         }
         finally
         {

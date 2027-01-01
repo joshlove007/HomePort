@@ -114,7 +114,7 @@ internal static class MailAdmin
         }
 
         if ((Moves(saved, submitted) || !SecretStore.KeepsStored(password)) &&
-            (call.HighRisk("Changing the email server, its sender address or where its links point", HighRefusal) ?? await call.ConfirmAsync(cancellationToken)) is { } refused)
+            (call.HighRisk("Changing the email server, its sender address or where its links point", HighRefusal) ?? await call.ConfirmAsync(ConfirmGroup.Mail, cancellationToken)) is { } refused)
         {
             return refused;
         }

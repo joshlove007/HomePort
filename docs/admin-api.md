@@ -603,9 +603,11 @@ name (`"Power User"`). The `ETag` leaves out `lastLogin`.
   password or a code first.
 - **Confirming it's you** ([what asks for it](sso.md#what-else-asks-for-it)): a session sends `currentPassword`, or `code`
   from the authenticator app for someone who has one, in the body of `PATCH /users/{id}` when it changes an Admin's or
-  Co-Admin's user name, email addresses or principal name, of `PUT /users/{id}/password` and `POST /users/{id}/reset-2fa`
-  for another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **Ask for a second factor** is on,
-  that's done on the Users page: `403` `auth.confirm-on-page`). The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
+  Co-Admin's user name, email addresses or principal name, lowers their level, or locks, disables or lets them back in, of
+  `PUT /users/{id}/password`, `POST /users/{id}/reset-2fa`, `DELETE /users/{id}` and `DELETE /users/{id}/sessions` for
+  another Admin's or Co-Admin's, and of `POST` or `PATCH` when it makes one (while **A password isn't enough for what can
+  do most** is on, that's done on the Users page: `403` `auth.confirm-on-page`). It isn't asked again within the hours set
+  in [Confirm it's you](sso.md#confirming-sensitive-actions), and not where that says **Don't ask**. The same goes for `PATCH /groups/{id}` when it makes Co-Admin the default group, `PATCH /gate/apps/{id}`
   when the app gets another host or address, or [more than before](sso.md#what-else-asks-for-it), and
   `POST /gate/import?preview=false` when the import does one of those (there the two go in the file's own JSON object).
   `POST /tabs`, `PATCH /tabs/{id}` and `PUT /tabs/by-name/{name}` ask when the tab leads to a

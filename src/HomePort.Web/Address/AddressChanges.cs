@@ -95,7 +95,7 @@ internal sealed partial class AddressChanges(
         }
 
         // Last, since a code works once.
-        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep) is { } notThem)
         {
             return (notThem, check);
         }
@@ -143,7 +143,7 @@ internal sealed partial class AddressChanges(
             return refused;
         }
 
-        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep) is { } notThem)
         {
             return notThem;
         }

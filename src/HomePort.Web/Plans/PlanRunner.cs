@@ -20,8 +20,8 @@ internal sealed record StepResult(
     /// <summary>What the step left behind (<see cref="PlanSnapshots.Outcome"/>); kept with the step when a plan is made.</summary>
     public string? Outcome { get; init; }
 
-    /// <summary>The Admin who approves it confirms it's them first (<see cref="AdminCall.ConfirmAsync"/>), whatever the risk.</summary>
-    public bool NeedsProof { get; init; }
+    /// <summary>What it asks about on its own page (<see cref="AdminCall.ConfirmAsync"/>), so the Admin who approves it is asked too, whatever the risk.</summary>
+    public IReadOnlyList<Auth.ConfirmGroup> Asks { get; init; } = [];
 }
 
 /// <summary>
@@ -69,9 +69,9 @@ internal static class PlanRunner
                 break;
             }
 
-            var needsProof = false;
+            var asks = new List<Auth.ConfirmGroup>();
             var (error, createdId, reloadsGate) = await ExecuteAsync(
-                call with { HighRiskNotes = notes, Confirmation = Auth.Confirmation.Noting(() => needsProof = true) }, step, cancellationToken);
+                call with { HighRiskNotes = notes, Confirmation = Auth.Confirmation.Noting(asks.Add) }, step, cancellationToken);
             if (error is null && step.Op == PlanOps.CategoryCreate && createdId is { } category)
             {
                 createdCategories.Add(category);
@@ -88,7 +88,7 @@ internal static class PlanRunner
                 error = ChangedSince;
             }
 
-            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, NeedsProof = needsProof });
+            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, Asks = asks });
             if (error is not null)
             {
                 break;
@@ -268,7 +268,7 @@ internal static class PlanRunner
             default:
             {
                 var options = call.Services.GetRequiredService<HomePortOptions>();
-                var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, call.ConfirmAsync, call);
+                var (imported, error) = await GateImport.ImportAsync(call.Db, call.Caller, call.Time, options, step.BodyText, token => call.ConfirmAsync(Auth.ConfirmGroup.Addresses, token), call);
                 error ??= imported.Errors.Count > 0
                     ? new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", imported.Errors), Code: "validation")
                     : GateApiEndpoints.IsHighRisk(imported) ? GateApiEndpoints.HighRisk(call, GateApiEndpoints.ImportRisk) : null;
