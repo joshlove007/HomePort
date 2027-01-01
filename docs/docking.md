@@ -118,7 +118,7 @@ has a place for gets its own box; tick the ones you want:
   manage it explicitly; that page doesn't show the app's card at the same time.
 - **User editor card** in **Admin › Users**, when you edit someone with an Active Directory account. HomePort tells the
   app which person that is (their directory object ID), and the app decides what you may do there.
-- **Group editor card** in **Admin › Groups**, for the groups under "Groups in SHIP" while HomePort takes its people from
+- **Group editor card** in **Admin › Groups**, for the groups under "Groups of people" while HomePort takes its people from
   SHIP. Press a group's name to open it. HomePort tells the app which group that is (its directory object ID).
 - **Wiring card** (`rigging.wire`, Rigging's) in the **Add tab** dialog of **Admin › Tabs**, for Admins: a **Rig it
   with …** button opens the app's form in place, and HomePort tells it the host name of the address being added.
@@ -127,7 +127,7 @@ An app-namespaced card can declare which typed subjects it takes: `container` (D
 HomePort sends only a complete, valid value the card explicitly accepts, and only from an admin page. HomePort has no
 DNS or certificate status UI for Rigging yet.
 
-A card shows only to people who can open the app's tab, inside a HomePort card with HomePort's heading and "From SHIP".
+A card shows only to people who can open the app's tab, inside a HomePort card with HomePort's heading.
 It's the app's own page in a frame, sized to fit, with HomePort's theme. If the app doesn't connect, the card gives way
 to a link to its tab. The app's admin approves each card too, and a card whose page doesn't allow HomePort is left out.
 
