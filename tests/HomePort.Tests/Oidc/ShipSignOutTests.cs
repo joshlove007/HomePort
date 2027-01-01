@@ -52,10 +52,12 @@ public sealed partial class ShipSignOutTests : IDisposable
     [InlineData("unknown return address")]
     [InlineData("somewhere else")]
     [InlineData("a page")]
+    [InlineData("a page, from a newer SHIP")]
     [InlineData("down")]
     [InlineData("slow")]
     public async Task Nobody_is_sent_to_a_ship_that_wouldnt_send_them_back(string problem)
     {
+        _test.Idp.Discovery["backchannel_logout_supported"] = problem == "a page, from a newer SHIP";
         using var client = await SignedInAsync();
         _test.Idp.EndSession = async (_, cancellationToken) =>
         {
@@ -67,7 +69,7 @@ public sealed partial class ShipSignOutTests : IDisposable
             return problem switch
             {
                 "somewhere else" => Redirect(FakeIdp.Issuer + "/signin"),
-                "a page" => new HttpResponseMessage(HttpStatusCode.OK),
+                "a page" or "a page, from a newer SHIP" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("Down for maintenance") },
                 "down" => throw new HttpRequestException("No answer."),
                 _ => new HttpResponseMessage(HttpStatusCode.BadRequest),
             };
@@ -101,6 +103,50 @@ public sealed partial class ShipSignOutTests : IDisposable
         {
             Assert.DoesNotContain("id_token_hint", Refresh().Match(await response.Content.ReadAsStringAsync(Ct)).Groups["url"].Value, StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Signing_out_from_the_lock_screen_ends_the_session_and_ships(bool pageFromBefore)
+    {
+        using var client = await SignedInAsync();
+        using var open = await FormAsync(client);
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.ScreenLocked, true), Ct));
+        if (pageFromBefore)
+        {
+            using var asked = await client.PostAsync(new Uri("/signout", UriKind.Relative), open, Ct);
+            Assert.Equal("/signout", asked.Headers.Location!.OriginalString);
+        }
+
+        // Asking ends nothing, opens nothing and doesn't say whose session it is.
+        var page = await client.GetStringAsync(new Uri("/signout", UriKind.Relative), Ct);
+        Assert.Contains("HomePort is locked", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("alice", page, StringComparison.OrdinalIgnoreCase);
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AllAsync(s => s.ScreenLocked && !s.Revoked, Ct)));
+
+        var url = await SentToAsync(client);
+
+        Assert.Equal(FakeIdp.Issuer + "/logout", url.GetLeftPart(UriPartial.Path));
+        Assert.True(await RevokedAsync());
+        Assert.Equal("alice", await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "signout.oidc-provider").Select(a => a.Username).SingleAsync(Ct)));
+        Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
+    }
+
+    [Theory]
+    [InlineData("sid-1", 0)]
+    [InlineData("sid-unknown", 1)]
+    public async Task Ships_answer_to_homeports_own_sign_out_isnt_in_the_audit_log(string sid, int entries)
+    {
+        using var client = await SignedInAsync();
+        (await SignOutAsync(client)).Dispose();
+        var token = _test.Idp.LogoutToken(new() { ["sid"] = sid, ["sub"] = "sub-alice", ["exp"] = DateTimeOffset.UtcNow.AddMinutes(2).ToUnixTimeSeconds() });
+
+        using var response = await _test.Client().PostAsync(
+            new Uri("/api/v2/oidc/ship/backchannel-logout", UriKind.Relative), new FormUrlEncodedContent([new("logout_token", token)]), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(entries, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "signout.oidc-backchannel", Ct)));
     }
 
     [Fact]

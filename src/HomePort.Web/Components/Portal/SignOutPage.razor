@@ -9,23 +9,27 @@
 
 <section class="ow-signin-card hp-signin">
     <h1>Sign out of HomePort?</h1>
-    <p class="hp-signin-intro">You'll be signed out of HomePort and the apps you opened through it.</p>
+    <p class="hp-signin-intro">@(_locked ? "HomePort is locked. Signing out ends your session, here and in the apps you opened through it." : "You'll be signed out of HomePort and the apps you opened through it.")</p>
     <form method="post" action="@SignOutEndpoints.SignOutPath" class="hp-signin-form">
         <AntiforgeryToken />
         <input type="hidden" name="@SignOutEndpoints.ThenField" value="@SignOutEndpoints.ThenSignIn" />
         <button type="submit" class="hp-button">Sign out</button>
     </form>
-    <p class="hp-signin-links"><a href="/">Stay signed in</a></p>
+    <p class="hp-signin-links"><a href="/">@(_locked ? "Back to HomePort" : "Stay signed in")</a></p>
 </section>
 
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
+    private bool _locked;
+
     protected override async Task OnInitializedAsync()
     {
+        // Behind the lock screen there's still a session to end, and maybe SHIP's too.
+        _locked = ScreenLock.LockedSessionId(HttpContext) is not null;
         // Already signed out (another tab, an expired session): straight to the sign-in page.
-        if (!CurrentUser.From(HttpContext).IsSignedIn)
+        if (!_locked && !CurrentUser.From(HttpContext).IsSignedIn)
         {
             Navigation.NavigateTo(await SignOutEndpoints.AlreadyOutAsync(HttpContext));
         }

@@ -71,7 +71,7 @@ internal static partial class OidcLogout
         var services = http.RequestServices;
         var cancellationToken = http.RequestAborted;
         var db = services.GetRequiredService<HomePortDb>();
-        var row = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.Method, s.IdTokenHint, s.UserId }).FirstOrDefaultAsync(cancellationToken);
+        var row = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => new { s.Method, s.IdTokenHint, s.UserId, s.User!.Username }).FirstOrDefaultAsync(cancellationToken);
         if (OidcSessionInfo.ProviderOf(row?.Method) is not { } providerId)
         {
             return null;
@@ -85,7 +85,7 @@ internal static partial class OidcLogout
         }
 
         var isShip = await ShipSignIn.IsShipAsync(services, preset, cancellationToken);
-        return provider.SignsOutAtProvider(isShip) ? new ProviderSignOut(sessionId, row!.UserId, caller.Username, preset, provider, row.IdTokenHint, isShip) : null;
+        return provider.SignsOutAtProvider(isShip) ? new ProviderSignOut(sessionId, row!.UserId, row.Username, preset, provider, row.IdTokenHint, isShip) : null;
     }
 
     /// <summary>
@@ -168,7 +168,7 @@ internal static partial class OidcLogout
         // SHIP refuses its sign-out page inside a frame.
         var framed = http.Request.Headers["Sec-Fetch-Dest"].ToString() is { Length: > 0 } destination && destination != "document";
         return !framed && (newer || parameters.ContainsKey("id_token_hint")) &&
-               await http.RequestServices.GetRequiredService<OidcSignOutProbe>().ComesBackAsync(url, parameters["post_logout_redirect_uri"]!, newer, cancellationToken);
+               await http.RequestServices.GetRequiredService<OidcSignOutProbe>().ComesBackAsync(url, parameters["post_logout_redirect_uri"]!, cancellationToken);
     }
 
     /// <summary><c>POST /api/v2/oidc/{provider}/backchannel-logout</c> (Back-Channel Logout 1.0 §2.5 to §2.8).</summary>
@@ -336,7 +336,9 @@ internal static partial class OidcLogout
     /// Ends this provider's HomePort sessions that <paramref name="sid"/> and/or <paramref name="sub"/> name (a
     /// <paramref name="sub"/> through its link to a HomePort account), and writes each to the audit log as
     /// <paramref name="action"/>. The accounts' security stamps change too, so a two-factor step in progress ends. A
-    /// signed (back-channel) request that matched nothing is written to the audit log once; a front-channel one isn't.
+    /// signed (back-channel) request that matched nothing is written to the audit log once, unless its <paramref name="sid"/>
+    /// is a session that had ended already (signing out of HomePort signs out at the provider, which then says so); a
+    /// front-channel one isn't.
     /// </summary>
     internal static async Task<int> RevokeAsync(HomePortDb db, string providerId, string issuer, string? sid, string? sub, string action, DateTime now, CancellationToken cancellationToken)
     {
@@ -346,7 +348,7 @@ internal static partial class OidcLogout
             ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
             : null;
         var method = OidcSessionInfo.MethodFor(providerId);
-        var sessions = db.Sessions.Where(s => s.Method == method && !s.Revoked);
+        var sessions = db.Sessions.Where(s => s.Method == method);
         int? subjectUserId = null;
         if (sub is not null)
         {
@@ -365,7 +367,7 @@ internal static partial class OidcLogout
             sessions = legacy is null ? sessions.Where(s => s.ProviderSid == stored) : sessions.Where(s => s.ProviderSid == stored || s.ProviderSid == legacy);
         }
 
-        var ended = await sessions.Select(s => new { s.Id, s.UserId, s.User!.Username }).ToListAsync(cancellationToken);
+        var ended = await sessions.Where(s => !s.Revoked).Select(s => new { s.Id, s.UserId, s.User!.Username }).ToListAsync(cancellationToken);
         var source = action == "signout.oidc-frontchannel" ? "front-channel" : "back-channel";
         if (ended.Count == 0 && source == "front-channel")
         {
@@ -380,7 +382,11 @@ internal static partial class OidcLogout
                 await NewStampAsync(db, waiting, cancellationToken);
             }
 
-            db.AuditLog.Add(new AuditEntry { Time = now, Action = action, Detail = $"{providerId} sent a {source} logout that matched no HomePort session" });
+            if (sid is null || !await sessions.AnyAsync(cancellationToken))
+            {
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = action, Detail = $"{providerId} sent a {source} logout that matched no HomePort session" });
+            }
+
             await db.SaveChangesAsync(cancellationToken);
             await CommitAsync(transaction, cancellationToken);
             return 0;

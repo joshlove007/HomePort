@@ -800,6 +800,10 @@ way whether somebody chose it or not, so turn it off once more if you want it of
   there. If SHIP is down, takes longer than a few seconds or doesn't know that address, the sign-in page says that you may
   still be signed in to SHIP, with a link to it, and the log names the address to register. A SHIP that's paired with
   HomePort and up to date registers both addresses by itself.
+- Signing out from behind the lock screen asks once, then ends the locked session and SHIP's the same way.
+- HomePort's server can't see who is signed in to SHIP in the browser. If that's somebody else than the person who signed
+  in to HomePort, an older SHIP answers with one line of text and no way back: open HomePort again, which is signed out.
+  SHIP versions that send back-channel logouts ask "Sign out of SHIP?" there instead.
 - A session from before this has no ID token to send. An up-to-date SHIP then asks "Sign out of SHIP?"; with an older one
   the sign-in page shows the note above. Signing in once more fixes it.
 - Somebody who signed in to HomePort with a password or the Local account may have SHIP open too. HomePort has nothing to

@@ -30,6 +30,12 @@ internal static class SignOutEndpoints
                     return Results.BadRequest();
                 }
 
+                // A page from before the session was locked: its form no longer counts, so ask again with one that does.
+                if (ScreenLock.LockedSessionId(http) is not null)
+                {
+                    return Results.Redirect(http.Request.PathBase + SignOutPath);
+                }
+
                 // A page left open after its session timed out: there's nothing left to end, but they did sign out.
                 return Results.Redirect(await AlreadyOutAsync(http));
             }
