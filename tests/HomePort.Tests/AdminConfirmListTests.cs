@@ -26,6 +26,8 @@ public sealed partial class AdminConfirmListTests
         "PAGE /admin", "PAGE /admin/gate/try", "PAGE /admin/logbook", "PAGE /admin/logbook/{Id:long}", "PAGE /admin/plans", "PAGE /admin/plugins",
         "PAGE /admin/dock/return", "POST /admin/address/confirm", "POST /api/directory-groups/preview", "POST /api/tabs/frame-check",
         "POST /api/admin/v1/tabs/{id:int}/frame-check",
+        // Ctrl+K's people: only reads names, and is a POST so that what's typed stays out of addresses and logs.
+        "POST /api/admin/people/search",
         // A session is sent to the page, or refused: only tokens and the first setup use these.
         "PATCH /api/admin/v1/address", "POST /api/admin/v1/certificates/requests", "PUT /api/admin/v1/certificates/requests/{requestId}/chain",
         "DELETE /api/admin/v1/certificates/{id}", "DELETE /api/admin/v1/certificates/{id}/previous", "POST /api/admin/v1/setup", "POST /mcp",

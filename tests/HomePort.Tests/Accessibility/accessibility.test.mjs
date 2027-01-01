@@ -51,7 +51,7 @@ const peopleTemplate = () => {
   return { dataset: { hpPeople: '/people' }, content: { querySelectorAll: () => [row('heading'), row('row')] } };
 };
 
-const page = ({ people } = {}) => {
+const page = ({ people, names = ['Alpha', 'Beta'] } = {}) => {
   const document = new Element();
   const palette = new Element();
   const box = new Element();
@@ -70,7 +70,7 @@ const page = ({ people } = {}) => {
   opener.isConnected = true;
   document.activeElement = opener;
   document.body = new Element();
-  const rows = ['Alpha', 'Beta'].map((name, index) => {
+  const rows = names.map((name, index) => {
     const row = new Element();
     const option = new Element();
     option.id = `option-${index}`;
@@ -101,8 +101,8 @@ const page = ({ people } = {}) => {
   const asked = [];
   const fetch = (url, options) => {
     const { query } = JSON.parse(options.body);
-    return new Promise((resolve, reject) => {
-      options.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    // Goes on after an abort, as an answer does that was already in when the next key was pressed.
+    return new Promise(resolve => {
       asked.push({ query, answer: () => resolve({ ok: true, json: () => Promise.resolve({ people: people(query) }) }) });
     });
   };
@@ -125,8 +125,8 @@ const page = ({ people } = {}) => {
 };
 
 const settle = () => new Promise(resolve => { setImmediate(resolve); });
-const openPeople = people => {
-  const p = page({ people });
+const openPeople = (people, names) => {
+  const p = page({ people, names });
   p.run('palette.js');
   p.opener.closest = selector => selector === '[data-hp-palette-open]' ? p.opener : null;
   p.document.dispatch('click', { target: p.opener });
@@ -156,19 +156,20 @@ test('people are asked for after a pause, and a late answer to an earlier query 
   assert.deepEqual(p.people(), []);
 });
 
-test('a person goes before a row that only has the letters somewhere, unless that row was chosen', async () => {
+test('a person goes before a row that only has the letters somewhere, and of those only a chosen one stays', async () => {
   for (const chosen of [false, true]) {
-    const p = openPeople(() => [{ name: 'Alma', detail: 'alma', href: '/person/1' }]);
-    p.type('apa');
-    assert.equal(p.options[0].parentElement.hidden, false);
+    const p = openPeople(() => [{ name: 'Alma', detail: 'alma', href: '/person/1' }], ['Alpha', 'Alpaca']);
+    p.type('aa');
+    const hidden = () => p.options.map(option => option.parentElement.hidden);
+    assert.deepEqual(hidden(), [false, false]);
     if (chosen) {
       p.key(p.input, 'ArrowDown');
     }
     p.tick(200);
     p.asked[0].answer();
     await settle();
-    assert.equal(p.options[0].parentElement.hidden, !chosen);
-    assert.equal(p.input.attributes['aria-activedescendant'], chosen ? 'option-0' : 'hp-palette-person-0');
+    assert.deepEqual(hidden(), [true, !chosen]);
+    assert.equal(p.input.attributes['aria-activedescendant'], chosen ? 'option-1' : 'hp-palette-person-0');
   }
 });
 

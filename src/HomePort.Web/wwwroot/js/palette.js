@@ -126,7 +126,8 @@
   // --- People (Components/Portal/PeopleSearch.cs) --------------------------------------------------------------------
   // For Co-Admins and up, who get the template: asked of HomePort only, after a 200 ms pause. They show after HomePort's own
   // rows and before what docked apps find; or first, when a person's name starts with what was typed and no row of
-  // HomePort's own does as much. Rows that only have the letters somewhere give way to a person who was found.
+  // HomePort's own does as much. Rows that only have the letters somewhere give way to a person who was found,
+  // except the one somebody chose.
   const template = palette.querySelector('template[data-hp-people]');
   let asking = null;
   let pause = 0;
@@ -155,11 +156,9 @@
     const list = palette.querySelector('[role="listbox"]');
     const own = Math.min(...entries.map(entry => score(entry, query)).filter(rank => rank > 0));
     const first = !chosen && own > 2 && found.some(person => score({ name: fold(person.name), detail: '' }, query) <= 2 && score({ name: fold(person.name), detail: '' }, query) > 0);
-    if (!chosen) {
-      entries.filter(entry => score(entry, query) === 5).forEach(entry => {
-        entry.option.parentElement.hidden = true;
-      });
-    }
+    entries.filter(entry => score(entry, query) === 5 && !(chosen && entry.option === active)).forEach(entry => {
+      entry.option.parentElement.hidden = true;
+    });
     const before = first ? list.firstElementChild : list.querySelector('li[data-hp-dock-row]');
     people.forEach(row => list.insertBefore(row, before));
     if (first) {
