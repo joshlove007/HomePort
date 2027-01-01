@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
+using HomePort.Web.Plugins.Chat;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -14,6 +16,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 
 namespace HomePort.Tests.Gate;
 
@@ -21,6 +26,7 @@ namespace HomePort.Tests.Gate;
 public sealed class QuickStopTests
 {
     private const string App = "app.example.com";
+    private const string Portal = "portal.example.com";
 
     // .NET's own wait is 30 seconds. Leaves room for a busy machine.
     private static readonly TimeSpan Limit = QuickStop.Requests + QuickStop.Handlers + TimeSpan.FromSeconds(8);
@@ -55,6 +61,71 @@ public sealed class QuickStopTests
     }
 
     [Fact]
+    public async Task An_open_chat_ends_at_once()
+    {
+        await using var home = await Home.StartAsync();
+        var user = await home.Factory.AddUserAsync("chatter", GroupLevels.User);
+        await home.Factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System)
+            .SaveAsync(ChatSettings.Section, new ChatSettings { Enabled = true, GroupId = GroupLevels.User }, Cancel));
+        var stream = home.DrainAsync($"{ChatEndpoints.BasePath}/stream", Portal, await home.SignInAsync(user));
+        await home.StreamStarted.Task.WaitAsync(Guard, Cancel);
+
+        var took = await home.StopAsync();
+
+        Assert.True(took < QuickStop.Requests, $"It took {took}.");
+        // Ended, not cut off: the page connects again after the time the stream named.
+        Assert.Null(await stream.WaitAsync(Guard, Cancel));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_access_log_writes_what_waits_or_says_how_much_was_lost(bool blocked)
+    {
+        using var output = new HeldOutput();
+        var logs = new ListLoggerProvider();
+        using var factory = LoggerFactory.Create(logging => logging.AddProvider(logs));
+        using var log = new GateAccessLog(new HomePortOptions { GateAccessLog = true }, TimeProvider.System, factory.CreateLogger<GateAccessLog>()) { Output = output };
+        var route = GateConfig.ToRoute(new GatedApp { Host = App, BackendUrl = "http://192.0.2.1/" }, [], null, [], 0)!;
+        await log.StartAsync(Cancel);
+        log.Check(new DefaultHttpContext(), route, "/first", null, [], 0);
+        await output.Reached.Task.WaitAsync(Guard, Cancel);
+        // As many as fit, and three that don't.
+        for (var i = 0; i < GateAccessLog.MaxQueued + 3; i++)
+        {
+            log.Check(new DefaultHttpContext(), route, "/next", null, [], 0);
+        }
+
+        var clock = Stopwatch.StartNew();
+        var stopping = log.StopAsync(Cancel);
+        if (!blocked)
+        {
+            output.Free.Set();
+        }
+
+        await stopping.WaitAsync(Guard, Cancel);
+
+        Assert.True(clock.Elapsed < GateAccessLog.StopWithin + TimeSpan.FromSeconds(8), $"It took {clock.Elapsed}.");
+        var lost = Assert.Single(logs.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains($" lost {(blocked ? GateAccessLog.MaxQueued + 4 : 3)} line(s)", lost.Message, StringComparison.Ordinal);
+        if (!blocked)
+        {
+            Assert.Equal(GateAccessLog.MaxQueued + 1, output.Lines);
+        }
+
+        output.Free.Set();
+        await log.ExecuteTask!.WaitAsync(Guard, Cancel);
+    }
+
+    [Fact]
+    public async Task Logging_never_waits_for_standard_output()
+    {
+        await using var home = await Home.StartAsync();
+
+        Assert.Equal(ConsoleLoggerQueueFullMode.DropWrite, home.Factory.Services.GetRequiredService<IOptions<ConsoleLoggerOptions>>().Value.QueueFullMode);
+    }
+
+    [Fact]
     public async Task A_request_gets_a_few_seconds_and_no_more()
     {
         await using var home = await Home.StartAsync();
@@ -78,8 +149,8 @@ public sealed class QuickStopTests
     [Theory]
     [InlineData(SaveKind.Slow, true)]
     [InlineData(SaveKind.TooSlow, false)]
-    [InlineData(SaveKind.Deaf, false)]
-    public async Task A_save_in_progress_is_there_with_its_audit_entry_or_not_at_all(SaveKind kind, bool saved)
+    [InlineData(SaveKind.Deaf, null)]
+    public async Task A_save_in_progress_is_there_with_its_audit_entry_or_not_at_all(SaveKind kind, bool? saved)
     {
         await using var home = await Home.StartAsync();
         home.Commits.Kind = kind;
@@ -89,11 +160,40 @@ public sealed class QuickStopTests
         var took = await home.StopAsync();
 
         Assert.True(took < Limit, $"It took {took}.");
-        Assert.Equal(saved, await request.WaitAsync(Guard, Cancel) is null);
+        Assert.Equal(saved ?? false, await request.WaitAsync(Guard, Cancel) is null);
         // Even when a request uses up all of its time.
         Assert.True(home.Background.Finished);
+        // A deaf one goes on now, without anybody having cancelled it, and only what's there once it's through counts.
+        home.Commits.Release.TrySetResult();
+        await home.Commits.Handled.Task.WaitAsync(Guard, Cancel);
         await using var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={home.Factory.DatabasePath};Pooling=False").Options);
-        Assert.Equal((saved, saved), (await db.Announcements.AnyAsync(Cancel), await db.AuditLog.AnyAsync(a => a.Action == "test.save", Cancel)));
+        var (there, audited) = (await db.Announcements.AnyAsync(Cancel), await db.AuditLog.AnyAsync(a => a.Action == "test.save", Cancel));
+        Assert.Equal(there, audited);
+        Assert.Equal(saved ?? there, there);
+    }
+
+    /// <summary>Standard output that nobody reads for now: a write blocks its thread, as the console's does.</summary>
+    private sealed class HeldOutput : StringWriter
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ManualResetEventSlim Free { get; } = new();
+
+        public int Lines { get; private set; }
+
+        public override Task WriteLineAsync(ReadOnlyMemory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            Reached.TrySetResult();
+            Free.Wait(Guard, CancellationToken.None);
+            Lines++;
+            return Task.CompletedTask;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            Free.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     public enum SaveKind
@@ -115,7 +215,11 @@ public sealed class QuickStopTests
 
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public CancellationTokenSource Over { get; } = new();
+        /// <summary>Lets a deaf save go on.</summary>
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>The request that saves is through, one way or the other.</summary>
+        public TaskCompletionSource Handled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
             System.Data.Common.DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
@@ -127,7 +231,7 @@ public sealed class QuickStopTests
                 {
                     SaveKind.Slow => Task.Delay(TimeSpan.FromSeconds(2), cancellationToken),
                     SaveKind.TooSlow => Task.Delay(Timeout.Infinite, cancellationToken),
-                    _ => Task.Delay(Timeout.Infinite, Over.Token),
+                    _ => Release.Task,
                 });
             }
 
@@ -149,7 +253,7 @@ public sealed class QuickStopTests
         }
     }
 
-    private sealed class SaveEndpoint : IStartupFilter
+    private sealed class SaveEndpoint(SlowCommits commits) : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
@@ -164,7 +268,14 @@ public sealed class QuickStopTests
                 var db = context.RequestServices.GetRequiredService<HomePortDb>();
                 db.Announcements.Add(new Announcement { Title = "Hello" });
                 db.AuditLog.Add(new AuditEntry { Action = "test.save", Time = DateTime.UtcNow });
-                await db.SaveChangesAsync(context.RequestAborted);
+                try
+                {
+                    await db.SaveChangesAsync(context.RequestAborted);
+                }
+                finally
+                {
+                    commits.Handled.TrySetResult();
+                }
             });
             next(app);
         };
@@ -173,7 +284,7 @@ public sealed class QuickStopTests
     /// <summary>A HomePort of its own on a real port, in front of an app everybody may open.</summary>
     private sealed class Home : IAsyncDisposable
     {
-        private readonly HttpClient _client = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        private readonly HttpClient _client = new(new SocketsHttpHandler { UseProxy = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
         private Uri _address = null!;
 
         public required StreamingBackend Backend { get; init; }
@@ -200,7 +311,7 @@ public sealed class QuickStopTests
                     TestServices = services =>
                     {
                         services.AddSingleton<IHostedService>(background);
-                        services.AddTransient<IStartupFilter, SaveEndpoint>();
+                        services.AddSingleton<IStartupFilter>(new SaveEndpoint(commits));
                         services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(commits));
                     },
                 },
@@ -239,11 +350,24 @@ public sealed class QuickStopTests
             return socket;
         }
 
+        public async Task<string> SignInAsync(User user)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_address, $"/test/signin?user={user.Id}"));
+            request.Headers.Host = Portal;
+            using var response = await _client.SendAsync(request, Cancel);
+            return string.Join("; ", response.Headers.GetValues("Set-Cookie").Select(cookie => cookie.Split(';')[0]));
+        }
+
         /// <summary>Asks the app and reads to the end: null when all of the answer came, otherwise what broke it off.</summary>
-        public async Task<Exception?> DrainAsync(string path)
+        public async Task<Exception?> DrainAsync(string path, string host = App, string? cookie = null)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_address, path));
-            request.Headers.Host = App;
+            request.Headers.Host = host;
+            if (cookie is not null)
+            {
+                request.Headers.Add("Cookie", cookie);
+            }
+
             try
             {
                 using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Cancel);
@@ -260,11 +384,10 @@ public sealed class QuickStopTests
 
         public async ValueTask DisposeAsync()
         {
-            await Commits.Over.CancelAsync();
+            Commits.Release.TrySetResult();
             _client.Dispose();
             await Factory.DisposeAsync();
             await Backend.DisposeAsync();
-            Commits.Over.Dispose();
         }
     }
 }

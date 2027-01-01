@@ -1064,8 +1064,8 @@ Apps behind the gate can't be reached while HomePort updates or restarts, so it 
   second to answer. Most apps connect again by themselves, and so do HomePort's own pages.
 - **Anything else,** a page, an upload, a download or a long poll, gets 5 seconds and is then cut off. A download shows as
   failed, never as complete.
-- **What HomePort is saving** is saved as a whole or not at all, with its audit entry. Its background work, such as the access log,
-  still gets to finish.
+- **What HomePort is saving** is saved as a whole or not at all, with its audit entry. The access log gets 2 seconds to write
+  the lines that are still waiting. An email that's still waiting to be sent is lost, as it always was.
 
 With nothing that hangs, HomePort stops in under 10 seconds, the time `docker stop` gives a container by default.
 
@@ -1113,7 +1113,7 @@ app's prefix) to standard output, where `docker logs homeport` shows it:
   is HomePort's answer (`200`, `401`, `302`, `403`, `503`), `bytes` is `0`. Plain group checks aren't logged.
 - Lines are queued in memory and written by one background task: a request never waits for the console, nothing goes
   to the database. If standard output can't keep up (more than 10,000 lines queued), lines are dropped and a warning
-  says how many.
+  says how many. When HomePort stops, the lines still queued get 2 seconds; a warning says how many didn't make it.
 - Rotation is Docker's (`max-size` in the compose file). Turn it off again by removing the variable.
 
 ## Unknown hosts

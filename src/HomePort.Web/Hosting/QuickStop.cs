@@ -8,8 +8,8 @@ namespace HomePort.Web.Hosting;
 /// .NET alone waits up to 30 seconds for a WebSocket or an event stream that never ends by itself. Those end right away
 /// (browsers connect again by themselves), ordinary requests get <see cref="Requests"/>, and what was cut off gets
 /// <see cref="Handlers"/> to finish what it's doing, such as a write. The web server stops first, so the background services
-/// still get the rest of .NET's own 30 seconds to put away what they hold. HomePort's own live pages need nothing here:
-/// SignalR ends them as soon as the stop begins.
+/// still get the rest of .NET's own 30 seconds to put away what they hold. HomePort's own pages need nothing here:
+/// SignalR ends the live ones as soon as the stop begins, and the chat's event stream ends itself (ChatEndpoints).
 /// </summary>
 internal static partial class QuickStop
 {
