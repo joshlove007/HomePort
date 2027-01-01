@@ -376,15 +376,16 @@ internal sealed partial class PasswordSignIn(
     /// The account's security stamp must still be the one the password (<see cref="PasswordCheck.Stamp"/>) or the
     /// two-factor challenge (<paramref name="requiredStamp"/>) was checked under: it is read again once the session
     /// exists, and on a mismatch (a password reset, sign-out-everywhere, block or 2FA change committed meanwhile) that
-    /// session is revoked at once and false returned.
+    /// session is revoked at once and false returned. <paramref name="code"/> is the second step just checked, if any.
     /// </summary>
     public async Task<bool> CompleteAsync(
-        HttpContext http, SigninSettings settings, PasswordCheck check, string password, bool remember, CancellationToken cancellationToken, string? requiredStamp = null)
+        HttpContext http, SigninSettings settings, PasswordCheck check, string password, bool remember, CancellationToken cancellationToken, string? requiredStamp = null, string? code = null)
     {
         var user = check.User ?? throw new InvalidOperationException("Only a successful check can complete a sign-in.");
         var method = check.Method ?? LocalMethod;
         var lifetime = remember || check.Created ? settings.RememberedLifetime : TimeSpan.FromDays(1);
-        var session = await Sessions.StartAsync(http, user, lifetime, passwordExpires: check.PasswordExpires);
+        var session = await Sessions.StartAsync(http, user, lifetime, passwordExpires: check.PasswordExpires,
+            describe: session => Oidc.SignInProof.Began(session, user, session.Created, code));
 
         // A password reset or "sign out everywhere" may have committed after the password or code was checked: re-read
         // the stamp now that the session exists, so whatever revoked sessions then can't have missed this one.

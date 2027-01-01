@@ -41,6 +41,7 @@ public sealed class CertificatesAdminTests : IDisposable
         await RequireConfirmationAsync(true);
         var admin = await _factory.AddUserAsync("alex", GroupLevels.Admin);
         var coAdmin = await _factory.AddUserAsync("robin", GroupLevels.CoAdmin);
+        using var client = await _factory.SignedInClientAsync(admin);
 
         var seen = "//";
         // Every way to change something, by anyone but a confirmed Admin on the page.
@@ -315,7 +316,8 @@ public sealed class CertificatesAdminTests : IDisposable
     {
         await RequireConfirmationAsync(false);
         var admin = await _factory.AddUserAsync("alex", GroupLevels.Admin);
-        SignInProof.RememberPassword(_factory.Services, "certificates-page", admin.SecurityStamp);
+        using var client = await _factory.SignedInClientAsync(admin);
+        await Confirmed.ForHoursAsync(_factory.Services, await CallerAsync(admin), Ct);
         Assert.Null(await RunAsync((call, _) => CertificatesAdmin.RequestAsync(call, "app", "app.example.com", null, null, Ct), admin));
         for (var round = 0; round < 5; round++)
         {
@@ -770,9 +772,13 @@ public sealed class CertificatesAdminTests : IDisposable
     private async Task<AdminError?> RunAsync(Func<AdminCall, string?, Task<AdminError?>> change, User user, AdminVia? via = null, string? code = null)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
-        var call = new AdminCall(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, "certificates-page"), via ?? AdminVia.Page);
+        var call = new AdminCall(scope.ServiceProvider, await CallerAsync(user), via ?? AdminVia.Page);
         return await AdminWrite.RunAsync(call.Db, () => change(call, code), Ct);
     }
+
+    // In their own session where a test signed them in.
+    private async Task<CurrentUser> CallerAsync(User user) =>
+        new(user.Id, user.Username, user.GroupId, await _factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).FirstOrDefaultAsync(Ct)) ?? "certificates-page");
 
     private async Task RequireConfirmationAsync(bool required)
     {

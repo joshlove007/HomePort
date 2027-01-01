@@ -331,8 +331,8 @@ internal static class PlansAdmin
     /// Approves and applies the plan in one transaction, as the Admin of <paramref name="call"/> (re-read first), only
     /// when it's the plan they were shown (<paramref name="shownHash"/>, checked against HomePort's own hash of the stored
     /// steps), still pending, and every step's precondition still holds. A High-risk plan also needs them to confirm it's
-    /// them (<see cref="FreshCode"/>), and so does one with a step that asks on its own page (<see cref="StepResult.NeedsProof"/>). Any refusal applies nothing. A plan applies once: a second approval (another tab, a double
-    /// click) changes nothing and says so.
+    /// them (<see cref="FreshCode"/>), and so does one with a step that asks on its own page (<see cref="StepResult.Asks"/>).
+    /// Any refusal applies nothing. A plan applies once: a second approval (another tab, a double click) changes nothing and says so.
     /// </summary>
     public static async Task<Outcome> ApproveAsync(AdminCall call, string id, string shownHash, string? code, CancellationToken cancellationToken)
     {
@@ -379,7 +379,8 @@ internal static class PlansAdmin
                 return new AdminError(StatusCodes.Status409Conflict, "This plan's owner doesn't match the token that made it.", Code: "plan.changed");
             }
 
-            if (plan.Risk == nameof(AdminRisk.High) && await CheckCodeAsync(call, code, cancellationToken) is { } wrongCode)
+            var high = plan.Risk == nameof(AdminRisk.High);
+            if (high && await CheckCodeAsync(call, code, cancellationToken) is { } wrongCode)
             {
                 return wrongCode;
             }
@@ -391,16 +392,22 @@ internal static class PlansAdmin
             }
 
             // Riskier now than when it was made (a setting it depends on changed): the Admin approved it as Normal.
-            if (plan.Risk != nameof(AdminRisk.High) && results.FirstOrDefault(r => r.HighRisks.Count > 0) is { } riskier)
+            if (!high && results.FirstOrDefault(r => r.HighRisks.Count > 0) is { } riskier)
             {
                 return StepError(riskier with { Error = PlanRunner.ChangedSince });
             }
 
-            // Whoever approves makes the change, so it asks them what it would ask on its own page. High risk already has.
-            if (plan.Risk != nameof(AdminRisk.High) && results.Any(r => r.NeedsProof) &&
-                await call.ConfirmAsync(code, cancellationToken) is { } unconfirmed)
+            // Whoever approves makes the change, so it asks them what it would ask on its own page.
+            if (call.Via.Kind == AdminVia.Ui)
             {
-                return unconfirmed;
+                if (results.SelectMany(r => r.Asks).ToList() is { Count: > 0 } groups &&
+                    await SignInProof.RequireAndKeepAsync(call, (await StepUp.SettingsAsync(call.Services, cancellationToken)).Strictest(groups), high ? null : code,
+                        SignInProof.SettingsPurpose, cancellationToken) is { } unconfirmed)
+                {
+                    return unconfirmed;
+                }
+
+                SignInProof.UsedUp(call.Services, call.Caller);
             }
 
             db.ChangeTracker.Clear();
@@ -522,21 +529,24 @@ internal static class PlansAdmin
 
     private static async Task<AdminError?> CheckCodeAsync(AdminCall call, string? code, CancellationToken cancellationToken)
     {
+        if (call.Via.Kind == AdminVia.Ui)
+        {
+            return SignInProof.Named(await SignInProof.RequireAndKeepAsync(call, ConfirmGroup.Plans, code, "plan-approve-code", cancellationToken, ConfirmNeed.SecondStep), "plan.");
+        }
+
+        // The command line has no session to remember anything in, so it takes a code each time, unless nothing asks for one.
+        var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
+        if (!settings.Required || settings.ChoiceFor(ConfirmGroup.Plans) == ConfirmChoice.Never)
+        {
+            return null;
+        }
+
         if (call.Caller.Id is not { } userId || await call.Db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken) is not { } user)
         {
-            // The command line has no account of its own; nothing to check while asking is turned off.
-            return (await StepUp.SettingsAsync(call.Services, cancellationToken)).Required
-                ? new AdminError(StatusCodes.Status403Forbidden, "A High-risk plan is approved by an Admin who confirms it's them.", Code: "plan.needs-2fa")
-                : null;
+            return new AdminError(StatusCodes.Status403Forbidden, "A High-risk plan is approved by an Admin who confirms it's them.", Code: "plan.needs-2fa");
         }
 
-        // While sensitive actions are confirmed, a password alone doesn't do here.
-        if (call.Via.Kind == AdminVia.Ui && !(await StepUp.SettingsAsync(call.Services, cancellationToken)).Required)
-        {
-            return SignInProof.Named(await SignInProof.RequireForSettingsAsync(call, code, "plan-approve-code", cancellationToken, newCode: true), "plan.");
-        }
-
-        return await FreshCode.CheckAsync(call, user, code, "plan-approve-code", cancellationToken) switch
+        return await FreshCode.CheckCodeAsync(call, user, code, "plan-approve-code", cancellationToken) switch
         {
             FreshCodeResult.Ok => null,
             FreshCodeResult.Limited => new AdminError(StatusCodes.Status429TooManyRequests, "Too many wrong codes. Wait a few minutes and try again.", Code: "plan.code-limit"),

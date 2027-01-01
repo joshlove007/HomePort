@@ -18,7 +18,7 @@ namespace HomePort.Tests;
 public sealed partial class AdminConfirmListTests
 {
     // The list Admin > Sign-in shows, so what it says asks is what does.
-    private static readonly HashSet<string> Asks = ConfirmedChanges.SecondStep.Concat(ConfirmedChanges.Always).SelectMany(c => c.Routes).ToHashSet(StringComparer.Ordinal);
+    private static readonly HashSet<string> Asks = ConfirmedChanges.Groups.SelectMany(g => g.Changes).SelectMany(c => c.Routes).ToHashSet(StringComparer.Ordinal);
 
     private static readonly HashSet<string> DoesNotNeedIt = new(StringComparer.Ordinal)
     {
@@ -34,7 +34,6 @@ public sealed partial class AdminConfirmListTests
         // Proposing a plan changes nothing yet, and approving it asks on its page.
         "POST /api/admin/v1/plans", "POST /api/admin/v1/plans/{id}/cancel",
         // Only takes something away.
-        "PAGE /admin/users/{UserId:int}/sessions", "DELETE /api/admin/v1/users/{id:int}/sessions", "DELETE /api/admin/v1/users/{id:int}", "DELETE /api/v2/users/{id:int}",
         "DELETE /api/admin/v1/tokens", "DELETE /api/admin/v1/tokens/{id:int}", "DELETE /api/admin/v1/gate/apps/{id:int}", "DELETE /api/v2/backup/{filename}", "DELETE /api/v2/log/{number?}",
         // How often backups are made and how many are kept. Only a token needs admin:high to have fewer.
         "PATCH /api/admin/v1/settings/backups",
@@ -75,7 +74,7 @@ public sealed partial class AdminConfirmListTests
         "ANY /api/v2/organizr-auth/{group}/{type}", "ANY /api/v2/organizr-auth/{group}/{type}/{ips}", "ANY /auth/check", "ANY /healthz", "ANY /healthz/ready",
         "DELETE /api/plugins/chat/messages/{id:long}", "DELETE /api/v2/2fa", "DELETE /api/v2/homepage/ombi/requests/{kind}/{id}",
         "DELETE /api/v2/homepage/overseerr/requests/{kind}/{id}", "DELETE /api/v2/plugins/invites/{code}", "DELETE /api/v2/token/{id}", "PAGE /", "PAGE /account",
-        "PAGE /account/confirm", "PAGE /account/picture", "PAGE /account/preferences", "PAGE /account/security", "PAGE /account/sessions", "PAGE /Error",
+        "PAGE /account/confirm", "POST /account/confirm/answer", "PAGE /account/picture", "PAGE /account/preferences", "PAGE /account/security", "PAGE /account/sessions", "PAGE /Error",
         "PAGE /not-found", "PAGE /plugins/chat", "PAGE /plugins/speedtest", "PAGE /signin", "PAGE /signin/continue", "PAGE /signin/invite", "PAGE /signin/local",
         "PAGE /signin/recover", "PAGE /signin/register", "PAGE /signin/register/confirm", "PAGE /signin/reset", "PAGE /signout", "PAGE /sso/plex/continue",
         "PAGE /status/{Code:int}", "PAGE /tab/{Name}", "POST /account/picture/remove", "POST /account/picture/upload", "POST /account/plex/link",

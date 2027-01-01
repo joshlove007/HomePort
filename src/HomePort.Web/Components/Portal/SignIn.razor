@@ -448,7 +448,7 @@ else
         switch (await PasswordSignIn.CheckTwoFactorAsync(HttpContext, _settings, user, Code, entry.SecurityStamp, Aborted))
         {
             case SignInStatus.Success when OidcTwoStep.IsSingleSignOn(entry) && Pending.Take(PendingKey!) is { } parked:
-                if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, entry.SecurityStamp, Aborted))
+                if (await OidcTwoStep.CompleteAsync(HttpContext, user, parked, entry.SecurityStamp, Code!, Aborted))
                 {
                     Navigation.NavigateTo(SignInContinue.AfterPost(HttpContext.Request, entry.ReturnUrl));
                     break;
@@ -461,7 +461,7 @@ else
             case SignInStatus.Success when Pending.Take(PendingKey!, out var photo) is { } password:
                 DirectoryPhoto.Keep(HttpContext, photo);
                 var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created) { PasswordExpires = entry.PasswordExpires };
-                if (await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted, entry.SecurityStamp))
+                if (await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted, entry.SecurityStamp, Code))
                 {
                     Navigation.NavigateTo(SignInContinue.AfterPost(HttpContext.Request, entry.ReturnUrl));
                     break;

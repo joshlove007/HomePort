@@ -1,0 +1,361 @@
+@using HomePort.Web.Admin
+@using HomePort.Web.Auth
+@using HomePort.Web.Auth.Oidc
+@implements IAsyncDisposable
+@inject IServiceScopeFactory Scopes
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+@* "Confirm it's you", on the page where something asks for it: what was being done goes on by itself afterwards
+   (RunAsync). It only shows and collects; SignInProof decides on the server. *@
+<MudDialog Class="hp-confirm-box">
+    <DialogContent>
+        <div class="hp-confirm-body" @ref="_root">
+            @if (Why is not null)
+            {
+                <MudText Typo="Typo.body2">@Why</MudText>
+            }
+            @if (_problem is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" role="alert">@_problem</MudAlert>
+            }
+            @if (_ended)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">Your session has ended. Reload the page and sign in again.</MudAlert>
+            }
+            else if (_offer is { SignInAgain: true })
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">@_offer.Missing</MudAlert>
+            }
+            else if (_offer is { } offer)
+            {
+                @if (offer.Unclear is { } unclear && _problem != OidcConfirm.Words("unclear"))
+                {
+                    <MudText Typo="Typo.body2" Class="hp-confirm-unclear">
+                        @unclear didn't say clearly that you used a second step, so HomePort may not be able to count it here.
+                        @(offer.Password ? "Use your password instead, or set up" : "Set up") two-factor sign-in in HomePort under
+                        <MudLink Href="@OidcConfirm.SignInsPage[1..]" Target="_blank">Account › Security</MudLink>@(offer.Password ? "." : ", then enter its code here.")
+                    </MudText>
+                }
+                @if (offer.Code)
+                {
+                    <MudText Typo="Typo.body2">Enter the code from your authenticator app.</MudText>
+                    <MudTextField T="string" @bind-Value="_code" Immediate="true" Label="Two-factor code" MaxLength="40" AutoFocus="true" Disabled="_busy" OnKeyDown="KeyDownAsync"
+                                  HelperText="@(Ask.Need == ConfirmNeed.NoRecoveryCode ? null : "No phone at hand? A recovery code works too, once.")"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code" })" />
+                }
+                else if (offer.Password)
+                {
+                    <MudText Typo="Typo.body2">Enter your password.</MudText>
+                    <MudTextField T="string" @bind-Value="_password" Immediate="true" Label="Password" InputType="InputType.Password" MaxLength="PasswordSignIn.MaxPasswordLength"
+                                  AutoFocus="true" Disabled="_busy" OnKeyDown="KeyDownAsync" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "current-password" })" />
+                }
+                @if (offer.Providers.Count > 0)
+                {
+                    @if (offer.Code || offer.Password)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">Or sign in again:</MudText>
+                    }
+                    <div class="hp-confirm-providers">
+                        @foreach (var provider in offer.Providers)
+                        {
+                            <MudButton Variant="@(offer.Code || offer.Password ? Variant.Outlined : Variant.Filled)" Color="@(offer.Code || offer.Password ? Color.Default : Color.Primary)"
+                                       StartIcon="@Icons.Material.Outlined.VerifiedUser" Href="@UrlFor(provider)" Target="_blank" Rel="noopener"
+                                       UserAttributes="@(new Dictionary<string, object?> { ["data-provider"] = provider.Name })">Confirm with @provider.Name</MudButton>
+                        }
+                    </div>
+                }
+                @if (_waitingFor is not null)
+                {
+                    <div class="hp-confirm-waiting" role="status">
+                        <span>Finish signing in to @_waitingFor in the other window. This page then goes on by itself.</span>
+                        <MudButton Variant="Variant.Text" OnClick="CheckAgainAsync">Check again</MudButton>
+                    </div>
+                }
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        @if (_offer is { Code: true } or { Password: true })
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ConfirmAsync" Disabled="@(_busy || !Typed)">@(_busy ? "Checking…" : "Confirm")</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public object What { get; set; } = default!;
+
+    /// <summary>More to know about the change, above the question.</summary>
+    [Parameter]
+    public string? Why { get; set; }
+
+    private ConfirmAsk Ask => (ConfirmAsk)What;
+
+    /// <summary>
+    /// Runs <paramref name="save"/>. When it's refused because the person has to confirm it's them first, asks for that in a
+    /// box on the page and runs it again. Null once it worked, else the last refusal; nothing was changed then.
+    /// </summary>
+    internal static async Task<AdminError?> RunAsync(IDialogService dialogs, Func<Task<AdminError?>> save, string? why = null)
+    {
+        while (true)
+        {
+            var error = await save();
+            if (error?.Ask is not { } ask)
+            {
+                return error;
+            }
+
+            if (!await AskAsync(dialogs, ask, why))
+            {
+                return error with { Ask = null, Message = Cancelled };
+            }
+        }
+    }
+
+    /// <summary>As the other, for a change that says in its own way whether it worked; <see cref="Confirmation.Asked"/> tells when it asks.</summary>
+    internal static async Task<T> RunAsync<T>(IDialogService dialogs, Func<Confirmation, Task<T>> save, string? why = null) => (await TryAsync(dialogs, save, why)).Result;
+
+    /// <summary>For a change that returns what to say when it's refused, or null.</summary>
+    internal static async Task<string?> RunAsync(IDialogService dialogs, Func<Confirmation, Task<string?>> save, string? why = null) =>
+        await TryAsync(dialogs, save, why) is var (refused, confirmed) && confirmed ? refused : Cancelled;
+
+    private static async Task<(T Result, bool Confirmed)> TryAsync<T>(IDialogService dialogs, Func<Confirmation, Task<T>> save, string? why)
+    {
+        while (true)
+        {
+            var confirmation = new Confirmation(null);
+            var result = await save(confirmation);
+            if (confirmation.Asked is not { } ask)
+            {
+                return (result, true);
+            }
+
+            if (!await AskAsync(dialogs, ask, why))
+            {
+                return (result, false);
+            }
+        }
+    }
+
+    internal const string Cancelled = "Nothing was changed, because you didn't confirm it's you.";
+
+    private static async Task<bool> AskAsync(IDialogService dialogs, ConfirmAsk ask, string? why)
+    {
+        var parameters = new DialogParameters<ConfirmBox> { { d => d.What, ask }, { d => d.Why, why } };
+        var dialog = await dialogs.ShowAsync<ConfirmBox>("Confirm it's you", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, BackdropClick = false });
+        return await dialog.Result is { Canceled: false };
+    }
+
+    private SignInProofOffer? _offer;
+    private bool _ended;
+    private string? _problem;
+    private string? _code;
+    private string? _password;
+    private bool _busy;
+    private string? _waitingFor;
+    private CancellationTokenSource? _waiting;
+    private bool _closed;
+    private DotNetObjectReference<ConfirmBox>? _self;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _listener;
+    private bool _disposed;
+    private ElementReference _root;
+
+    // Names this box to the window it opens, so another one that's open isn't told how it went here.
+    private readonly string _page = Guid.NewGuid().ToString("N");
+
+    private bool Typed => !string.IsNullOrWhiteSpace(_offer is { Code: true } ? _code : _password);
+
+    private string UrlFor(StepUpProvider provider)
+    {
+        var done = OidcConfirm.DoneUrl(new Uri(Navigation.BaseUri).AbsolutePath.TrimEnd('/'), provider.Id, _page);
+        return _offer!.SecondStep ? OidcConfirm.Url(provider.Id, done) : OidcConfirm.SignInsUrl(provider.Id, done);
+    }
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    // Looks at what counts now, and closes the box once this person is confirmed.
+    private async Task LoadAsync()
+    {
+        var caller = CurrentUser.From((await AuthenticationState).User);
+        await using var scope = Scopes.CreateAsyncScope();
+        var offer = await SignInProof.OfferForPageAsync(scope.ServiceProvider, caller, Ask.Need, CancellationToken.None, Ask.JustNow);
+        if (offer is { Confirmed: true })
+        {
+            Close();
+            return;
+        }
+
+        (_offer, _ended) = (offer, offer is null);
+    }
+
+    private void Close()
+    {
+        if (!_closed && !_disposed)
+        {
+            _closed = true;
+            Dialog.Close(DialogResult.Ok(true));
+        }
+    }
+
+    private Task KeyDownAsync(KeyboardEventArgs key) => key.Key is "Enter" or "NumpadEnter" && !key.Repeat ? ConfirmAsync() : Task.CompletedTask;
+
+    private async Task ConfirmAsync()
+    {
+        if (_busy || !Typed || _module is null || _offer is not { } offer)
+        {
+            return;
+        }
+
+        _busy = true;
+        _problem = null;
+        try
+        {
+            // A code works once and a password isn't kept: either way the next try starts empty.
+            var (code, password) = (offer.Code ? _code : null, offer.Code ? null : _password);
+            (_code, _password) = (null, null);
+            var answer = await _module.InvokeAsync<Answered>("answer", new Uri(new Uri(Navigation.BaseUri), ConfirmEndpoints.AnswerPath[1..]).ToString(),
+                new { code, password, noRecoveryCode = Ask.Need == ConfirmNeed.NoRecoveryCode });
+            if (answer.Ok)
+            {
+                Close();
+                return;
+            }
+
+            _problem = answer.Message ?? "That couldn't be checked. Reload the page and try again.";
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+            _problem = "That couldn't be checked. Reload the page and try again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private sealed record Answered(bool Ok, string? Message);
+
+    private async Task CheckAgainAsync()
+    {
+        await LoadAsync();
+        if (!_closed)
+        {
+            _problem = $"{_waitingFor} hasn't confirmed it yet.";
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        _self = DotNetObjectReference.Create(this);
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", new Uri(new Uri(Navigation.BaseUri), Assets["js/confirm.js"]).ToString());
+            _listener = await _module.InvokeAsync<IJSObjectReference>("listen", _root, _page, _self);
+            if (_disposed)
+            {
+                await StopAsync();
+            }
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>The window for <paramref name="provider"/> opened. Its word may never come, so the box also asks the server.</summary>
+    [JSInvokable]
+    public void Opened(string provider)
+    {
+        if (_disposed || _closed)
+        {
+            return;
+        }
+
+        (_waitingFor, _problem) = (provider.Length > 0 ? provider : "your provider", null);
+        _waiting?.Cancel();
+        _waiting = new CancellationTokenSource(SignInProof.JustNow);
+        _ = AskUntilConfirmedAsync(_waiting.Token);
+        StateHasChanged();
+    }
+
+    private async Task AskUntilConfirmedAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+            while (!_closed && await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(LoadAsync);
+            }
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// The other window finished (<paramref name="result"/>), or this page is shown again (null). Either way what counts comes
+    /// from the server; the word only picks what to say when it didn't work.
+    /// </summary>
+    [JSInvokable]
+    public async Task ConfirmedElsewhereAsync(string? result)
+    {
+        if (_disposed || _closed)
+        {
+            return;
+        }
+
+        if (result is not null and not OidcConfirm.Done)
+        {
+            (_problem, _waitingFor) = (OidcConfirm.Words(result), null);
+        }
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        _waiting?.Cancel();
+        _waiting?.Dispose();
+        await StopAsync();
+        _self?.Dispose();
+    }
+
+    private async Task StopAsync()
+    {
+        try
+        {
+            if (_listener is { } listener)
+            {
+                _listener = null;
+                await listener.InvokeVoidAsync("stop");
+                await listener.DisposeAsync();
+            }
+
+            if (_module is { } module)
+            {
+                _module = null;
+                await module.DisposeAsync();
+            }
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+        }
+    }
+}

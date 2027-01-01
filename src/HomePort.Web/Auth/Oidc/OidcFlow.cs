@@ -466,8 +466,9 @@ internal static partial class OidcFlow
     /// <see cref="OidcSignInException"/> when the account can't sign in any more, or the group it lands in needs a second
     /// step this sign-in didn't have.
     /// </summary>
+    /// <param name="code">HomePort's own code, when that was the second step.</param>
     internal static async Task<bool> FinishSignInAsync(
-        HttpContext http, User user, OidcSessionInfo info, Dictionary<string, string> providerTokens, OidcAccountUpdate account, string expectedStamp, CancellationToken cancellationToken)
+        HttpContext http, User user, OidcSessionInfo info, Dictionary<string, string> providerTokens, OidcAccountUpdate account, string expectedStamp, CancellationToken cancellationToken, string? code = null)
     {
         var services = http.RequestServices;
         var now = Now(http).UtcDateTime;
@@ -499,10 +500,15 @@ internal static partial class OidcFlow
         }
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
+        await ShipMode.UseSecondStepAcrAsync(db, info.ProviderId, provider, cancellationToken);
         // The session and its sign-in entry are saved together, so the entry can name the session.
         var session = await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
             new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {info.ProviderId}" },
-            describe: session => info.ApplyTo(session, now));
+            describe: session =>
+            {
+                info.ApplyTo(session, now);
+                SignInProof.Began(session, user, now, code, provider.TwoFactorAcr);
+            });
         // Read again now the session exists: a logout, "sign out everywhere" or starting to follow SHIP that ran meanwhile
         // can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);

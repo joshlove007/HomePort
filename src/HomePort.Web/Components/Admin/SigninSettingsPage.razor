@@ -313,15 +313,7 @@
         </MudCard>
 
     </MudStack>
-    @if (Asks)
-    {
-        <MudPaper Outlined="true" Class="pa-4 mt-4" id="hp-signin-confirm">
-            <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
-            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">How passwords are checked, the directory and how long sessions last decide who gets in, and the links on the page decide where people go.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" OnEnter="SaveAsync" CanEnter="!_busy" />
-        </MudPaper>
-    }
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" CanSave="@(!Asks || _confirmReady)" OnSave="SaveAsync" OnDiscard="Discard" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 
@@ -356,25 +348,6 @@
     private LdapSettings? _storedLdap;
     private bool _hasBindPassword;
     private SigninSettings? _storedSignin;
-    private StepUpField? _field;
-    private bool _confirmReady;
-
-    // Only the sign-in page's wording is saved without confirming it's you; the server decides again.
-    private bool Asks
-    {
-        get
-        {
-            if (!_isAdmin || _storedSignin is null || _storedLdap is null || !_saved.IsDirty(CurrentForm))
-            {
-                return false;
-            }
-
-            var form = FormSnapshot.Copy(CurrentForm!);
-            form.Signin.ReturnHosts = Split(_returnHosts);
-            form.Ldap.Hosts = Split(_hosts);
-            return SigninSettingsAdmin.NeedsProof(_storedSignin, form.Signin, _storedLdap, form.Ldap, form.BindPassword, _hasBindPassword);
-        }
-    }
 
     internal const string ReenterBindPassword =
         "Enter the lookup account password again, or clear it. You changed the servers or weakened TLS (LDAPS, StartTLS or " +
@@ -513,15 +486,11 @@
             }
 
             var moved = 0;
-            var asked = Asks;
-            var code = _field is null ? null : await _field.TakeCodeAsync();
             // One transaction: the settings and the directory links they describe change together.
-            if (await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) => SigninSettingsAdmin.SaveAsync(
-                    AdminCall.ForPage(services, caller), form.Signin, form.Ldap, form.BindPassword, code, ReenterBindPassword, n => moved = n, CancellationToken.None)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, () => AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) => SigninSettingsAdmin.SaveAsync(
+                    AdminCall.ForPage(services, caller), form.Signin, form.Ldap, form.BindPassword, null, ReenterBindPassword, n => moved = n, CancellationToken.None))) is { } refused)
             {
-                // Nothing here asked for it: what's saved isn't what this page loaded.
-                Snackbar.Add(asked || refused.Code?.StartsWith("stepup.", StringComparison.Ordinal) != true ? refused.Message
-                    : "These settings were changed elsewhere meanwhile. Reload the page.", Severity.Error);
+                Snackbar.Add(refused.Message, Severity.Error);
                 return;
             }
 
@@ -687,14 +656,14 @@
         await ConfirmYouDialog.AskAsync(Dialogs, "Certificate authority",
             upload is null ? "Remove the CA certificate? The directory's certificate is then checked against the system's trusted CAs." : "Trust this CA certificate for the directory's servers?",
             upload is null ? "Remove" : "Save",
-            async code =>
+            async () =>
             {
-                var error = await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) =>
-                    SigninSettingsAdmin.SaveCaAsync(AdminCall.ForPage(services, caller), upload, code, p => problem = p, CancellationToken.None));
+                var error = await ConfirmBox.RunAsync(Dialogs, () => AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) =>
+                    SigninSettingsAdmin.SaveCaAsync(AdminCall.ForPage(services, caller), upload, null, p => problem = p, CancellationToken.None)));
                 Snackbar.Add(error?.Message ?? problem ?? (upload is null ? "CA certificate removed." : "CA certificate saved. Use Test LDAP to check the connection."),
                     error is null && problem is null ? Severity.Success : Severity.Error);
                 return error is null;
-            }, forSettings: true);
+            });
         _ldapCa = LdapCa.GetConnectionTrust();
     }
 
@@ -812,11 +781,11 @@
         await ConfirmYouDialog.AskAsync(Dialogs, "New Organizr API key",
             _hasApiKey ? "Make a new API key? Scripts and gates that use the current one stop working until they have the new one." : "Make an API key? It acts as an admin in the Organizr-compatible API.",
             "Generate",
-            async code =>
+            async () =>
             {
                 string? made = null;
-                if (await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) =>
-                        SigninSettingsAdmin.NewApiKeyAsync(AdminCall.ForPage(services, caller), code, key => made = key, CancellationToken.None)) is { } refused)
+                if (await ConfirmBox.RunAsync(Dialogs, () => AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) =>
+                        SigninSettingsAdmin.NewApiKeyAsync(AdminCall.ForPage(services, caller), null, key => made = key, CancellationToken.None))) is { } refused)
                 {
                     Snackbar.Add(refused.Message, Severity.Error);
                     return false;

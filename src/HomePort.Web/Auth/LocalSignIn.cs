@@ -163,7 +163,7 @@ internal sealed class LocalSignIn(HomePortDb db, PasswordSignIn signIn, LocalSig
         var settings = await signIn.GetSettingsAsync(cancellationToken);
         // Never remembered: it's for getting in, fixing things and leaving.
         var check = new PasswordCheck(SignInStatus.Success, user, LocalAccount.Method) { Stamp = stamp };
-        if (!await signIn.CompleteAsync(http, settings, check, string.Empty, remember: false, cancellationToken))
+        if (!await signIn.CompleteAsync(http, settings, check, string.Empty, remember: false, cancellationToken, code: code))
         {
             return SignInStatus.Failed;
         }

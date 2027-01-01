@@ -77,12 +77,12 @@ public sealed partial class TwoFactorSetupTests : IDisposable
             Assert.Null(await ConfirmAsync(client, "pwd", "mfa"));
         }
 
-        // It never counts for a sensitive action.
-        Assert.Null(await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)));
+        // It's noted as what it was, and never as a second step without one.
+        Assert.StartsWith(group == GroupLevels.Admin ? "mfa:keycloak#" : "sso:keycloak#", await _test.WithDbAsync(db => db.Sessions.Select(s => s.ConfirmedProvider).SingleAsync(Ct)), StringComparison.Ordinal);
         (key, answer) = await StartAsync(client, api);
         Assert.NotNull(key);
 
-        // One use: another key takes another sign-in there.
+        // One use, also while the hours for changes on the admin pages run: another key takes another sign-in there.
         Assert.Null((await StartAsync(client, api: false)).Key);
         Assert.True(await FinishAsync(client, api, key, answer));
         Assert.True(await HasCodeAsync(user));

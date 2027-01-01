@@ -746,15 +746,16 @@
         {
             var caller = await CallerAsync();
             DockGateSetting[] shown = [.. fixes.Changes.Select(fix => fix.Setting)];
-            var error = await ConfirmYouDialog.TryAsync(Dialogs, string.Join(" ", fixes.Changes.Select(fix => fix.Change)), "Fix it", confirmation =>
+            var error = await ConfirmBox.RunAsync(Dialogs, () =>
                 AdminPage.RunAsCallerAsync(Scopes, caller, Time, (services, current) =>
-                    DockGate.FixAsync(AdminCall.ForPage(services, current) with { Confirmation = confirmation }, fixes.App, Host, shown, CancellationToken.None)),
-                refusal =>
-                {
-                    _gateProblem = true;
-                    Say(refusal.Message, failed: true);
-                    return Task.CompletedTask;
-                });
+                    DockGate.FixAsync(AdminCall.ForPage(services, current) with { Confirmation = new Confirmation(null) }, fixes.App, Host, shown, CancellationToken.None)),
+                string.Join(" ", fixes.Changes.Select(fix => fix.Change)));
+            if (error is not null)
+            {
+                _gateProblem = true;
+                Say(error.Message, failed: true);
+            }
+
             if (error is not null)
             {
                 return;
@@ -813,16 +814,18 @@
     {
         var caller = await CallerAsync();
         Confirmation? given = null;
-        var error = await ConfirmYouDialog.TryAsync(Dialogs, $"{_manifest!.Name} becomes part of HomePort's pages for the people who see this tab.", "Connect", confirmation =>
+        var error = await ConfirmBox.RunAsync(Dialogs, () =>
         {
-            given = confirmation;
-            return DockConnect.ConfirmAsync(services, caller, confirmation, CancellationToken.None);
-        }, refusal =>
+            given = new Confirmation(null);
+            return DockConnect.ConfirmAsync(services, caller, given, CancellationToken.None);
+        }, $"{_manifest!.Name} becomes part of HomePort's pages for the people who see this tab.");
+        if (error is null)
         {
-            Say(refusal.Message, failed: true);
-            return Task.CompletedTask;
-        });
-        return error is null ? given : null;
+            return given;
+        }
+
+        Say(error.Message, failed: true);
+        return null;
     }
 
     private async Task PairAsync()
@@ -945,13 +948,14 @@
     {
         await using var scope = Scopes.CreateAsyncScope();
         var caller = await CallerAsync();
-        var error = await ConfirmYouDialog.TryAsync(Dialogs, $"{_fresh!.Name} opens at another address now.", "Use it",
-            confirmation => DockConnect.UseManifestAsync(scope.ServiceProvider, caller, Tab.Id, _fresh, Host, confirmation, CancellationToken.None),
-            refusal =>
-            {
-                Say(refusal.Message, failed: true);
-                return Task.CompletedTask;
-            });
+        var error = await ConfirmBox.RunAsync(Dialogs,
+            () => DockConnect.UseManifestAsync(scope.ServiceProvider, caller, Tab.Id, _fresh!, Host, new Confirmation(null), CancellationToken.None),
+            $"{_fresh!.Name} opens at another address now.");
+        if (error is not null)
+        {
+            Say(error.Message, failed: true);
+        }
+
         if (error is null)
         {
             Say("Updated.", failed: false);

@@ -239,6 +239,10 @@ public sealed partial class SettingsApiTests
         Assert.Null(await SecretAsync(MailSettings.PasswordSecret));
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), await ChangeAsync("security-alerts", WebhookSetUp));
         Assert.Equal((HttpStatusCode.OK, null), await ChangeAsync("security-alerts", $$"""{{WebhookSetUp.Trim()[..^1]}},"currentPassword":"{{Password}}"}"""));
+
+        // The password counts for the setting's hours, also for another area, and then they ask again.
+        Assert.Equal((HttpStatusCode.OK, null), await ChangeAsync("mail", MailSetUp));
+        await Confirmed.HoursAreOverAsync(_factory.Services, user.Id, Cancel);
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), await ChangeAsync("security-alerts", """{"webhookEnabled":false}"""));
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.password"), await ChangeAsync("security-alerts", """{"webhookEnabled":false,"currentPassword":"wrong"}"""));
         Assert.Equal(HttpStatusCode.OK, (await ChangeAsync("security-alerts", $$"""{"webhookEnabled":false,"currentPassword":"{{Password}}"}""")).Status);

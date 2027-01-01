@@ -88,7 +88,7 @@ internal static class ApiTokenTrust
                 return new AdminError(StatusCodes.Status403Forbidden, $"Only {row.User!.Username}, who it acts for, can turn this on.", Code: "token.trust-owner");
             }
 
-            var refused = (await SignInProof.RequireSecondStepAsync(call, row.User!, code, "api-trust-code", cancellationToken)).Named("token.trust-");
+            var refused = (await SignInProof.RequireAsync(call, ConfirmGroup.StrongTokens, code, "api-trust-code", cancellationToken, ConfirmNeed.SecondStep)).Named("token.trust-");
             if (refused is not null)
             {
                 return refused;

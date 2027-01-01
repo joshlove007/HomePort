@@ -305,6 +305,7 @@ public sealed partial class SettingsApiTests : IAsyncDisposable
         }
 
         Assert.Equal(HttpStatusCode.OK, (await SendAsync("""{"frameSources":"tabs","frameSourcesList":[]}""", await ETagAsync())).Status);
+        await Confirmed.HoursAreOverAsync(_factory.Services, user.Id, Cancel);
         var wider = await SendAsync("""{"frameSources":"any"}""", await ETagAsync());
         Assert.Equal((HttpStatusCode.Forbidden, "stepup.confirm"), (wider.Status, wider.Body.GetProperty("code").GetString()));
     }
