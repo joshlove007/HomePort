@@ -98,6 +98,9 @@ internal static class Totp
     /// <summary>What's stored for a set of recovery codes: their SHA-256 hashes, space separated (the codes are random, so no salt is needed).</summary>
     public static string HashRecoveryCodes(IEnumerable<string> codes) => string.Join(' ', codes.Select(HashRecoveryCode));
 
+    /// <summary>Whether <paramref name="code"/> can only be a recovery code: one from an app is digits.</summary>
+    public static bool LooksLikeRecoveryCode(string code) => code.Any(char.IsAsciiLetter);
+
     /// <summary>How many recovery codes are left in what's stored.</summary>
     public static int RecoveryCodesLeft(string? stored) => stored?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length ?? 0;
 

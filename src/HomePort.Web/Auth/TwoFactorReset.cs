@@ -38,7 +38,7 @@ internal static class TwoFactorReset
                 // The antiforgery token may have come in a header, without a form.
                 var form = http.Request.HasFormContentType ? await http.Request.ReadFormAsync(http.RequestAborted) : FormCollection.Empty;
                 var (stamp, refused) = await Oidc.SignInProof.ForApiAsync(
-                    http, caller, form["code"], form["current_password"], "resetting an Admin's or Co-Admin's two-factor sign-in", passwordField: "current_password");
+                    http, caller, ConfirmGroup.People, form["code"], form["current_password"], "resetting an Admin's or Co-Admin's two-factor sign-in", passwordField: "current_password");
                 if ((refused ?? await Oidc.SignInProof.StillAsync(db, caller, stamp, http.RequestAborted)) is { } error)
                 {
                     return Results.Text(error.Message, statusCode: error.Status);

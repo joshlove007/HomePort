@@ -6,6 +6,7 @@
 @inject EntraCertificate Certificates
 @inject HomePortOptions Options
 @inject ISnackbar Snackbar
+@using HomePort.Web.Admin
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
 
@@ -242,15 +243,7 @@ else if (_provider is not null)
             </tbody>
         </MudSimpleTable>
     }
-    @if (_isAdmin && _saved.IsDirty(Snapshot))
-    {
-        <MudPaper Outlined="true" Class="pa-4 mt-4">
-            <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
-            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Whoever controls a sign-in provider can sign in as the people linked to it, so changing one needs a second factor.</MudText>
-            <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change this provider" OnEnter="SaveAsync" CanEnter="!_busy" />
-        </MudPaper>
-    }
-    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" CanSave="_confirmReady" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
     </ChildContent>
     </AdminPageShell>
 }
@@ -269,8 +262,6 @@ else if (_provider is not null)
     private OidcProviderSettings? _provider;
     private bool _clientAuthNotChosen;
     private string? _secret;
-    private StepUpField? _field;
-    private bool _confirmReady;
     private List<GroupMappingRow> _mappingRows = [];
     private List<Group> _groups = [];
     private string _mappingMode = OidcSettings.ModeFirst;
@@ -406,7 +397,7 @@ else if (_provider is not null)
                 return;
             }
 
-            if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, new Confirmation(_field is null ? null : await _field.TakeCodeAsync()), CancellationToken.None) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused != OidcAdminActions.AdminOnly)
@@ -497,20 +488,27 @@ else if (_provider is not null)
         var question = $"Stop {link.Username ?? "this account"} signing in with {_preset!.NameFor(_provider!)}? Sessions they started with it end, and they aren't linked again automatically by name or email.";
         if (link.IsAdmin)
         {
-            await ConfirmYouDialog.AskAsync(Dialogs, Title, question, "Remove", code => RemoveLinkAsync(link, code));
+            await ConfirmYouDialog.AskAsync(Dialogs, Title, question, "Remove", () => RemoveLinkAsync(link));
         }
         else if (await UserConfirmDialog.AskAsync(Dialogs, new(Title, question, "Remove")))
         {
-            await RemoveLinkAsync(link, null);
+            await RemoveLinkAsync(link);
         }
     }
 
-    private async Task<bool> RemoveLinkAsync(LinkRow link, string? code)
+    private async Task<bool> RemoveLinkAsync(LinkRow link)
     {
         _busy = true;
         try
         {
-            var refused = await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None, code: code);
+            string? refused = null;
+            var unconfirmed = await ConfirmBox.RunAsync(Dialogs, async () =>
+            {
+                ConfirmAsk? ask = null;
+                refused = await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None, asks: a => ask = a);
+                return ask is null ? null : new AdminError(StatusCodes.Status409Conflict, refused!) { Ask = ask };
+            });
+            refused = unconfirmed?.Message ?? refused;
             if (refused is not null)
             {
                 Snackbar.Add(refused, Severity.Error);

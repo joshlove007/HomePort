@@ -179,6 +179,7 @@ public sealed class AddressSettingsTests : IDisposable
         Assert.Empty(Options(factory).Address.PendingHosts);
 
         // The time decides, even before the timer has run.
+        Confirmed.Again(factory.Services, admin);
         await SaveAsync(factory, admin, Set(new AddressValues { AdditionalHosts = [] }));
         id = (await RowAsync(factory)).Pending!.Id;
         Clock(factory).Advance(AddressSettings.ConfirmWithin);
@@ -470,6 +471,7 @@ public sealed class AddressSettingsTests : IDisposable
         Assert.Equal("address.pending", (await TrySampleAsync(factory, admin, "two"))!.Code);
         Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
 
+        Confirmed.Again(factory.Services, admin);
         Assert.Null(await TrySampleAsync(factory, admin, "two"));
         Assert.Contains("two", sample.Json, StringComparison.Ordinal);
         Clock(factory).Advance(AddressSettings.ConfirmWithin);
@@ -869,6 +871,49 @@ public sealed class AddressSettingsTests : IDisposable
         // Otherwise going back to Compose would break every request.
         var error = Record.Exception(() => second.Services.GetRequiredService<UnknownHosts>());
         Assert.Contains(key.Split(':')[1], error?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_restore_never_makes_homeport_ask_less_often()
+    {
+        var staged = Path.Combine(_data.Path, "staged.db");
+        using (var archive = new HomePortFactory())
+        {
+            await archive.UpdateAsync(db => db.Database.ExecuteSqlAsync($"VACUUM INTO {staged}", Ct));
+        }
+
+        var live = Path.Combine(_data.Path, "live.db");
+        File.Copy(staged, live);
+        await SaveAsync(staged, new StepUpSettings { Ask = false });
+        var strict = new StepUpSettings { Hours = 2 };
+        strict.Choose(ConfirmGroup.People, ConfirmChoice.EveryTime);
+        await SaveAsync(live, strict);
+
+        Assert.Contains("kept the stronger choices", PendingRestore.KeepConfirming(staged, live), StringComparison.Ordinal);
+        var kept = await SettingsAsync();
+        Assert.Equal((2, ConfirmChoice.EveryTime, ConfirmChoice.Follow), (kept.Hours, kept.ChoiceFor(ConfirmGroup.People), kept.ChoiceFor(ConfirmGroup.Apps)));
+        Assert.Null(PendingRestore.KeepConfirming(staged, live));
+
+        // The archive's stay where they're the stronger, and on a new install the defaults count.
+        await SaveAsync(live, new StepUpSettings { Ask = false });
+        Assert.Null(PendingRestore.KeepConfirming(staged, live));
+        await SaveAsync(staged, new StepUpSettings { Ask = false });
+        Assert.NotNull(PendingRestore.KeepConfirming(staged, null));
+        Assert.True((await SettingsAsync()).Ask);
+
+        static async Task SaveAsync(string path, StepUpSettings settings)
+        {
+            await using var db = Open(path);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(StepUpSettings.Section, settings, Ct);
+        }
+
+        static HomePortDb Open(string path) => new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options);
+
+        async Task<StepUpSettings> SettingsAsync()
+        {
+            await using var db = Open(staged);
+            return await new SettingsStore(db, TimeProvider.System).GetAsync<StepUpSettings>(StepUpSettings.Section, Ct);
+        }
     }
 
     [Fact]

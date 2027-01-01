@@ -147,7 +147,7 @@ internal static partial class SecurityAlertsAdmin
 
         // A secret that's sent always asks, and is always stored and audited as a new one, whatever is stored now.
         if ((Quiets(saved, submitted) || SendsElsewhere(saved, submitted) || typed != new SecurityAlertSecrets(null, null, null, null)) &&
-            (call.HighRisk("Alerting less, or somewhere else", HighRefusal) ?? await call.ConfirmAsync(CancellationToken.None)) is { } refused)
+            (call.HighRisk("Alerting less, or somewhere else", HighRefusal) ?? await call.ConfirmAsync(ConfirmGroup.Mail, CancellationToken.None)) is { } refused)
         {
             return refused;
         }

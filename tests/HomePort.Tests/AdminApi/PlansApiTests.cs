@@ -112,7 +112,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         await StepUpAsync(false);
         try
         {
-            Assert.True(Assert.Single(await PreviewAsync(approver, id)).NeedsProof);
+            Assert.True(Assert.Single(await PreviewAsync(approver, id)).Asks.Count > 0);
 
             var refused = await ApproveAsync(approver, id, code: null);
             Assert.False(refused.Applied);
@@ -126,7 +126,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
 
             // Turning it off asks for nothing.
             using var off = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body = new { enabled = false } }));
-            Assert.False(Assert.Single(await PreviewAsync(approver, JsonElement.Parse(await off.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!)).NeedsProof);
+            Assert.False(Assert.Single(await PreviewAsync(approver, JsonElement.Parse(await off.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!)).Asks.Count > 0);
         }
         finally
         {
@@ -694,11 +694,11 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
             db.Categories.Add(other);
             await db.SaveChangesAsync(Cancel);
         });
-        var (admin, _) = await AdminAsync(withTwoFactor: false);
+        var (admin, secret) = await AdminAsync(withTwoFactor: true);
 
         // Normal risk, but its tab leads to a site no tab has yet.
-        Assert.Equal("stepup.needs-2fa", (await ApproveAsync(admin, id, null)).Error?.Code);
-        var outcome = await ApproveAsync(admin, id, Confirmed.Again(Factory.Services, admin));
+        Assert.Equal("stepup.code", (await ApproveAsync(admin, id, null)).Error?.Code);
+        var outcome = await ApproveAsync(admin, id, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
 
         Assert.True(outcome.Applied, outcome.Message);
         Assert.Equal(category, await Factory.QueryAsync(db =>

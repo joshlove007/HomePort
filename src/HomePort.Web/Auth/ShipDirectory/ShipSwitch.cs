@@ -247,7 +247,7 @@ internal static partial class ShipSwitch
         // Confirmed before the backup: that can take a while, and a code typed by hand doesn't last.
         if (await AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, admin) =>
                 await CheckAsync(services, admin) ??
-                await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, admin), "ship-on-code", cancellationToken)) is { } refused)
+                await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, admin), ConfirmGroup.SignIn, "ship-on-code", cancellationToken)) is { } refused)
         {
             return refused;
         }
@@ -399,7 +399,7 @@ internal static partial class ShipSwitch
             return new(StatusCodes.Status409Conflict, "One of these is your own account. Sign in with the Local account to do that.");
         }
 
-        if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), "ship-approve-code", cancellationToken) is { } refused)
+        if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), ConfirmGroup.SignIn, "ship-approve-code", cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -553,7 +553,7 @@ internal static partial class ShipSwitch
             return new(StatusCodes.Status409Conflict, LooksDifferent);
         }
 
-        if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), "ship-off-code", cancellationToken) is { } refused)
+        if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), ConfirmGroup.SignIn, "ship-off-code", cancellationToken) is { } refused)
         {
             return refused;
         }

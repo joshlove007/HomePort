@@ -332,6 +332,8 @@ public sealed class DockGateTests
             await db.SaveChangesAsync(Ct);
         });
         await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
+        // A sign-in just now would do for somebody with nothing to confirm with.
+        await factory.UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Ct));
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
@@ -348,7 +350,7 @@ public sealed class DockGateTests
         Assert.Contains("https://dash.example.test", framing, StringComparison.Ordinal);
 
         var asked = await DockGate.FixAsync(AdminCall.ForPage(services, caller), App, Host, shown, Ct);
-        Assert.True(HomePort.Web.Auth.Oidc.SignInProof.Asks(asked!));
+        Assert.Equal(HomePort.Web.Auth.ConfirmGroup.Addresses, asked!.Ask?.Group);
         var unseen = await DockGate.FixAsync(AdminCall.ForPage(services, caller) with { Confirmation = Confirmed.Passed }, App, Host, shown[1..], Ct);
         Assert.Equal(StatusCodes.Status409Conflict, unseen?.Status);
         var refused = await DockGate.FixAsync(Confirmed.Page(services, helper) with { Confirmation = Confirmed.Passed }, App, Host, shown, Ct);

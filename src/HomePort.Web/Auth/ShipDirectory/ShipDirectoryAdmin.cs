@@ -200,7 +200,7 @@ internal static class ShipDirectoryAdmin
             return new(StatusCodes.Status409Conflict, "The missing groups aren't the ones you ticked any more. Read SHIP again and check which ones are missing.");
         }
 
-        if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), "ship-levels-code", cancellationToken) is { } refused)
+        if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), ConfirmGroup.SignIn, "ship-levels-code", cancellationToken) is { } refused)
         {
             return refused;
         }

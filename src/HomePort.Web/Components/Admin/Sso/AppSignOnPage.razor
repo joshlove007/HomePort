@@ -1,5 +1,7 @@
 @page "/admin/sso/apps"
 @rendermode InteractiveServer
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("App sign-on", Icon = Icons.Material.Filled.AppRegistration, Group = "Sign-in", Order = 32)]
 @attribute [AdminNavSection("Plex sign-on", "/admin/sso/apps#plex", Icon = Icons.Material.Filled.AppRegistration)]
@@ -18,15 +20,7 @@
             <SeerrSsoCard @ref="_seerr" DirtyChanged="StateHasChanged" />
         </div>
 
-        @if (Asks)
-        {
-            <MudPaper Outlined="true" Class="pa-4 mt-4" id="hp-signon-confirm">
-                <MudText Typo="Typo.subtitle2">Confirm it's you to save</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">These settings decide where people's passwords are sent when they sign in.</MudText>
-                <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, change these settings" OnEnter="SaveAsync" CanEnter="!_busy" />
-            </MudPaper>
-        }
-        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" CanSave="@(!Asks || _confirmReady)" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 
@@ -35,13 +29,8 @@
     private JellyfinSsoCard? _jellyfin;
     private SeerrSsoCard? _seerr;
     private bool _busy;
-    private StepUpField? _field;
-    private bool _confirmReady;
 
     private bool Dirty => _plex?.IsDirty == true || _jellyfin?.IsDirty == true || _seerr?.IsDirty == true;
-
-    // Plex only signs people in with the account they linked themselves, so it doesn't ask.
-    private bool Asks => _jellyfin?.IsDirty == true || _seerr?.IsDirty == true;
 
     // Each card saves itself (and says so); one that's refused stays changed, so the bar stays.
     private async Task SaveAsync()
@@ -49,20 +38,28 @@
         _busy = true;
         try
         {
-            var confirmation = new HomePort.Web.Auth.Confirmation(Asks && _field is not null ? await _field.TakeCodeAsync() : null);
             if (_plex?.IsDirty == true)
             {
                 await _plex.SaveAsync();
             }
 
-            if (_jellyfin?.IsDirty == true)
+            var confirmed = await ConfirmBox.RunAsync(Dialogs, async confirmation =>
             {
-                await _jellyfin.SaveAsync(confirmation);
-            }
+                if (_jellyfin?.IsDirty == true)
+                {
+                    await _jellyfin.SaveAsync(confirmation);
+                }
 
-            if (_seerr?.IsDirty == true)
+                if (_seerr?.IsDirty == true && confirmation.Asked is null)
+                {
+                    await _seerr.SaveAsync(confirmation);
+                }
+
+                return confirmation.Asked is null;
+            }, "These settings decide where people's passwords are sent when they sign in.");
+            if (!confirmed)
             {
-                await _seerr.SaveAsync(confirmation);
+                Snackbar.Add(ConfirmBox.Cancelled, Severity.Error);
             }
         }
         finally

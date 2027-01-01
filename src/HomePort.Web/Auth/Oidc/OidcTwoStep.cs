@@ -46,7 +46,7 @@ internal static class OidcTwoStep
     /// False when the provider isn't usable any more, the account can't sign in now, or its security stamp is no longer
     /// <paramref name="expectedStamp"/> (the challenge's) once the session exists.
     /// </summary>
-    public static async Task<bool> CompleteAsync(HttpContext http, User user, string payload, string expectedStamp, CancellationToken cancellationToken)
+    public static async Task<bool> CompleteAsync(HttpContext http, User user, string payload, string expectedStamp, string code, CancellationToken cancellationToken)
     {
         FlowCookies.Delete(http, Cookie, Options(http, null));
         var state = JsonSerializer.Deserialize<OidcTwoStepState>(payload);
@@ -64,7 +64,7 @@ internal static class OidcTwoStep
         try
         {
             var finished = await OidcFlow.FinishSignInAsync(
-                http, user, state.Session with { SecondFactor = OidcAssurance.ByHomePort }, state.ProviderTokens, state.Account, expectedStamp, cancellationToken);
+                http, user, state.Session with { SecondFactor = OidcAssurance.ByHomePort }, state.ProviderTokens, state.Account, expectedStamp, cancellationToken, code);
             if (finished)
             {
                 // As a password sign-in does: codes mistyped before this one don't count towards a lockout any more.

@@ -23,11 +23,30 @@ internal sealed record DockFetchSettings(TimeSpan Timeout, Func<bool, Action, Ht
             certificateRefused));
 }
 
+/// <summary>Why a look for an app's manifest found none.</summary>
+internal enum DockMiss
+{
+    /// <summary>HomePort doesn't dock that address, whatever is there.</summary>
+    Refused,
+
+    /// <summary>Something answered, and it isn't a Dock app.</summary>
+    NoManifest,
+
+    /// <summary>No answer, or a server saying that the app behind it is down.</summary>
+    Unreachable,
+
+    /// <summary>A Dock manifest that can't be used.</summary>
+    Broken,
+}
+
 /// <summary>What a fetch found: the value, or a sentence for the admin saying what went wrong.</summary>
 internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : class
 {
     /// <summary>The app answered and said no (framing refused), as opposed to no usable answer at all.</summary>
     public bool Refused { get; init; }
+
+    /// <summary>For a look at an address: what kind of nothing it found.</summary>
+    public DockMiss Miss { get; init; }
 
     /// <summary>The app was found, but its settings on HomePort's gate stand in the way (<see cref="GateFixes"/> when HomePort can change them).</summary>
     public bool GateProblem { get; init; }
@@ -43,6 +62,9 @@ internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : cla
 /// </summary>
 internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<DockFetch> logger, IServiceScopeFactory? scopes = null)
 {
+    /// <summary>No connection at all: nothing more is known.</summary>
+    public const string CouldNotReach = "HomePort couldn't reach the app. Check the address.";
+
     public const string ManifestPath = ".well-known/dock-app.json";
 
     public const int MaxIconBytes = 256 * 1024;
@@ -101,25 +123,29 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
         {
             if ((int)response.StatusCode is >= 300 and < 400)
             {
-                return new DockFetchResult<DockManifest>(null, "The app answered with a redirect. HomePort only reads a manifest at its exact address.");
+                return new DockFetchResult<DockManifest>(null, "The app answered with a redirect. HomePort only reads a manifest at its exact address.") { Miss = DockMiss.NoManifest };
             }
 
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 return new(null, response.StatusCode == HttpStatusCode.NotFound
                     ? "This app doesn't have a Dock manifest (nothing at /.well-known/dock-app.json), so it can't be docked. You can still add it as an ordinary tab."
-                    : $"The app answered {(int)response.StatusCode} instead of its Dock manifest.");
+                    : $"The app answered {(int)response.StatusCode} instead of its Dock manifest.")
+                {
+                    // A reverse proxy answers 502 to 504 for an app that's down.
+                    Miss = (int)response.StatusCode >= 500 ? DockMiss.Unreachable : DockMiss.NoManifest,
+                };
             }
 
             if (response.Content.Headers.ContentType is not { } type || !string.Equals(type.MediaType, "application/json", StringComparison.OrdinalIgnoreCase) ||
                 (type.CharSet is { } charset && !charset.Trim('"').Equals("utf-8", StringComparison.OrdinalIgnoreCase)))
             {
-                return new(null, "The app's manifest isn't sent as JSON in UTF-8 (Content-Type: application/json).");
+                return new(null, "The app's manifest isn't sent as JSON in UTF-8 (Content-Type: application/json).") { Miss = DockMiss.NoManifest };
             }
 
             if (await ReadAsync(response, DockManifest.MaxBytes, token) is not { } bytes)
             {
-                return new(null, "The app's manifest is bigger than 64 KiB.");
+                return new(null, "The app's manifest is bigger than 64 KiB.") { Miss = DockMiss.Broken };
             }
 
             string json;
@@ -129,12 +155,12 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             }
             catch (DecoderFallbackException)
             {
-                return new(null, "The app's manifest isn't valid UTF-8.");
+                return new(null, "The app's manifest isn't valid UTF-8.") { Miss = DockMiss.Broken };
             }
 
             return DockManifest.Parse(json, origin, out var errors, BaseOf(address).AbsoluteUri) is { } manifest
                 ? new(manifest, null)
-                : new(null, "The app's manifest has problems: " + string.Join(" ", errors.Take(5)));
+                : new(null, "The app's manifest has problems: " + string.Join(" ", errors.Take(5))) { Miss = DockMiss.Broken };
         }, budget, cancellationToken);
     }
 
@@ -252,6 +278,12 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     {
         var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
         var lists = FrameCheck.FrameAncestors(policies);
+        if (lists.Count == 0 && (int)response.StatusCode >= 500)
+        {
+            // An error page, often a reverse proxy's while the app is down: it says nothing about the pairing.
+            return new(null, $"{app.HostName()} isn't answering right now (error {(int)response.StatusCode}). Try again in a moment.") { Miss = DockMiss.Unreachable };
+        }
+
         if (lists.Count == 0)
         {
             // No proof for pairing, but only X-Frame-Options can make it a refusal (a bare error page during a restart isn't one).
@@ -381,20 +413,20 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return new(default, route is not null ? $"HomePort couldn't reach {url.HostName()} through its gate."
                 : url.Scheme == Uri.UriSchemeHttp
                 ? "HomePort only docks an http:// app on a private network address, and never one on this computer."
-                : "HomePort doesn't contact that address (this computer, link-local or cloud metadata addresses).");
+                : "HomePort doesn't contact that address (this computer, link-local or cloud metadata addresses).") { Miss = DockMiss.Unreachable };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new(default, route is null ? "The app didn't answer in time." : $"HomePort couldn't reach {url.HostName()} through its gate in time.");
+            return new(default, route is null ? "The app didn't answer in time." : $"HomePort couldn't reach {url.HostName()} through its gate in time.") { Miss = DockMiss.Unreachable };
         }
         catch (HttpRequestException) when (certificateRefused)
         {
-            return new(default, route is null ? "HomePort doesn't trust the app's https certificate." : $"HomePort couldn't reach {url.HostName()} through its gate: it doesn't trust the backend certificate.");
+            return new(default, route is null ? "HomePort doesn't trust the app's https certificate." : $"HomePort couldn't reach {url.HostName()} through its gate: it doesn't trust the backend certificate.") { Miss = DockMiss.Unreachable };
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             LogUnreachable(logger, url.HostName(), exception.GetType().Name);
-            return new(default, route is null ? "HomePort couldn't reach the app. Check the address." : $"HomePort couldn't reach {url.HostName()} through its gate. Check the backend address.");
+            return new(default, route is null ? CouldNotReach : $"HomePort couldn't reach {url.HostName()} through its gate. Check the backend address.") { Miss = DockMiss.Unreachable };
         }
     }
 

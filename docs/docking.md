@@ -32,8 +32,9 @@ You need to be an Admin in HomePort, and an admin in the app.
 
 1. Go to **Admin > Tabs** and press **Add tab** (or open the tab you already have for the app).
 2. Paste the app's address into **Address**, for example `https://ship.example.com`. HomePort looks for the app's Dock
-   manifest (`/.well-known/dock-app.json`), and when it finds one, **How should people open it?** gets another answer,
-   **Docked**. Pick it. Under the answers, HomePort shows:
+   manifest (`/.well-known/dock-app.json`). Under **How should people open it?** the answer **Docked** is greyed out until
+   it finds one, and says what it's waiting for. When HomePort can't reach the address, it says so under the address,
+   with **Try again**. Then pick **Docked**. Under the answers, HomePort shows:
    - the app's name and, in large type, its **address**: check it's the app you mean;
    - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
      sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard.
@@ -44,9 +45,11 @@ You need to be an Admin in HomePort, and an admin in the app.
 3. Tick what you want to grant, then press **Pair with SHIP**, the main button at the bottom (it takes the place of
    **Add tab**; while something is still missing, the line over it says what). This window goes to SHIP's own pairing page (never a
    frame or a popup inside HomePort). SHIP's admin signs in there if needed, checks HomePort's address, and approves.
-   What you entered in the tab editor is kept for when you come back.
+   What you entered in the tab editor is kept for an hour: if you cancel in SHIP, **Back to the tab** opens the editor
+   as you left it.
 4. SHIP sends you back to HomePort's **Docking an app** page. Press **Finish**. HomePort checks that SHIP now allows
-   HomePort to show it, saves the tab, and says what SHIP may do and what its admin said no to.
+   HomePort to show it, saves the tab, and says what SHIP may do and what its admin said no to. If SHIP doesn't answer,
+   press **Try again**: the pairing works once, within 10 minutes, and a try that fails doesn't use it up.
 
 HomePort grants only what you ticked **and** SHIP's admin approved. Nothing is saved until the final check passes, and
 opening the page SHIP sends you back to changes nothing by itself.

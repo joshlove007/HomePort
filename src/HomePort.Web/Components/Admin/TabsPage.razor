@@ -9,6 +9,7 @@
 @inject NavigationManager Navigation
 @inject HomePort.Web.Gate.Proxy.GateConfig Gate
 @inject HomePort.Web.Hosting.HomePortOptions Options
+@inject HomePort.Web.Dock.DockPairing Pairing
 @using HomePort.Web.Admin
 @using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Components.Portal
@@ -194,6 +195,10 @@ else
     [SupplyParameterFromQuery(Name = "edit")]
     public int? EditId { get; set; }
 
+    /// <summary>Back from docking an app that wasn't finished: its editor again, as it was filled in (<c>/admin/tabs?docking=back</c>).</summary>
+    [SupplyParameterFromQuery(Name = "docking")]
+    public string? Docking { get; set; }
+
     private MudDropContainer<Tab>? _container;
     private List<Tab>? _tabs;
     private List<Category> _categories = [];
@@ -202,6 +207,7 @@ else
     private HomePort.Web.Dock.DockApps _docks = new();
     private string? _query;
     private int? _pendingEdit;
+    private bool _pendingDocking;
 
     private sealed record TabGroup(string Zone, string Name);
 
@@ -226,6 +232,7 @@ else
     protected override void OnInitialized()
     {
         _pendingEdit = EditId;
+        _pendingDocking = Docking == "back";
         _categoriesView = IsCategoriesView();
         Navigation.LocationChanged += OnLocationChanged;
     }
@@ -288,6 +295,19 @@ else
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await base.OnAfterRenderAsync(firstRender);
+        if (_pendingDocking && _tabs is not null)
+        {
+            _pendingDocking = false;
+            if (Pairing.TakeReturning(Caller) is { } returning)
+            {
+                var draft = HomePort.Web.Dock.DockConnect.CopyOf(returning.Draft);
+                // A tab that was deleted meanwhile is added anew.
+                draft.Id = _tabs.Any(t => t.Id == draft.Id) ? draft.Id : 0;
+                await OpenDialogAsync(draft, isNew: draft.Id == 0, returning);
+                return;
+            }
+        }
+
         if (_pendingEdit is not { } id || _tabs is null)
         {
             return;
@@ -405,7 +425,7 @@ else
         StateHasChanged();
     }
 
-    private async Task OpenDialogAsync(Tab tab, bool isNew)
+    private async Task OpenDialogAsync(Tab tab, bool isNew, HomePort.Web.Dock.PendingDock? returning = null)
     {
         var address = new AppAddressState();
         var parameters = new DialogParameters<TabDialog>
@@ -418,6 +438,7 @@ else
             { d => d.IsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Save, async () => await SaveAsync(tab, isNew, address) is null },
             { d => d.Reload, ReloadAsync },
+            { d => d.Returning, returning },
         };
         await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
             new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
@@ -503,7 +524,7 @@ else
         IEnumerable<string>? changed = null;
         if (isNew)
         {
-            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab), call.ConfirmAsync, CancellationToken.None) is { } refused)
+            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab), token => call.ConfirmAsync(ConfirmGroup.Apps, token), CancellationToken.None) is { } refused)
             {
                 return refused;
             }
@@ -520,7 +541,7 @@ else
                 return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
             }
 
-            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab, existing), call.ConfirmAsync, CancellationToken.None) is { } refused)
+            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab, existing), token => call.ConfirmAsync(ConfirmGroup.Apps, token), CancellationToken.None) is { } refused)
             {
                 return refused;
             }
@@ -530,7 +551,7 @@ else
 
         await db.SaveChangesAsync();
         var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
-        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, call.ConfirmAsync);
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
         if (addressError is not null)
         {
             return addressError;

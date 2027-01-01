@@ -96,7 +96,7 @@ internal static class GroupsCompatEndpoints
         if (needsProof)
         {
             confirmation = await Auth.Oidc.SignInProof.ForApiAsync(
-                http, caller, body.Text("code"), body.Text("current_password"), "making new accounts start as Co-Admins", passwordField: "current_password");
+                http, caller, ConfirmGroup.People, body.Text("code"), body.Text("current_password"), "making new accounts start as Co-Admins", passwordField: "current_password");
             db.ChangeTracker.Clear();
         }
 

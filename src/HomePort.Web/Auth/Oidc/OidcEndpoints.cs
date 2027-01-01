@@ -61,6 +61,7 @@ internal static partial class OidcEndpoints
         app.MapGet(OidcConfirm.DonePath, (HttpContext http, string? confirm, string? page, string? provider) => OidcConfirm.DonePage(http, confirm, page, provider));
 
         app.MapAccountLinkEndpoints();
+        app.MapConfirmEndpoints();
         app.MapGet(OidcShipStep.Path, (Delegate)OidcShipStep.StartAsync);
 
         app.MapOidcLogoutEndpoints();
