@@ -701,10 +701,11 @@
   };
 
   // Somebody or the network came back. After the last try, one more each time, without a word unless it works; for a tab
-  // only with the network, since what its frame shows may be a page somebody is reading.
+  // only with the network, since what its frame shows may be a page somebody is reading. Not for an app that no longer
+  // knows HomePort: that only changes when somebody pairs them again, so it waits for Try again.
   const cameBack = event => hosts().forEach(pane => {
-    const { retry } = state(pane);
-    if (retry && !retry.loading && (!retry.over || isSurface(pane) || event.type === 'online') && (retry.due || performance.now() - retry.at >= RETRY_GAP_MS) && mayTry(pane)) {
+    const { retry, forgotten } = state(pane);
+    if (retry && !forgotten && !retry.loading && (!retry.over || isSurface(pane) || event.type === 'online') && (retry.due || performance.now() - retry.at >= RETRY_GAP_MS) && mayTry(pane)) {
       tryNow(pane);
     }
   });

@@ -281,9 +281,9 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     {
         var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
         var lists = FrameCheck.FrameAncestors(policies);
-        if (lists.Count == 0 && (int)response.StatusCode >= 500)
+        if ((int)response.StatusCode >= 500 && (lists.Count == 0 || !lists.All(sources => FrameCheck.SourcesAllow(sources, app, host))))
         {
-            // An error page, often a reverse proxy's while the app is down: it says nothing about the pairing.
+            // An error page, often a reverse proxy's (with its own headers) while the app is down: it says nothing about the pairing.
             return new(null, $"{app.HostName()} isn't answering right now (error {(int)response.StatusCode}). Try again in a moment.") { Miss = DockMiss.Unreachable };
         }
 
@@ -301,7 +301,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.")
             {
                 Refused = true,
-                LeavesHostOut = (int)response.StatusCode < 500,
+                LeavesHostOut = true,
             };
         }
 

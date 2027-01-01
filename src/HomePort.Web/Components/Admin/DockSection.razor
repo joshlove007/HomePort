@@ -537,7 +537,7 @@
                 DockStanding.Forgotten => true,
                 DockStanding.Known => false,
                 // It doesn't answer: what it said last time.
-                _ => RefusedLastTime(dock),
+                _ => dock.LastCheckLeftOut,
             };
             // Undocked or checked again meanwhile: that knows better.
             if (_dock == dock)
@@ -553,8 +553,6 @@
 
     // The docked app no longer knows HomePort.
     private bool _forgotten;
-
-    private static bool RefusedLastTime(DockApp dock) => dock is { LastCheck: not null, LastCheckAllowed: false };
 
     private string AppName => _snapshot?.Name ?? Tab.Name;
 
@@ -1079,9 +1077,11 @@
         {
             await using var scope = Scopes.CreateAsyncScope();
             var outcome = await DockConnect.CheckAgainAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, Host, CancellationToken.None);
+            var before = _dock?.LastCheck;
             await LoadAsync();
-            _forgotten = _dock is { } dock && RefusedLastTime(dock);
-            if (_forgotten && !outcome.Succeeded)
+            _forgotten = _dock?.LastCheckLeftOut == true;
+            // A check that got no clear answer (the app is down) isn't kept, and says so below.
+            if (_forgotten && _dock?.LastCheck != before)
             {
                 // The alert above says it, in plain words and with what to do.
                 _message = null;

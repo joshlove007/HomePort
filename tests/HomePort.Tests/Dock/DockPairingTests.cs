@@ -891,6 +891,48 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal("unknown", await KnownAsync(user, tabId));
     }
 
+    [Theory]
+    [InlineData(200, null, null, "forgotten", true)]
+    [InlineData(200, "", "DENY", "blocked", false)]
+    [InlineData(502, null, null, null, false)]
+    [InlineData(502, "", "DENY", null, false)]
+    public async Task After_Check_again_only_an_app_that_leaves_HomePort_out_is_said_to_have_forgotten_it(int status, string? policy, string? options, string? hint, bool leftOut)
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var name = $"Hint {status} {options}".Trim();
+        // For everybody: the sign-in's cookie belongs to the test address, not to the one HomePort pairs with.
+        var draft = Draft(name);
+        draft.GroupId = GroupLevels.Guest;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), draft, Confirmed.Passed, Ct))).TabId!.Value;
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions) = (status, policy, options);
+        try
+        {
+            Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+            using var client = _fixture.Host.AnonymousClient();
+            Assert.Equal(leftOut ? "forgotten" : "unknown", await KnownAsync(client, tabId));
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Host, $"/tab/{Uri.EscapeDataString(name)}"));
+            using var page = await client.SendAsync(request, Ct);
+            var html = await page.Content.ReadAsStringAsync(Ct);
+
+            var pane = html[html.IndexOf($"aria-label=\"{name}\"", StringComparison.Ordinal)..];
+            pane = pane[..pane.IndexOf('>', StringComparison.Ordinal)];
+            Assert.Contains("data-dock-origin", pane, StringComparison.Ordinal);
+            Assert.Equal(hint is not null, pane.Contains("data-frame-hint", StringComparison.Ordinal));
+            Assert.Contains(hint is null ? string.Empty : $"data-frame-hint=\"{hint}\"", pane, StringComparison.Ordinal);
+            Assert.Equal(leftOut, (await SavedAsync(name)).Dock!.LastCheckLeftOut);
+        }
+        finally
+        {
+            (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions) = (200, null, null);
+        }
+    }
+
     [Fact]
     public void Only_the_apps_own_page_counts_as_leaving_HomePort_out()
     {

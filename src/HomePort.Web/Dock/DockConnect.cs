@@ -329,6 +329,7 @@ internal static class DockConnect
             {
                 current.LastCheck = now;
                 current.LastCheckAllowed = check.Value is not null;
+                current.LastCheckLeftOut = check.LeavesHostOut;
                 if (current.Gated && check.Value is not null)
                 {
                     current.GatedPaused = false;
@@ -468,6 +469,7 @@ internal static class DockConnect
                 {
                     dock.LastCheck = dock.ManifestFetched;
                     dock.LastCheckAllowed = true;
+                    dock.LastCheckLeftOut = false;
                 }
 
                 Audit(services, admin, "tab.dock.update", $"Updated the Dock manifest of tab {DockRules.Number(tabId)} from {dock.Origin}");

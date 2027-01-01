@@ -816,6 +816,30 @@ test('an app that no longer knows HomePort is not tried again, and a card says s
   assert.ok(!surface.attributes.has('data-dock-forgotten'));
 });
 
+test('a forgotten app is left alone when the window or the network comes back, until somebody presses Try again', async t => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const surface = new FakeSurface('account.security');
+  pane.dataset.tabId = '7';
+  surface.dataset.tabId = '7';
+  const host = pageWith({ answers: { '/api/dock/7/known': () => knownAnswer('forgotten') } }, pane, surface);
+  const loads = [countLoads(pane), countLoads(surface)];
+  host.load(pane);
+  host.load(surface);
+  host.runAfter(4000);
+  await settle();
+  // Long after the last try.
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now + 600000);
+
+  host.window.dispatchEvent(new Event('focus'));
+  host.window.dispatchEvent(new Event('online'));
+  host.document.dispatchEvent(new Event('visibilitychange'));
+  same(loads.map(count => count()), [0, 0]);
+
+  click(host, surface.button);
+  same(loads.map(count => count()), [0, 1]);
+});
+
 test('any other answer, and one that comes after a hello, changes nothing', async () => {
   for (const state of ['known', 'unknown']) {
     const surface = new FakeSurface('account.security');
