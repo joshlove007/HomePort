@@ -80,6 +80,10 @@
     {
         <script src="@Assets["js/pwa.js"]" data-pwa="@(_pwa ? "on" : "off")" data-origin="@_pwaOrigin" defer></script>
     }
+    @if (!_failed && HomePort.Web.Auth.CurrentUser.From(HttpContext).SessionId is not null)
+    {
+        <script src="@Assets["js/activity.js"]" defer></script>
+    }
     @if (_adminSwitcher.Count > 0)
     {
         <script src="@Assets["js/palette.js"]"></script>

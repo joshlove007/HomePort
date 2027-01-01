@@ -29,6 +29,10 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task Waiting_for_a_restart_passes_its_tests() => RunAsync("restart.test.mjs", "RESTART_JS", "restart.js", "Backups");
 
+    /// <summary>What counts as a person using HomePort (ShipActivityEndpoints).</summary>
+    [Fact]
+    public Task Only_what_a_person_does_is_passed_on() => RunAsync("activity.test.mjs", "ACTIVITY_JS", "activity.js");
+
     /// <summary>The times on the account pages, in a time zone where the day differs from UTC's.</summary>
     [Fact]
     public Task Times_on_the_account_pages_are_the_readers_own() => RunAsync("account.test.mjs", "ACCOUNT_JS", "account.js");

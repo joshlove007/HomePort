@@ -96,9 +96,10 @@ internal static class AccountLinkEndpoints
     /// The provider's answer: nothing is linked yet, the account page shows who signed in there and asks. Only for the
     /// session that started it, while its confirmation still holds.
     /// </summary>
-    public static async Task<IResult> AnsweredAsync(HttpContext http, string providerId, string providerName, OidcIdentity identity, int userId, string? ticketId)
+    public static async Task<IResult> AnsweredAsync(HttpContext http, string providerId, string providerName, OidcIdentity identity, int userId, OidcPending pending)
     {
         var services = http.RequestServices;
+        var ticketId = pending.LinkTicket;
         var db = services.GetRequiredService<HomePortDb>();
         var caller = CurrentUser.From(http);
         if (caller.Id != userId ||
@@ -119,7 +120,7 @@ internal static class AccountLinkEndpoints
             await ShipAccountSignIn.CheckLinkAsync(db, providerId, identity, userId, http.RequestAborted);
         }
 
-        return OidcLinkTickets.Answer(ticket, identity)
+        return OidcLinkTickets.Answer(ticket, identity, pending.Connection)
             ? Results.Redirect(PageWith(http.Request.PathBase, Review, providerId, ticket: ticketId))
             : throw new OidcSignInException(OidcAccounts.LinkEnded);
     }
@@ -171,7 +172,7 @@ internal static class AccountLinkEndpoints
 
         var caller = CurrentUser.From(http);
         var form = await http.Request.ReadFormAsync(http.RequestAborted);
-        if (OidcLinkTickets.Finish(cache, form[OidcLinkTickets.Parameter], caller.SessionId) is not { Identity: { } identity } ticket)
+        if (OidcLinkTickets.Finish(cache, form[OidcLinkTickets.Parameter], caller.SessionId) is not { Identity: { } identity, Connection: { } connection } ticket)
         {
             return OidcErrors.Page(http, OidcErrors.StateUsed, retry: Section);
         }
@@ -185,8 +186,12 @@ internal static class AccountLinkEndpoints
         var name = preset.NameFor(config.GetProvider(preset.Id));
         try
         {
-            await OidcAccounts.LinkToAsync(db, preset.Id, name, identity, caller.Id!.Value, ticket.SessionId, ticket.Stamp, time.GetUtcNow().UtcDateTime, http.RequestAborted,
+            await OidcAccounts.LinkToAsync(db, preset.Id, connection, name, identity, caller.Id!.Value, ticket.SessionId, ticket.Stamp, time.GetUtcNow().UtcDateTime, http.RequestAborted,
                 onLinked: user => LinkedSignIns.Announce(db, outbox, user, name));
+        }
+        catch (OidcConnectionChangedException)
+        {
+            return OidcErrors.Page(http, OidcAccounts.LinkProviderChanged, retry: Section);
         }
         catch (OidcSignInException exception)
         {

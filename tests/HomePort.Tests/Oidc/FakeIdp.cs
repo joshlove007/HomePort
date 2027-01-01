@@ -125,6 +125,9 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Runs as the token endpoint is called, before it answers.</summary>
     public Func<Task>? BeforeToken { get; set; }
 
+    /// <summary>Runs as any of its addresses is called, before it answers; gets the path.</summary>
+    public Func<string, Task>? BeforeAnswer { get; set; }
+
     public Dictionary<string, string> LastTokenForm { get; private set; } = [];
 
     public bool GraphCalled { get; private set; }
@@ -157,6 +160,11 @@ internal sealed class FakeIdp : HttpMessageHandler
             GraphCalled = true;
             Assert.Equal(AccessToken, request.Headers.Authorization?.Parameter);
             return GraphPage(request);
+        }
+
+        if (BeforeAnswer is { } before)
+        {
+            await before(url.AbsolutePath);
         }
 
         if (url.AbsolutePath == "/token" && BeforeToken is not null)

@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Users;
@@ -57,6 +58,7 @@ internal static partial class OidcConfirm
         "account" => "That was a different account from the one you signed in to HomePort with, or it was linked after you signed in.",
         "stale" => "Your provider didn't ask you to sign in again. Try once more.",
         "clock" => "Your provider's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.",
+        "changed" => OidcConnection.ChangedMeanwhile,
         "cancelled" => "Confirming was cancelled.",
         "down" => "Your provider can't do this right now. Try again in a moment.",
         "unavailable" => "That sign-in can't confirm this.",
@@ -148,7 +150,8 @@ internal static partial class OidcConfirm
         }
 
         var db = services.GetRequiredService<HomePortDb>();
-        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var snapshot = await OidcSnapshot.ReadAsync(services, providerId, cancellationToken);
+        var config = snapshot.Config;
         var provider = config.GetProvider(providerId);
         var preset = OidcPresets.Find(providerId)!;
         if (query["error"].ToString() is { Length: > 0 } error)
@@ -169,12 +172,12 @@ internal static partial class OidcConfirm
         OidcFlow.Redeemed redeemed;
         try
         {
-            redeemed = await OidcFlow.RedeemAsync(http, config, preset, provider, pending, code);
+            redeemed = await OidcFlow.RedeemAsync(http, snapshot, preset, provider, pending, code);
         }
         catch (OidcSignInException exception)
         {
             LogFailed(Logger(http), providerId, exception.LogText);
-            return Back(returnUrl, exception is OidcProviderUnreachableException ? "down" : "failed");
+            return Back(returnUrl, exception is OidcConnectionChangedException ? "changed" : exception is OidcProviderUnreachableException ? "down" : "failed");
         }
 
         await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
@@ -221,6 +224,13 @@ internal static partial class OidcConfirm
 
         await times.NoteAsync(preset, provider, info.TimeFault, OidcAnswer.Confirmed, cancellationToken);
         var confirmedAt = info.AuthTime is { } at && at < now.UtcDateTime ? at : now.UtcDateTime;
+        // All of it in one write, which only counts while the provider is still the one that answered.
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        if (!await OidcConnection.IsStillAsync(db, providerId, snapshot.Connection, cancellationToken))
+        {
+            return Back(returnUrl, "changed");
+        }
+
         // A session that signed in there now belongs to the provider session just used, so its logout ends this one too.
         var sid = session.Method == info.Method ? info.Sid : null;
         await db.Sessions.Where(s => s.Id == sessionId && !s.Revoked)
@@ -230,6 +240,7 @@ internal static partial class OidcConfirm
         if (secondStep && !OidcAssurance.SaysSecondFactor(OidcAssurance.Amr(redeemed.IdClaims), OidcHttp.StringOf(redeemed.IdClaims, "acr"), provider.TwoFactorAcr))
         {
             await SignInProof.RememberUnclearAsync(services, caller, providerId, issuer, forOwn, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return forOwn ? Results.Redirect(returnUrl) : Back(returnUrl, "unclear");
         }
 
@@ -244,6 +255,7 @@ internal static partial class OidcConfirm
             SessionId = sessionId,
         });
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return done ? Back(returnUrl, Done) : Results.Redirect(returnUrl);
     }
 

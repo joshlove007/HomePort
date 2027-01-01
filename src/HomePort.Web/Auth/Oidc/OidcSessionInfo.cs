@@ -123,6 +123,9 @@ internal sealed record OidcSessionInfo(
         : sid.Length < MaxClaimLength && !sid.StartsWith(HashedSidPrefix, StringComparison.Ordinal) ? sid
         : HashedSidPrefix + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sid)));
 
+    /// <summary>Whether <see cref="Session.ProviderSid"/> holds the provider's own <c>sid</c>, not a hash or the start of one.</summary>
+    internal static bool IsRawSid(string stored) => stored.Length is > 0 and < MaxClaimLength && !stored.StartsWith(HashedSidPrefix, StringComparison.Ordinal);
+
     /// <summary>
     /// How a session from before sids were hashed holds this one, when that differs from <see cref="StoredSid"/>: its first
     /// 200 characters (no new session stores 200 raw characters), or a short one starting with <c>sha256:</c> as it is.

@@ -42,6 +42,9 @@ internal static class OidcLinkTickets
         /// <summary>Who signed in at the provider, once it answered.</summary>
         public OidcIdentity? Identity { get; internal set; }
 
+        /// <summary>The provider's connection that answered (<see cref="OidcConnection.IdOf"/>).</summary>
+        public string? Connection { get; internal set; }
+
         // Two requests racing on one ticket can't both get through.
         internal bool Move(Step from, Step to) => Interlocked.CompareExchange(ref _step, (int)to, (int)from) == (int)from;
 
@@ -69,8 +72,9 @@ internal static class OidcLinkTickets
         Find(cache, ticket, sessionId) is { } found && found.Provider == providerId && found.Is(Step.AtProvider) ? found : null;
 
     /// <summary>The provider answered: <paramref name="identity"/> waits for the last click. False when it did already.</summary>
-    public static bool Answer(Ticket ticket, OidcIdentity identity)
+    public static bool Answer(Ticket ticket, OidcIdentity identity, string? connection = null)
     {
+        ticket.Connection ??= connection;
         ticket.Identity ??= identity;
         return ticket.Move(Step.AtProvider, Step.Answered);
     }

@@ -1155,16 +1155,25 @@ public sealed class ShipFollowerTests : IDisposable
         var caller = await CallerAsync(boss);
         AdminError? refused = null;
         var turnedOn = false;
-        _test.Saves.Before = async e =>
+        async Task TurnOnAsync()
         {
-            if (!turnedOn && e.Context!.ChangeTracker.Entries<Session>().Any(s => s.State == EntityState.Added))
-            {
-                turnedOn = true;
-                refused = await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, seen, new HashSet<int>(), new HashSet<string>(), null, Ct);
-            }
-        };
+            turnedOn = true;
+            refused = await ShipSwitch.TurnOnAsync(_test.Scopes, caller, _test.Time, seen, new HashSet<int>(), new HashSet<string>(), null, Ct);
+        }
 
         _test.SignIns.Clear();
+        if (way == "password")
+        {
+            _test.Saves.Before = e => !turnedOn && e.Context!.ChangeTracker.Entries<Session>().Any(s => s.State == EntityState.Added) ? TurnOnAsync() : Task.CompletedTask;
+        }
+        else
+        {
+            // Single sign-on saves its session in the write lock, which turning it on waits for. So it comes right before:
+            // after the account (1) and the group (2).
+            var writes = 0;
+            _test.Writes.Before = () => !turnedOn && ++writes == 3 ? TurnOnAsync() : Task.CompletedTask;
+        }
+
         using var client = _test.Client();
         using var response = way == "keycloak" ? await _test.SignInAsync(client)
             : await client.PostAsJsonAsync(new Uri("/api/v2/login", UriKind.Relative), new { username, password = Password }, Ct);
