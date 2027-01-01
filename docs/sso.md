@@ -478,12 +478,6 @@ Keycloak and any other provider that follows the standards. All of them are stor
 
 ### The last way in stays
 
-**When stored settings can't be read** (after an edit of the database by hand, say), people can still sign in with their HomePort password and open Account >
-Security, and the Local account always gets in. HomePort then uses strict settings for that part and writes it to its log: a provider that can't be read is off but
-still counts as somebody's second step, password reset by email and registration are off, and every sensitive change asks. With damaged directory settings, a
-password that may be the directory's only signs in the last Admin. When it can't read whether it follows SHIP, only the Local account gets in, if there is one.
-Saving the Sign-in, Single sign-on, provider, email or password reset page again puts that part right, and so does restoring a backup.
-
 HomePort doesn't save a change to single sign-on, a provider, the directory or how passwords are checked when no Admin could sign in
 after it, while one could before. That goes for the pages and for `PUT /api/v2/config`. Set up
 [the Local account](#the-local-account) first, or give an Admin another way in that stays on.

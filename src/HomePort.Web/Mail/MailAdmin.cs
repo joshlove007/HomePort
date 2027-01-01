@@ -119,7 +119,7 @@ internal static class MailAdmin
             return refused;
         }
 
-        await store.SaveWholeAsync(MailSettings.Section, submitted, cancellationToken);
+        await store.SaveAsync(MailSettings.Section, submitted, cancellationToken);
         await secrets.ApplyAsync(MailSettings.PasswordSecret, password, cancellationToken);
         var changed = ChangedFields.Between(saved, submitted);
         if (!SecretStore.KeepsStored(password))

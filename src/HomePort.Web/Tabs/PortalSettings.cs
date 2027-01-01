@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using HomePort.Data;
 
 namespace HomePort.Web.Tabs;
 
@@ -7,7 +6,7 @@ namespace HomePort.Web.Tabs;
 /// How the portal shows tabs, stored as the <c>portal</c> settings section. Names and defaults follow the Organizr keys
 /// in docs/spec/settings.md "Appearance &amp; navigation".
 /// </summary>
-internal sealed class PortalSettings : ReadableWhenDamaged
+internal sealed class PortalSettings
 {
     public const string Section = "portal";
 
@@ -114,7 +113,4 @@ internal sealed class PortalSettings : ReadableWhenDamaged
             .Select(token => token.ToLowerInvariant())
             .Where(token => token.All(c => char.IsAsciiLetterLower(c) || c == '-'))
             .Distinct()];
-
-    protected override void BeStrict() =>
-        FrameSources = TabFrameSources;
 }

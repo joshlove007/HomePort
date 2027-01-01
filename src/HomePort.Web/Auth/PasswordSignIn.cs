@@ -253,9 +253,7 @@ internal sealed partial class PasswordSignIn(
         }
 
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
-        // While its settings can't be read, HomePort's own passwords work, and the last Admin's whatever it is: somebody has to put that right.
-        if (local is null ? directory.Mode == LdapSettings.External
-            : !directory.LocalPasswordWorks(local) && !(directory.Damaged && await DirectoryGroupSync.IsLastActiveAdminAsync(db, local, cancellationToken)))
+        if (directory.Mode == LdapSettings.External && local?.DirectorySignInDisabled != true)
         {
             return (await FailAsync(ip, account, local, settings, cancellationToken)) with { DirectoryDown = directorySignIn is { Status: LdapBindStatus.Unreachable } };
         }

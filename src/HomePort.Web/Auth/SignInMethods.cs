@@ -91,7 +91,7 @@ internal static class SignInMethods
     }
 
     private static bool HasPassword(User user, LdapSettings ldap) =>
-        !string.IsNullOrEmpty(user.PasswordHash) && ldap.LocalPasswordWorks(user);
+        !string.IsNullOrEmpty(user.PasswordHash) && (ldap.Mode != LdapSettings.External || user.DirectorySignInDisabled);
 
     /// <summary>
     /// Whether <paramref name="user"/> could sign in with nothing but HomePort: a password it keeps itself, and its own

@@ -11,7 +11,7 @@ namespace HomePort.Web.Auth;
 /// docs/import.md uses). The bind account's password is the secret <c>ldap.bindPassword</c>; sign-in itself binds as
 /// the person signing in and needs no stored password.
 /// </summary>
-internal sealed class LdapSettings : ReadableWhenDamaged
+internal sealed class LdapSettings
 {
     public const string Section = "ldap";
     public const string BindPasswordSecret = "ldap.bindPassword";
@@ -97,14 +97,5 @@ internal sealed class LdapSettings : ReadableWhenDamaged
 
     // Organizr keeps one comma separated string; accept that inside an entry too.
     private IEnumerable<string> HostEntries() =>
-        (Hosts ?? []).SelectMany(entry => entry.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-
-    /// <summary>
-    /// Whether <paramref name="user"/>'s HomePort password may sign them in, the directory aside. While these can't be read, that
-    /// doesn't go for one that may be the directory's: nobody knows whether only the directory may check those.
-    /// </summary>
-    public bool LocalPasswordWorks(User user) =>
-        user.DirectorySignInDisabled || (Damaged ? user.AuthSource != DirectoryIdentity.Provider && user.PasswordFromDirectory != true : Mode != External);
-
-    protected override void BeStrict() => Mode = External;
+        Hosts.SelectMany(entry => entry.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 }

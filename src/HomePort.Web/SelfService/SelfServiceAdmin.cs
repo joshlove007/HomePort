@@ -70,7 +70,7 @@ internal static class SelfServiceAdmin
             return unconfirmed;
         }
 
-        await store.SaveWholeAsync(SelfServiceSettings.Section, submitted);
+        await store.SaveAsync(SelfServiceSettings.Section, submitted);
         await secrets.ApplyAsync(SelfServiceSettings.RegistrationPasswordSecret, registrationPassword);
         var portal = PasswordPortalSettings.ParseBase(submitted.PasswordPortal.Url) is { } portalUrl ? $"password portal {portalUrl.Authority}" : "no password portal";
         var expiry = submitted.PasswordExpiryNoticeDays > 0 ? $"expiry notice {submitted.PasswordExpiryNoticeDays.ToString(System.Globalization.CultureInfo.InvariantCulture)} days" : "expiry notice off";

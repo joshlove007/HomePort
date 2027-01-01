@@ -124,7 +124,7 @@ internal static class OidcAdminActions
             return refused;
         }
 
-        await call.Services.GetRequiredService<SettingsStore>().SaveWholeAsync(OidcSettings.Section, submitted, cancellationToken);
+        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(OidcSettings.Section, submitted, cancellationToken);
         if (privileged)
         {
             AdminAudit.Add(call.Db, call.Caller, call.Time, GlobalAction, DescribeGlobal(submitted));

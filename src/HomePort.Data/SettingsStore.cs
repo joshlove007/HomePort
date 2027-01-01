@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace HomePort.Data;
 
@@ -8,15 +7,12 @@ namespace HomePort.Data;
 /// Typed settings: each section (for example <c>ldap</c>) is one row of JSON bound to a plain class the feature owns.
 /// Secrets never go in these classes; keep them in <see cref="SecretStore"/> as <c>&lt;section&gt;.&lt;name&gt;</c>.
 /// </summary>
-public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILogger<SettingsStore>? logger = null)
+public sealed class SettingsStore(HomePortDb db, TimeProvider time)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions Checked = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true };
 
-    /// <summary>
-    /// The saved settings, or a new <typeparamref name="T"/> (its defaults) when the section was never saved. What can't be read is a
-    /// <see cref="JsonException"/>, except for a <see cref="ReadableWhenDamaged"/>.
-    /// </summary>
+    /// <summary>The saved settings, or a new <typeparamref name="T"/> (its defaults) when the section was never saved.</summary>
     public async Task<T> GetAsync<T>(string section, CancellationToken cancellationToken = default)
         where T : class, new()
     {
@@ -24,26 +20,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             .Where(s => s.Name == section)
             .Select(s => s.Json)
             .FirstOrDefaultAsync(cancellationToken);
-        try
-        {
-            return json is null ? new T() : JsonSerializer.Deserialize<T>(json, Json) ?? new T();
-        }
-        catch (JsonException exception)
-        {
-            var strict = new T();
-            if (strict is not ReadableWhenDamaged standIn)
-            {
-                throw;
-            }
-
-            standIn.StandIn();
-            if (logger is not null)
-            {
-                LogDamaged(logger, exception, section);
-            }
-
-            return strict;
-        }
+        return json is null ? new T() : JsonSerializer.Deserialize<T>(json, Json) ?? new T();
     }
 
     /// <summary>
@@ -63,22 +40,12 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     /// </summary>
     public static object? Deserialize(string json, Type type) => JsonSerializer.Deserialize(json, type, Json);
 
-    /// <summary>
-    /// Saves settings. Changing a bit of what stands in for some that can't be read (<see cref="ReadableWhenDamaged"/>) is a
-    /// <see cref="JsonException"/>, so nothing that may be repaired gets lost.
-    /// </summary>
-    public Task SaveAsync<T>(string section, T value, CancellationToken cancellationToken = default)
-        where T : class =>
-        value is ReadableWhenDamaged { Damaged: true }
-            ? throw new JsonException($"The stored settings '{section}' can't be read, so they can't be changed a bit at a time.")
-            : SaveWholeAsync(section, value, cancellationToken);
-
-    /// <summary>As <see cref="SaveAsync{T}"/>, for a page's whole form: it replaces what's stored also when that can't be read.</summary>
-    public async Task SaveWholeAsync<T>(string section, T value, CancellationToken cancellationToken = default)
+    public async Task SaveAsync<T>(string section, T value, CancellationToken cancellationToken = default)
         where T : class
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(section);
         ArgumentNullException.ThrowIfNull(value);
+
         var json = JsonSerializer.Serialize(value, Json);
         var now = time.GetUtcNow().UtcDateTime;
         var row = await db.Settings.FindAsync([section], cancellationToken);
@@ -99,7 +66,4 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
 
         await db.SaveChangesAsync(cancellationToken);
     }
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "The stored settings '{Section}' can't be read, so HomePort uses strict ones for now. Save them again on their admin page or restore a backup.")]
-    private static partial void LogDamaged(ILogger logger, Exception exception, string section);
 }

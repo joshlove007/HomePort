@@ -520,7 +520,7 @@ token needs **`signin:write`** instead of `config:apply`.
   certificates and the background picture.
 - Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a
   [security alert](gate.md#security-alerts) whatever is switched off there. Several within ten minutes come as one summary
-  after the first.
+  after the first. That one only says how many there were: the audit log says what each was.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/sign-in

@@ -9,7 +9,7 @@ namespace HomePort.Web.Auth.Oidc;
 /// the Organizr importer writes (docs/import.md), so an imported install works as it is. Client secrets are not in here:
 /// they live in <see cref="SecretStore"/> as <c>oidc.&lt;provider&gt;.clientSecret</c>.
 /// </summary>
-internal sealed class OidcSettings : ReadableWhenDamaged
+internal sealed class OidcSettings
 {
     public const string Section = "oidc";
 
@@ -48,7 +48,7 @@ internal sealed class OidcSettings : ReadableWhenDamaged
 }
 
 /// <summary>One provider's settings, section <c>oidc.&lt;provider&gt;</c> (<c>oidc.entra</c>, <c>oidc.synology</c>, ...).</summary>
-internal sealed class OidcProviderSettings : ReadableWhenDamaged
+internal sealed class OidcProviderSettings
 {
     public const string UpdateGlobal = "global";
     public const string UpdateOn = "on";
@@ -211,7 +211,7 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
 }
 
 /// <summary>The parts of the sign-in page's section <c>signin</c> OIDC reads. The sign-in page owns and saves that section.</summary>
-internal sealed class OidcSignInPageSettings : ReadableWhenDamaged
+internal sealed class OidcSignInPageSettings
 {
     public const string Section = "signin";
 
