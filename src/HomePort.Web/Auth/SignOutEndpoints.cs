@@ -25,21 +25,44 @@ internal static class SignOutEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(http))
             {
-                return Results.BadRequest();
+                if (CurrentUser.From(http).IsSignedIn)
+                {
+                    return Results.BadRequest();
+                }
+
+                // A page from before the session was locked: its form no longer counts, so ask again with one that does.
+                if (ScreenLock.LockedSessionId(http) is not null)
+                {
+                    return Results.Redirect(http.Request.PathBase + SignOutPath);
+                }
+
+                // A page left open after its session timed out: there's nothing left to end, but they did sign out.
+                return Results.Redirect(await AlreadyOutAsync(http));
             }
 
             var then = (await http.Request.ReadFormAsync(http.RequestAborted))[ThenField] == ThenSignIn ? AuthSetup.SignInPath : "/";
 
             // HomePort's session ends first: reaching the provider (which may be slow or down) is best effort afterwards.
             var signOut = await OidcLogout.PrepareSignOutAsync(http);
+            var shipMayStay = signOut is null && await OidcLogout.ShipMayStayAsync(http);
             await Sessions.EndAsync(http);
             var atProvider = signOut is null ? null : await OidcLogout.EndSessionUrlAsync(http, signOut);
             return atProvider is { } provider
                 ? OidcErrors.ContinuePage("Signing out", "Signing you out", $"Signing you out of {provider.ProviderName} too…", provider.Url, $"Continue to {provider.ProviderName}")
+                // Still signed in to SHIP, perhaps: the sign-in page says so, with the way there.
+                : signOut?.IsShip == true || shipMayStay ? Results.Redirect(OidcLogout.StillAtShipUrl(http))
                 : Results.Redirect(then);
         })
         // The sign-out page (Components/Portal/SignOutPage.razor) shares the path, and page routes also take posts: this
         // endpoint goes first for a POST.
         .WithOrder(-1);
+    }
+
+    /// <summary>Signing out without a session (it had timed out, or another tab signed out): where to go.</summary>
+    public static async Task<string> AlreadyOutAsync(HttpContext http)
+    {
+        OidcSetup.StayOnSignInPage(http);
+        OidcChooser.Ended(http);
+        return await OidcLogout.ShipMayStayAsync(http) ? OidcLogout.StillAtShipUrl(http) : http.Request.PathBase + AuthSetup.SignInPath;
     }
 }

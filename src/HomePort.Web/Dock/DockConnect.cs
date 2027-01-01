@@ -322,6 +322,7 @@ internal static class DockConnect
             return DockOutcome.Failed(check.Error!);
         }
 
+        var forgot = await services.GetRequiredService<DockFetch>().ForgotAsync(check, dock, manifest, host, cancellationToken);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         await DockApps.UpdateAsync(db, settings, apps =>
         {
@@ -329,6 +330,7 @@ internal static class DockConnect
             {
                 current.LastCheck = now;
                 current.LastCheckAllowed = check.Value is not null;
+                current.LastCheckLeftOut = forgot;
                 if (current.Gated && check.Value is not null)
                 {
                     current.GatedPaused = false;
@@ -468,6 +470,7 @@ internal static class DockConnect
                 {
                     dock.LastCheck = dock.ManifestFetched;
                     dock.LastCheckAllowed = true;
+                    dock.LastCheckLeftOut = false;
                 }
 
                 Audit(services, admin, "tab.dock.update", $"Updated the Dock manifest of tab {DockRules.Number(tabId)} from {dock.Origin}");
@@ -654,7 +657,7 @@ internal static class DockConnect
             {
                 var (address, addressError) = await AppAddresses.SyncAsync(db, services, admin, services.GetRequiredService<TimeProvider>(), tab, new AppAddressRequest(),
                     // Asked before pairing started (ConfirmAsync).
-                    _ => Task.FromResult<AdminError?>(null));
+                    (_, _) => Task.FromResult<AdminError?>(null));
                 if (addressError is not null)
                 {
                     return addressError;

@@ -235,26 +235,21 @@ internal static class UserFormSave
             user.RotateSecurityStamp();
         }
 
-        if (user.Disabled && !form.Disabled && await Auth.ShipDirectory.ShipMode.IsBlockedAsync(db, user.Id, cancellationToken))
-        {
-            return Auth.ShipDirectory.ShipMode.BlockedInShip;
-        }
-
         if (form.Locked != user.Locked)
         {
             user.Locked = form.Locked;
             changed.Add("locked");
         }
 
-        if (form.Disabled != user.Disabled)
+        if (form.Disabled && !user.Disabled)
         {
-            user.Disabled = form.Disabled;
+            user.Disabled = true;
             changed.Add("disabled");
-            // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.
-            foreach (var followed in await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken))
-            {
-                followed.BlockedReason = null;
-            }
+            await ForgetShipReasonAsync(db, user, cancellationToken);
+        }
+        else if (user.Disabled && !form.Disabled && await EnableAsync(db, user, time, changed, cancellationToken) is { } refused)
+        {
+            return refused;
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
@@ -265,6 +260,86 @@ internal static class UserFormSave
 
         await db.SaveChangesAsync(cancellationToken);
         return null;
+    }
+
+    /// <summary>
+    /// Takes away HomePort's lock on an account, or its block, and leaves everything else about it as it is, also what the
+    /// form would tidy up. By the same rules as the form: for an Admin or Co-Admin the person confirms it's them
+    /// (<see cref="GuardAdminAsync"/>), which this does itself.
+    /// </summary>
+    public static Task<AdminError?> LetInAsync(IServiceProvider services, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken) =>
+        GuardAdminAsync(services, caller, id, null, () => LetInNowAsync(services.GetRequiredService<HomePortDb>(), caller, id, unlock, time, cancellationToken), cancellationToken);
+
+    private static async Task<AdminError?> LetInNowAsync(HomePortDb db, CurrentUser caller, int id, bool unlock, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var user = await db.Users.FindAsync([id], cancellationToken);
+        if (user is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        }
+
+        if (UserRules.CheckCanManage(caller, user) is { } notAdmin)
+        {
+            return notAdmin;
+        }
+
+        if (!(unlock ? user.Locked : user.Disabled))
+        {
+            return null;
+        }
+
+        var changed = new List<string>();
+        if (unlock)
+        {
+            user.Locked = false;
+            changed.Add("locked");
+        }
+        else if (await EnableAsync(db, user, time, changed, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    // The one way an account is enabled by hand. They sign in again: what they had open may be from another level, or from
+    // long ago. While HomePort follows SHIP it asks SHIP's saved copy first, and never leaves more than that gives. A level
+    // only goes down here, for an account that didn't work, so the last Admin can't be lost by it.
+    private static async Task<AdminError?> EnableAsync(HomePortDb db, User user, TimeProvider time, List<string> changed, CancellationToken cancellationToken)
+    {
+        var enable = (await Auth.ShipDirectory.ShipFollower.EnablesAsync(db, time, cancellationToken)).GetValueOrDefault(user.Id);
+        if (enable?.Refusal is { } refusal)
+        {
+            return refusal;
+        }
+
+        var now = time.GetUtcNow().UtcDateTime;
+        user.Disabled = false;
+        changed.Add("disabled");
+        await ForgetShipReasonAsync(db, user, cancellationToken);
+        if (enable is not null && enable.Level != user.GroupId)
+        {
+            db.AuditLog.Add(AdminAudit.MappedGroup(user, user.GroupId, enable.Level, Auth.ShipDirectory.ShipMode.Label, now));
+            user.GroupId = enable.Level;
+        }
+
+        if (await UserRules.RevokeSessionsAsync(db, user.Id, now, cancellationToken) is > 0 and var ended)
+        {
+            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ended} session(s) ended"));
+        }
+
+        return null;
+    }
+
+    // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.
+    private static async Task ForgetShipReasonAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    {
+        foreach (var followed in await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken))
+        {
+            followed.BlockedReason = null;
+        }
     }
 
     /// <summary>Sets a new HomePort password for account <paramref name="id"/> and signs it out everywhere (but the caller's own session).</summary>

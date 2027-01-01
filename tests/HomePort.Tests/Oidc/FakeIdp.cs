@@ -103,6 +103,9 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The key list answers 200 with a maintenance page instead of keys.</summary>
     public bool JwksHtml { get; set; }
 
+    /// <summary>What the sign-out address answers a caller without cookies.</summary>
+    public Func<Uri, CancellationToken, Task<HttpResponseMessage>>? EndSession { get; set; }
+
     public int JwksRequests { get; private set; }
 
     /// <summary>Runs as the token endpoint is called, before it answers.</summary>
@@ -174,6 +177,7 @@ internal sealed class FakeIdp : HttpMessageHandler
             "/jwks" => Jwks(),
             "/token" => Token(await request.Content!.ReadAsStringAsync(cancellationToken)),
             "/userinfo" when UserInfo is not null => Json(UserInfo),
+            "/logout" when EndSession is not null => await EndSession(url, cancellationToken),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }

@@ -46,6 +46,11 @@ internal static class HealthChecksCompatEndpoints
             return OrganizrResponse.NotAuthorized();
         }
 
+        if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         var (run, error) = await StartAsync(caller, runner, limits, db, time, http.RequestAborted);
         if (error is not null)
         {

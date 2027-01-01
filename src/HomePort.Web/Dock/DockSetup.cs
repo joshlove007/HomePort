@@ -8,6 +8,7 @@ internal static class DockSetup
         builder.Services.AddSingleton(DockFetchSettings.Default);
         builder.Services.AddSingleton<DockFetch>();
         builder.Services.AddSingleton<DockPairing>();
+        builder.Services.AddSingleton<DockKnown>();
         builder.Services.AddSingleton<DockGateProof>();
         builder.Services.AddSingleton<ShipManifests>();
         builder.Services.AddSingleton<ShipRefresh>();

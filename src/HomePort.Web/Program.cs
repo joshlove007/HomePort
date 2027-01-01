@@ -128,6 +128,7 @@ app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
 app.MapDockChanged();
 HomePort.Web.Components.Portal.PeopleSearch.Map(app);
+HomePort.Web.Dock.DockKnown.Map(app);
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapSigninBackgroundEndpoints();

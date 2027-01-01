@@ -59,7 +59,10 @@ internal static class Confirmed
     /// <summary>For a test about something else, whose change may ask: the person has confirmed it's them.</summary>
     public static Task<AdminError?> Done(CancellationToken cancellationToken) => Task.FromResult<AdminError?>(null);
 
-    /// <summary>As <see cref="Done"/>, for what takes a <see cref="Confirmation"/>.</summary>
+    /// <summary>As the other, for a change that says which group it asks for.</summary>
+    public static Task<AdminError?> Done(ConfirmGroup group, CancellationToken cancellationToken) => Task.FromResult<AdminError?>(null);
+
+    /// <summary>As <see cref="Done(CancellationToken)"/>, for what takes a <see cref="Confirmation"/>.</summary>
     public static Confirmation Passed => Confirmation.Noting(_ => { });
 
     /// <summary>An admin page's call by somebody who has confirmed it's them.</summary>

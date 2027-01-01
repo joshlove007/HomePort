@@ -38,14 +38,13 @@
            the change happens right here, typed into the app's own page, which HomePort can't read. *@
         <section class="hp-account-card" id="password" aria-labelledby="security-password">
             <div class="hp-account-card-head">
-                <h2 id="security-password">Password</h2>
-                <span class="hp-pill">From @surface.TabName</span>
+                <h2 id="security-password">@(_ship is null ? $"Password and sign-in in {surface.TabName}" : "Password and sign-in")</h2>
             </div>
-            <DockSurfaceFrame View="surface" Title="@($"{surface.TabName}: password and sign-in security")" />
+            <DockSurfaceFrame View="surface" Title="@(_ship is null ? $"Password and sign-in in {surface.TabName}" : "Password and sign-in security")" />
             @* What the card can do depends on settings in SHIP that HomePort can't see, so its own page is always there too. *@
             @if (_ship is not null)
             {
-                <p><a class="hp-account-link" href="@_ship.Password.Href" target="@_ship.Password.Target" rel="@_ship.Password.Rel">Change your password on SHIP's own page</a></p>
+                <p><a class="hp-account-link" href="@_ship.Password.Href" target="@_ship.Password.Target" rel="@_ship.Password.Rel">Open the full password page<span class="hp-visually-hidden">@(_ship.Password.NewWindow ? " (opens in a new window)" : null)</span></a></p>
             }
         </section>
     }
@@ -58,9 +57,9 @@
             {
                 <span class="hp-pill hp-pill-on">Set</span>
             }
-            else
+            else if (!_following)
             {
-                <span class="hp-pill">@(_following ? "Managed in SHIP" : _offer == PasswordChangeOffer.Directory ? "Managed by your directory" : "Not used")</span>
+                <span class="hp-pill">@(_offer == PasswordChangeOffer.Directory ? "Managed by your directory" : "Not used")</span>
             }
         </div>
 
@@ -114,7 +113,7 @@
             <p>
                 @if (_following)
                 {
-                    @:You sign in with your SHIP password, so it's changed in SHIP, not in HomePort.
+                    @:The password you sign in with is changed on its own page.
                 }
                 else if (_offer == PasswordChangeOffer.Directory)
                 {
@@ -133,12 +132,12 @@
             {
                 @* The person's own status from a docked app (the Dock spec §8.4), read by js/dock-status.js in the
                    browser with their own sign-in there, and shown only if it's really theirs. *@
-                <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl" data-self="@_self"></div>
+                <div class="hp-dock-status-source" data-hp-dock-status-source data-url="@status.Url" data-tab="@status.TabName" data-signin="@status.SignInUrl" data-self="@_self" data-followed="@(status.IsFollowed(_ship?.Origin) ? "true" : null)"></div>
                 <script src="@Assets["js/dock-status.js"]" defer></script>
             }
             @if (_ship is { Password: { } shipPassword })
             {
-                <p><a class="hp-account-link" href="@shipPassword.Href" target="@shipPassword.Target" rel="@shipPassword.Rel">Change your password in SHIP<span class="hp-visually-hidden">@(shipPassword.NewWindow ? " (opens in a new window)" : null)</span></a></p>
+                <p><a class="hp-account-link" href="@shipPassword.Href" target="@shipPassword.Target" rel="@shipPassword.Rel">Change your password<span class="hp-visually-hidden">@(shipPassword.NewWindow ? " (opens in a new window)" : null)</span></a></p>
             }
             else if (_offer == PasswordChangeOffer.Directory && _portalChange is not null)
             {
@@ -165,7 +164,7 @@
     }
     else if (_surface is not null)
     {
-        <p class="hp-account-small"><a class="hp-account-link" href="/account/security">Back to @_surface.TabName security</a></p>
+        <p class="hp-account-small"><a class="hp-account-link" href="/account/security">Back to Security</a></p>
     }
 
     @if (_surface is null || ManageHomePortTwoFactor)
@@ -262,7 +261,7 @@
         {
             @if (_following)
             {
-                <p>You sign in with SHIP, so set up your second step there. HomePort only asks for a code of its own when SHIP didn't ask for one.</p>
+                <p>Your second step belongs to the sign-in you use everywhere, so set it up in @Auth.ShipDirectory.ShipMode.Label. HomePort only asks for this code of its own when you signed in without one.</p>
             }
             else
             {

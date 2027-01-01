@@ -16,7 +16,22 @@
 <div class="hp-dock mt-2" data-hp-dock>
     @if (_dock is { } dock && !_reapproving)
     {
-        <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Dense="true" Icon="@Icons.Material.Filled.Link">
+        @if (_forgotten)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-1" role="status" data-hp-dock-forgotten>
+                <div><strong>@AppName isn't paired with HomePort any more.</strong> It doesn't let HomePort show it. Somebody may have removed HomePort there, or @AppName was set up again.</div>
+                @if (IsAdmin)
+                {
+                    <div class="mt-1">Pair them again: this tab and its settings stay as they are.</div>
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Class="mt-1" Disabled="_busy" OnClick="() => ReapproveAsync(null)">Pair again</MudButton>
+                }
+                else
+                {
+                    <div class="mt-1">An Admin has to pair them again.</div>
+                }
+            </MudAlert>
+        }
+        <MudAlert Severity="@(_forgotten ? Severity.Normal : Severity.Success)" Variant="Variant.Outlined" Dense="true" Icon="@Icons.Material.Filled.Link">
             <div><strong>Docked with @(_snapshot?.Name ?? dock.Origin)</strong> at <span class="hp-dock-origin">@dock.Origin</span>@(dock.Manual ? " (paired by hand)" : null).</div>
             <div class="mt-1">@Granted(dock)</div>
             @if (Detect)
@@ -348,6 +363,10 @@
     /// <param name="Failed">Why the last try didn't work.</param>
     public sealed record DockAction(string Label, bool Ready, string? Missing, string? Failed);
 
+    /// <summary>Opens the pairing screen of a docked tab right away. Nothing is paired until the Admin presses the button there.</summary>
+    [Parameter]
+    public bool PairAgain { get; set; }
+
     private DockAction? _action;
 
     /// <summary>With Detect: how looking for an app that can dock went, for the editor to show by the address.</summary>
@@ -557,7 +576,32 @@
             _gatedAcknowledged = returning.Request.GatedAcknowledged;
             _reapproving = _dock is not null;
         }
+        else if (_dock is { } dock)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var forgotten = await scope.ServiceProvider.GetRequiredService<DockKnown>().CheckAsync(Tab.Id, dock, Host, CancellationToken.None) switch
+            {
+                DockStanding.Forgotten => true,
+                DockStanding.Known => false,
+                // It doesn't answer: what it said last time.
+                _ => await WasForgottenAsync(scope.ServiceProvider, dock),
+            };
+            // Undocked or checked again meanwhile: that knows better.
+            if (_dock == dock)
+            {
+                _forgotten = forgotten;
+                if (PairAgain && IsAdmin && !_busy && !_reapproving)
+                {
+                    await ReapproveAsync(null);
+                }
+            }
+        }
     }
+
+    // The docked app no longer knows HomePort.
+    private bool _forgotten;
+
+    private string AppName => _snapshot?.Name ?? Tab.Name;
 
     private string? _detectedFor;
 
@@ -676,10 +720,21 @@
         await DockedChanged.InvokeAsync(_dock is not null);
     }
 
+    private async Task<bool> WasForgottenAsync(IServiceProvider services, DockApp dock) =>
+        DockKnown.WasForgotten(await TabFrameHints.LoadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None), Tab, dock, Host);
+
     private static string Granted(DockApp dock)
     {
-        var all = DockRules.Tokens(dock.Grants).Concat(DockRules.Tokens(dock.Surfaces)).Concat(DockGrants.Known(DockRules.Tokens(dock.Permissions), DockGrants.Permissions)).Concat(DockRules.Tokens(dock.Sandbox)).ToList();
-        return all.Count == 0 ? "Granted nothing beyond showing it." : $"Granted: {string.Join(", ", all)}.";
+        // The surfaces capability only goes along with the cards, which are named one by one.
+        var all = Labels(dock.Grants, DockGrants.Capabilities.Where(c => c.Token != "surfaces")).Concat(Labels(dock.Surfaces, DockGrants.Surfaces))
+            .Concat(Labels(dock.Permissions, DockGrants.Permissions)).Concat(Labels(dock.Sandbox, DockGrants.Sandbox)).ToList();
+        return all.Count == 0 ? "You allowed nothing beyond showing it." : $"You allowed: {string.Join(", ", all)}.";
+
+        static IEnumerable<string> Labels(string? granted, IEnumerable<DockChoice> choices)
+        {
+            var tokens = DockRules.Tokens(granted);
+            return choices.Where(c => tokens.Contains(c.Token)).Select(c => c.Label);
+        }
     }
 
     private static List<string> NotGrantable(DockManifest manifest) =>
@@ -1072,8 +1127,19 @@
         {
             await using var scope = Scopes.CreateAsyncScope();
             var outcome = await DockConnect.CheckAgainAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, Host, CancellationToken.None);
-            Say(outcome.Message, !outcome.Succeeded);
+            var before = _dock?.LastCheck;
             await LoadAsync();
+            _forgotten = _dock is { } dock && await WasForgottenAsync(scope.ServiceProvider, dock);
+            // A check that got no clear answer (the app is down) isn't kept, and says so below.
+            if (_forgotten && _dock?.LastCheck != before)
+            {
+                // The alert above says it, in plain words and with what to do.
+                _message = null;
+            }
+            else
+            {
+                Say(outcome.Message, !outcome.Succeeded);
+            }
         }
         finally
         {
@@ -1142,7 +1208,21 @@
 
     private async Task UndockAsync()
     {
+        if (_dock is not { } dock)
+        {
+            return;
+        }
+
+        var name = AppName;
+        var isShip = _snapshot?.Id == HomePort.Web.Homepage.Widgets.Ship.ShipAdmin.DockId;
         await using var scope = Scopes.CreateAsyncScope();
+        var address = await HomePort.Web.Auth.ShipDirectory.ShipMode.AddressAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), CancellationToken.None);
+        var followed = Uri.TryCreate(address, UriKind.Absolute, out var ship) && DockRules.Origin(ship) == dock.Origin;
+        if (!await UserConfirmDialog.AskAsync(Dialogs, DockUndock.Question(name, dock, followed, isShip)))
+        {
+            return;
+        }
+
         var error = await DockConnect.UndockAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, CancellationToken.None);
         if (error is not null)
         {
@@ -1152,7 +1232,8 @@
 
         await LoadAsync();
         _undocked = true;
-        Say($"Undocked. {Tab.Name} stays as an ordinary tab.", failed: false);
+        _forgotten = false;
+        Say($"Undocked. {Tab.Name} stays as an ordinary tab. {DockUndock.RemoveThere(name, isShip)}", failed: false);
         await Saved.InvokeAsync(false);
     }
 

@@ -27,8 +27,6 @@ internal static class ShipMode
 
     public static readonly AdminError PasswordInShip = Refused("They sign in with SHIP, so a HomePort password wouldn't work. Change their password in SHIP.");
 
-    public static readonly AdminError BlockedInShip = Refused("SHIP gives this account no access, so it can't be turned on here. Change that in SHIP.");
-
     public static readonly AdminError DeleteInShip = Refused("This person comes from SHIP and would be added again. Take away their access in SHIP first.");
 
     public static readonly AdminError KeepLocalAccount = Refused("The Local account is the way in when SHIP can't be reached. It can only be deleted while HomePort doesn't take its people from SHIP.");
@@ -43,10 +41,6 @@ internal static class ShipMode
     /// <summary>Whether SHIP decides about <paramref name="user"/> now.</summary>
     public static async Task<bool> FollowsAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
         !user.IsLocalAccount && await IsOnAsync(db, cancellationToken);
-
-    /// <summary>Whether SHIP is why account <paramref name="userId"/> is disabled, so nobody turns it on by hand.</summary>
-    public static async Task<bool> IsBlockedAsync(HomePortDb db, int userId, CancellationToken cancellationToken) =>
-        await IsOnAsync(db, cancellationToken) && await db.ShipAccounts.AnyAsync(a => a.UserId == userId && a.BlockedReason != null, cancellationToken);
 
     /// <summary>
     /// Why <paramref name="user"/> can't be deleted while HomePort follows SHIP, or null. Somebody SHIP still gives access
@@ -183,7 +177,18 @@ internal static class ShipMode
             : $"HomePort follows SHIP at {await AddressAsync(db, cancellationToken) ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
               "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
 
-    /// <summary>Why SHIP blocked an account, for the Users page.</summary>
+    /// <summary>
+    /// Why SHIP blocked an account, for the Users page: without SHIP's name where the reason is clear without it. Deleted
+    /// says where, because the account is still here.
+    /// </summary>
+    public static string Shown(string reason) => reason switch
+    {
+        ShipReasons.Disabled => "Disabled",
+        ShipReasons.NoGroup => "Not in a linked group",
+        _ => Describe(reason),
+    };
+
+    /// <summary>Why SHIP blocked an account, for the audit log and messages.</summary>
     public static string Describe(string reason) => reason switch
     {
         ShipReasons.Disabled => "Disabled in SHIP",

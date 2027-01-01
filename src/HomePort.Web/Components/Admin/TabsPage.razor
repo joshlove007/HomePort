@@ -199,6 +199,10 @@ else
     [SupplyParameterFromQuery(Name = "docking")]
     public string? Docking { get; set; }
 
+    /// <summary>"again" with <see cref="EditId"/>: that docked tab's editor with its pairing screen open (<see cref="Components.Portal.FramePaneStatus.PairHref"/>).</summary>
+    [SupplyParameterFromQuery(Name = "pair")]
+    public string? Pair { get; set; }
+
     private MudDropContainer<Tab>? _container;
     private List<Tab>? _tabs;
     private List<Category> _categories = [];
@@ -206,7 +210,11 @@ else
     private HashSet<int> _docked = [];
     private HomePort.Web.Dock.DockApps _docks = new();
     private string? _query;
-    private int? _pendingEdit;
+
+    // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
+    // same link can be used again later.
+    private (int Id, bool PairAgain)? _pendingEdit;
+    private bool _leavingAddress;
     private bool _pendingDocking;
 
     private sealed record TabGroup(string Zone, string Name);
@@ -231,10 +239,19 @@ else
 
     protected override void OnInitialized()
     {
-        _pendingEdit = EditId;
         _pendingDocking = Docking == "back";
         _categoriesView = IsCategoriesView();
         Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    // Also when this page is open already: a docked card inside the editor links here ("Pair again").
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        if (EditId is { } id)
+        {
+            _pendingEdit = (id, Pair == "again");
+        }
     }
 
     private bool IsCategoriesView() =>
@@ -308,15 +325,26 @@ else
             }
         }
 
-        if (_pendingEdit is not { } id || _tabs is null)
+        if (_pendingEdit is not { } pending || _tabs is null)
         {
             return;
         }
 
-        _pendingEdit = null;
-        if (_tabs.FirstOrDefault(t => t.Id == id) is { } tab)
+        if (EditId is not null)
         {
-            await EditAsync(tab);
+            if (!_leavingAddress)
+            {
+                _leavingAddress = true;
+                Navigation.NavigateTo("/admin/tabs", replace: true);
+            }
+
+            return;
+        }
+
+        (_pendingEdit, _leavingAddress) = (null, false);
+        if (_tabs.FirstOrDefault(t => t.Id == pending.Id) is { } tab)
+        {
+            await EditAsync(tab, pairAgain: pending.PairAgain);
         }
         else
         {
@@ -405,7 +433,7 @@ else
         await OpenDialogAsync(tab, isNew: true);
     }
 
-    private async Task EditAsync(Tab tab)
+    private async Task EditAsync(Tab tab, bool pairAgain = false)
     {
         // A fresh copy, so cancelling the dialog leaves the list as it was.
         var copy = await ReadAsync(db => db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tab.Id));
@@ -415,7 +443,7 @@ else
             return;
         }
 
-        await OpenDialogAsync(copy, isNew: false);
+        await OpenDialogAsync(copy, isNew: false, pairAgain: pairAgain);
     }
 
     // For the dialog: the page has to be drawn again as well, since what happens in a dialog isn't one of its own events.
@@ -425,7 +453,7 @@ else
         StateHasChanged();
     }
 
-    private async Task OpenDialogAsync(Tab tab, bool isNew, HomePort.Web.Dock.PendingDock? returning = null)
+    private async Task OpenDialogAsync(Tab tab, bool isNew, HomePort.Web.Dock.PendingDock? returning = null, bool pairAgain = false)
     {
         var address = new AppAddressState();
         var parameters = new DialogParameters<TabDialog>
@@ -439,6 +467,7 @@ else
             { d => d.Save, async () => await SaveAsync(tab, isNew, address) is null },
             { d => d.Reload, ReloadAsync },
             { d => d.Returning, returning },
+            { d => d.PairAgain, pairAgain },
         };
         await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
             new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
@@ -551,7 +580,7 @@ else
 
         await db.SaveChangesAsync();
         var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
-        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, (group, token) => call.ConfirmAsync(group, token));
         if (addressError is not null)
         {
             return addressError;

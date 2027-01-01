@@ -325,7 +325,7 @@ internal static class DockGate
             form.FixHttpRedirects = false;
             form.PassPortalCookies = false;
             form.HostOnlyCookie = true;
-            if (await GateAdmin.SaveAppAsync(call.Db, call.Caller, call.Time, call.Services.GetRequiredService<HomePortOptions>(), form, token => call.ConfirmAsync(ConfirmGroup.Addresses, token),
+            if (await GateAdmin.SaveAppAsync(call.Db, call.Caller, call.Time, call.Services.GetRequiredService<HomePortOptions>(), form, (group, token) => call.ConfirmAsync(group, token),
                     call.Services.GetRequiredService<SecretStore>()) is { } invalid)
             {
                 return invalid;

@@ -2,11 +2,13 @@
 @using HomePort.Web.Dock
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Identity
+@inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 
 @implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
+        <NavigationLock OnBeforeInternalNavigation="LeavingAsync" />
         <MudStack Spacing="3">
             @if (_managedLabels.Count > 0)
             {
@@ -44,7 +46,7 @@
                               HelperText="@($"At least {PasswordDialog.MinimumLength} characters")" />
             }
             <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(IsSelf || LevelFromShip)"
-                       HelperText="@(LevelFromShip ? "From their groups in SHIP" : IsSelf ? "You can't change your own group" : null)">
+                       HelperText="@(LevelFromShip ? "From their groups" : IsSelf ? "You can't change your own group" : null)">
                 @foreach (var group in Groups.Where(g => CallerIsAdmin || g.Id != GroupLevels.Admin || g.Id == Form.GroupId))
                 {
                     <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
@@ -56,8 +58,12 @@
             }
             @if (!IsNew)
             {
-                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (can't sign in until an admin unlocks it)" Color="Color.Warning" Disabled="IsSelf" />
-                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(BlockedReason is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {Auth.ShipDirectory.ShipMode.Describe(BlockedReason)}")" Color="Color.Error" Disabled="@(IsSelf || (BlockedReason is not null && Form.Disabled))" />
+                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="@(ShipLocked ? "Locked in HomePort too" : "Locked (can't sign in until an admin unlocks it)")" Color="Color.Warning" Disabled="IsSelf" />
+                @if (ShipLocked)
+                {
+                    <ShipLockNote Unlock="ShipUnlock" />
+                }
+                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(NoEnable is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {NoEnable}")" Color="Color.Error" Disabled="@(IsSelf || (NoEnable is not null && Form.Disabled))" />
             }
             @if (_surface is { } surface && _subject is not null)
             {
@@ -82,6 +88,11 @@
 </MudDialog>
 
 @code {
+    // A link in here was followed, and what was edited may go.
+    private bool _leaving;
+
+    private async Task LeavingAsync(LocationChangingContext context) => _leaving = await UnsavedDialogs.MayLeaveAsync(Dialogs, this, context);
+
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -117,9 +128,17 @@
     [Parameter]
     public bool LevelFromShip { get; set; }
 
-    /// <summary>Why SHIP gives this account no access (<c>ShipReasons</c>), or null. It can't be turned on here then.</summary>
+    /// <summary>Why this account can't be enabled here (<c>ShipEnable.Why</c>), or null.</summary>
     [Parameter]
-    public string? BlockedReason { get; set; }
+    public string? NoEnable { get; set; }
+
+    /// <summary>SHIP has locked them: that's another lock than the one here.</summary>
+    [Parameter]
+    public bool ShipLocked { get; set; }
+
+    /// <summary>Where the caller can unlock them in SHIP, if they may.</summary>
+    [Parameter]
+    public ShipLink? ShipUnlock { get; set; }
 
     /// <summary>The account's <c>User.DirectoryObjectId</c>, shown read-only.</summary>
     [Parameter]
@@ -143,7 +162,7 @@
 
     private readonly FormSnapshot _opened = new(emptyIsNull: true);
 
-    public bool HasUnsavedEdits => _opened.IsDirty(_form);
+    public bool HasUnsavedEdits => !_leaving && _opened.IsDirty(_form);
 
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];
