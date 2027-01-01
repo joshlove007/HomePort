@@ -16,7 +16,11 @@ Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-D
 - **Open HomePort at its public address** (`HomePort__PublicUrl`) when you dock: the app sends you back there.
 - **Same site helps.** Apps like SHIP sign people in with a popup, and that only works inside HomePort when HomePort
   and the app share a site, such as `homepage.example.com` and `ship.example.com`. Otherwise people sign in with
-  "Open in a new window".
+  "Open in a new window". Two names under a dynamic DNS provider's domain, such as `duckdns.org` or `synology.me`, are two
+  sites: many people share those. HomePort goes by the same list as browsers
+  (the Public Suffix List), so names under a shared parent that isn't on it, such as `cloudapp.azure.com`, count as one site.
+  The list comes with HomePort: after 180 days without an update, an Admin reads in the tab's dock settings that
+  it's getting old. After a year HomePort asks before docking an app that needs the same site. Docked apps go on working.
 - **Check `HomePort__CookieDomain`.** If it covers the app's address (for example `.example.com` while the app is
   `ship.example.com`), browsers would also send the app HomePort's sign-in cookies. HomePort lists them when you dock,
   and you either narrow the cookie domain or accept "weaker isolation" for that app. The tab then shows
@@ -35,7 +39,7 @@ You need to be an Admin in HomePort, and an admin in the app.
    - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
      sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard.
      Search starts unticked, because it sends what people type in HomePort's search to the app;
-   - whether it needs to share a site with HomePort, and any cookie warning.
+   - a question if it needs to share a site with HomePort and doesn't, and any cookie warning.
 
    The tab's name and icon are filled in from the app if you left them empty.
 3. Tick what you want to grant, then press **Pair with SHIP**, the main button at the bottom (it takes the place of

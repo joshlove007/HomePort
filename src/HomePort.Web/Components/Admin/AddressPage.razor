@@ -30,6 +30,10 @@
             {
                 <MudAlert Severity="@(_result == "yes" ? Severity.Success : Severity.Warning)" id="hp-address-result">@ResultWords(_result)</MudAlert>
             }
+            @if (AddressRules.SharedCookieDomain(Options.CookieDomain) is { } shared)
+            {
+                <MudAlert Severity="Severity.Warning" id="hp-address-shared-domain">@shared</MudAlert>
+            }
             @if (_settings.Pending is { } pending)
             {
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-pending">
