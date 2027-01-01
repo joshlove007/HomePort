@@ -16,8 +16,6 @@
 @inject ShipRoles Roles
 
 <PageTitle>Users · Admin · HomePort</PageTitle>
-@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
-<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 <BrowserZone>
 <AdminPageShell Title="Users" Wide="true" Description="Everyone who can sign in to HomePort, their group and how they sign in.">
@@ -70,7 +68,7 @@
 </div>
 
 <MudTable T="UserRow" Items="_rows" Filter="Matches" Hover="true" Outlined="true" Elevation="0" Breakpoint="Breakpoint.Sm"
-          OnRowClick="OpenAsync" RowClassFunc="RowClass" Class="hp-access-table">
+          OnRowClick="OpenAsync" RowClassFunc="RowClass" Class="hp-access-table hp-users-table">
     <HeaderContent>
         <MudTh>Person</MudTh>
         <MudTh>Group</MudTh>

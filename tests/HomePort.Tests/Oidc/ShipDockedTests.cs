@@ -61,7 +61,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.Contains($"/tab/SHIP?at=%2Fadmin%2Fusers%2F{_robin}&amp;back=users", users, StringComparison.Ordinal);
         Assert.Contains("/tab/SHIP?at=%2Fadmin%2Fnew%2Fuser&amp;back=users", users, StringComparison.Ordinal);
         Assert.Contains("not-here@example.com", users, StringComparison.Ordinal);
-        Assert.Contains("css/ship-lists", users, StringComparison.Ordinal);
+        Assert.Contains("hp-ship-checking", users, StringComparison.Ordinal);
         Assert.DoesNotContain("No way to sign in yet", users, StringComparison.Ordinal);
 
         var groups = await GetAsync(client, "/admin/groups");
@@ -581,7 +581,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         foreach (var page in new[] { "/admin/users", "/admin/groups", "/account", "/account/security" })
         {
             var html = await GetAsync(client, page);
-            foreach (var mark in new[] { "/tab/SHIP?at", "hp-ship-", "ship-lists", "data-hp-ship", "Checking for changes", "in SHIP", "Groups of people", "View your full profile", "not-here" })
+            foreach (var mark in new[] { "/tab/SHIP?at", "hp-ship-", "data-hp-ship", "Checking for changes", "in SHIP", "Groups of people", "View your full profile", "not-here" })
             {
                 Assert.False(html.Contains(mark, StringComparison.Ordinal), $"{page}: {mark}");
             }
@@ -750,7 +750,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         // Only whoever has no button for it is told where people are added.
         Assert.Equal(!buttons, users.Contains("New people are added in SHIP", StringComparison.Ordinal));
         Assert.Equal(!buttons, groups.Contains("Who is in a group is changed in SHIP", StringComparison.Ordinal));
-        foreach (var mark in new[] { "not-here", "ship-without-account", "css/ship-lists", $"data-hp-ship-row=\"{_robin}\"" })
+        foreach (var mark in new[] { "not-here", "ship-without-account", "hp-ship-checking", $"data-hp-ship-row=\"{_robin}\"" })
         {
             Assert.Equal(sees, users.Contains(mark, StringComparison.Ordinal));
         }
