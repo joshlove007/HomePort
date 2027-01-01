@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.SelfService;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -14,6 +17,8 @@ public sealed partial class ShipSignOutTests : IDisposable
 {
     private const string SignedOut = "http://localhost/signed-out";
     private const string StillAtShip = "/signin?ended=ship";
+
+    private const string Password = "Correct-horse-1";
 
     private readonly OidcTestApp _test = new();
 
@@ -242,14 +247,10 @@ public sealed partial class ShipSignOutTests : IDisposable
         var cookies = new CookieContainer();
         await _test.ConfigureAsync("ship");
         using var client = session == "a password session"
-            ? await _test.SignedInClientAsync(await _test.AddUserAsync("root", HomePort.Data.GroupLevels.Admin), cookies)
+            ? await _test.SignedInClientAsync(await _test.AddUserAsync("root", GroupLevels.Admin), cookies)
             : await SignedInAsync(cookies: cookies);
-        if (session == "from before the update")
-        {
-            Remove(cookies, OidcChooser.Cookie);
-        }
-
-        Assert.Equal([AuthSetup.CookieName], cookies.GetAllCookies().Where(c => !c.Expired && (c.Name is AuthSetup.CookieName or OidcChooser.Cookie)).Select(c => c.Name));
+        Remove(cookies, session == "a password session" ? OidcChooser.OtherCookie : OidcChooser.Cookie);
+        Assert.Equal([AuthSetup.CookieName], cookies.GetAllCookies().Where(c => !c.Expired && (c.Name is AuthSetup.CookieName or OidcChooser.Cookie or OidcChooser.OtherCookie)).Select(c => c.Name));
         if (ended)
         {
             await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
@@ -263,13 +264,102 @@ public sealed partial class ShipSignOutTests : IDisposable
     }
 
     [Theory]
+    [InlineData("password")]
+    [InlineData("password and code")]
+    [InlineData("password, through the API")]
+    [InlineData("a new account of their own")]
+    [InlineData("Local account")]
+    [InlineData("SHIP")]
+    [InlineData("another provider")]
+    [InlineData("another provider, linked by email")]
+    [InlineData("another provider and code")]
+    public async Task However_somebody_signed_in_the_browser_remembers_which_session_was_last_here(string way)
+    {
+        foreach (var ended in new[] { false, true })
+        {
+            using var test = new OidcTestApp();
+            var cookies = new CookieContainer();
+            using var client = test.Client(cookies);
+            await SignInAsync(test, client, way);
+            var id = await test.WithDbAsync(db => db.Sessions.Select(s => s.Id).SingleAsync(Ct));
+            var note = Assert.Single(cookies.GetAllCookies(), c => c.Name.StartsWith(OidcChooser.Cookie, StringComparison.Ordinal) && !c.Expired);
+            Assert.Equal("/api/v2/oidc", note.Path);
+            Assert.True(note.HttpOnly);
+            Assert.DoesNotContain(id, note.Value, StringComparison.Ordinal);
+            // Any session ends within a year.
+            Assert.True(note.Expires > DateTime.Now.AddDays(366));
+            if (ended)
+            {
+                await test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+            }
+
+            Remove(cookies, AuthSetup.CookieName);
+            await test.ConfigureAsync("ship");
+
+            Assert.Equal(ended ? "select_account" : null, Prompt(await OidcTestApp.StartAsync(client, "ship")));
+        }
+    }
+
+    [Fact]
+    public async Task A_password_session_an_admin_ended_is_remembered_after_its_own_cookie_ran_out()
+    {
+        await _test.ConfigureAsync("ship");
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, change: u => u.PasswordHash = LocalPasswords.Hash(u, Password));
+        using var admin = await _test.SignedInClientAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        using var client = _test.Client();
+        using (var signedIn = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", "alice"), ("Password", Password), ("Remember", "true")))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+
+        await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == alice.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        // Past the cookie's own time, so nothing looks at the session it named.
+        _test.Time.Offset = AuthSetup.IdleTimeout + TimeSpan.FromDays(1);
+        using (var page = await client.GetAsync(new Uri("/signin", UriKind.Relative), Ct))
+        {
+            Assert.DoesNotContain(SigninFixture.SetCookies(page), c => c.StartsWith(OidcChooser.Cookie, StringComparison.Ordinal));
+        }
+
+        Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
+    }
+
+    [Fact]
+    public async Task Once_ship_has_shown_who_it_is_a_session_that_times_out_asks_nothing_extra_again()
+    {
+        await _test.ConfigureAsync("ship");
+        var cookies = new CookieContainer();
+        using var client = _test.Client(cookies);
+        await SignInAsync(_test, client, "Local account");
+        await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        Remove(cookies, AuthSetup.CookieName);
+        Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
+
+        using var again = await _test.SignInAsync(client, "ship");
+        Assert.Equal("http://localhost/", again.Headers.Location?.ToString());
+        _test.Time.Offset = TimeSpan.FromDays(30);
+
+        Assert.Null(Prompt(await OidcTestApp.StartAsync(client, "ship")));
+    }
+
+    [Fact]
+    public async Task Signing_in_without_ship_after_a_sign_out_doesnt_forget_that_ship_should_ask()
+    {
+        using var client = await SignedInAsync();
+        (await SignOutAsync(client)).Dispose();
+        await SignInAsync(_test, client, "Local account");
+        _test.Time.Offset = TimeSpan.FromDays(30);
+
+        Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
+    }
+
+    [Theory]
     [InlineData(false, StillAtShip, "select_account")]
     // An Admin turned signing out at SHIP off: no note, and SHIP still shows who's signing in.
     [InlineData(true, "/", "select_account")]
     public async Task Signing_out_of_a_password_session_says_ship_may_be_open_too(bool chosenOff, string landsOn, string prompt)
     {
         await _test.ConfigureAsync("ship", provider: p => p.SignOutChosen = chosenOff);
-        using var client = await _test.SignedInClientAsync(await _test.AddUserAsync("root", HomePort.Data.GroupLevels.Admin));
+        using var client = await _test.SignedInClientAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
 
         using var response = await SignOutAsync(client);
 
@@ -372,6 +462,90 @@ public sealed partial class ShipSignOutTests : IDisposable
         return client;
     }
 
+    private static async Task SignInAsync(OidcTestApp test, HttpClient client, string way)
+    {
+        const string secret = "JBSWY3DPEHPK3PXP";
+        var ip = SigninFixture.NewIp();
+        string Code() => Totp.Code(secret, Totp.StepAt(test.Time.GetUtcNow()));
+        if (way == "Local account")
+        {
+            await using (var scope = test.App.Services.CreateAsyncScope())
+            {
+                Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+                    async () => (await LocalAccount.SaveAsync(AdminCall.ForCommandLine(scope.ServiceProvider), "rescue", Password, secret, null, null, Ct)).Error, Ct));
+            }
+
+            var local = new Uri(LocalAccount.SignInPath, UriKind.Relative);
+            using var response = await SigninFixture.PostFormAsync(
+                client, ip, local, await client.GetStringAsync(local, Ct), "signin-local", ("Username", "rescue"), ("Password", Password), ("Code", Code()));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            return;
+        }
+
+        if (way == "a new account of their own")
+        {
+            await using (var scope = test.App.Services.CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(
+                    SelfServiceSettings.Section, new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationPassword, RegistrationVerifyEmail = false }, Ct);
+                await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(SelfServiceSettings.RegistrationPasswordSecret, "family-only", Ct);
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/register", UriKind.Relative))
+            {
+                Content = new FormUrlEncodedContent([new("email", "alice@example.test"), new("username", "alice"), new("password", Password), new("registrationPassword", "family-only")]),
+            };
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            using var registered = await client.SendAsync(request, Ct);
+            Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
+            return;
+        }
+
+        if (way is not ("SHIP" or "another provider"))
+        {
+            var alice = await test.AddUserAsync("alice", GroupLevels.User, "alice@example.test", u => u.PasswordHash = LocalPasswords.Hash(u, Password));
+            if (way.EndsWith("code", StringComparison.Ordinal))
+            {
+                await using var scope = test.App.Services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id), secret, Ct);
+            }
+        }
+
+        var page = new Uri("/signin", UriKind.Relative);
+        HttpResponseMessage first;
+        if (way == "password, through the API")
+        {
+            using var api = await SigninFixture.CompatLoginAsync(client, ip, ("username", "alice"), ("password", Password));
+            Assert.Equal(HttpStatusCode.OK, api.StatusCode);
+            return;
+        }
+        else if (way.StartsWith("password", StringComparison.Ordinal))
+        {
+            first = await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "signin", ("Username", "alice"), ("Password", Password));
+        }
+        else
+        {
+            var provider = way == "SHIP" ? "ship" : "keycloak";
+            await test.ConfigureAsync(provider, provider: p => p.TrustProviderTwoFactor = false);
+            first = await test.SignInAsync(client, provider);
+        }
+
+        using (first)
+        {
+            if (way.EndsWith("code", StringComparison.Ordinal))
+            {
+                Assert.False(await test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+                page = first.Headers.Location ?? page;
+                var html = first.Headers.Location is null ? await first.Content.ReadAsStringAsync(Ct) : await client.GetStringAsync(page, Ct);
+                using var done = await SigninFixture.PostFormAsync(client, ip, page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups["value"].Value), ("Code", Code()));
+                Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+                return;
+            }
+
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+    }
+
     private static void Remove(CookieContainer cookies, string name) => Assert.Single(cookies.GetAllCookies(), c => c.Name == name).Expired = true;
 
     private static HttpResponseMessage Redirect(string to) => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(to) } };
@@ -404,6 +578,9 @@ public sealed partial class ShipSignOutTests : IDisposable
 
     [GeneratedRegex("""<input(?=[^>]*name="__RequestVerificationToken")[^>]*value="(?<value>[^"]+)"[^>]*>""")]
     private static partial Regex TokenInput();
+
+    [GeneratedRegex("""name="PendingKey" value="(?<value>[^"]+)""")]
+    private static partial Regex PendingKey();
 
     [GeneratedRegex("""<meta http-equiv="refresh" content="0;url=(?<url>[^"]+)" />""")]
     private static partial Regex Refresh();
