@@ -833,7 +833,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         // Its first answer takes the place of all the old ones.
         using var claims = System.Text.Json.JsonDocument.Parse("""{"ship_roles":["admin"]}""");
         var robin = await _test.WithDbAsync(db => db.Users.Where(u => u.Username == "robin").Select(u => u.Id).SingleAsync(Ct));
-        await _test.App.Services.GetRequiredService<ShipRoles>().RememberAsync(robin, "https://other.example.test", claims.RootElement, Ct);
+        await _test.App.Services.GetRequiredService<ShipRoles>().RememberAsync(robin, OidcPresets.Ship, OidcConnection.IdOf(new OidcProviderSettings()), "https://other.example.test", claims.RootElement, Ct);
         var saved = await _test.WithDbAsync(db => new SettingsStore(db, _test.Time).GetAsync<ShipRoleSettings>(ShipRoleSettings.Section, Ct));
         Assert.Equal("https://other.example.test", saved.Issuer);
         Assert.Equal([robin], saved.Admins.Keys);

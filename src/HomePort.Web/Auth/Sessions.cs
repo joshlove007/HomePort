@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Collections.Concurrent;
+using System.Data;
 using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -25,7 +26,7 @@ internal static class Sessions
     /// <paramref name="describe"/> fills in what the sign-in knows about the session before it's saved.
     /// </summary>
     public static async Task<Session> StartAsync(
-        HttpContext context, User user, TimeSpan lifetime, AuditEntry? audit = null, DateTime? passwordExpires = null, Action<Session>? describe = null)
+        HttpContext context, User user, TimeSpan lifetime, AuditEntry? audit = null, DateTime? passwordExpires = null, Action<Session>? describe = null, Func<Task>? check = null)
     {
         var db = context.RequestServices.GetRequiredService<HomePortDb>();
         var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -42,14 +43,27 @@ internal static class Sessions
             PasswordExpires = passwordExpires,
         };
         describe?.Invoke(session);
-        db.Sessions.Add(session);
-        if (audit is not null)
+        // Serializable takes the write lock first, so nothing the check read changes before the session is saved.
+        await using (var transaction = check is null ? null : await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, context.RequestAborted))
         {
-            audit.SessionId = session.Id;
-            db.AuditLog.Add(audit);
-        }
+            if (check is not null)
+            {
+                await check();
+            }
 
-        await db.SaveChangesAsync(context.RequestAborted);
+            db.Sessions.Add(session);
+            if (audit is not null)
+            {
+                audit.SessionId = session.Id;
+                db.AuditLog.Add(audit);
+            }
+
+            await db.SaveChangesAsync(context.RequestAborted);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(context.RequestAborted);
+            }
+        }
 
         // Signing in again from behind the lock screen replaces the locked session.
         if (ScreenLock.LockedSessionId(context) is { } locked)
@@ -203,20 +217,8 @@ internal static class Sessions
     /// happened since they began, so the person signs in again. One that's used is refused
     /// and ended there and then (<see cref="ReadAsync"/>); this ends the ones nobody used, before the clock caught up. Returns how many ended.
     /// </summary>
-    internal static async Task<int> EndAheadAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
-    {
-        var upTo = now + ClockAhead.Slack;
-        var ahead = db.Sessions.Where(s => !s.Revoked && s.Created > upTo);
-        // Looks first: a write waits for the database.
-        if (!await ahead.AnyAsync(cancellationToken))
-        {
-            return 0;
-        }
-
-        var ended = await ahead.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
-        db.AccessChanged();
-        return ended;
-    }
+    internal static Task<int> EndAheadAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken) =>
+        AheadSessions.EndAsync(db, now, null, cancellationToken);
 
     // Refused for starting ahead, but not saved as ended yet: the read was part of a change that may be undone, or the
     // database was busy. Kept so the clock catching up doesn't let them back in; the next read saves it.

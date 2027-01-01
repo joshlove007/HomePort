@@ -8,7 +8,7 @@ namespace HomePort.Web.Hosting;
 internal static class ClockAhead
 {
     /// <summary>A few minutes ahead are only the clock being set.</summary>
-    public static readonly TimeSpan Slack = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan Slack = HomePort.Data.AheadSessions.Slack;
 
     public static bool IsAhead(DateTime noted, DateTime now) => noted > now + Slack;
 

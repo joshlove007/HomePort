@@ -68,6 +68,9 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>When this attempt began, in milliseconds (<see cref="Created"/> is whole seconds): a logout from then on ends it.</summary>
     public long StartedMs { get; init; }
 
+    /// <summary>The provider's connection it started with (<see cref="OidcConnection.IdOf"/>). Null in one from before HomePort kept it, which fits none.</summary>
+    public string? Connection { get; init; }
+
     // Longer than Lifetime so a late callback hears "took longer than 10 minutes" rather than "already used".
     internal static readonly TimeSpan KeepFor = TimeSpan.FromHours(1);
 

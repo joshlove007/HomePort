@@ -451,13 +451,22 @@ public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<Ho
         // The same provider keeps it all.
         (await PutAsync(admin, section == "oidc.entra" ? "oidcEntraName" : "oidcSynologyName", "Work")).AssertSuccess("Config items updated");
         Assert.Equal((true, true, true, "strong"), await TrustAsync(section));
+        Assert.Null(await ChangedAsync());
 
+        var before = DateTime.UtcNow;
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [key] = value, [secretKey] = "synthetic-client" })).AssertSuccess("Config items updated");
 
         Assert.Equal((false, false, false, string.Empty), await TrustAsync(section));
+        Assert.InRange((await ChangedAsync())!.Value, before, DateTime.UtcNow);
         await using var scope = _factory.Services.CreateAsyncScope();
         var detail = await scope.ServiceProvider.GetRequiredService<HomePortDb>().AuditLog.Where(a => a.Action == "config.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Cancel);
         Assert.Contains($"switched off with it: {section}: trusting its two-factor, linking Admin and Co-Admin accounts automatically", detail, StringComparison.Ordinal);
+
+        async Task<DateTime?> ChangedAsync()
+        {
+            await using var settings = _factory.Services.CreateAsyncScope();
+            return (await settings.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(section, Cancel)).ConnectionChanged;
+        }
     }
 
     [Theory]

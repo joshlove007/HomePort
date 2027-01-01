@@ -59,9 +59,10 @@ internal sealed partial class ShipRoles(IServiceScopeFactory scopes, ILogger<Shi
 
     /// <summary>
     /// Keeps what <paramref name="issuer"/>, the SHIP that HomePort follows, says about somebody in <paramref name="claims"/>.
-    /// In a database context of its own and without ever failing: it's no reason to refuse a sign-in.
+    /// In a database context of its own and without ever failing: it's no reason to refuse a sign-in. Nothing changes once
+    /// <paramref name="providerId"/> no longer has the <paramref name="connection"/> that said it.
     /// </summary>
-    public async Task RememberAsync(int userId, string issuer, JsonElement claims, CancellationToken cancellationToken)
+    public async Task RememberAsync(int userId, string providerId, string connection, string issuer, JsonElement claims, CancellationToken cancellationToken)
     {
         try
         {
@@ -70,8 +71,14 @@ internal sealed partial class ShipRoles(IServiceScopeFactory scopes, ILogger<Shi
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             if (!IsSaved(await LoadAsync(db, cancellationToken), userId, issuer, admin))
             {
+                var still = true;
                 await AdminWrite.RunUpkeepAsync(db, async () =>
                 {
+                    if (!(still = await OidcConnection.IsStillAsync(db, providerId, connection, cancellationToken)))
+                    {
+                        return null;
+                    }
+
                     var roles = await LoadAsync(db, cancellationToken);
                     if (roles.Issuer != issuer)
                     {
@@ -81,11 +88,15 @@ internal sealed partial class ShipRoles(IServiceScopeFactory scopes, ILogger<Shi
                     roles.Admins[userId] = admin;
                     // Accounts that are gone since.
                     var known = roles.Admins.Keys.ToList();
-                    var still = await db.Users.Where(u => known.Contains(u.Id)).Select(u => u.Id).ToListAsync(cancellationToken);
-                    roles.Admins = roles.Admins.Where(a => still.Contains(a.Key)).ToDictionary();
+                    var left = await db.Users.Where(u => known.Contains(u.Id)).Select(u => u.Id).ToListAsync(cancellationToken);
+                    roles.Admins = roles.Admins.Where(a => left.Contains(a.Key)).ToDictionary();
                     await new SettingsStore(db, TimeProvider.System).SaveAsync(ShipRoleSettings.Section, roles, cancellationToken);
                     return null;
                 }, cancellationToken);
+                if (!still)
+                {
+                    return;
+                }
             }
 
             _unsaved.TryRemove(userId, out _);
