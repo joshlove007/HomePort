@@ -138,11 +138,11 @@ other changes still works; only adding a new entry like them is refused.
 ### Security alerts
 
 Changing who can reach an app without signing in raises a [security alert](development.md#security-alerts), whatever
-made the change: the gate page, the tab editor, the admin API, an import or an approved plan (those don't ask first;
-an API has no dialog). Both follow the "An app or a path of one was made public" switch on Admin > Security alerts.
+made the change: the gate page, the tab editor, the admin API, an import or an approved plan. The alert and the question
+before saving use the same comparison. All of them follow the "An app or a path of one was made public" switch on Admin > Security alerts.
 
 - **An app was made public: tv.example.com** (audited as `gate.app.public`): a new app that is public, or an app that
-  becomes so: Anyone on the internet, no sign-in, or Sign-in only on some paths without `/`.
+  becomes so, also by being turned on: Anyone on the internet, no sign-in, or Sign-in only on some paths without `/`.
 - **A path on tv.example.com was made public: /api** (audited as `gate.app.public-paths`): a save that leaves a path
   reachable without signing in that wasn't before, while the app as a whole doesn't become public: a
   [path rule](#path-rules) added or changed to **Public**, or a sign-in rule or **Sign-in only on some paths** entry
@@ -151,6 +151,12 @@ an API has no dialog). Both follow the "An app or a path of one was made public"
   app that already was public everywhere, and rules on a `lan-only` app (they never reach past the LAN) don't alert.
   Several paths opened in one save are one alert ("Paths on tv.example.com were made public: /api, /media"), naming
   up to three; a path that looks like it holds a secret (a webhook token) is counted but never named.
+- **A path on tv.example.com may now open without signing in: /api** (audited as `gate.app.maybe-public-paths`): some of
+  the app's rules differ only in capitals (`/Feed` and `/feed/admin`), and HomePort can't tell whether the change opened
+  anything. It stays quiet when the rules show that nothing did. Writing each path the same way everywhere avoids it.
+
+A changed rule or path that opens something on the LAN only raises no alert. The audit log names the path
+(`gate.app.lan-paths`). One that was open on the LAN already and now opens to everyone does alert.
 
 ### Path rules
 

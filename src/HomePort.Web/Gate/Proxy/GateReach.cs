@@ -1,12 +1,13 @@
 using System.Text;
 using HomePort.Data;
+using HomePort.Web.Admin.Audit;
 
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// Whether a change lets somebody reach a path of an app without signing in who couldn't before, on the LAN or away from
-/// it, asked of the gate's own rules (<see cref="GatePathRules.Access"/>) for the app as it was and as it will be.
-/// It may say yes once too often, never no when it isn't sure.
+/// What a change lets somebody reach of an app without signing in who couldn't before, on the LAN or away from it, asked
+/// of the gate's own rules (<see cref="GatePathRules.Access"/>) for the app as it was and as it will be. Both the
+/// question before the save and the audit entries and alert after it (<see cref="GateAdmin.Opening"/>) come from this.
 /// </summary>
 internal static class GateReach
 {
@@ -17,37 +18,66 @@ internal static class GateReach
     /// The app as it will be. One that's turned on with it was reached by nobody before either. One that stays off is
     /// compared as if it were on, so its rules ask when they change.
     /// </param>
-    public static bool OpensMore(GatedApp? before, GatedApp after)
+    public static GateReached Compare(GatedApp? before, GatedApp after)
     {
+        before = after.Enabled && before?.Enabled == false ? null : before;
         if (Route(after) is not { } now)
         {
-            return false;
+            return GateReached.Nothing;
         }
 
-        var then = before is null || (after.Enabled && !before.Enabled) ? null : Route(before);
+        var then = before is null ? null : Route(before);
         if (then is not null && SameRules(then, now))
         {
-            return false;
+            return GateReached.Nothing;
         }
 
-        if (Named(then is null ? [now] : [then, now]) is not { } named)
+        // The app's own lists, in the order they were typed: the first ones are named in the audit log.
+        string[] named =
+        [
+            .. after.PathRules.Select(rule => rule.Prefix).Concat(before?.PathRules.Select(rule => rule.Prefix) ?? [])
+                .Concat(before?.PathPrefixes ?? []).Concat(after.PathPrefixes).Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal),
+        ];
+        var sure = IsSure(named);
+        List<string> anyone = [], lan = [];
+        foreach (var (shown, probe) in Probes(named, sure))
         {
-            return true;
-        }
-
-        return Probes(named).Any(path =>
-        {
-            var (lan, away) = Free(now, path);
-            if (!lan && !away)
+            var free = Free(now, probe);
+            var was = then is null ? default : Free(then, probe);
+            if (free.Away && !was.Away)
             {
-                return false;
+                anyone.Add(shown);
             }
+            else if (free.Lan && !was.Lan)
+            {
+                lan.Add(shown);
+            }
+        }
 
-            var (lanBefore, awayBefore) = then is null ? default : Free(then, path);
-            return (lan && !lanBefore) || (away && !awayBefore);
-        });
+        const string everything = "/" + PageBelow;
+        return new GateReached(
+            [.. anyone.Distinct(StringComparer.OrdinalIgnoreCase)],
+            [.. lan.Except(anyone, StringComparer.OrdinalIgnoreCase)],
+            sure,
+            Everything: Free(now, everything).Away && (then is null || !Free(then, everything).Away),
+            MayOpen: !sure && MayOpen(then, now, lan: false),
+            MayOpenOnLan: !sure && MayOpen(then, now, lan: true),
+            Changed: sure ? [] : Changed(before, after, named));
 
         static GateRoute? Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0);
+    }
+
+    // The paths whose rules changed; with only another mode, all of them.
+    private static List<string> Changed(GatedApp? before, GatedApp after, string[] named)
+    {
+        var (then, now) = (Rules(before), Rules(after));
+        List<string> changed = [.. named.Where(path => !then[path].SequenceEqual(now[path]))];
+        return [.. (changed.Count > 0 ? changed : [.. named]).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+        static ILookup<string, GatePathAccess?> Rules(GatedApp? app) =>
+            (app?.PathRules.Select(rule => (Path: rule.Prefix, Access: (GatePathAccess?)rule.Access)) ?? [])
+                .Concat(app?.PathPrefixes.Select(path => (Path: path, Access: (GatePathAccess?)null)) ?? [])
+                .ToLookup(rule => rule.Path, rule => rule.Access, StringComparer.Ordinal);
     }
 
     private static bool SameRules(GateRoute then, GateRoute now) =>
@@ -61,19 +91,18 @@ internal static class GateReach
     }
 
     /// <summary>
-    /// The paths the rules name, or null when a few probes can't cover every answer: two of them, or the start of two,
-    /// differ only in capitals (a request can then match one rule as written and another ignoring case, in many ways),
-    /// one has letters whose capitals aren't plain, or one can't be read.
+    /// Whether a few probes cover every answer. Not when two of the paths, or the start of two, differ only in capitals
+    /// (a request can then match one rule as written and another ignoring case, in many ways), or when one has letters
+    /// whose capitals aren't plain or can't be read.
     /// </summary>
-    private static List<string[]>? Named(GateRoute[] routes)
+    private static bool IsSure(string[] named)
     {
-        var named = new List<string[]> { Array.Empty<string>() };
         var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in routes.SelectMany(route => route.PathRules.Select(rule => rule.Prefix).Concat(route.PathPrefixes)))
+        foreach (var path in named)
         {
             if (!Ascii.IsValid(path) || GatePathRules.Segments(path) is not { } segments)
             {
-                return null;
+                return false;
             }
 
             for (var length = 1; length <= segments.Length; length++)
@@ -81,37 +110,148 @@ internal static class GateReach
                 var start = string.Join('/', segments[..length]);
                 if (!written.TryAdd(start, start) && written[start] != start)
                 {
-                    return null;
+                    return false;
                 }
             }
-
-            named.Add(segments);
         }
 
-        return named;
+        return true;
     }
 
     /// <summary>
-    /// One path for each way the rules can answer. An answer depends on the longest rule that matches ignoring case and on
-    /// the longest one that matches as written, so each named path is asked about with its start written as each rule above
-    /// it has it and the rest both as named and in other capitals, and with a page below it.
+    /// One path for each way the rules can answer, and the name to show for it. An answer depends on the longest rule that
+    /// matches ignoring case and on the longest one that matches as written, so each named path is asked about with its
+    /// start written as each rule above it has it and the rest both as named and in other capitals, and with a page below
+    /// it. When that can't cover everything (<see cref="IsSure"/>), the usual other spellings are asked about too.
     /// </summary>
-    private static HashSet<string> Probes(List<string[]> named)
+    private static IEnumerable<(string Shown, string Probe)> Probes(string[] named, bool sure)
     {
-        var probes = new HashSet<string>(StringComparer.Ordinal);
+        var asked = new HashSet<string>(StringComparer.Ordinal);
+        string[][] starts = [.. named.Select(GatePathRules.Segments).OfType<string[]>(), []];
         foreach (var path in named)
         {
-            foreach (var start in named.Where(start => start.Length <= path.Length && start.SequenceEqual(path.Take(start.Length), StringComparer.Ordinal)))
+            IEnumerable<string> spellings = sure ? [path] : Spellings(path);
+            if (GatePathRules.Segments(path) is { } segments)
             {
-                var probe = "/" + string.Join('/', [.. start, .. path.Skip(start.Length).Select(OtherCapitals)]);
-                probes.Add(probe);
-                probes.Add($"{probe.TrimEnd('/')}/{PageBelow}");
+                spellings = spellings.Concat(starts
+                    .Where(start => start.Length <= segments.Length && start.SequenceEqual(segments.Take(start.Length), StringComparer.OrdinalIgnoreCase))
+                    .SelectMany(start => new[]
+                    {
+                        "/" + string.Join('/', [.. start, .. segments.Skip(start.Length)]),
+                        "/" + string.Join('/', [.. start, .. segments.Skip(start.Length).Select(OtherCapitals)]),
+                    }));
+            }
+
+            foreach (var spelling in spellings.Where(asked.Add))
+            {
+                // A path that looks like it holds a secret keeps its own spelling, which the audit log knows not to write.
+                var shown = AuditRedaction.LooksSecret(path) ? path : spelling;
+                yield return (shown, spelling);
+                yield return (shown, $"{spelling.TrimEnd('/')}/{PageBelow}");
             }
         }
 
-        return probes;
+        if (!named.Contains("/"))
+        {
+            yield return ("/", "/");
+            yield return ("/", "/" + PageBelow);
+        }
+    }
+
+    // In lower and upper case, and with a capital first or only the first one small, in one part or in all of them.
+    private static IEnumerable<string> Spellings(string path)
+    {
+        var parts = path.Split('/');
+        yield return path;
+        yield return path.ToLowerInvariant();
+        yield return path.ToUpperInvariant();
+        foreach (var write in new Func<string, string>[] { CapitalFirst, SmallFirst })
+        {
+            for (var index = 1; index < parts.Length; index++)
+            {
+                var only = index;
+                yield return string.Join('/', parts.Select((part, i) => i == only ? write(part) : part));
+            }
+
+            yield return string.Join('/', parts.Select(write));
+        }
+
+        static string CapitalFirst(string part) => part.Length == 0 ? part : char.ToUpperInvariant(part[0]) + part[1..].ToLowerInvariant();
+
+        static string SmallFirst(string part) => part.Length == 0 ? part : char.ToLowerInvariant(part[0]) + part[1..].ToUpperInvariant();
     }
 
     private static string OtherCapitals(string segment) =>
         string.Concat(segment.Select(letter => char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter)));
+
+    /// <summary>
+    /// False when the rules themselves show that no path opens, whatever its capitals. A path's answer is the stricter of
+    /// the two rules it matches, so it's enough that neither gets looser: the app's mode and every rule that stays let in
+    /// nobody new, a new rule that's open only takes paths from open ones, and a rule that's gone either was open or leaves
+    /// its paths to rules that aren't. Only a rule above another one, ignoring case, can take its paths.
+    /// </summary>
+    private static bool MayOpen(GateRoute? then, GateRoute now, bool lan)
+    {
+        // Where only some paths need sign-in, the mode's own answer depends on the path: taken as open now, closed before.
+        var modeNow = ModeFree(now, lan, somePaths: true);
+        if (then is null)
+        {
+            return modeNow || now.PathRules.Any(rule => RuleFree(now, rule, lan, modeNow));
+        }
+
+        var modeThen = ModeFree(then, lan, somePaths: false);
+        var modeKeeps = modeThen || !modeNow ||
+            (then.Mode == now.Mode && then.PathPrefixes.All(path => now.PathPrefixes.Contains(path, StringComparer.OrdinalIgnoreCase)));
+        // Two whole rules that differ only in capitals can't be saved today; the first one would count.
+        if (!modeKeeps || Twice(then) || Twice(now))
+        {
+            return true;
+        }
+
+        var was = then.PathRules.ToDictionary(rule => rule.Prefix, StringComparer.Ordinal);
+        var still = now.PathRules.Select(rule => rule.Prefix).ToHashSet(StringComparer.Ordinal);
+        return now.PathRules.Where(rule => RuleFree(now, rule, lan, modeNow)).Any(rule => was.TryGetValue(rule.Prefix, out var old)
+                ? !RuleFree(then, old, lan, modeThen) && (old.Access, rule.Access) != (GatePathAccess.App, GatePathAccess.App)
+                : !modeThen || Above(then, rule).Any(above => !RuleFree(then, above, lan, modeThen))) ||
+            then.PathRules.Where(rule => !still.Contains(rule.Prefix) && !RuleFree(then, rule, lan, modeThen))
+                .Any(rule => modeNow || Above(now, rule).Any(above => RuleFree(now, above, lan, modeNow)));
+
+        static bool Twice(GateRoute route) => route.PathRules.DistinctBy(rule => rule.Prefix, StringComparer.OrdinalIgnoreCase).Count() < route.PathRules.Count;
+
+        static IEnumerable<GateRouteRule> Above(GateRoute route, GateRouteRule rule) => route.PathRules.Where(above =>
+            above.Segments.Length <= rule.Segments.Length && above.Segments.SequenceEqual(rule.Segments.Take(above.Segments.Length), StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static bool ModeFree(GateRoute route, bool lan, bool somePaths) => route.Mode switch
+    {
+        GateMode.Open => true,
+        GateMode.Lan or GateMode.LanOnly => lan,
+        GateMode.Paths => somePaths,
+        _ => false,
+    };
+
+    private static bool RuleFree(GateRoute route, GateRouteRule rule, bool lan, bool mode) => rule.Access switch
+    {
+        GatePathAccess.Public => lan || route.Mode != GateMode.LanOnly,
+        GatePathAccess.LanOnly => lan,
+        GatePathAccess.SignIn => false,
+        _ => mode,
+    };
+}
+
+/// <summary>What a change opens without signing in (<see cref="GateReach.Compare"/>).</summary>
+/// <param name="Anyone">Paths anyone reaches now, from anywhere, and didn't before, also if they were open on the LAN.</param>
+/// <param name="Lan">Paths that open on the LAN only.</param>
+/// <param name="Sure">Whether these are all of them; with names that differ only in capitals there may be more.</param>
+/// <param name="Everything">A page no rule names opens to anyone.</param>
+/// <param name="MayOpen">Not <paramref name="Sure"/>, and the rules don't rule out that something opens to anyone.</param>
+/// <param name="MayOpenOnLan">The same on the LAN.</param>
+/// <param name="Changed">When not <paramref name="Sure"/>: the paths whose rules changed.</param>
+internal sealed record GateReached(
+    IReadOnlyList<string> Anyone, IReadOnlyList<string> Lan, bool Sure, bool Everything, bool MayOpen, bool MayOpenOnLan, IReadOnlyList<string> Changed)
+{
+    public static GateReached Nothing { get; } = new([], [], true, false, false, false, []);
+
+    /// <summary>Whether to ask first: something opens, or it can't be told.</summary>
+    public bool Asks => !Sure || Anyone.Count > 0 || Lan.Count > 0;
 }

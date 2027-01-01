@@ -295,7 +295,7 @@ internal static partial class AuditAlerts
             case Gate.Proxy.GateAdmin.PublicAction:
                 scan.Raise(AppMadePublic(entry));
                 break;
-            case Gate.Proxy.GateAdmin.PublicPathsAction:
+            case Gate.Proxy.GateAdmin.PublicPathsAction or Gate.Proxy.GateAdmin.MaybePublicPathsAction:
                 scan.Raise(PathsMadePublic(entry));
                 break;
             case Health.CredentialReminders.Action when Health.CredentialReminders.AlertText(entry.Detail) is { } due:
@@ -524,7 +524,8 @@ internal static partial class AuditAlerts
     /// Paths of an app made public without the whole app becoming so (<see cref="Gate.Proxy.GateAdmin.PublicPathsAction"/>:
     /// a public path rule, or a sign-in rule or path dropped), from any of the routes <see cref="AppMadePublic"/> lists.
     /// One alert per save, however many paths it opened: up to three by name, when each reads as a plain path and doesn't
-    /// look like a secret, then how many more.
+    /// look like a secret, then how many more. Also when it can't be told whether they opened
+    /// (<see cref="Gate.Proxy.GateAdmin.MaybePublicPathsAction"/>), and then it says that.
     /// </summary>
     private static SecurityAlert PathsMadePublic(AuditEntry entry)
     {
@@ -538,6 +539,15 @@ internal static partial class AuditAlerts
         var rest = count - paths.Count;
         var named = paths.Count == 0 ? null
             : string.Join(", ", paths) + (rest > 0 ? string.Create(CultureInfo.InvariantCulture, $" and {rest} more") : string.Empty);
+        if (entry.Action == Gate.Proxy.GateAdmin.MaybePublicPathsAction)
+        {
+            return new SecurityAlert(SecurityEvent.AppPublic, $"{(one ? "A path" : "Paths")} on {app} may now open without signing in{(named is null ? null : ": " + named)}",
+                $"{By(entry)} changed the rules for {named ?? (one ? "a path" : string.Create(CultureInfo.InvariantCulture, $"{count} paths"))} on {app}. Some of the app's rules " +
+                "differ only in capitals, so HomePort can't tell whether anyone can now reach something there without signing in. Check the app's path rules on " +
+                "Admin > Gate, and write each path the same way everywhere.",
+                entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
+        }
+
         var title = one ? $"A path on {app} was made public" : $"Paths on {app} were made public";
         return new SecurityAlert(SecurityEvent.AppPublic, named is null ? title : $"{title}: {named}",
             $"{By(entry)} made {named ?? (one ? "a path" : string.Create(CultureInfo.InvariantCulture, $"{count} paths"))} on {app} public: HomePort " +
@@ -706,9 +716,9 @@ internal static partial class AuditAlerts
     [GeneratedRegex(@"^Gated app [0-9]+ '([a-z0-9.-]{1,253}(?:/[a-z0-9-]{1,40}){0,2})'")]
     private static partial Regex PublicApp();
 
-    // How many paths, then (when each reads as a plain path) the up to three GateAdmin.PublicPathsDetail names, up to the
+    // How many paths, then (when each reads as a plain path) the up to three GateAdmin.PathsDetail names, up to the
     // end, its " and N more" or a "; asked for by …" note.
-    [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': ([0-9]{1,3}) paths? made public, open without signing in to HomePort(?:: ((?:/[A-Za-z0-9._~-]{1,60}){1,10}(?:, (?:/[A-Za-z0-9._~-]{1,60}){1,10}){0,2})(?=$|; | and [0-9]{1,3} more))?")]
+    [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': ([0-9]{1,3}) paths? (?:made public, open|may now open) without signing in to HomePort(?:: ((?:/[A-Za-z0-9._~-]{1,60}){1,10}(?:, (?:/[A-Za-z0-9._~-]{1,60}){1,10}){0,2})(?=$|; | and [0-9]{1,3} more))?")]
     private static partial Regex PublicPaths();
 
     /// <summary>

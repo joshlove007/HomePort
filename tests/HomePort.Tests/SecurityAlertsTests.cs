@@ -4,11 +4,13 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
@@ -430,8 +432,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         // A path that doesn't read as a plain one isn't repeated.
         await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
         // Nor one holding the list's own separators, which the detail quotes: the alert counts instead of naming a wrong path.
-        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PublicPathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/status and 2 more"]), admin);
-        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PublicPathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/api, /share"]), admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/status and 2 more"], GateAdmin.MadePublic), admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/api, /share"], GateAdmin.MadePublic), admin);
 
         var alerts = await ScanAsync();
         Assert.All(alerts, alert => Assert.Equal(SecurityEvent.AppPublic, alert.Event));
@@ -449,6 +451,41 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await UseSettingsAsync(s => (s.NewAdmin, s.AppPublic) = (false, false));
         await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 5 'quiet.example.com': 1 path {Open}/api", admin);
         Assert.Empty(await ScanAsync());
+    }
+
+    [Fact]
+    public async Task Saving_rules_that_open_a_path_alerts_and_one_that_opens_only_on_the_lan_is_just_noted()
+    {
+        await UseSettingsAsync(s => s.NewAdmin = false);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        var admin = await Factory.AddUserAsync("alerts-capitals-admin", GroupLevels.Admin);
+        async Task<List<string>> SaveAsync(string host, GateMode mode, params (string Prefix, GatePathAccess Access)[] rules)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var app = await db.GatedApps.AsNoTracking().SingleOrDefaultAsync(a => a.Host == host, Ct);
+            var form = app is null ? new GateAppForm { Host = host, BackendUrl = "http://192.168.1.30:80" } : GateAdmin.ToForm(app, new HashSet<int>(), new HashSet<int>());
+            (form.Mode, form.PathRules) = (mode, [.. rules.Select(rule => new GatePathRule { Prefix = rule.Prefix, Access = rule.Access })]);
+            Assert.Null(await AdminWrite.RunAsync(db, () => GateAdmin.SaveAppAsync(
+                db, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null), _fixture.Clock, scope.ServiceProvider.GetRequiredService<HomePortOptions>(), form, Confirmed.Done), Ct));
+            return [.. (await ScanAsync()).Select(alert => alert.Title)];
+        }
+
+        Assert.Equal(["A path on feed.example.com was made public: /apiFeed"], await SaveAsync("feed.example.com", GateMode.Gate, ("/apiFeed", GatePathAccess.Public), ("/apifeed/admin", GatePathAccess.SignIn)));
+        Assert.Equal(["A path on feed.example.com was made public: /apiFeed/admin"], await SaveAsync("feed.example.com", GateMode.Gate, ("/apiFeed", GatePathAccess.Public)));
+
+        Assert.Empty(await SaveAsync("home.example.com", GateMode.Lan, ("/admin", GatePathAccess.SignIn)));
+        Assert.Empty(await SaveAsync("home.example.com", GateMode.Lan));
+        Assert.EndsWith(": 1 path now open on the LAN without signing in to HomePort: /admin",
+            await Factory.QueryAsync(db => db.AuditLog.Where(a => a.Action == GateAdmin.LanPathsAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+        // Open at home already, and now to anyone.
+        Assert.Equal(["A path on home.example.com was made public: /admin"], await SaveAsync("home.example.com", GateMode.Lan, ("/admin", GatePathAccess.Public)));
+
+        await AuditAsync(GateAdmin.MaybePublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 9, Host = "maybe.example.com", BackendUrl = "http://192.168.1.9" }, ["/a", "/b"], GateAdmin.MayOpen), admin);
+        var alert = Assert.Single(await ScanAsync());
+        Assert.Equal("Paths on maybe.example.com may now open without signing in: /a, /b", alert.Title);
+        Assert.Contains("can't tell whether", alert.Text, StringComparison.Ordinal);
     }
 
     [Fact]
