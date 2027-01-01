@@ -17,14 +17,20 @@ internal static class AccountTime
             : "on " + then.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>A <c>time</c> element that shows only the day, in the reader's own time zone, with the full time in the tooltip.</summary>
+    public static RenderFragment Day(DateTime utc) => Write(utc, utc.ToString("d MMM yyyy", CultureInfo.InvariantCulture), "day");
+
     /// <summary>A <c>time</c> element; <paramref name="text"/> defaults to <see cref="Ago"/>.</summary>
-    public static RenderFragment Element(DateTime utc, DateTime now, string? text = null) => builder =>
+    public static RenderFragment Element(DateTime utc, DateTime now, string? text = null) =>
+        Write(utc, text ?? Ago(utc, now), text is null ? string.Empty : "text");
+
+    private static RenderFragment Write(DateTime utc, string text, string local) => builder =>
     {
         builder.OpenElement(0, "time");
         builder.AddAttribute(1, "datetime", utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
         builder.AddAttribute(2, "title", utc.ToString("d MMM yyyy, HH:mm 'UTC'", CultureInfo.InvariantCulture));
-        builder.AddAttribute(3, "data-hp-local", text is null ? string.Empty : "text");
-        builder.AddContent(4, text ?? Ago(utc, now));
+        builder.AddAttribute(3, "data-hp-local", local);
+        builder.AddContent(4, text);
         builder.CloseElement();
     };
 

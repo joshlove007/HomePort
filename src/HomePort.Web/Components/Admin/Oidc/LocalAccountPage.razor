@@ -24,6 +24,13 @@
         </p>
         <p>Keep the password and the recovery codes somewhere you can reach when HomePort is all you have.</p>
     </Help>
+    <Actions>
+        @* Not while there are codes to save first, or a form that's half filled in. *@
+        @if (_account is not null && _recoveryCodes is null && _secret is null)
+        {
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ArrowBack" Href="@ShipDirectoryPage.Path">Back to users and groups</MudButton>
+        }
+    </Actions>
     <ChildContent>
         @if (!_loaded)
         {
