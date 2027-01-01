@@ -156,7 +156,7 @@
                                                     <td class="hp-ship-preview-note">
                                                         @if (row.NeedsTick && !_stored.On)
                                                         {
-                                                            <MudCheckBox T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true"
+                                                            <MudCheckBox @key="ShipTick.Of(row)" T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true"
                                                                          Label="@TickText(row)" />
                                                             <span>@(row.Compare + " ")</span>
                                                         }
@@ -254,7 +254,13 @@
     private bool _canLink;
 
     private ShipFollowing? _following;
-    private readonly HashSet<int> _approved = [];
+
+    // What was on the page when it was ticked, not only whose row it was.
+    private readonly HashSet<ShipHeldLoss> _approvedLosses = [];
+    private readonly HashSet<ShipTick> _approvedMatches = [];
+
+    // Accounts whose person in SHIP isn't the one the page showed before.
+    private HashSet<int> _changedPeople = [];
 
     private bool _turningOff;
     private bool _putBack;
@@ -310,7 +316,7 @@
     {
         (_turningOn, _issuer, _setupProblem) = (false, _stored.Issuer, null);
         _problem = await ReadAsync(db => ShipMode.AddressProblemAsync(db, CancellationToken.None)) ?? Sync.Status.Problem;
-        _approved.Clear();
+        var shown = _following?.Matches.Select(ShipTick.Of).ToList() ?? [];
         try
         {
             (_snapshot, _local, _following) = await ReadAsync(async db =>
@@ -319,6 +325,10 @@
                 return (await ShipCopy.ReadAsync(db, CancellationToken.None), await ShipDirectoryAdmin.LocalStateAsync(db, store, _issuer ?? string.Empty, now, CancellationToken.None),
                     await ShipFollower.LookAsync(db, store, now, ShipApproval.None, CancellationToken.None));
             });
+            // Last, so a tick set while it was read doesn't stay behind.
+            _approvedLosses.Clear();
+            _approvedMatches.Clear();
+            _changedPeople = [.. _following.Matches.Where(r => shown.Exists(t => t?.UserId == r.AccountId && t != ShipTick.Of(r))).Select(r => r.AccountId!.Value)];
         }
         catch (ShipFeedException exception)
         {
@@ -456,7 +466,9 @@
         }
     }
 
-    private static void Tick(HashSet<int> ticks, int id, bool on)
+    private static ShipHeldLoss LossOf(ShipPlanRow row) => new(row.AccountId!.Value, row.After);
+
+    private static void Tick<T>(HashSet<T> ticks, T id, bool on)
     {
         if (on)
         {
@@ -517,17 +529,10 @@
 
     private async Task ApproveAsync()
     {
-        if (_following is not { } following)
-        {
-            return;
-        }
-
         _busy = true;
         try
         {
-            var approval = new ShipApproval(
-                [.. following.Held.Where(r => _approved.Contains(r.AccountId!.Value)).Select(r => new ShipHeldLoss(r.AccountId!.Value, r.After))],
-                [.. following.Matches.Where(r => _approved.Contains(r.AccountId!.Value)).Select(r => r.AccountId!.Value)]);
+            var approval = new ShipApproval([.. _approvedLosses], [.. _approvedMatches]);
             if (await ChangeInScopeAsync((services, caller) => ShipSwitch.ApproveAsync(services, caller, Time, approval, null, CancellationToken.None), "Done") is { Status: StatusCodes.Status409Conflict })
             {
                 await LoadAsync();
@@ -740,7 +745,7 @@
     private RenderFragment TickList(List<ShipPlanRow> rows) => @<text>
         @foreach (var row in rows.Take(20))
         {
-            <MudCheckBox T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true" Label="@TickText(row)" />
+            <MudCheckBox @key="ShipTick.Of(row)" T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true" Label="@TickText(row)" />
             <span class="mud-text-secondary mb-1">@row.Compare</span>
         }
         @if (rows.Count > 20)
@@ -883,22 +888,31 @@
                         <MudText Typo="Typo.body2" Class="mb-1">So many people losing access or a level looks like a mistake in SHIP. If it is one, put it right there, and they leave this list. If not, tick them. Until then they keep what they have, but whoever SHIP disabled or deleted is already shut out.</MudText>
                         @foreach (var row in following.Held)
                         {
-                            <MudCheckBox T="bool" Value="_approved.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_approved, row.AccountId!.Value, on))" Dense="true"
+                            var loss = LossOf(row);
+                            <MudCheckBox @key="loss" T="bool" Value="_approvedLosses.Contains(loss)" ValueChanged="@(on => Tick(_approvedLosses, loss, on))" Dense="true"
                                          Label="@HeldText(row)" />
                         }
-                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Class="my-1" OnClick="() => _approved.UnionWith(following.Held.Select(r => r.AccountId!.Value))">Tick all of these</MudButton>
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Class="my-1" OnClick="() => _approvedLosses.UnionWith(following.Held.Select(LossOf))">Tick all of these</MudButton>
                     }
                     @if (following.Matches.Count > 0)
                     {
                         <MudText Typo="Typo.body2" Class="mb-1 mt-2">These accounts have the same user name as somebody in SHIP. Tick the ones that are the same person. If an old account was somebody else's, delete it on Admin, Users, and the person in SHIP gets a new one.</MudText>
                         @foreach (var row in following.Matches)
                         {
-                            <MudCheckBox T="bool" Value="_approved.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_approved, row.AccountId!.Value, on))" Dense="true"
-                                         Label="@($"{row.Name} is the same person, and {(row.After is null ? "has no access in SHIP now" : $"becomes {LevelName(row.After)}")}")" />
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@row.Compare</MudText>
+                            // Each account and person has its own box, also when the list is read again.
+                            var tick = ShipTick.Of(row)!;
+                            <MudCheckBox @key="tick" T="bool" Value="_approvedMatches.Contains(tick)" ValueChanged="@(on => Tick(_approvedMatches, tick, on))" Dense="true"
+                                         Label="@($"{row.Name} is the same person, and {(row.IsNobodys ? "stays disabled until you enable the account on Admin, Users" : row.After is null ? "has no access in SHIP now" : $"becomes {LevelName(row.After)}")}")" />
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+                                @if (_changedPeople.Contains(tick.UserId))
+                                {
+                                    <strong>@("This is somebody else in SHIP than before. ")</strong>
+                                }
+                                @row.Compare
+                            </MudText>
                         }
                     }
-                    @if (_approved.Count > 0)
+                    @if (_approvedLosses.Count + _approvedMatches.Count > 0)
                     {
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="ApproveAsync" Disabled="_busy">Go ahead with the ticked ones</MudButton>
                     }
