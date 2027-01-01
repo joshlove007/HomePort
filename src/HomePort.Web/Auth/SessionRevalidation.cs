@@ -29,8 +29,7 @@ internal sealed class SessionRevalidation(ILoggerFactory loggerFactory, IService
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = time.GetUtcNow().UtcDateTime;
-        var active = await Sessions.FindActiveAsync(db, user.SessionId, now, cancellationToken);
-        if (active is null || active.GroupId != user.GroupId)
+        if (await FindAsOpenedAsync(db, user, now, cancellationToken) is not { } active)
         {
             return false;
         }
@@ -38,4 +37,12 @@ internal sealed class SessionRevalidation(ILoggerFactory loggerFactory, IService
         Sessions.Touch(scope.ServiceProvider, user.SessionId, active, now);
         return true;
     }
+
+    /// <summary>
+    /// The session behind a page that <paramref name="opened"/> has open, or null when it ended or the person's group isn't
+    /// the one the page was opened with: what the page shows and offers was made for that one.
+    /// </summary>
+    internal static async Task<Sessions.ActiveSession?> FindAsOpenedAsync(HomePortDb db, CurrentUser opened, DateTime now, CancellationToken cancellationToken) =>
+        opened.SessionId is { } sessionId && await Sessions.FindActiveAsync(db, sessionId, now, cancellationToken) is { } active &&
+        active.UserId == opened.Id && active.GroupId == opened.GroupId ? active : null;
 }

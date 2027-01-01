@@ -270,7 +270,7 @@ else
         _categoriesView = categories;
         if (!categories)
         {
-            await LoadAsync();
+            await ReloadIfAdminAsync();
         }
 
         StateHasChanged();
@@ -429,11 +429,16 @@ else
 
     private async Task AddAsync()
     {
+        if (!await MayOpenAsync())
+        {
+            return;
+        }
+
         var tab = await ReadAsync(db => TabRules.NewForEditorAsync(db, CancellationToken.None));
         await OpenDialogAsync(tab, isNew: true);
     }
 
-    private async Task EditAsync(Tab tab, bool pairAgain = false)
+    private protected async Task EditAsync(Tab tab, bool pairAgain = false)
     {
         if (!await MayOpenAsync())
         {
@@ -452,11 +457,7 @@ else
     }
 
     // For the dialog: the page has to be drawn again as well, since what happens in a dialog isn't one of its own events.
-    private async Task ReloadAsync()
-    {
-        await LoadAsync();
-        StateHasChanged();
-    }
+    private Task ReloadAsync() => ReloadIfAdminAsync();
 
     private async Task OpenDialogAsync(Tab tab, bool isNew, HomePort.Web.Dock.PendingDock? returning = null, bool pairAgain = false)
     {

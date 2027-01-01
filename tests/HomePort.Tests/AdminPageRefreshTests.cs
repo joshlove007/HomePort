@@ -218,31 +218,43 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
     }
 
     [Theory]
-    [InlineData("people")]
-    [InlineData("tabs")]
-    public async Task A_link_followed_after_the_rights_are_gone_opens_and_reads_nothing(string page)
+    [InlineData("people", "link", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("people", "link", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("people", "link", GroupLevels.CoAdmin, GroupLevels.User)]
+    [InlineData("people", "link", GroupLevels.CoAdmin, GroupLevels.Admin)]
+    [InlineData("people", "row", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("people", "row", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("people", "row", GroupLevels.CoAdmin, GroupLevels.User)]
+    [InlineData("tabs", "link", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("tabs", "link", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("tabs", "link", GroupLevels.CoAdmin, GroupLevels.User)]
+    [InlineData("tabs", "row", GroupLevels.Admin, GroupLevels.Admin)]
+    [InlineData("tabs", "row", GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData("tabs", "row", GroupLevels.CoAdmin, GroupLevels.User)]
+    public async Task With_another_level_than_the_page_was_opened_with_nothing_opens_and_nothing_is_read(string page, string way, int level, int becomes)
     {
-        var target = await _factory.AddUserAsync($"refresh-target-{page}", GroupLevels.User);
+        var name = $"{page}-{way}-{level}-{becomes}";
+        var target = await _factory.AddUserAsync($"refresh-target-{name}", GroupLevels.User);
         var tab = await _factory.QueryAsync(async db =>
         {
-            var added = new Tab { Name = $"Linked {page}", Url = "https://app.example.test", Type = TabType.Iframe, Enabled = true };
+            var added = new Tab { Name = $"Linked {name}", Url = "https://app.example.test", Type = TabType.Iframe, Enabled = true };
             db.Tabs.Add(added);
             await db.SaveChangesAsync(Ct);
             return added;
         });
         if (page == "people")
         {
-            await CheckAsync<PeoplePage>(p => p.FollowAsync(target.Id), p => p.Reads);
+            await CheckAsync<PeoplePage>(p => way == "link" ? p.FollowAsync(target.Id) : p.ClickAsync(target.Id), p => p.Reads);
         }
         else
         {
-            await CheckAsync<TabListPage>(p => p.FollowAsync(tab.Id), p => p.Reads);
+            await CheckAsync<TabListPage>(p => way == "link" ? p.FollowAsync(tab.Id) : p.ClickAsync(tab), p => p.Reads);
         }
 
         async Task CheckAsync<T>(Func<T, Task<AdminError?>> follow, Func<T, int> reads)
             where T : AdminPage
         {
-            await using var open = await OpenAsync<T>($"refresh-rights-{page}");
+            await using var open = await OpenAsync<T>($"refresh-rights-{name}", level);
             var shown = 0;
             open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
             {
@@ -253,13 +265,49 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             await open.RunAsync(follow);
             Assert.Equal(1, shown);
             var before = reads(open.Page);
-            await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == open.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.User), Ct));
+            await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == open.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, becomes), Ct));
 
             await open.RunAsync(follow);
 
+            if (becomes == level)
+            {
+                Assert.Equal(2, shown);
+                Assert.Empty(open.Snackbar.ShownSnackbars);
+                return;
+            }
+
             Assert.Equal((1, before), (shown, reads(open.Page)));
-            Assert.Equal(AdminPage.SignedOutMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
+            Assert.Equal(becomes == GroupLevels.User ? AdminPage.SignedOutMessage : AdminPage.ChangedMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
         }
+    }
+
+    /// <summary>A change a Co-Admin may make too: it's saved, and the page doesn't read again what it showed the Admin.</summary>
+    [Fact]
+    public async Task A_change_saved_with_another_level_reads_nothing_new()
+    {
+        await using var open = await OpenAsync<ListPage>("refresh-saved-changed", GroupLevels.Admin);
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == open.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
+
+        Assert.Null(await open.RunAsync(page => page.AddAsync("Saved as a Co-Admin", 950)));
+
+        Assert.Contains("loads: 1 ", await open.HtmlAsync(), StringComparison.Ordinal);
+        Assert.Contains(open.Snackbar.ShownSnackbars, s => s.Message == AdminPage.ChangedMessage);
+    }
+
+    /// <summary>Going from one admin page to another keeps the connection, and with it who they were when it began.</summary>
+    [Theory]
+    [InlineData(GroupLevels.Admin, GroupLevels.CoAdmin)]
+    [InlineData(GroupLevels.Admin, GroupLevels.Admin)]
+    public async Task A_page_opens_with_the_level_somebody_has_now(int was, int now)
+    {
+        var user = await _factory.AddUserAsync($"refresh-opened-{now}", now);
+        using var client = await _factory.SignedInClientAsync(user);
+        var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == user.Id, Ct));
+        user.GroupId = was;
+
+        await using var open = await OpenPage<PeoplePage>.RenderAsync(_factory.Services, user, session.Id);
+
+        Assert.Equal((now, 1), (open.Page.Level, open.Page.Reads));
     }
 
     private sealed class TabListPage : TabsPage
@@ -270,6 +318,12 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         {
             Reads++;
             return base.LoadAsync();
+        }
+
+        public async Task<AdminError?> ClickAsync(Tab tab)
+        {
+            await EditAsync(tab);
+            return null;
         }
 
         public async Task<AdminError?> FollowAsync(int id)
@@ -299,6 +353,14 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             }
 
             await base.LoadAsync();
+        }
+
+        public int Level => Caller.GroupId;
+
+        public async Task<AdminError?> ClickAsync(int id)
+        {
+            await OpenAsync(new TableRowClickEventArgs<UserRow>(new MouseEventArgs(), null!, _rows.Single(r => r.User.Id == id)));
+            return null;
         }
 
         // As the browser does it: the link, and then the list's own address again.
@@ -340,9 +402,9 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
         private protected override void ShowLastRead() => _lastReads++;
 
-        public Task<AdminError?> AddAsync(string name) => ChangeAsync(async (db, _) =>
+        public Task<AdminError?> AddAsync(string name, int id = 900) => ChangeAsync(async (db, _) =>
         {
-            db.Categories.Add(new Category { Name = name, CategoryId = 900 });
+            db.Categories.Add(new Category { Name = name, CategoryId = id });
             await db.SaveChangesAsync(Ct);
             return null;
         }, "Added");

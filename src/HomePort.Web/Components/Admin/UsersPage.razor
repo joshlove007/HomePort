@@ -280,7 +280,7 @@
 @code {
     private const int AllGroups = -1;
 
-    private sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
+    private protected sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
     {
         // The same person after a read is the same row to the table, so it keeps the row, with the focus and an open menu.
         public bool Equals(UserRow? other) => other?.User.Id == User.Id;
@@ -296,7 +296,7 @@
     // dialogs here close when the address changes (CloseOnNavigation: by itself only another page closes them).
     private string? _pendingPerson;
 
-    private List<UserRow> _rows = [];
+    private protected List<UserRow> _rows = [];
     private List<Group> _groups = [];
     private bool _gravatar;
     private string? _search;
@@ -574,7 +574,7 @@
     private void ClearFilters() => (_search, _groupFilter) = (null, AllGroups);
 
     // A row opens its person: the edit dialog, or their sessions when the caller may only look.
-    private async Task OpenAsync(TableRowClickEventArgs<UserRow> click)
+    private protected async Task OpenAsync(TableRowClickEventArgs<UserRow> click)
     {
         if (click.Item is { } row && await MayOpenAsync())
         {
@@ -604,13 +604,16 @@
     private async Task PickAsync(UserRow row, UserMenuItem item)
     {
         await CloseMenuAsync(row);
-        await RunAsync(row.User, item);
+        if (await MayOpenAsync())
+        {
+            await RunAsync(row.User, item);
+        }
     }
 
     private async Task PickShipAsync(UserRow row)
     {
         await CloseMenuAsync(row);
-        if (_ship?.UserCard is { } card)
+        if (_ship?.UserCard is { } card && await MayOpenAsync())
         {
             await OpenShipAsync(row, card);
         }
@@ -648,6 +651,11 @@
 
     private async Task AddAsync()
     {
+        if (!await MayOpenAsync())
+        {
+            return;
+        }
+
         var defaultGroup = _groups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User;
         await OpenDialogAsync(null, new UserForm { GroupId = defaultGroup }, new Dictionary<string, string>());
     }

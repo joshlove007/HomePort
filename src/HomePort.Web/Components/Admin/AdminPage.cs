@@ -56,6 +56,13 @@ public abstract class AdminPage : ComponentBase
     {
         CallerPrincipal = (await AuthenticationState).User;
         Caller = CurrentUser.From(CallerPrincipal);
+        // The connection may be older than the page: going from one admin page to another keeps it, with who they were then.
+        if (await ResolveNowAsync() is { } now && now.GroupId != Caller.GroupId)
+        {
+            Caller = now;
+            CallerPrincipal = Sessions.CreatePrincipal(now.Id!.Value, now.Username!, now.GroupId, now.SessionId!);
+        }
+
         await LoadAsync();
     }
 
@@ -147,7 +154,15 @@ public abstract class AdminPage : ComponentBase
         {
             Snackbar.Add(success, Severity.Success);
             Changes.Raise(this);
-            await LoadAsync();
+            switch (await StandingAsync())
+            {
+                case Standing.AsOpened:
+                    await LoadAsync();
+                    break;
+                case Standing.Changed:
+                    ShowChanged();
+                    break;
+            }
         }
         else
         {
@@ -179,7 +194,7 @@ public abstract class AdminPage : ComponentBase
 
     /// <summary>
     /// Reads the page again because something changed elsewhere, not because of the caller. Somebody who may no longer
-    /// administer gets nothing new.
+    /// administer, or whose level is another than when the page was opened, gets nothing new.
     /// </summary>
     private protected async Task ReloadIfAdminAsync()
     {
@@ -191,8 +206,8 @@ public abstract class AdminPage : ComponentBase
     }
 
     /// <summary>
-    /// Before something is opened on a page that may have been open for a while: whether the caller may still administer, as
-    /// the database says now. Somebody who may not is told so.
+    /// Before something is opened on a page that may have been open for a while: whether the caller may still administer at
+    /// the level the page was opened with, as the database says now. Otherwise they're told what to do.
     /// </summary>
     private protected async Task<bool> MayOpenAsync()
     {
@@ -205,16 +220,42 @@ public abstract class AdminPage : ComponentBase
         return false;
     }
 
-    private async Task<bool> IsStillAdminAsync() =>
-        await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null;
+    private enum Standing
+    {
+        /// <summary>Signed in, with the level the page was opened with.</summary>
+        AsOpened,
 
-    /// <summary>Shows why a change was refused; when that's because the caller is signed out, with the way to sign in again.</summary>
+        /// <summary>Still an Admin or Co-Admin, but the other one: what's on the page was read for the level they had.</summary>
+        Changed,
+
+        /// <summary>Signed out, or no longer a co-admin.</summary>
+        Gone,
+    }
+
+    private async Task<Standing> StandingAsync() =>
+        GroupLevels.Allows(Caller.GroupId, GroupLevels.CoAdmin) &&
+        await ReadAsync(db => SessionRevalidation.FindAsOpenedAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null ? Standing.AsOpened
+        : await ResolveNowAsync() is not null ? Standing.Changed
+        : Standing.Gone;
+
+    private Task<CurrentUser?> ResolveNowAsync() => ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
+
+    private async Task<bool> IsStillAdminAsync() => await StandingAsync() == Standing.AsOpened;
+
+    /// <summary>Shows why a change was refused; when that's because the caller is signed out or has another level, with the way on.</summary>
     private protected async Task ShowRefusalAsync(AdminError error)
     {
         // Any "not allowed": some pages (backups) have their own wording for it.
-        if (error.Status is not (StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden) || await IsStillAdminAsync())
+        var standing = error.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden ? await StandingAsync() : Standing.AsOpened;
+        if (standing == Standing.AsOpened)
         {
             Snackbar.Add(error.Message, Severity.Error);
+            return;
+        }
+
+        if (standing == Standing.Changed)
+        {
+            ShowChanged();
             return;
         }
 
@@ -229,6 +270,20 @@ public abstract class AdminPage : ComponentBase
             };
         });
     }
+
+    private void ShowChanged() => Snackbar.Add(ChangedMessage, Severity.Warning, options =>
+    {
+        options.RequireInteraction = true;
+        options.Action = "Reload";
+        options.OnClick = _ =>
+        {
+            SignInNavigation.NavigateTo(SignInNavigation.Uri, forceLoad: true);
+            return Task.CompletedTask;
+        };
+    });
+
+    /// <summary>For an Admin who was made a Co-Admin while the page was open, or the other way around.</summary>
+    internal const string ChangedMessage = "Your level has changed since this page was opened. Reload the page to go on.";
 
     /// <summary>For a session that ended and for a caller who is no longer a co-admin.</summary>
     internal const string SignedOutMessage = "Nothing was changed: you're no longer signed in as an admin.";
