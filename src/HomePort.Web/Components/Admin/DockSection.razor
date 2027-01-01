@@ -8,6 +8,7 @@
 @inject IDialogService Dialogs
 @inject TimeProvider Time
 @inject HomePort.Web.Gate.Proxy.GateConfig Gate
+@implements IDisposable
 
 @* The tab editor's Dock part (the Dock spec §10): for an app with a Dock manifest, what it asks for in plain
    words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock.
@@ -243,17 +244,6 @@
             <span class="hp-choice-hint">For apps that support Dock, such as SHIP: its pages in HomePort's top bar, one search and one theme.</span>
         }
     }
-    @if (Detect && _limited && _manifest is null && _dock is null && IsAdmin)
-    {
-        <div class="hp-choice-hint mt-1" role="status">
-            @FrameCheckGate.LimitMessage
-            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy" OnClick="LookAgainAsync">Look for Dock support again</MudButton>
-        </div>
-    }
-    @if (Detect && _conflict is { } taken && _manifest is null && _dock is null && IsAdmin)
-    {
-        <div class="hp-choice-hint mt-1" role="status">@taken</div>
-    }
     @if (_fixes is { } fixes && IsAdmin)
     {
         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-1" role="status">
@@ -326,6 +316,94 @@
 
     private DockAction? _action;
 
+    /// <summary>With Detect: how looking for an app that can dock went, for the editor to show by the address.</summary>
+    [Parameter]
+    public EventCallback<DockLook?> LookChanged { get; set; }
+
+    /// <summary>Back from a pairing that wasn't finished: starts with the app and everything ticked as they were.</summary>
+    [Parameter]
+    public PendingDock? Returning { get; set; }
+
+    public enum LookState
+    {
+        /// <summary>No address that could be an app's yet.</summary>
+        NoAddress,
+        Looking,
+        Found,
+
+        /// <summary>The app doesn't dock; <see cref="DockLook.Message"/> says so.</summary>
+        CantDock,
+
+        /// <summary>HomePort couldn't tell, or something is in the way.</summary>
+        Problem,
+    }
+
+    public sealed record DockLook(LookState State, string? Message = null, bool CanRetry = false);
+
+    private DockLook? _look;
+
+    /// <summary>Whether a look is on its way: from the moment the address changed until the answer is in.</summary>
+    public bool Looking { get; private set; }
+
+    // Ends with the look that counts, not with one a newer address replaced.
+    private TaskCompletionSource _looked = new();
+
+    public Task LookedAsync() => Looking ? _looked.Task : Task.CompletedTask;
+
+    private void StartLooking()
+    {
+        if (!Looking)
+        {
+            (Looking, _looked) = (true, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        }
+    }
+
+    private void StopLooking()
+    {
+        Looking = false;
+        _looked.TrySetResult();
+    }
+
+    // The editor closed: nobody waits for the answer any more.
+    public void Dispose()
+    {
+        _detecting?.Cancel();
+        StopLooking();
+    }
+
+    private DockLook? CurrentLook()
+    {
+        if (!Detect || !IsAdmin || _dock is not null)
+        {
+            return null;
+        }
+
+        if (Looking)
+        {
+            var app = !string.IsNullOrWhiteSpace(Tab.Name) ? Tab.Name.Trim() : Uri.TryCreate(Tab.Url, UriKind.Absolute, out var url) ? url.HostName() : "the app";
+            return new(LookState.Looking, $"Looking for {app}…");
+        }
+
+        return _manifest is not null ? new(LookState.Found)
+            : !DockableAddress ? Tab.Type != TabType.Internal && Tab.Url?.Contains('{', StringComparison.Ordinal) == true
+                ? new(LookState.CantDock, "It needs the app's own address, without variables.")
+                : new(LookState.NoAddress)
+            : _conflict is not null ? new(LookState.Problem, _conflict)
+            : _limited ? new(LookState.Problem, FrameCheckGate.LimitMessage, CanRetry: true)
+            : _gateProblem || _fixes is not null ? new(LookState.Problem, "HomePort found the app, but something is in the way: see under the answers above.")
+            : _miss switch
+            {
+                (DockMiss.Unreachable, var why) => new(LookState.Problem, $"HomePort couldn't reach this address, so it can't tell whether the app can be docked. {(why == DockFetch.CouldNotReach ? "Check it, and that the app is running." : why)}", CanRetry: true),
+                (DockMiss.Broken, var why) => new(LookState.Problem, why, CanRetry: true),
+                (DockMiss.NoManifest, _) => new(LookState.CantDock, "This app doesn't offer it."),
+                (_, var why) => new(LookState.CantDock, why),
+                null => new(LookState.NoAddress),
+            };
+    }
+
+    // Why the last look found nothing.
+    private (DockMiss Kind, string Why)? _miss;
+
     private bool MainButton => Detect && Show && _dock is null && _manifest is not null;
 
     /// <summary>Docks the app: pairs with it, or for one without a pairing page checks that it allows HomePort already.</summary>
@@ -341,6 +419,13 @@
         {
             _action = action;
             await ActionChanged.InvokeAsync(action);
+        }
+
+        var look = CurrentLook();
+        if (look != _look)
+        {
+            _look = look;
+            await LookChanged.InvokeAsync(look);
         }
     }
 
@@ -400,9 +485,30 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (Returning is not null)
+        {
+            // The app is known already, also while it doesn't answer: no look of its own.
+            _detectedFor = Tab.Url;
+        }
+
         if (Tab.Id != 0)
         {
             await LoadAsync();
+        }
+
+        if (Returning is { } returning)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            await AdoptAsync(scope.ServiceProvider, returning.Manifest, Tab.Url);
+            _capabilities.UnionWith(returning.Request.Capabilities.Where(token => token != "surfaces"));
+            _surfaces.UnionWith(returning.Request.Surfaces);
+            _permissions.UnionWith(returning.Request.Permissions);
+            _sandbox.UnionWith(returning.Request.Sandbox);
+            // They had to say so before they could pair.
+            _sameSiteConfirmed = true;
+            _acceptCookies = returning.Request.WeakerIsolationAccepted;
+            _gatedAcknowledged = returning.Request.GatedAcknowledged;
+            _reapproving = _dock is not null;
         }
     }
 
@@ -452,10 +558,15 @@
         _limited = false;
         _conflict = null;
         _fixes = null;
+        _gateProblem = false;
+        _miss = null;
         if (!Lookable)
         {
+            StopLooking();
             return;
         }
+
+        StartLooking();
 
         _detecting = new CancellationTokenSource();
         var settled = _detecting.Token;
@@ -468,24 +579,40 @@
             return;
         }
 
-        await FindAsync(quiet: true, settled);
-        if (!settled.IsCancellationRequested)
+        await LookAsync(settled);
+    }
+
+    private async Task LookAsync(CancellationToken settled)
+    {
+        try
         {
-            await Detected.InvokeAsync(_manifest);
+            await FindAsync(quiet: true, settled);
+            if (!settled.IsCancellationRequested)
+            {
+                await Detected.InvokeAsync(_manifest);
+            }
+        }
+        finally
+        {
+            // Replaced by a newer look: that one ends it.
+            if (!settled.IsCancellationRequested)
+            {
+                StopLooking();
+                StateHasChanged();
+            }
         }
     }
 
-    private async Task LookAgainAsync()
+    /// <summary>Looks at the same address again.</summary>
+    public async Task LookAgainAsync()
     {
+        StartLooking();
+        StateHasChanged();
         _detecting?.Cancel();
         _detecting = new CancellationTokenSource();
         var settled = _detecting.Token;
         _detectedFor = Tab.Url;
-        await FindAsync(quiet: true, settled);
-        if (!settled.IsCancellationRequested)
-        {
-            await Detected.InvokeAsync(_manifest);
-        }
+        await LookAsync(settled);
     }
 
     private async Task LoadAsync()
@@ -536,6 +663,7 @@
         _conflict = null;
         _gateProblem = false;
         _fixes = null;
+        _miss = null;
         if (!quiet)
         {
             _message = null;
@@ -557,6 +685,7 @@
                 _manifest = null;
                 _limited = found.Error == FrameCheckGate.LimitMessage;
                 _gateProblem = found.GateProblem;
+                _miss = (found.Miss, found.Error!);
                 if (!quiet || _gateProblem)
                 {
                     Refused(found);
