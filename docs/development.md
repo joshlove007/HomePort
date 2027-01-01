@@ -1188,7 +1188,9 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 
 `ShipActivity` (`Auth/ShipDirectory`) is HomePort's side of the suite's contract C30. Once a minute it names the SHIP
 sessions (`Session.ProviderSid`) that a person used since the last round; who may be named is read from the database just
-before each call, so a session that ended or is locked is left out. All of it is in memory.
+before each call, so a session that ended or is locked is left out. All of it is in memory, except the connection in use and
+since when (settings section `ship.activity`). A session doesn't say which address its `sid` came from, so one from before
+the provider, address or client ID changed is left out until that person signs in again.
 
 **Never call `ShipActivity.Note` for a request by itself.** Open pages ask for things without anybody there, and on the admin
 pages a click and a timer's redraw come over the same connection. Only two things count: `js/activity.js`, which posts to

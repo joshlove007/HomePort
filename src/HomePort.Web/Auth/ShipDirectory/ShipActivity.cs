@@ -20,19 +20,44 @@ internal enum ShipActivityState
     /// <summary>SHIP doesn't allow it for HomePort, or is too old to know it.</summary>
     NotAllowed,
 
+    /// <summary>SHIP can't read what HomePort sends: one of the two is too old. What was refused is never sent again.</summary>
+    NotUnderstood,
+
     /// <summary>SHIP has trouble or can't be reached. HomePort tries again soon.</summary>
     Trouble,
+}
+
+/// <summary>
+/// Settings section <c>ship.activity</c>, kept by HomePort itself: the connection to SHIP in use and since when. Sessions don't
+/// say which address their <c>sid</c> came from, so one from before <see cref="Since"/> is never named to this SHIP.
+/// </summary>
+internal sealed class ShipActivityConnection
+{
+    public const string Section = "ship.activity";
+
+    public string Provider { get; set; } = string.Empty;
+
+    public string Issuer { get; set; } = string.Empty;
+
+    public string ClientId { get; set; } = string.Empty;
+
+    public DateTime Since { get; set; }
 }
 
 /// <summary>
 /// Using HomePort counts as using SHIP (the suite's contract C30, docs/suite/session-activity.md): once a minute this tells
 /// SHIP which of its sessions a person used in HomePort, so SHIP doesn't sign them out for being idle. Only what a person
 /// did is noted (<see cref="ShipActivityEndpoints"/>), and noting never waits. Who may be named is looked up as it's sent: a
-/// session that ended or is behind the lock screen, and one from another way in, is left out. Nothing is saved.
+/// session that ended or is behind the lock screen, one from another way in and one from before the connection to SHIP
+/// changed is left out. Only the connection is saved (<see cref="ShipActivityConnection"/>).
 /// </summary>
 internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpClientFactory clients, TimeProvider time, ILogger<ShipActivity> logger) : IDisposable
 {
     public const string Scope = "ship.session.activity";
+
+    /// <summary>What SHIP calls the switch for it, per app under Settings, Apps (sign in with SHIP).</summary>
+    public const string Switch = "Keep SHIP sign-ins alive while people use this app";
+
     public const string Path = "/api/session/v1/activity";
     public const int MaxSessions = 100;
     public const int MaxNotes = 10_000;
@@ -67,6 +92,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         Taken,
         Refused,
         No,
+        NotUnderstood,
         Trouble,
     }
 
@@ -106,11 +132,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
                 _notes.TryRemove(note);
             }
 
-            if (_notes.IsEmpty)
-            {
-                return;
-            }
-
+            // Also with nothing to send: a change of the connection has to be seen soon, for the page and for SinceAsync.
             await using var scope = scopes.CreateAsyncScope();
             var target = await TargetAsync(scope.ServiceProvider, cancellationToken);
             if (target != _target)
@@ -126,6 +148,12 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
                 return;
             }
 
+            var since = await SinceAsync(scope.ServiceProvider, target, now, cancellationToken);
+            if (_notes.IsEmpty)
+            {
+                return;
+            }
+
             if (_wait is { } wait && time.GetElapsedTime(wait.From) < wait.For)
             {
                 return;
@@ -134,7 +162,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             var batch = _notes.ToArray();
             foreach (var chunk in batch.Chunk(MaxSessions))
             {
-                if (!await SendAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), target, chunk, cancellationToken))
+                if (!await SendAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), target, since, chunk, cancellationToken))
                 {
                     return;
                 }
@@ -152,15 +180,42 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         return target is not null && (await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken)).IsUsable(target.ProviderId) ? target : null;
     }
 
+    /// <summary>
+    /// Since when HomePort signs people in with this connection. The first time that's when the provider was last saved. A
+    /// change counts from when it's seen, which is never too early: who signed in just before that is named after the next sign-in.
+    /// </summary>
+    private static async Task<DateTime> SinceAsync(IServiceProvider services, ShipFeedTarget target, DateTime now, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<SettingsStore>();
+        var known = await store.GetAsync<ShipActivityConnection>(ShipActivityConnection.Section, cancellationToken);
+        if (known.Provider == target.ProviderId && known.Issuer == target.Issuer && known.ClientId == target.ClientId)
+        {
+            return known.Since;
+        }
+
+        var since = now;
+        if (known.Provider.Length == 0)
+        {
+            var section = OidcProviderSettings.SectionFor(target.ProviderId);
+            since = await services.GetRequiredService<HomePortDb>().Settings.AsNoTracking().Where(s => s.Name == section).Select(s => (DateTime?)s.Updated).FirstOrDefaultAsync(cancellationToken) ?? now;
+        }
+
+        await store.SaveAsync(
+            ShipActivityConnection.Section,
+            new ShipActivityConnection { Provider = target.ProviderId, Issuer = target.Issuer, ClientId = target.ClientId, Since = since },
+            cancellationToken);
+        return since;
+    }
+
     // False once SHIP doesn't want more for now. What wasn't sent stays noted.
-    private async Task<bool> SendAsync(HomePortDb db, ShipFeedTarget target, KeyValuePair<string, DateTime>[] notes, CancellationToken cancellationToken)
+    private async Task<bool> SendAsync(HomePortDb db, ShipFeedTarget target, DateTime since, KeyValuePair<string, DateTime>[] notes, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow().UtcDateTime;
         var ids = notes.Select(note => note.Key).ToList();
         var method = OidcSessionInfo.MethodFor(target.ProviderId);
         // The sid as it is now: confirming it's you or a re-check at SHIP may have given the session a newer one.
         var sids = await db.Sessions.AsNoTracking()
-            .Where(s => ids.Contains(s.Id) && s.Method == method && s.ProviderSid != null && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
+            .Where(s => ids.Contains(s.Id) && s.Method == method && s.Created > since && s.ProviderSid != null && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
             .ToDictionaryAsync(s => s.Id, s => s.ProviderSid!, cancellationToken);
         foreach (var note in notes.Where(note => !sids.TryGetValue(note.Key, out var sid) || !OidcSessionInfo.IsRawSid(sid)))
         {
@@ -192,16 +247,17 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
                 }
 
                 return true;
-            case Answer.No:
+            case Answer.No or Answer.NotUnderstood:
+                // What was refused is dropped for good. The next try has new activity, and notices a SHIP that was updated.
                 _wait = (time.GetTimestamp(), AfterNo);
-                _state = (int)ShipActivityState.NotAllowed;
+                _state = (int)(answer == Answer.No ? ShipActivityState.NotAllowed : ShipActivityState.NotUnderstood);
                 _notes.Clear();
                 return false;
             default:
-                // SHIP says how long; without that a little longer each time, up to ten minutes.
+                // SHIP says how long, and that counts in full; without it a little longer each time, up to ten minutes.
                 var wait = retryAfter ?? TimeSpan.FromMinutes(Math.Min(10, 1 << Math.Min(_troubles, 4)));
                 _troubles++;
-                _wait = (time.GetTimestamp(), wait < AfterNo ? wait : AfterNo);
+                _wait = (time.GetTimestamp(), wait);
                 _state = (int)ShipActivityState.Trouble;
                 return false;
         }
@@ -229,7 +285,13 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                var said = Read(response);
+                // Only here: at the token address a 400 is how SHIP says the switch is off.
+                var said = response.StatusCode == HttpStatusCode.BadRequest ? Answer.NotUnderstood : Read(response);
+                if (said == Answer.NotUnderstood)
+                {
+                    LogAnswer(logger, (int)response.StatusCode);
+                }
+
                 if (said != Answer.Refused)
                 {
                     return (said, RetryAfter(response));
@@ -301,7 +363,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         }
 
         LogAnswer(logger, (int)response.StatusCode);
-        // Anything else HomePort can't fix by asking again: not allowed, off, a redirect, or a version SHIP doesn't know.
+        // Anything else HomePort can't fix by asking again: not allowed, off, or a redirect.
         return response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500 ? Answer.Trouble : Answer.No;
     }
 

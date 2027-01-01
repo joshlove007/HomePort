@@ -27,7 +27,7 @@ const open = (answer = () => ({ status: 204, ok: true })) => {
   return {
     sent,
     listeners,
-    fire: async (type, event = {}) => { listeners.get(type)?.({ isTrusted: true, ...event }); await settle(); },
+    fire: async (type, event = {}) => { listeners.get(type)?.({ type, isTrusted: true, detail: 0, ...event }); await settle(); },
     pass: async seconds => {
       const until = time + seconds * 1000;
       for (;;) {
@@ -53,9 +53,24 @@ test('a page left open for an hour says nothing, whatever scripts do on it', asy
   assert.equal(page.sent.length, 0);
 });
 
-test('a click says so at once, and the click itself sends it once', async () => {
+test('one click is one report, by mouse, touch or keyboard, also when held', async () => {
+  for (const [press, click] of [['pointerdown', { detail: 1 }], ['keydown', {}]]) {
+    for (const held of [0, 5]) {
+      const page = open();
+      await page.fire(press);
+      for (let second = 0; second < held; second++) {
+        await page.pass(1);
+        await page.fire('keydown', { repeat: true });
+      }
+      await page.fire('click', click);
+      await page.pass(3600);
+      assert.deepEqual(page.sent.map(s => [s.at, s.ago]), [[0, 0]], `${press}, held ${held}`);
+    }
+  }
+});
+
+test('a click without a press, as a screen reader makes one, counts', async () => {
   const page = open();
-  await page.fire('pointerdown');
   await page.fire('click');
   assert.equal(page.sent.length, 1);
   assert.equal(page.sent[0].url, '/api/activity');
@@ -98,6 +113,22 @@ test('somebody who did not sign in with single sign-on is left alone', async () 
   await page.fire('click');
   assert.equal(page.sent.length, 1);
   assert.equal(page.listeners.size, 0);
+});
+
+test('what waits when a report fails waits the minute too', async () => {
+  for (const answer of [() => { throw new Error('offline'); }, () => ({ status: 503, ok: false })]) {
+    let fail;
+    const page = open(n => n === 1 ? new Promise((resolve, reject) => { fail = () => { try { resolve(answer()); } catch (error) { reject(error); } }; }) : { status: 204, ok: true });
+    await page.fire('keydown');
+    await page.pass(5);
+    await page.fire('keydown');
+    await page.pass(5);
+    fail();
+    await page.pass(0);
+    await new Promise(resolve => setImmediate(resolve));
+    await page.pass(3600);
+    assert.deepEqual(page.sent.map(s => [s.at, s.ago]), [[0, 0], [60000, 55]]);
+  }
 });
 
 test('after trouble it waits a minute', async () => {

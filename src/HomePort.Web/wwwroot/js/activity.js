@@ -11,6 +11,16 @@
   var wait = every;
   var usedAt = null;
   var timer = null;
+  var pressedAt = -Infinity;
+
+  function trouble() {
+    wait = afterTrouble;
+    // What was noted meanwhile waits as long.
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = setTimeout(send, sentAt + wait - performance.now());
+    }
+  }
 
   function send() {
     if (timer !== null) {
@@ -36,18 +46,28 @@
       if (response.status === 200) {
         stop();
       } else if (!response.ok) {
-        wait = afterTrouble;
+        trouble();
       }
-    }).catch(function () {
-      wait = afterTrouble;
-    });
+    }).catch(trouble);
   }
 
   function used(event) {
-    if (!event.isTrusted || event.repeat) {
+    if (!event.isTrusted) {
       return;
     }
-    usedAt = performance.now();
+    var now = performance.now();
+    if (event.type === 'click') {
+      // The press or key that made this click has counted. One without either comes from a screen reader, say.
+      if (event.detail > 0 || now - pressedAt < 1000) {
+        return;
+      }
+    } else {
+      pressedAt = now;
+      if (event.repeat) {
+        return;
+      }
+    }
+    usedAt = now;
     var left = sentAt + wait - usedAt;
     if (left <= 0) {
       send();

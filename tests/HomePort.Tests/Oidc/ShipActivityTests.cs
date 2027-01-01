@@ -218,10 +218,95 @@ public sealed class ShipActivityTests : IDisposable
         Assert.Equal(3, _calls.Count);
     }
 
+    [Fact]
+    public async Task The_wait_ship_asks_for_counts_in_full()
+    {
+        using var client = await SignedInAsync();
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromHours(2)) } });
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+
+        _test.Time.Offset += TimeSpan.FromMinutes(119);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(2, _calls.Count);
+    }
+
+    [Fact]
+    public async Task What_ship_cannot_read_is_dropped_for_good_and_new_activity_is_tried_an_hour_later()
+    {
+        using var client = await SignedInAsync();
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.BadRequest));
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(ShipActivityState.NotUnderstood, Activity.State);
+        Assert.Contains("SHIP can't read what HomePort sends", ShipActivityNote.Text(Activity.State), StringComparison.Ordinal);
+        Assert.DoesNotContain("turn on", ShipActivityNote.Text(Activity.State), StringComparison.Ordinal);
+
+        _test.Time.Offset += TimeSpan.FromMinutes(59);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+
+        // The hour is over, and nobody did anything new: the refused call doesn't come back.
+        _test.Time.Offset += TimeSpan.FromMinutes(6);
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal((2, ShipActivityState.On), (_calls.Count, Activity.State));
+        Assert.True(_calls[1]["sid-1"] > _calls[0]["sid-1"].AddHours(1));
+    }
+
+    /// <summary>A session's sid came from the SHIP that signed it in, and no other may see it.</summary>
+    [Fact]
+    public async Task After_the_address_changes_only_new_sign_ins_are_named()
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+
+        // Nobody uses HomePort when it changes. Going back doesn't bring the old sessions back either.
+        foreach (var address in new[] { "https://ship2.example.com/.well-known/openid-configuration", FakeIdp.DiscoveryUrl })
+        {
+            await ProviderAsync(p => p.DiscoveryUrl = address);
+            await Activity.RoundAsync(Ct);
+            await ClickAsync(client);
+            await Activity.RoundAsync(Ct);
+            Assert.Equal((1, 1), (_calls.Count, _tokens));
+        }
+
+        // Saving something else keeps everybody in.
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        using var again = _test.Client();
+        using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        await ProviderAsync(p => p.Name = "Example");
+        await ClickAsync(client);
+        await ClickAsync(again);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(["sid-2"], _calls[^1].Keys);
+        Assert.Equal(2, _calls.Count);
+    }
+
+    [Fact]
+    public void The_line_on_ships_page_follows_the_pages_clock()
+    {
+        var folder = Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "Oidc");
+        var note = File.ReadAllText(Path.Combine(folder, "ShipActivityNote.razor"));
+        Assert.Contains("Clock.Ticked += Refresh;", note, StringComparison.Ordinal);
+        Assert.Contains("Clock.Ticked -= Refresh;", note, StringComparison.Ordinal);
+        Assert.Contains("<BrowserZone><ShipActivityNote", File.ReadAllText(Path.Combine(folder, "OidcProviderAdmin.razor")), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.NotFound)]
-    [InlineData(HttpStatusCode.BadRequest)]
     [InlineData(HttpStatusCode.Redirect)]
     public async Task After_a_no_homeport_asks_again_once_an_hour_or_with_another_connection(HttpStatusCode status)
     {
@@ -250,6 +335,10 @@ public sealed class ShipActivityTests : IDisposable
             await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(OidcPresets.Ship), "another synthetic one", Ct);
         }
 
+        // The page stops showing the old answer, also when nobody uses HomePort.
+        await Activity.RoundAsync(Ct);
+        Assert.Equal((2, ShipActivityState.NotTried), (_calls.Count, Activity.State));
+
         await ClickAsync(client);
         await Activity.RoundAsync(Ct);
         Assert.Equal(3, _calls.Count);
@@ -268,7 +357,9 @@ public sealed class ShipActivityTests : IDisposable
 
         Assert.Equal((0, 1), (_calls.Count, _tokens));
         Assert.Equal(ShipActivityState.NotAllowed, Activity.State);
-        Assert.Contains($"turn on \"{ShipActivity.Scope}\"", ShipActivityNote.Text(Activity.State), StringComparison.Ordinal);
+        var text = ShipActivityNote.Text(Activity.State);
+        Assert.Contains("open Settings, Apps (sign in with SHIP) in SHIP and turn on \"Keep SHIP sign-ins alive while people use this app\"", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(ShipActivity.Scope, text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -350,18 +441,32 @@ public sealed class ShipActivityTests : IDisposable
         await _test.NoSecondFactorAsync();
         await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
         _test.Idp.Claims = new(FakeIdp.Person("sub-alice", "alice", "alice@example.test")) { ["sid"] = "sid-1", ["email_verified"] = true };
-        await using (var scope = _test.App.Services.CreateAsyncScope())
-        {
-            var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-            var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct);
-            provider.TrustUsernames = true;
-            await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), provider, Ct);
-        }
+        await ProviderAsync(p => p.TrustUsernames = true);
 
         var client = _test.Client();
         using var signedIn = await _test.SignInAsync(client, OidcPresets.Ship);
         Assert.Equal("sid-1", (await SessionAsync(s => s.Method == "oidc:ship")).ProviderSid);
         return client;
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "HomePort.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Run the tests from the repository.");
+    }
+
+    private async Task ProviderAsync(Action<OidcProviderSettings> change)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct);
+        change(provider);
+        await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), provider, Ct);
     }
 
     private static async Task<HttpStatusCode> ClickAsync(HttpClient client, int ago = 0)

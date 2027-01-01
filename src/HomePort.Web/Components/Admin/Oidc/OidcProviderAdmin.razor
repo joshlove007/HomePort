@@ -63,7 +63,7 @@ else if (_provider is not null)
         </MudAlert>
     }
 
-    <ShipActivityNote ProviderId="@_preset.Id" />
+    <BrowserZone><ShipActivityNote ProviderId="@_preset.Id" /></BrowserZone>
     @if (_preset.Id == OidcPresets.Ship && _isAdmin)
     {
         <MudText Class="mb-4"><MudLink Href="/admin/oidc/ship/setup">Set up from SHIP's address</MudLink>, with the steps to register HomePort in SHIP.</MudText>
