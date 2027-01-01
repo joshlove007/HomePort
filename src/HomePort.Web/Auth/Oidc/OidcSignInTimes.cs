@@ -140,8 +140,8 @@ internal sealed partial class OidcSignInTimes(IServiceScopeFactory scopes, ILogg
     private static OidcTimeFault? Fault(OidcSignInTimeSettings saved, OidcPreset preset, OidcProviderSettings provider) =>
         saved.Problems.TryGetValue(preset.Id, out var problem) && problem.Setup == SetupOf(preset, provider) ? problem.Fault : null;
 
-    /// <summary>Which provider this is set up with: its address and HomePort's client there.</summary>
-    internal static string SetupOf(OidcPreset preset, OidcProviderSettings provider) => $"{preset.DiscoveryUrlFor(provider)} {provider.ClientId.Trim()}";
+    // Which provider this is set up with. Not its time (OidcConnection): one that's set up the same again still has the same clock.
+    private static string SetupOf(OidcPreset preset, OidcProviderSettings provider) => OidcAdminRights.TargetText(preset, provider);
 
     [LoggerMessage(EventId = 419, Level = LogLevel.Warning, Message = "OIDC: couldn't save whether {Provider} says rightly when people signed in")]
     private static partial void LogNotSaved(ILogger logger, Exception exception, string provider);

@@ -76,6 +76,13 @@ internal static class OidcAdminRights
         return (Canonical(address), tenant, provider.ClientId.Trim());
     }
 
+    /// <summary>The address, tenant and client <see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, DateTime, OidcProviderSettings?)"/> compares, to save.</summary>
+    public static string TargetText(OidcPreset preset, OidcProviderSettings provider)
+    {
+        var (address, tenant, client) = Target(preset, provider);
+        return string.Join(' ', new[] { address, tenant, client }.Where(part => !string.IsNullOrEmpty(part)));
+    }
+
     // As it's requested (CredentialBindings compares it so too): the host without case or default port, the path and query as they are.
     private static string? Canonical(string? address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : address;
 

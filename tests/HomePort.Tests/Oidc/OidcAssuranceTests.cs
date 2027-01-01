@@ -326,7 +326,7 @@ public sealed partial class OidcAssuranceTests : IDisposable
         var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
         var scope = _test.App.Services.CreateAsyncScope();
         var user = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Users.SingleAsync(u => u.Id == link.UserId, Ct);
-        return (scope, new DefaultHttpContext { RequestServices = scope.ServiceProvider }, user, new OidcAccountUpdate(link.Issuer, link.Subject, $"{FakeIdp.DiscoveryUrl} {FakeIdp.ClientId}", null, false, _test.Time.GetUtcNow().AddMinutes(-1)));
+        return (scope, new DefaultHttpContext { RequestServices = scope.ServiceProvider }, user, new OidcAccountUpdate(link.Issuer, link.Subject, OidcConnection.IdOf(new OidcProviderSettings()), null, false, _test.Time.GetUtcNow().AddMinutes(-1)));
     }
 
     [Fact]

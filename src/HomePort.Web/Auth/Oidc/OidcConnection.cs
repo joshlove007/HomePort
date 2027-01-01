@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
@@ -16,6 +17,16 @@ namespace HomePort.Web.Auth.Oidc;
 internal static class OidcConnection
 {
     public const string Property = "connectionChanged";
+
+    /// <summary>
+    /// Which connection <paramref name="provider"/> (as saved) has, for a sign-in to carry while it waits at the provider or for a
+    /// code: its time, which every change gives another. Once it isn't the same any more, the answer came from somewhere else.
+    /// </summary>
+    public static string IdOf(OidcProviderSettings provider) =>
+        provider.ConnectionChanged is { } changed ? changed.Ticks.ToString(CultureInfo.InvariantCulture) : "none";
+
+    /// <summary>For the person whose sign-in it ends.</summary>
+    public const string ChangedMeanwhile = "The settings for this sign-in changed while you were signing in. Please sign in again.";
 
     /// <summary>
     /// Providers set up before HomePort kept the time get this start's: nobody knows what changed before, so who is signed in

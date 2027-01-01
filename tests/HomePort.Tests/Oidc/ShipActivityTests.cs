@@ -523,10 +523,14 @@ public sealed partial class ShipActivityTests : IDisposable
 
     /// <summary>Signed in at one SHIP and asked for HomePort's code while the address changes: that sid is the old SHIP's.</summary>
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task A_sign_in_waiting_for_its_code_ends_when_the_address_changes(bool changes, bool clockBack)
+    [InlineData("address", true)]
+    [InlineData("address, clock back", true)]
+    [InlineData("address and back", true)]
+    [InlineData("tenant", true)]
+    [InlineData("client", true)]
+    [InlineData("name", false)]
+    [InlineData("nothing", false)]
+    public async Task A_sign_in_waiting_for_its_code_ends_when_the_connection_changes(string what, bool changes)
     {
         const string key = "JBSWY3DPEHPK3PXP";
         using var first = await SignedInAsync();
@@ -543,16 +547,8 @@ public sealed partial class ShipActivityTests : IDisposable
         using var callback = await _test.SignInAsync(client, OidcPresets.Ship);
         var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
         var html = await client.GetStringAsync(page, Ct);
-        if (clockBack)
-        {
-            _test.Time.ClockSet -= TimeSpan.FromMinutes(2);
-        }
-
-        if (changes)
-        {
-            await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
-            await Activity.RoundAsync(Ct);
-        }
+        await ChangeConnectionAsync(what);
+        await Activity.RoundAsync(Ct);
 
         using var done = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa",
             ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", Totp.Code(key, Totp.StepAt(_test.Time.GetUtcNow()))));
@@ -563,6 +559,49 @@ public sealed partial class ShipActivityTests : IDisposable
         {
             Assert.Contains("Please sign in again.", await done.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>The same while they're still at the provider. One that never had a time saved is no change.</summary>
+    [Theory]
+    [InlineData("address and back", true)]
+    [InlineData("tenant", true)]
+    [InlineData("client", true)]
+    [InlineData("name", false)]
+    [InlineData("never saved", false)]
+    [InlineData("filled in", true)]
+    public async Task A_sign_in_still_at_the_provider_ends_when_the_connection_changes(string what, bool changes)
+    {
+        using var first = await SignedInAsync();
+        if (what is "never saved" or "filled in")
+        {
+            await ProviderAsync(p => p.ConnectionChanged = null, asSaved: false);
+        }
+
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        using var client = _test.Client();
+        var authorize = await OidcTestApp.StartAsync(client, OidcPresets.Ship);
+        var code = _test.Idp.Approve(authorize);
+        await ChangeConnectionAsync(what);
+        using var done = await client.GetAsync(new Uri($"/api/v2/oidc/ship/callback?code={code}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
+
+        Assert.Equal(changes ? 0 : 1, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.ProviderSid == "sid-2", Ct)));
+        if (changes)
+        {
+            Assert.Contains("changed while you were signing in. Please sign in again.", WebUtility.HtmlDecode(await done.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>With an address of its own, Microsoft's doesn't show the tenant.</summary>
+    [Fact]
+    public void Another_tenant_at_the_same_address_is_another_connection()
+    {
+        var stored = new OidcProviderSettings { DiscoveryUrl = FakeIdp.DiscoveryUrl, ClientId = "home", TenantId = "0a1b2c3d-0000-4000-8000-00000000abcd" };
+        var next = FormSnapshot.Copy(stored);
+        next.TenantId = "0a1b2c3d-0000-4000-8000-00000000abce";
+
+        OidcAdminRights.ForgetTrust(OidcPresets.Find("entra")!, stored, next, _test.Time.GetUtcNow().UtcDateTime);
+
+        Assert.NotEqual(OidcConnection.IdOf(stored), OidcConnection.IdOf(FormSnapshot.Copy(next)));
     }
 
     [Fact]
@@ -790,6 +829,42 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         await Activity.RoundAsync(Ct);
         Assert.Empty(_calls);
+    }
+
+    private async Task ChangeConnectionAsync(string what)
+    {
+        if (what == "address, clock back")
+        {
+            _test.Time.ClockSet -= TimeSpan.FromMinutes(2);
+        }
+
+        if (what.StartsWith("address", StringComparison.Ordinal))
+        {
+            await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
+        }
+
+        await ProviderAsync(p =>
+        {
+            switch (what)
+            {
+                case "address and back":
+                    p.DiscoveryUrl = FakeIdp.DiscoveryUrl;
+                    break;
+                case "tenant":
+                    p.TenantId = "another-tenant";
+                    break;
+                case "client":
+                    p.ClientId = "another-client";
+                    break;
+                case "filled in":
+                    // As a start does for one that never had a time.
+                    p.ConnectionChanged = _test.Time.GetUtcNow().UtcDateTime;
+                    break;
+                case "name":
+                    p.Name = "Our sign-in";
+                    break;
+            }
+        }, asSaved: what != "filled in");
     }
 
     private void WhileMakingTheToken(Func<Task> change)

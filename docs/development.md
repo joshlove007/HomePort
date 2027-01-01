@@ -1200,7 +1200,8 @@ changed is left out until that person signs in again.
 `OidcAdminRights.ForgetTrust` writes that time (`OidcProviderSettings.ConnectionChanged`) with every change
 (never before the newest session there is, in case the clock was set back; ones from a clock far ahead end, `AheadSessions`), so **save a
 provider's address or client only through it**. A provider from before HomePort kept the time, or from a restored backup, gets
-the time HomePort starts (`OidcConnection`).
+the time HomePort starts (`OidcConnection`). A sign-in, link, confirmation or re-check that waits for somebody carries
+`OidcConnection.IdOf` from its start and only counts while that is still the same.
 
 **Never call `ShipActivity.Note` for a request by itself.** Open pages ask for things without anybody there, and on the admin
 pages a click and a timer's redraw come over the same connection. Only two things count: `js/activity.js`, which posts to

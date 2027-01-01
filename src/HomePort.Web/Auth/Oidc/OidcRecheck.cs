@@ -158,6 +158,13 @@ internal static partial class OidcRecheck
 
         var preset = OidcPresets.Find(providerId)!;
         var provider = config.GetProvider(providerId);
+        if (pending.Connection != OidcConnection.IdOf(provider))
+        {
+            // No verdict on this person: the next re-check (RetryAfter) asks the provider as it's set up now.
+            LogKept(Logger(http), providerId, "its settings changed meanwhile");
+            return Results.Redirect(returnUrl);
+        }
+
         if (query["error"].ToString() is { Length: > 0 } error)
         {
             var refused = OidcErrors.Answered(OidcErrorPlace.Callback, await OidcRefusals.WhoAsync(http, config, preset, provider), error, query["error_description"]);

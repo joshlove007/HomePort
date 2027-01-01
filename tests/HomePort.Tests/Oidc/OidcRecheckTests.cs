@@ -158,6 +158,32 @@ public sealed class OidcRecheckTests : IDisposable
         Assert.Contains(OidcRecheck.EndedText, signIn, StringComparison.Ordinal);
     }
 
+    /// <summary>An answer from before the provider changed says nothing about them: it asks again a little later.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task When_the_connection_changed_meanwhile_it_is_asked_again(bool refused)
+    {
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, _test.Time);
+            var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("keycloak"), Ct);
+            provider.ConnectionChanged = _test.Time.GetUtcNow().UtcDateTime;
+            await store.SaveAsync(OidcProviderSettings.SectionFor("keycloak"), provider, Ct);
+            return provider;
+        });
+
+        using var back = await CallbackAsync(client, authorize, refused ? "error=login_required" : $"code={_test.Idp.Approve(authorize)}");
+
+        Assert.Equal("/account/security", back.Headers.Location!.OriginalString);
+        Assert.False((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
+        _test.Time.Offset += OidcRecheck.RetryAfter;
+        await StartRecheckAsync(client, "/account/security");
+    }
+
     [Fact]
     public async Task When_a_different_person_comes_back_the_session_ends()
     {

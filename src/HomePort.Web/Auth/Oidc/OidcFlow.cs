@@ -69,6 +69,7 @@ internal static partial class OidcFlow
             StayOnError = options?.StayOnError == true,
             SecondStepFor = options?.SecondStepFor,
             SecondStepKey = options?.SecondStepKey,
+            Connection = OidcConnection.IdOf(provider),
         };
         pending.Save(http);
 
@@ -269,7 +270,7 @@ internal static partial class OidcFlow
 
         if (pending.LinkUserId is { } linkUserId)
         {
-            return await AccountLinkEndpoints.AnsweredAsync(http, providerId, name, identity, linkUserId, pending.LinkTicket);
+            return await AccountLinkEndpoints.AnsweredAsync(http, providerId, name, identity, linkUserId, pending);
         }
 
         // What the provider says about the person's display name, principal name and addresses (the identity mapping).
@@ -336,7 +337,7 @@ internal static partial class OidcFlow
             ? newAccount!.GroupId
             : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
-            identity.Issuer, identity.Subject, OidcSignInTimes.SetupOf(preset, provider), redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
+            identity.Issuer, identity.Subject, OidcConnection.IdOf(provider), redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
         // An account found but not linked yet is an admin the provider may link, once the second step passes.
         var linkingAdmin = user is not null && !await db.ExternalLogins.AnyAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -472,11 +473,16 @@ internal static partial class OidcFlow
         var provider = config.GetProvider(info.ProviderId);
         var name = OidcPresets.Find(info.ProviderId)?.NameFor(provider) ?? info.ProviderId;
         var loggedOut = LoggedOut(services, info, account);
-        // HomePort started following SHIP while this waited for a code. An Admin is only linked by name when it doesn't.
-        // Or an Admin pointed the provider at another address or client meanwhile.
+        // An Admin pointed the provider at another address, tenant or client while this waited for a code.
+        async Task<bool> SameConnectionAsync() =>
+            OidcConnection.IdOf((await OidcConfig.LoadAsync(store, cancellationToken)).GetProvider(info.ProviderId)) == account.Connection;
+        if (!await SameConnectionAsync())
+        {
+            throw new OidcSignInException(OidcConnection.ChangedMeanwhile);
+        }
+
+        // HomePort started following SHIP meanwhile. An Admin is only linked by name when it doesn't.
         async Task<bool> MayFinishAsync() =>
-            OidcPresets.Find(info.ProviderId) is { } preset &&
-            OidcSignInTimes.SetupOf(preset, (await OidcConfig.LoadAsync(store, cancellationToken)).GetProvider(info.ProviderId)) == account.Connection &&
             await ShipMode.MayFinishAsync(db, user, account.LinkAdminVouched is null ? info.ProviderId : null, account.Issuer, cancellationToken);
         if (!await MayFinishAsync())
         {
@@ -510,7 +516,7 @@ internal static partial class OidcFlow
         // Read again now the session exists: a logout, "sign out everywhere", starting to follow SHIP or another
         // provider address that came meanwhile can't have missed it.
         var stampNow = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken);
-        if (stampNow != expectedStamp || loggedOut() || !await MayFinishAsync())
+        if (stampNow != expectedStamp || loggedOut() || !await SameConnectionAsync() || !await MayFinishAsync())
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);
@@ -547,10 +553,16 @@ internal static partial class OidcFlow
     /// <summary>
     /// Redeems the code and checks everything the provider sent: the ID token (signature against the pinned keys, issuer,
     /// audience, expiry, nonce), userinfo, and the groups (from Microsoft Graph when Entra's token has too many).
-    /// Throws <see cref="OidcSignInException"/>, or <see cref="OidcProviderUnreachableException"/> when it's worth trying later.
+    /// Throws <see cref="OidcSignInException"/>, also when the provider's connection changed since <paramref name="pending"/> began,
+    /// or <see cref="OidcProviderUnreachableException"/> when it's worth trying later.
     /// </summary>
     internal static async Task<Redeemed> RedeemAsync(HttpContext http, OidcConfig config, OidcPreset preset, OidcProviderSettings provider, OidcPending pending, string code)
     {
+        if (pending.Connection != OidcConnection.IdOf(provider))
+        {
+            throw new OidcSignInException(OidcConnection.ChangedMeanwhile);
+        }
+
         var cancellationToken = http.RequestAborted;
         Task<OidcSender> WhoAsync() => OidcRefusals.WhoAsync(http, config, preset, provider);
         var client = Client(http);
