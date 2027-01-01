@@ -86,6 +86,13 @@ class FakeSurface extends FakePane {
 
   button = Object.assign(new FakeElement(), { closest: selector => (selector === '[data-dock-try]' ? this.button : this) });
 
+  // In a window that isn't open.
+  shut = false;
+
+  closest(selector) {
+    return selector === 'dialog:not([open])' && this.shut ? {} : null;
+  }
+
   querySelector(selector) {
     if (selector === '[data-dock-said]') {
       return this.said;
@@ -964,6 +971,37 @@ test('a try waits while somebody types in HomePort, and an app that takes the fo
   assert.equal(loads(), 0, 'too soon after the first one');
   host.receive(surfaceHello(), { source: surface.frame.contentWindow });
   assert.ok(!taken(), 'a card that somebody opened and that loaded by itself keeps it');
+});
+
+test('a card that is ready in a closed window never keeps the focus, and does once it is open', () => {
+  const surface = new FakeSurface('admin.user');
+  surface.shut = true;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  const field = Object.assign(new FakeElement(), { isConnected: true, matches: () => true, focus() { host.document.activeElement = field; } });
+  const typing = new Event('focusin');
+  Object.defineProperty(typing, 'target', { value: field });
+  const taken = () => {
+    field.focus();
+    host.document.dispatchEvent(typing);
+    host.document.activeElement = surface.frame;
+    host.window.dispatchEvent(new Event('blur'));
+    host.runAfter(0);
+    return host.document.activeElement === field;
+  };
+  host.receive(surfaceHello(), from);
+  host.receive(resize(236), from);
+  host.runAfter(80);
+  assert.equal(surface.dataset.state, 'ready');
+  assert.equal(surface.dataset.drawn, '');
+  assert.ok(taken());
+
+  // A bigger height brings no focus either.
+  host.receive(resize(500), from);
+  assert.ok(!surface.frame.focused);
+
+  surface.shut = false;
+  assert.ok(!taken());
 });
 
 test('a tab with a # in its address is taken out and put back, and that ends no round of tries', () => {

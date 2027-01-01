@@ -66,6 +66,14 @@ export function start(dialog, page) {
     }
     beside = false;
   };
+  // Closed, the card in it is loaded already, but neither the keyboard, a screen reader nor the card itself gets in.
+  const shut = () => {
+    dialog.inert = true;
+  };
+  if (!dialog.open) {
+    shut();
+  }
+  dialog.addEventListener('close', shut);
   dialog.addEventListener('pointerdown', press);
   dialog.addEventListener('click', click);
   document.addEventListener('visibilitychange', visibility);
@@ -74,6 +82,7 @@ export function start(dialog, page) {
   return {
     show: () => {
       if (!dialog.open) {
+        dialog.inert = false;
         dialog.showModal();
       }
     },
@@ -81,6 +90,7 @@ export function start(dialog, page) {
     stop: () => {
       clearTimeout(settled);
       clearTimeout(away);
+      dialog.removeEventListener('close', shut);
       dialog.removeEventListener('pointerdown', press);
       dialog.removeEventListener('click', click);
       document.removeEventListener('visibilitychange', visibility);

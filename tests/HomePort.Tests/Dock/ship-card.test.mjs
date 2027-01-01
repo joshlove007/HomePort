@@ -7,13 +7,22 @@ const source = readFileSync(process.env.SHIP_CARD_JS, 'utf8');
 const { start } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
 
 // 100 to 700 across, 80 to 480 down.
-const visit = () => {
+const visit = (open = true) => {
   globalThis.window = {};
   globalThis.document = Object.assign(new EventTarget(), { hidden: false });
   const dialog = Object.assign(new EventTarget(), {
-    open: true,
+    open,
+    inert: false,
     closed: 0,
-    close() { this.closed += 1; },
+    showModal() {
+      assert.equal(this.inert, false, 'inert, the browser would put the focus nowhere');
+      this.open = true;
+    },
+    close() {
+      this.open = false;
+      this.closed += 1;
+      this.dispatchEvent(new Event('close'));
+    },
     getBoundingClientRect: () => ({ left: 100, right: 700, top: 80, bottom: 480 }),
   });
   const card = start(dialog, { invokeMethodAsync: async () => {} });
@@ -31,6 +40,19 @@ const visit = () => {
 };
 
 const [OUTSIDE, BELOW, PADDING, TEXT] = [[20, 200], [400, 600], [104, 200], [300, 200]];
+
+test('the window is inert whenever it is closed, however it closed', () => {
+  const { dialog, card, press } = visit(false);
+  assert.equal(dialog.inert, true);
+  card.show();
+  assert.equal(dialog.inert, false);
+  card.close();
+  assert.equal(dialog.inert, true);
+  card.show();
+  press(OUTSIDE, OUTSIDE);
+  assert.equal(dialog.inert, true);
+  card.stop();
+});
 
 test('a click beside the window closes it', () => {
   for (const at of [OUTSIDE, BELOW]) {

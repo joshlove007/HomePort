@@ -699,11 +699,13 @@
     }
     return isSurface(pane) ? Math.max(0, focus.typedAt + TYPING_MS - performance.now()) : TYPING_MS;
   };
+  // Loaded ahead in a window nobody opened yet (js/ship-card.js, which keeps it inert too).
+  const isShut = pane => pane.closest('dialog:not([open])') !== null;
   // Whether the app took the focus. A click into the frame looks the same from here (not even the pointer shows), so only
   // somebody who was typing this very moment counts, and a card nobody can see yet.
   const wasTaken = pane => {
     const now = performance.now();
-    if (isSurface(pane) && (pane.dataset.state !== 'ready' || isCovered(pane))) {
+    if (isSurface(pane) && (pane.dataset.state !== 'ready' || isCovered(pane) || isShut(pane))) {
       return true;
     }
     return state(pane).byItself && inField() && (focus.leftAt === null || now - focus.leftAt < JUST_LEFT_MS) && now - focus.tabAt > JUST_LEFT_MS &&
