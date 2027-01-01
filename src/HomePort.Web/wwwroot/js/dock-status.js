@@ -420,5 +420,13 @@
     }
   });
 
+  // A card says somebody changed: their facts are read again. The old ones stay until the answer.
+  document.addEventListener('hp:dock', event => {
+    const { kind, what, id } = event.detail ?? {};
+    if (kind === 'changed' && what === 'user' && !signedOut && asked.delete(id)) {
+      refresh();
+    }
+  });
+
   refresh();
 })();

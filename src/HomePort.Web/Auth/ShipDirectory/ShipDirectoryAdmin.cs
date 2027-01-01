@@ -28,28 +28,28 @@ internal static class ShipDirectoryAdmin
     public static bool CanLink(int groupId) => groupId != GroupLevels.AnySignedIn;
 
     /// <summary>Reads SHIP for an Admin, or says why not.</summary>
-    public static async Task<(ShipSnapshot? Snapshot, string? Issuer, string? Problem)> ReadShipAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken)
+    public static async Task<(ShipSnapshot? Snapshot, string? Issuer, string? Problem, ShipFeedFailure? Failure)> ReadShipAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken)
     {
         // Asked again here: a page stays open for as long as its connection.
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
         {
-            return (null, null, OnlyAdmins.Message);
+            return (null, null, OnlyAdmins.Message, null);
         }
 
         await using var scope = scopes.CreateAsyncScope();
         var (target, missing) = await ShipFeedTarget.FindAsync(scope.ServiceProvider, cancellationToken);
         if (target is null)
         {
-            return (null, null, missing);
+            return (null, null, missing, null);
         }
 
         try
         {
-            return (await scope.ServiceProvider.GetRequiredService<ShipFeed>().ReadSnapshotAsync(target, cancellationToken), target.Issuer, null);
+            return (await scope.ServiceProvider.GetRequiredService<ShipFeed>().ReadSnapshotAsync(target, cancellationToken), target.Issuer, null, null);
         }
         catch (ShipFeedException exception)
         {
-            return (null, target.Issuer, exception.Message);
+            return (null, target.Issuer, exception.Message, exception.Failure);
         }
     }
 

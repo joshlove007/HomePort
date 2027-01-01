@@ -1168,7 +1168,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type (an app that answers
   `mfaAvailable: false`, contract C12, gets one warning with a link to SHIP's Authenticator app settings in place of every "No MFA"), draws chips and filters with
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
-  focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
+  focus, and after a card's `dock:changed` the one it names (`dock-host.js` passes it on as `changed`). Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.
 - **Section icons** (`DockIcons`, protocol 1.3 §8.2, §11.2, H19): a section's `icon` in the manifest is copied by the
   server when an admin docks the app, uses a new manifest, or checks for updates with the same one, and only when
@@ -1179,6 +1179,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   uses an icon from a live message. An icon that's missing or refused leaves the section as it was. An SVG that should
   read in both themes can use `prefers-color-scheme`, or an admin can turn on Icon backgrounds.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
+  without the area an app adds after ` · `,
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
   (every one that fits, the rest under More, which is marked when the open section is there; when they don't all fit
   with their icons, the icons in the bar go first, and stay in the menu; at 700px and below one menu, whose button is

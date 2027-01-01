@@ -45,7 +45,8 @@
             <div class="d-flex align-center gap-2 mb-4" aria-live="polite">
                 <StatusBadge Status="State.Status" Label="@State.Label" Detail="@State.Detail" />
             </div>
-            @if (_problem is { } problem)
+            @* Before it's on, the list below says it already, next to the button that helps. *@
+            @if (_problem is { } problem && (_stored.On || Steps.TrueForAll(s => s.Todo != problem)))
             {
                 <MudAlert Severity="@(NotSetUp ? Severity.Info : Severity.Warning)" Class="mb-4">@problem</MudAlert>
             }
@@ -140,40 +141,18 @@
                         var page = Math.Clamp(_pages.GetValueOrDefault(section.Title, 1), 1, Math.Max(pages, 1));
                         <MudCard Outlined="true" Class="mb-4" @key="section.Title" id="@($"people-{at}")">
                             <MudCardContent>
-                                <MudText Typo="Typo.subtitle1" HtmlTag="h3">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText>
-                                @if (rows.Count > 0)
+                                @if (section.Quiet)
                                 {
-                                    <MudSimpleTable Dense="true" Class="mt-2 hp-ship-preview">
-                                        <thead><tr><th>Name</th><th>Now</th><th>With SHIP</th><th>Matched by</th><th>Note</th></tr></thead>
-                                        <tbody>
-                                            @foreach (var row in rows.Skip((page - 1) * PageRows).Take(PageRows))
-                                            {
-                                                <tr>
-                                                    <td>@row.Name@(string.IsNullOrWhiteSpace(row.DisplayName) || row.DisplayName == row.Name ? null : $" ({row.DisplayName})")</td>
-                                                    <td data-label="Now">@LevelName(row.Before)</td>
-                                                    <td data-label="With SHIP">@LevelName(row.After)</td>
-                                                    <td data-label="Matched by">@(row.AccountId is null || row.ShipId is null ? "–" : row.ByName ? "User name" : "SHIP id")</td>
-                                                    <td class="hp-ship-preview-note">
-                                                        @if (row.NeedsTick && !_stored.On)
-                                                        {
-                                                            <MudCheckBox T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true"
-                                                                         Label="@TickText(row)" />
-                                                            <span>@(row.Compare + " ")</span>
-                                                        }
-                                                        @if (row.MaybeNotAPerson)
-                                                        {
-                                                            <strong>@("No email address: is this a person? It may be a service account. ")</strong>
-                                                        }
-                                                        @row.Detail
-                                                    </td>
-                                                </tr>
-                                            }
-                                        </tbody>
-                                    </MudSimpleTable>
+                                    @* A search opens it, or it would seem to have found nobody. *@
+                                    <details class="hp-ship-rest" open="@(!string.IsNullOrWhiteSpace(_search))">
+                                        <summary><MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="d-inline">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText></summary>
+                                        @SectionRows(section, rows, page, pages)
+                                    </details>
                                 }
-                                @if (pages > 1)
+                                else
                                 {
-                                    <MudPagination Count="pages" Selected="page" SelectedChanged="@(to => _pages[section.Title] = to)" Class="mt-2" aria-label="@($"Pages of {section.Title}")" />
+                                    <MudText Typo="Typo.subtitle1" HtmlTag="h3">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText>
+                                    @SectionRows(section, rows, page, pages)
                                 }
                             </MudCardContent>
                         </MudCard>
@@ -229,6 +208,7 @@
     private string? _search;
     private Dictionary<int, List<ShipNestedGroup>> _missing = [];
     private string? _problem;
+    private ShipFeedFailure? _failure;
     private bool _busy;
     private bool _reading;
     private bool _hasLocalAccount;
@@ -268,6 +248,7 @@
 
     private (AdminStatus Status, string? Label, string? Detail) State =>
         NotSetUp ? (AdminStatus.NeedsSetup, null, "SHIP sign-in comes first")
+        : !_stored.On && _failure == ShipFeedFailure.NotShared ? (AdminStatus.NeedsSetup, null, "SHIP doesn't share people yet")
         : _problem is not null ? (AdminStatus.Problem, null, Sync.Status.Problem is null && _stored.On ? "nobody can sign in with SHIP" : "SHIP couldn't be read")
         : _plan?.Levels.Any(l => l.Frozen) == true ? (AdminStatus.Problem, null, "a group is missing")
         : _plan?.Rows.Any(r => r.NeedsSorting) == true ? (AdminStatus.Problem, null, "some people need sorting out")
@@ -364,7 +345,7 @@
 
             // The last answer goes away first: a failed read mustn't leave an old preview standing.
             (_snapshot, _plan, _local) = (null, null, null);
-            (_snapshot, _issuer, _problem) = await ShipDirectoryAdmin.ReadShipAsync(Scopes, Caller, CancellationToken.None);
+            (_snapshot, _issuer, _problem, _failure) = await ShipDirectoryAdmin.ReadShipAsync(Scopes, Caller, CancellationToken.None);
             // Without an address there's nothing to read: SHIP isn't set up, or not completely.
             _setupProblem = _issuer is not { } address ? _problem : await ReadAsync(db => ShipMode.SignInProblemAsync(db, address, CancellationToken.None));
             _ticks.Clear();
@@ -578,6 +559,43 @@
             _busy = false;
         }
     }
+
+    private RenderFragment SectionRows(ShipPreviewSection section, IReadOnlyList<ShipPlanRow> rows, int page, int pages) => @<text>
+        @if (rows.Count > 0)
+        {
+            <MudSimpleTable Dense="true" Class="mt-2 hp-ship-preview">
+                <thead><tr><th>Name</th><th>Now</th><th>With SHIP</th><th>Matched by</th><th>Note</th></tr></thead>
+                <tbody>
+                    @foreach (var row in rows.Skip((page - 1) * PageRows).Take(PageRows))
+                    {
+                        <tr>
+                            <td>@row.Name@(string.IsNullOrWhiteSpace(row.DisplayName) || row.DisplayName == row.Name ? null : $" ({row.DisplayName})")</td>
+                            <td data-label="Now">@LevelName(row.Before)</td>
+                            <td data-label="With SHIP">@LevelName(row.After)</td>
+                            <td data-label="Matched by">@(row.AccountId is null || row.ShipId is null ? "–" : row.ByName ? "User name" : "SHIP id")</td>
+                            <td class="hp-ship-preview-note">
+                                @if (row.NeedsTick && !_stored.On)
+                                {
+                                    <MudCheckBox T="bool" Value="_ticks.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_ticks, row.AccountId!.Value, on))" Dense="true"
+                                                 Label="@TickText(row)" />
+                                    <span>@(row.Compare + " ")</span>
+                                }
+                                @if (row.MaybeNotAPerson)
+                                {
+                                    <strong>@("No email address: is this a person? It may be a service account. ")</strong>
+                                }
+                                @row.Detail
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+        @if (pages > 1)
+        {
+            <MudPagination Count="pages" Selected="page" SelectedChanged="@(to => _pages[section.Title] = to)" Class="mt-2" aria-label="@($"Pages of {section.Title}")" />
+        }
+    </text>;
 
     // Everything that's left to do, each with the button that gets there.
     private RenderFragment ChecklistPanel => @<MudCard Outlined="true" Class="mb-4">

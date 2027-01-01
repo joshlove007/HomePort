@@ -17,6 +17,9 @@ internal static class AccountTime
             : "on " + then.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>A <c>time</c> element that shows only the day.</summary>
+    public static RenderFragment Day(DateTime utc) => Element(utc, utc, utc.ToString("d MMM yyyy", CultureInfo.InvariantCulture));
+
     /// <summary>A <c>time</c> element; <paramref name="text"/> defaults to <see cref="Ago"/>.</summary>
     public static RenderFragment Element(DateTime utc, DateTime now, string? text = null) => builder =>
     {

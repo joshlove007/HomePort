@@ -526,6 +526,12 @@ h1:focus {
   max-width: 14rem;
 }
 
+@media (min-width: 1440px) {
+  .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
+    max-width: 22rem;
+  }
+}
+
 @media (max-width: 700px) {
   /* On a phone the app's name is the button for its sections: there's no room for both. A long name ends in "…". */
   .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
@@ -1559,17 +1565,24 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   color-scheme: light;
 }
 
+/* The same for a docked app's card: with another scheme than the frame's, browsers paint a white or black sheet behind
+   its see-through page. */
+.hp-dock-surface-frame {
+  color-scheme: light;
+}
+
 @media (prefers-color-scheme: dark) {
-  .hp-frame {
+  .hp-frame,
+  .hp-dock-surface-frame {
     color-scheme: dark;
   }
 }
 
-[data-theme="light"] .hp-frame {
+[data-theme="light"] :is(.hp-frame, .hp-dock-surface-frame) {
   color-scheme: light;
 }
 
-[data-theme="dark"] .hp-frame {
+[data-theme="dark"] :is(.hp-frame, .hp-dock-surface-frame) {
   color-scheme: dark;
 }
 

@@ -9,6 +9,7 @@
 //   badge     { badge: { count?, tone, label, reason? } | null }.  results   { requestId, query, items: [{ kind, label, detail?, path }], late? }.
 //   shortcut  Ctrl+K inside the app, while its frame has focus.  reset     a new document: forget sections and badge.
 //   open      { path }: a card is about to open that page in the app's tab.
+//   changed   { what, id }: a person or group changed in the app.
 //   forgotten the app no longer knows HomePort (Dock/DockKnown.cs), after a nohello.  known  it does (again), it told the server.
 //   nohello   no hello within 4 s of the frame's load (again after each try that fails, see "Trying again").
 // API (window.HomePortDock): docked(pane), state(pane), granted(pane, token), navigate(pane, path), search(query),
@@ -432,6 +433,7 @@
           !take(s.changedRate)) {
         return;
       }
+      emit(pane, 'changed', { what: data.kind, id: data.id });
       fetch('/api/dock/changed', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: s.origin }),
       }).catch(() => {});

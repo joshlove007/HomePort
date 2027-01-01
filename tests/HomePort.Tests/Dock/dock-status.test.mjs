@@ -111,8 +111,9 @@ const pageWith = ({ self, followed, ids = [], answers, mfaFix }) => {
     shown = pathname === '/admin/users';
     elsewhere();
   };
+  const news = detail => document.dispatchEvent(Object.assign(new Event('hp:dock'), { detail }));
   const comeBack = () => window.dispatchEvent(new Event('focus'));
-  return { comeBack, sourceElement, cells, requests, elsewhere, addCell, goTo, reloads: () => reloads };
+  return { comeBack, sourceElement, cells, requests, elsewhere, addCell, goTo, news, reloads: () => reloads };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -199,6 +200,28 @@ test('other changes on the page don\'t ask again, signed in or out', async () =>
   assert.equal(self.requests.length, 1);
   assert.equal(out.requests.length, 1);
 });
+test('news of a change in the app reads that person again, and nobody else', async () => {
+  const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN }] } }, { body: { users: [{ id: ANN, disabled: true }] } }, { status: 500 }] });
+  await settle();
+  const news = detail => page.news({ kind: 'changed', what: 'user', id: ANN, ...detail });
+
+  news({ what: 'group' });
+  news({ id: '22222222-2222-3333-4444-555555555555' });
+  assert.equal(page.requests.length, 1);
+
+  news();
+  await settle();
+  assert.equal(page.requests[1].url, `${URL_}?ids=${ANN}`);
+  assert.match(page.cells[1].text, /Disabled/);
+  assert.match(page.cells[0].text, /All set/);
+
+  // No answer this time: what was known stays.
+  news();
+  await settle();
+  assert.equal(page.requests.length, 3);
+  assert.match(page.cells[1].text, /Disabled/);
+});
+
 test('coming back to the list asks again', async () => {
   const page = pageWith({ ids: [ME], answers: [{ body: { users: [{ id: ME, locked: true }] } }, { body: { users: [{ id: ME }] } }] });
   await settle();

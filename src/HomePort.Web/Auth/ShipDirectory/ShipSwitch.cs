@@ -182,7 +182,7 @@ internal static partial class ShipSwitch
     public static async Task<AdminError?> TurnOnAsync(
         IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, string seen, IReadOnlySet<int> ticks, IReadOnlySet<string> known, string? code, CancellationToken cancellationToken)
     {
-        var (snapshot, issuer, problem) = await ShipDirectoryAdmin.ReadShipAsync(scopes, caller, cancellationToken);
+        var (snapshot, issuer, problem, _) = await ShipDirectoryAdmin.ReadShipAsync(scopes, caller, cancellationToken);
         if (snapshot is null)
         {
             return new(StatusCodes.Status409Conflict, problem!);

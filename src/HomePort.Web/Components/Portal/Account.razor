@@ -84,7 +84,7 @@
             </section>
         }
 
-        @if (_surface is null || CanEditAny)
+        @if (!_following && (_surface is null || CanEditAny))
         {
         @* Posted as a normal form and answered with a redirect, so the header shows a changed name at once. Fields a
            directory or single sign-on provider manages, and the user name and email (an admin's), are read-only and
@@ -216,7 +216,9 @@
 
     private DateTime Now => Time.GetUtcNow().UtcDateTime;
 
-    private bool CanEditAny => Editable.Any(editable => !_managed.ContainsKey(editable));
+    // For somebody who signs in with SHIP nothing is left: their name, user name and email are SHIP's, they can't sign in with a
+    // longer name, and they have no HomePort password to confirm other addresses with.
+    private bool CanEditAny => !_following && Editable.Any(editable => !_managed.ContainsKey(editable));
 
     protected override async Task OnInitializedAsync()
     {

@@ -719,6 +719,7 @@ test('news of a change from a tab or a card only says which app it was', () => {
 
   const post = { url: '/api/dock/changed', method: 'POST', credentials: 'same-origin', body: JSON.stringify({ app: APP }) };
   same(host.posts, [post, post]);
+  same(host.of('changed').map(e => [e.what, e.id]), [['user', GUID], ['group', GUID]]);
 });
 
 test('news of a change is dropped unless it is exactly right, granted and at most two a second', () => {
@@ -736,6 +737,7 @@ test('news of a change is dropped unless it is exactly right, granted and at mos
     host.receive(changed());
   }
   assert.equal(host.posts.length, 2);
+  assert.equal(host.of('changed').length, 2);
 
   const without = new FakePane('SHIP', APP, ALL);
   const other = page(without);
