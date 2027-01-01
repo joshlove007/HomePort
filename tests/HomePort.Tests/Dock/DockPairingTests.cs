@@ -396,6 +396,43 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     }
 
     [Fact]
+    public async Task An_app_that_got_behind_the_gate_during_pairing_leads_back_to_the_tab_too()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var pairing = _fixture.Host.Services.GetRequiredService<DockPairing>();
+        var state = pairing.Start(admin, Host, manifest, Everything(manifest), Draft("Gate new"));
+        var gated = new GatedApp { Host = new Uri(FakeDockApp.Origin).Host, BackendUrl = "http://192.168.1.20:8080" };
+        await SetGateAsync(db => db.GatedApps.Add(gated), on: true);
+        try
+        {
+            var outcome = await InScopeAsync(services => DockConnect.FinishAsync(services, admin, state, "allowed", "theme", null, Ct));
+
+            Assert.False(outcome.Succeeded);
+            Assert.Contains("paired again", outcome.Message, StringComparison.Ordinal);
+            Assert.False(outcome.CanRetry);
+            Assert.Equal(DockTurn.Over, pairing.Look(state, admin).Turn);
+            Assert.Null((await SavedAsync("Gate new")).Tab);
+        }
+        finally
+        {
+            await SetGateAsync(db => db.GatedApps.Remove(gated), on: false);
+        }
+    }
+
+    private async Task SetGateAsync(Action<HomePortDb> change, bool on)
+    {
+        await _fixture.Host.UpdateAsync(async db =>
+        {
+            change(db);
+            await db.SaveChangesAsync(Ct);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(HomePort.Web.Gate.GateSettings.Section, new HomePort.Web.Gate.GateSettings { ProxyEnabled = on }, Ct);
+        });
+        await _fixture.Host.Services.GetRequiredService<HomePort.Web.Gate.Proxy.GateConfig>().ReloadAsync(Ct);
+    }
+
+    [Fact]
     public async Task Of_two_clicks_or_tabs_only_one_finishes()
     {
         var admin = await SignInAsync();
@@ -886,6 +923,76 @@ public sealed class DockPairingStoreTests
         pairing.End(pending!, DockTurn.Done);
         Assert.Equal(DockTurn.Done, pairing.Begin(state, Admin).Turn);
         Assert.False(pairing.GiveUp(state, Admin, keep: true));
+    }
+
+    /// <summary>Does something at the next look at the clock. <c>Begin</c> looks between finding a pairing and taking its lock.</summary>
+    private sealed class InterruptedClock : TimeProvider
+    {
+        public Action? Next { get; set; }
+
+        public TimeSpan Ahead { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            var next = Next;
+            Next = null;
+            next?.Invoke();
+            return DateTimeOffset.UnixEpoch + Ahead;
+        }
+    }
+
+    [Fact]
+    public void A_pairing_given_up_while_a_finish_was_about_to_start_isnt_finished()
+    {
+        var clock = new InterruptedClock();
+        var pairing = new DockPairing(clock);
+        var state = Start(pairing);
+        var givenUp = false;
+        clock.Next = () => givenUp = pairing.GiveUp(state, Admin, keep: true);
+
+        var (turn, _) = pairing.Begin(state, Admin);
+
+        Assert.True(givenUp);
+        Assert.Equal(DockTurn.Unknown, turn);
+        Assert.NotNull(pairing.TakeReturning(Admin));
+    }
+
+    [Fact]
+    public void A_pairing_dropped_for_newer_ones_while_a_finish_was_about_to_start_isnt_finished()
+    {
+        var clock = new InterruptedClock();
+        var pairing = new DockPairing(clock);
+        var state = Start(pairing);
+        clock.Ahead = TimeSpan.FromSeconds(1);
+        clock.Next = () => StartMany(pairing);
+
+        Assert.Equal(DockTurn.Unknown, pairing.Begin(state, Admin).Turn);
+    }
+
+    [Fact]
+    public void A_pairing_that_is_being_finished_isnt_dropped_for_newer_ones()
+    {
+        var clock = new InterruptedClock();
+        var pairing = new DockPairing(clock);
+        var state = Start(pairing);
+        var pending = pairing.Begin(state, Admin).Pending!;
+        clock.Ahead = TimeSpan.FromSeconds(1);
+
+        StartMany(pairing);
+        pairing.End(pending, DockTurn.Done);
+
+        Assert.Equal(DockTurn.Done, pairing.Look(state, Admin).Turn);
+    }
+
+    private static string Start(DockPairing pairing) =>
+        pairing.Start(Admin, new Uri("https://homepage.example.test/"), DockManifest.Parse(FakeDockApp.DefaultManifest, FakeDockApp.Origin, out _)!, new DockRequest([], [], [], false), new Tab { Name = "x" });
+
+    private static void StartMany(DockPairing pairing)
+    {
+        for (var i = 0; i < 64; i++)
+        {
+            Start(pairing);
+        }
     }
 
     [Fact]

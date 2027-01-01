@@ -23,7 +23,7 @@ public sealed record PendingDock(byte[] StateHash, int UserId, string SessionId,
 /// <summary>Where a pairing stands for the admin and session that started it.</summary>
 internal enum DockTurn
 {
-    /// <summary>Not known here, or someone else's.</summary>
+    /// <summary>Not known here, given up, or someone else's.</summary>
     Unknown,
 
     /// <summary>Waiting to be finished.</summary>
@@ -144,7 +144,7 @@ internal sealed class DockPairing(TimeProvider time)
 
         lock (entry)
         {
-            if (entry.Turn is DockTurn.Busy or DockTurn.Done || !_pending.TryRemove(Convert.ToHexString(entry.Pending.StateHash), out _))
+            if (entry.Turn is DockTurn.Busy or DockTurn.Done || !Remove(entry))
             {
                 return false;
             }
@@ -217,11 +217,33 @@ internal sealed class DockPairing(TimeProvider time)
 
         if (Now - found.Pending.Created > KeptFor)
         {
-            _pending.TryRemove(key, out _);
+            Remove(found);
             return null;
         }
 
         return found.Pending.UserId == userId && found.Pending.SessionId == sessionId ? found : null;
+    }
+
+    /// <summary>
+    /// Takes a pairing out, unless it's being finished right now. Whoever found it just before (<see cref="Begin"/> looks it
+    /// up first and takes its lock after that) sees that it's gone, so it can't be finished any more.
+    /// </summary>
+    private bool Remove(Entry entry)
+    {
+        lock (entry)
+        {
+            if (entry.Turn == DockTurn.Busy || !_pending.TryRemove(Convert.ToHexString(entry.Pending.StateHash), out _))
+            {
+                return false;
+            }
+
+            if (entry.Turn != DockTurn.Done)
+            {
+                entry.Turn = DockTurn.Unknown;
+            }
+
+            return true;
+        }
     }
 
     private DockTurn TurnOf(Entry entry) => entry.Turn == DockTurn.Open && Now - entry.Pending.Created > Lifetime ? DockTurn.Over : entry.Turn;
@@ -231,11 +253,11 @@ internal sealed class DockPairing(TimeProvider time)
     /// <summary>Drops expired pairings, and the oldest ones past <see cref="MaxPending"/>.</summary>
     private void Sweep()
     {
-        foreach (var (key, pending) in _pending)
+        foreach (var (_, entry) in _pending)
         {
-            if (Now - pending.Pending.Created > KeptFor)
+            if (Now - entry.Pending.Created > KeptFor)
             {
-                _pending.TryRemove(key, out _);
+                Remove(entry);
             }
         }
 
@@ -247,9 +269,9 @@ internal sealed class DockPairing(TimeProvider time)
             }
         }
 
-        foreach (var (key, _) in _pending.OrderBy(p => p.Value.Pending.Created).Take(Math.Max(0, _pending.Count - MaxPending + 1)))
+        foreach (var (_, entry) in _pending.OrderBy(p => p.Value.Pending.Created).Take(Math.Max(0, _pending.Count - MaxPending + 1)))
         {
-            _pending.TryRemove(key, out _);
+            Remove(entry);
         }
     }
 

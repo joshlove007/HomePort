@@ -539,13 +539,14 @@ internal static class DockConnect
         }
 
         var gate = await DockGate.ReadAsync(services, new Uri(manifest.Origin), host, cancellationToken);
-        if (DockGate.Refusal(gate, manifest, request.GatedAcknowledged) is { } gatedRefusal)
-        {
-            return DockOutcome.Failed(gatedRefusal);
-        }
+        // First: an app that got behind the gate meanwhile would otherwise be asked for a tick this pairing can't give any more.
         if (gate.Gated != request.Gated && !manual)
         {
             return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing, so it has to be paired again.") with { StartAgain = true };
+        }
+        if (DockGate.Refusal(gate, manifest, request.GatedAcknowledged) is { } gatedRefusal)
+        {
+            return DockOutcome.Failed(gatedRefusal);
         }
         request = request with { Gated = gate.Gated };
         if (manual && gate.Gated && !services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
