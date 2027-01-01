@@ -56,6 +56,9 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     /// <summary>Set when this asked SHIP to show who's signing in (<see cref="OidcChooser"/>), which an older one can't.</summary>
     public bool ChooseAccount { get; init; }
 
+    /// <summary>Started after a session here had ended: an error, also cancelling, leaves the browser on the sign-in page.</summary>
+    public bool StayOnError { get; init; }
+
     /// <summary>Set when this asks SHIP for a second step in place of a HomePort code (<see cref="OidcShipStep"/>): the account that code was for.</summary>
     public int? SecondStepFor { get; init; }
 

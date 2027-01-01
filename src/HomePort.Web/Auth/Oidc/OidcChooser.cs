@@ -52,11 +52,12 @@ internal static class OidcChooser
         }
 
         var discovery = await http.RequestServices.GetRequiredService<OidcHttp>().GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, http.RequestAborted);
-        return discovery.SupportsPrompt("select_account") ? new OidcStartOptions(Prompt: "select_account", ChooseAccount: true) : Instead(discovery);
+        return discovery.SupportsPrompt("select_account") ? new OidcStartOptions(Prompt: "select_account", ChooseAccount: true, StayOnError: true) : Instead(discovery);
     }
 
     /// <summary>For a SHIP that has no such page yet: it asks for the password, which shows who's signing in too.</summary>
-    public static OidcStartOptions? Instead(OidcDiscovery discovery) => discovery.SupportsPrompt("login") ? new OidcStartOptions(Prompt: "login") : null;
+    /// <remarks>Without <c>ChooseAccount</c>, so a SHIP that refuses this too isn't asked again.</remarks>
+    public static OidcStartOptions Instead(OidcDiscovery discovery) => new(Prompt: discovery.SupportsPrompt("login") ? "login" : null, StayOnError: true);
 
     private static async Task<bool> ShouldAskAsync(HttpContext http)
     {

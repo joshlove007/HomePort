@@ -66,6 +66,7 @@ internal static partial class OidcFlow
             Confirm = options?.Confirm,
             LinkTicket = options?.LinkTicket,
             ChooseAccount = options?.ChooseAccount == true,
+            StayOnError = options?.StayOnError == true,
             SecondStepFor = options?.SecondStepFor,
             SecondStepKey = options?.SecondStepKey,
         };
@@ -202,7 +203,7 @@ internal static partial class OidcFlow
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
-            if (firstUse && pending!.ChooseAccount)
+            if (firstUse && pending!.StayOnError)
             {
                 // They cancelled: "Try again" shows the sign-in page, also when it normally goes to SHIP by itself.
                 OidcSetup.StayOnSignInPage(http);
@@ -413,7 +414,7 @@ internal static partial class OidcFlow
         switch (step)
         {
             case TwoFactorStep.RetryAtProvider:
-                return Results.Redirect(await StartAsync(http, preset, provider, pending.ReturnUrl, null, new OidcStartOptions(Prompt: redeemed.Discovery.SupportsPrompt("login") ? "login" : null, AcrValues: retryAcr, Retried: true)));
+                return Results.Redirect(await StartAsync(http, preset, provider, pending.ReturnUrl, null, new OidcStartOptions(Prompt: redeemed.Discovery.SupportsPrompt("login") ? "login" : null, AcrValues: retryAcr, Retried: true, StayOnError: pending.StayOnError)));
             case TwoFactorStep.Refuse:
                 await AuditAsync(db, now, user?.Id, user?.Username ?? newAccount!.Username, "signin.oidc-refused",
                     $"{providerId} didn't confirm a second sign-in step{(user is null ? "; no account was made" : null)}", cancellationToken);
@@ -696,7 +697,7 @@ internal static partial class OidcFlow
 /// <summary>Extra authorization request parameters: a re-check (<c>prompt=none</c>) or asking once more for a second step.</summary>
 internal sealed record OidcStartOptions(
     string? Prompt = null, string? AcrValues = null, bool Retried = false, string? Recheck = null, string? IdTokenHint = null,
-    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false, string? LinkTicket = null, int? SecondStepFor = null, string? SecondStepKey = null, bool ChooseAccount = false)
+    string? Confirm = null, int? MaxAge = null, bool ForSignIns = false, string? LinkTicket = null, int? SecondStepFor = null, string? SecondStepKey = null, bool ChooseAccount = false, bool StayOnError = false)
 {
     // The generated ToString would print the ID token.
     public override string ToString() => $"OidcStartOptions {{ Prompt = {Prompt} }}";

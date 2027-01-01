@@ -266,14 +266,41 @@ public sealed partial class ShipSignOutTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
     }
 
-    [Fact]
-    public async Task Cancelling_at_ship_ends_on_homeports_page_and_doesnt_go_back_by_itself()
+    [Theory]
+    [InlineData("who's signing in", "select_account")]
+    [InlineData("the password, as SHIP doesn't list the other page", "login")]
+    [InlineData("the password, as SHIP refused the other page", "login")]
+    [InlineData("nothing, as SHIP lists neither", null)]
+    [InlineData("the second step", "login")]
+    public async Task Cancelling_at_ship_ends_on_homeports_page_and_doesnt_go_back_by_itself(string asked, string? prompt)
     {
+        if (asked.Contains("list", StringComparison.Ordinal))
+        {
+            _test.Idp.Discovery["prompt_values_supported"] = prompt is null ? new[] { "none" } : new[] { "none", "login" };
+        }
+
         using var client = await SignedInAsync(global: s => (s.AutoRedirect, s.AutoRedirectProvider) = (true, "ship"));
         await _test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
         Assert.Contains("data-auto-redirect", await client.GetStringAsync(new Uri("/signin", UriKind.Relative), Ct), StringComparison.Ordinal);
 
-        using var cancelled = await AnswerAsync(client, await OidcTestApp.StartAsync(client, "ship"), "access_denied");
+        var authorize = await OidcTestApp.StartAsync(client, "ship");
+        if (asked.Contains("refused", StringComparison.Ordinal))
+        {
+            using var retried = await AnswerAsync(client, authorize, "account_selection_required");
+            authorize = retried.Headers.Location!;
+        }
+        else if (asked == "the second step")
+        {
+            await _test.ConfigureAsync("ship", s => (s.AutoRedirect, s.AutoRedirectProvider) = (true, "ship"),
+                p => (p.TrustProviderTwoFactor, p.TwoFactor, p.TwoFactorAcr) = (true, OidcProviderSettings.TwoFactorEveryone, "mfa"));
+            _test.Idp.Claims["amr"] = new[] { "pwd" };
+            using var password = await client.GetAsync(
+                new Uri($"/api/v2/oidc/ship/callback?code={_test.Idp.Approve(authorize)}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
+            authorize = password.Headers.Location!;
+        }
+
+        Assert.Equal(prompt, Prompt(authorize));
+        using var cancelled = await AnswerAsync(client, authorize, "access_denied");
 
         Assert.Contains("Sign-in was cancelled or denied.", await cancelled.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.DoesNotContain("data-auto-redirect", await client.GetStringAsync(new Uri("/signin", UriKind.Relative), Ct), StringComparison.Ordinal);
