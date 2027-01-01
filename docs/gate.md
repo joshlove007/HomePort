@@ -1049,11 +1049,25 @@ stricter access mode, allow list or path rule, and an app that was turned off, r
   when the app is off or in maintenance. If the browser doesn't answer, the connection is cut after 5 seconds. Anything
   else is cut off, so a download shows as failed, never as complete. Ordinary requests less than 5 seconds old get
   to finish first. A reconnect is checked like any new request.
+- **When HomePort itself stops,** for an update or a restart: see [Updates and restarts](#updates-and-restarts).
 - **When HomePort can't read its database**, or it takes longer than 10 seconds, nobody is cut off for their sign-in.
   HomePort logs a warning, tries again about every 5 seconds, and ends what it has to once it can read again. Changes to the
   app's own rules that HomePort already knows about still apply meanwhile.
 - **With forward auth** your own reverse proxy holds the connections, so HomePort can't end them. They stay open until
   either side closes them or the proxy's timeout does.
+
+### Updates and restarts
+
+Apps behind the gate can't be reached while HomePort updates or restarts, so it stops quickly:
+
+- **WebSockets and server-sent events** end at once. A WebSocket gets close code `1001`, "HomePort is restarting", and a
+  second to answer. Most apps connect again by themselves, and so do HomePort's own pages.
+- **Anything else,** a page, an upload, a download or a long poll, gets 5 seconds and is then cut off. A download shows as
+  failed, never as complete.
+- **What HomePort is saving** is saved as a whole or not at all, with its audit entry. Its background work, such as the access log,
+  still gets to finish.
+
+With nothing that hangs, HomePort stops in under 10 seconds, the time `docker stop` gives a container by default.
 
 ### Uploads
 
