@@ -169,6 +169,8 @@ internal static partial class AuditText
         ["gate.app.delete"] = "Deleted gated app",
         ["gate.app.public"] = "Made gated app public",
         ["gate.app.public-paths"] = "Made paths of gated app public",
+        ["gate.app.maybe-public-paths"] = "Changed paths of gated app that may now be public",
+        ["gate.app.lan-paths"] = "Opened paths of gated app on the LAN",
         ["gate.import"] = "Imported gate rules",
         ["certificate.install"] = "Added a certificate",
         ["certificate.renew"] = "Renewed a certificate",
@@ -349,9 +351,9 @@ internal static partial class AuditText
             return ImportWords(import);
         }
 
-        // Paths made public (GateAdmin.PublicPathsDetail) are paths as typed, which the replacements below would change
+        // Paths made public (GateAdmin.PathsDetail) are paths as typed, which the replacements below would change
         // (/api/True): only the app's id goes, as for any gated app, and only in the header, never inside a path.
-        if (action == Gate.Proxy.GateAdmin.PublicPathsAction)
+        if (action is Gate.Proxy.GateAdmin.PublicPathsAction or Gate.Proxy.GateAdmin.MaybePublicPathsAction or Gate.Proxy.GateAdmin.LanPathsAction)
         {
             return IdBeforeName().Replace(detail, "$1 $2", 1);
         }

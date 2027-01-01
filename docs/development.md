@@ -1179,7 +1179,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type (an app that answers
   `mfaAvailable: false`, contract C12, gets one warning with a link to SHIP's Authenticator app settings in place of every "No MFA"), draws chips and filters with
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
-  focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
+  focus, and after a card's `dock:changed` the one it names (`dock-host.js` passes it on as `changed`). Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.
 - **Section icons** (`DockIcons`, protocol 1.3 §8.2, §11.2, H19): a section's `icon` in the manifest is copied by the
   server when an admin docks the app, uses a new manifest, or checks for updates with the same one, and only when
@@ -1190,6 +1190,7 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   uses an icon from a live message. An icon that's missing or refused leaves the section as it was. An SVG that should
   read in both themes can use `prefers-color-scheme`, or an admin can turn on Icon backgrounds.
 - **`js/dock-ui.js`** draws, with `textContent` only: the page's title after the header title (`.hp-header-crumb`,
+  without the area an app adds after ` · `,
   unless it repeats the current section or the tab), the sections in `[data-hp-dock-nav]` after the header title
   (every one that fits, the rest under More, which is marked when the open section is there; when they don't all fit
   with their icons, the icons in the bar go first, and stay in the menu; at 700px and below one menu, whose button is
@@ -1597,12 +1598,14 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import
-  or a plan: `GateAdmin.IsPublic` is *Anyone on the internet, no sign-in*, or *Sign-in only on some paths* unless `/` is one, and `GateAdmin.OpeningAsync`
-  compares the app with the row still in the database before the save; one alert per entry, naming the app's host);
+  or a plan: `GateAdmin.IsPublic` is *Anyone on the internet, no sign-in*, or *Sign-in only on some paths* unless `/` is one, and `GateAdmin.Opening`
+  compares the app with what it was before the save, as the question does (`GateReach`); one alert per entry, naming the app's host);
   paths made public (`gate.app.public-paths`, written instead when the save doesn't make the whole app public but leaves
-  paths open that weren't: `OpeningAsync` asks `GatePathRules.Access` about every path a rule or the paths mode names,
+  paths open that weren't: `GateReach` asks `GatePathRules.Access` about every path a rule or the paths mode names,
   before and after; all of them in one entry and one alert, naming the host, the count and up to three paths that don't
-  look like secrets; same switch as an app made public); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database); confirming sensitive actions loosened (`stepup.weaken`, [sso.md](sso.md#confirming-sensitive-actions)). A feature whose change should alert writes an audit entry with one of these keys.
+  look like secrets; same switch as an app made public, and so for paths that may have opened, `gate.app.maybe-public-paths`; what opens on
+  the LAN only is audited as `gate.app.lan-paths`, without an alert; `GateAdmin.ReadPaths` reads the entry back, and when
+  it can't, the alert says there may be more); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database); confirming sensitive actions loosened (`stepup.weaken`, [sso.md](sso.md#confirming-sensitive-actions)). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the

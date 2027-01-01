@@ -96,14 +96,35 @@ const pageWith = ({ self, followed, ids = [], answers, mfaFix }) => {
     const answer = (await answers.shift()) ?? { status: 500 };
     return { status: answer.status ?? 200, ok: (answer.status ?? 200) === 200, json: async () => answer.body };
   };
+  // Pauses of seconds: pass() moves the clock on and runs what was waiting for that moment.
+  let ahead = 0;
+  let waiting = [];
+  const Clock = class extends Date { static now() { return Date.now() + ahead; } };
+  const later = (run, ms) => {
+    if (ms < 1000) {
+      return setTimeout(run, ms);
+    }
+    const timer = { run, due: Clock.now() + ms };
+    waiting.push(timer);
+    return timer;
+  };
+  const notLater = timer => (timer?.run ? (waiting = waiting.filter(other => other !== timer)) : clearTimeout(timer));
+  const pass = async seconds => {
+    ahead += seconds * 1000;
+    const due = waiting.filter(timer => timer.due <= Clock.now());
+    waiting = waiting.filter(timer => !due.includes(timer));
+    due.forEach(timer => timer.run());
+    await settle();
+  };
   const context = vm.createContext({
-    window, document, fetch, URL, Date, Number, Math, String, Array, Set, Map, Boolean, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    location, setTimeout, clearTimeout, encodeURIComponent, Element: FakeElement,
+    window, document, fetch, URL, Date: Clock, Number, Math, String, Array, Set, Map, Boolean, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location, setTimeout: later, clearTimeout: notLater, encodeURIComponent, Element: FakeElement,
     MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} },
   });
   vm.runInContext(source, context);
   // An unrelated change elsewhere on the page.
   const elsewhere = () => observers.forEach(callback => callback([{ target: {} }]));
+  const observed = record => observers.forEach(callback => callback([record]));
   const addCell = id => cells.push(new FakeElement({ hpDockStatusId: id }, { hidden: false }));
   // In-app navigation: the address changes and the page's content is swapped, the document (and script) staying.
   const goTo = pathname => {
@@ -111,16 +132,21 @@ const pageWith = ({ self, followed, ids = [], answers, mfaFix }) => {
     shown = pathname === '/admin/users';
     elsewhere();
   };
-  const card = kind => {
-    const event = new Event('hp:dock');
-    event.detail = { kind, pane: { dataset: { dockSurface: 'admin.user' } } };
-    document.dispatchEvent(event);
+  const news = detail => document.dispatchEvent(Object.assign(new Event('hp:dock'), { detail }));
+  const card = kind => news({ kind, pane: { dataset: { dockSurface: 'admin.user' } } });
+  const see = state => {
+    document.visibilityState = state;
+    document.dispatchEvent(new Event('visibilitychange'));
   };
   const comeBack = () => window.dispatchEvent(new Event('focus'));
-  return { card, comeBack, sourceElement, cells, requests, elsewhere, addCell, goTo, reloads: () => reloads };
+  return { card, see, comeBack, sourceElement, cells, requests, elsewhere, observed, addCell, goTo, news, pass, timers: () => waiting.length, reloads: () => reloads };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const redrawn = async page => {
+  page.elsewhere();
+  await new Promise(resolve => setTimeout(resolve, 250));
+};
 const inDays = days => new Date(Date.now() + days * 86400000).toISOString();
 
 test('the list asks with credentials and the Dock-Request header, and draws what needs a look', async () => {
@@ -217,6 +243,223 @@ test('other changes on the page don\'t ask again, signed in or out', async () =>
 
   assert.equal(self.requests.length, 1);
   assert.equal(out.requests.length, 1);
+});
+
+for (const [before, after, now, old] of [['locked', 'nothing', /All set/, /Locked/], ['nothing', 'locked', /Locked/, /All set/]]) {
+  test(`an older answer that comes late never undoes a newer one: ${after} after ${before}`, async () => {
+    const ann = state => ({ id: ANN, ...(state === 'locked' ? { locked: true } : {}) });
+    let list;
+    let first;
+    const page = pageWith({
+      ids: [ME, ANN],
+      answers: [
+        new Promise(resolve => { list = resolve; }),
+        new Promise(resolve => { first = resolve; }),
+        { body: { mfaAvailable: false, users: [ann(after)] } },
+      ],
+    });
+    // Twice while the whole list is still being read, and the answers come in reverse order.
+    page.news({ kind: 'changed', what: 'user', id: ANN });
+    page.news({ kind: 'changed', what: 'user', id: ANN });
+    await settle();
+    assert.equal(page.requests.length, 3);
+    assert.match(page.cells[1].text, now);
+
+    first({ body: { users: [ann(before)] } });
+    await settle();
+    assert.doesNotMatch(page.cells[1].text, old);
+
+    list({ body: { mfaAvailable: true, users: [{ id: ME, mfaEnrolled: false }, ann(before)] } });
+    await settle();
+    assert.match(page.cells[1].text, now);
+    assert.doesNotMatch(page.cells[1].text, old);
+    // The others still get theirs, and what the newest answer says about second factors holds.
+    assert.match(page.cells[0].text, /All set/);
+  });
+}
+
+test('somebody the app no longer answers for keeps no old status', async () => {
+  const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN, lastSignIn: '2026-01-02' }] } }, { body: { users: [] } }] });
+  await settle();
+  assert.match(page.cells[1].title, /2026-01-02/);
+
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+
+  assert.equal(page.cells[1].text, '');
+  assert.equal(page.cells[1].title, undefined);
+  assert.match(page.cells[0].text, /All set/);
+});
+
+test('a row that gets another account drops the old status and asks for the new one', async () => {
+  const other = '22222222-2222-3333-4444-555555555555';
+  const page = pageWith({ ids: [ANN], answers: [{ body: { users: [{ id: ANN, locked: true }] } }, { body: { users: [{ id: other }] } }] });
+  await settle();
+
+  page.cells[0].dataset.hpDockStatusId = other;
+  page.observed({ type: 'attributes', target: page.cells[0] });
+  assert.equal(page.cells[0].text, '');
+
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(page.requests[1].url, `${URL_}?ids=${other}`);
+  assert.match(page.cells[0].text, /All set/);
+});
+
+test('news of a change in the app reads that person again, and nobody else', async () => {
+  const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN }] } }, { body: { users: [{ id: ANN, disabled: true }] } }, { status: 500 }] });
+  await settle();
+  const news = detail => page.news({ kind: 'changed', what: 'user', id: ANN, ...detail });
+
+  news({ what: 'group' });
+  news({ id: '22222222-2222-3333-4444-555555555555' });
+  assert.equal(page.requests.length, 1);
+
+  news();
+  await settle();
+  assert.equal(page.requests[1].url, `${URL_}?ids=${ANN}`);
+  assert.match(page.cells[1].text, /Disabled/);
+  assert.match(page.cells[0].text, /All set/);
+
+  // No answer this time: what was known is old by now, so nothing is shown, and the next look asks again.
+  news();
+  await settle();
+  assert.equal(page.requests.length, 3);
+  assert.equal(page.cells[1].text, '');
+  assert.match(page.cells[0].text, /All set/);
+  await redrawn(page);
+  assert.equal(page.requests.length, 3);
+  await page.pass(11);
+  assert.equal(page.requests[3].url, `${URL_}?ids=${ANN}`);
+});
+
+test('somebody whose newest read failed is asked again once a pause is over, however often the page is redrawn', async () => {
+  let first;
+  const page = pageWith({ ids: [ANN], answers: [new Promise(resolve => { first = resolve; }), { status: 500 }, { status: 500 }, { body: { users: [{ id: ANN, locked: true }] } }] });
+  // Nothing was known yet: the first read is still out when a change asks again, and that one fails.
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+  first({ body: { users: [{ id: ANN }] } });
+  await settle();
+  assert.equal(page.cells[0].text, '');
+
+  await redrawn(page);
+  await redrawn(page);
+  await page.pass(5);
+  assert.equal(page.requests.length, 2);
+  await page.pass(6);
+  assert.equal(page.requests.length, 3);
+  await redrawn(page);
+  assert.equal(page.requests.length, 3);
+  await page.pass(11);
+  assert.equal(page.requests.length, 4);
+  assert.match(page.cells[0].text, /Locked/);
+  assert.equal(page.timers(), 0);
+});
+
+test('a second failure while a retry is waiting: one round a pause, and both get their status without a redraw', async () => {
+  const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN }] } }, { status: 500 }, { status: 500 }, { status: 500 }, { body: { users: [{ id: ME, locked: true }, { id: ANN, disabled: true }] } }] });
+  await settle();
+  page.news({ kind: 'changed', what: 'user', id: ME });
+  await settle();
+  await page.pass(6);
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+  assert.equal(page.requests.length, 3);
+  assert.equal(page.timers(), 1);
+
+  // Still down, and then back.
+  await page.pass(5);
+  assert.equal(page.requests.length, 4);
+  assert.equal(page.requests[3].url, `${URL_}?ids=${ME},${ANN}`);
+  await page.pass(5);
+  assert.equal(page.requests.length, 4);
+  await page.pass(6);
+  assert.equal(page.requests.length, 5);
+  assert.match(page.cells[0].text, /Locked/);
+  assert.match(page.cells[1].text, /Disabled/);
+  assert.equal(page.timers(), 0);
+});
+
+test('a page nobody sees doesn\'t ask an app that is down, until it is seen again', async () => {
+  const page = pageWith({ ids: [ME], answers: [{ status: 500 }, { body: { users: [{ id: ME }] } }] });
+  await settle();
+  page.see('hidden');
+  await page.pass(60);
+  assert.equal(page.requests.length, 1);
+
+  page.see('visible');
+  await settle();
+  assert.equal(page.requests.length, 2);
+  assert.match(page.cells[0].text, /All set/);
+});
+
+test('a first read that fails is made again right away when a card says that person changed', async () => {
+  const page = pageWith({ ids: [ME, ANN], answers: [{ status: 500 }, { body: { users: [{ id: ANN }] } }] });
+  await settle();
+
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+
+  assert.equal(page.requests[1].url, `${URL_}?ids=${ANN}`);
+  assert.match(page.cells[1].text, /All set/);
+});
+
+test('a 401 that a newer answer has overtaken changes nothing, and the others are asked again', async () => {
+  let list;
+  const page = pageWith({ ids: [ME, ANN], answers: [new Promise(resolve => { list = resolve; }), { body: { users: [{ id: ANN, locked: true }] } }, { body: { users: [{ id: ME }] } }, { body: { users: [{ id: ANN }] } }] });
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+  list({ status: 401 });
+  await settle();
+
+  assert.match(page.cells[1].text, /Locked/);
+  assert.doesNotMatch(page.sourceElement.text, /Sign in/);
+  assert.equal(page.requests[2].url, `${URL_}?ids=${ME}`);
+  assert.match(page.cells[0].text, /All set/);
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+  assert.match(page.cells[1].text, /All set/);
+});
+
+test('a 401 for the others, asked again after an overtaken one, counts', async () => {
+  let list;
+  const page = pageWith({ ids: [ME, ANN], answers: [new Promise(resolve => { list = resolve; }), { body: { users: [{ id: ANN, locked: true }] } }, { status: 401 }] });
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+  list({ status: 401 });
+  await settle();
+
+  assert.match(page.sourceElement.text, /Sign in to SHIP to see status/);
+  assert.equal(page.cells[1].text, '');
+  await redrawn(page);
+  assert.equal(page.requests.length, 3);
+});
+
+test('a 401 that is the newest reply counts, and an older answer after it doesn\'t', async () => {
+  let list;
+  const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN }] } }, new Promise(resolve => { list = resolve; }), { status: 401 }] });
+  await settle();
+  page.news({ kind: 'changed', what: 'user', id: ME });
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+  list({ body: { users: [{ id: ME, locked: true }] } });
+  await settle();
+
+  assert.match(page.sourceElement.text, /Sign in to SHIP to see status/);
+  assert.deepEqual(page.cells.map(cell => cell.text), ['', '']);
+  await redrawn(page);
+  await page.pass(11);
+  assert.equal(page.requests.length, 3);
+});
+
+test('a 401 halfway through a long list stops it there', async () => {
+  const many = [...Array(250).keys()].map(n => `${String(n).padStart(8, '0')}-2222-3333-4444-555555555555`);
+  const page = pageWith({ ids: many, answers: [{ body: { users: [{ id: many[0], locked: true }] } }, { status: 401 }] });
+  await settle();
+
+  assert.equal(page.requests.length, 2);
+  assert.match(page.sourceElement.text, /Sign in to SHIP to see status/);
+  assert.equal(page.cells[0].text, '');
 });
 
 test('a card that comes back while the list is being asked gets one more read, and no loop', async () => {

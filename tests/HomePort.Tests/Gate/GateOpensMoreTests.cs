@@ -135,6 +135,254 @@ public sealed class GateOpensMoreTests
         }
     }
 
+    [Theory]
+    // The rules decide: opened to anyone, only on the LAN, maybe, or nothing (and then nothing is written).
+    [InlineData(GateMode.Gate, "/apiFeed=Public,/apifeed/admin=SignIn", "/apiFeed=Public", "public-paths: 1 path made public, open without signing in to HomePort: /apiFeed/admin")]
+    [InlineData(GateMode.Gate, "/api=Public", "/Api=Public", "public-paths: 1 path made public, open without signing in to HomePort: /Api")]
+    [InlineData(GateMode.Gate, "/api=Public,/Api/x=SignIn", "/api=Public", "public-paths: 1 path made public, open without signing in to HomePort: /api/x")]
+    [InlineData(GateMode.Gate, "/a/b=Public,/A/c=SignIn,/a/C/d=SignIn", "/a/b=Public,/A/c=Public,/a/C/d=Public", "public-paths: 2 paths made public, open without signing in to HomePort: /A/c, /a/C/d")]
+    [InlineData(GateMode.Gate, "/feed=SignIn", "/feed=Public", "public-paths: 1 path made public, open without signing in to HomePort: /feed")]
+    // On the LAN already, and now to anyone.
+    [InlineData(GateMode.Lan, "/feed=LanOnly", "/feed=Public", "public-paths: 1 path made public, open without signing in to HomePort: /feed")]
+    [InlineData(GateMode.Lan, "", "/feed=Public", "public-paths: 1 path made public, open without signing in to HomePort: /feed")]
+    // Only on the LAN.
+    [InlineData(GateMode.Lan, "/admin=SignIn", "", "lan-paths: 1 path now open on the LAN without signing in to HomePort: /admin")]
+    [InlineData(GateMode.LanOnly, "/admin=SignIn", "/admin=Public", "lan-paths: 1 path now open on the LAN without signing in to HomePort: /admin")]
+    [InlineData(GateMode.Gate, "", "/feed=LanOnly,/hook=Public", "public-paths: 1 path made public, open without signing in to HomePort: /hook; lan-paths: 1 path now open on the LAN without signing in to HomePort: /feed")]
+    [InlineData(GateMode.Lan, "/admin=SignIn,/Admin/x=SignIn", "/Admin/x=SignIn", "lan-paths: 1 path now open on the LAN without signing in to HomePort: /admin")]
+    // It can't be told, so it counts as the internet, also next to something that opens on the LAN.
+    [InlineData(GateMode.Gate, "/A=Public,/a/b=SignIn", "/A=Public,/A/b=SignIn", "")]
+    [InlineData(GateMode.Lan, "/A=Public,/a/b=SignIn,/z=SignIn", "/A=Public,/A/b=SignIn", "lan-paths: 1 path now open on the LAN without signing in to HomePort: /z")]
+    // What opens for sure never hides what may have opened.
+    [InlineData(GateMode.Open, "/A=SignIn,/a/b=SignIn,/A/b/c=Public", "/A=SignIn,/A/b/c=Public", "public-paths: 1 path made public, open without signing in to HomePort: /a/b/c; 1 path may now open without signing in to HomePort: /a/b")]
+    [InlineData(GateMode.Lan, "/A=SignIn,/a/b=SignIn,/A/b/c=LanOnly", "/A=SignIn,/A/b/c=LanOnly", "lan-paths: 1 path now open on the LAN without signing in to HomePort: /a/b/c; 1 path may now open on the LAN without signing in to HomePort: /a/b")]
+    // Mixed capitals that clearly open nothing: it asks, but nothing is written.
+    [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public", "/a/b=Public", "")]
+    [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public", "/a/b=SignIn,/A/c=Public", "")]
+    [InlineData(GateMode.Lan, "/a/b=Public", "/a/b=Public,/A/c=SignIn", "")]
+    [InlineData(GateMode.Gate, "/a/b=Public,/A/c=Public,/admin=SignIn", "/a/b=Public,/A/c=Public", "")]
+    [InlineData(GateMode.Open, "/a/b=SignIn,/A/c=SignIn", "/a/b=SignIn,/A/c=SignIn,/A/d=SignIn", "")]
+    // A rule for the page it asks about itself, in any capitals, is a path like any other.
+    [InlineData(GateMode.Open, "/homeport-check=SignIn", "", "public-paths: 1 path made public, open without signing in to HomePort: /homeport-check")]
+    [InlineData(GateMode.Open, "/HomePort-Check=SignIn,/homeport-check-x=SignIn", "/homeport-check-x=SignIn", "public-paths: 1 path made public, open without signing in to HomePort: /HomePort-Check")]
+    public void The_entry_says_what_the_question_was_about(GateMode mode, string before, string after, string entries)
+    {
+        var opening = Opening(App(mode, before), App(mode, after));
+
+        Assert.NotNull(opening);
+        Assert.Equal(entries, Words(opening));
+    }
+
+    [Theory]
+    [InlineData("/", "")]
+    [InlineData("/docs", "public-paths: 1 path made public, open without signing in to HomePort: /a")]
+    public void A_protected_root_leaves_no_open_paths(string needsSignIn, string entries)
+    {
+        var opening = Opening(App(GateMode.Paths, "/a=SignIn,/A/b=SignIn", [needsSignIn]), App(GateMode.Paths, "/A/b=SignIn", [needsSignIn]));
+
+        Assert.NotNull(opening);
+        Assert.Equal(entries, Words(opening));
+    }
+
+    [Theory]
+    // A new public rule under one that was public, next to one in new capitals.
+    [InlineData(GateMode.Lan, "/api=Public,/share=Public", "/api=Public,/Share=Public,/api/v2=Public", "public-paths: 1 path made public, open without signing in to HomePort: /Share")]
+    // The longest rule that stays decides, when it's written the same.
+    [InlineData(GateMode.Gate, "/A=Public,/a/b=SignIn,/a/b/c=SignIn", "/A=Public,/a/b=SignIn", "")]
+    [InlineData(GateMode.Open, "/A=SignIn,/a/b=SignIn,/a/b/c=SignIn", "/A=SignIn,/a/b=SignIn", "")]
+    [InlineData(GateMode.Open, "/a=SignIn,/a/b=SignIn,/A/b/c=Public", "/a=SignIn,/A/b/c=Public", "")]
+    // In other capitals it doesn't: /a/b/C/x had /a/b as written, and has nothing now.
+    [InlineData(GateMode.Open, "/A=SignIn,/a/b=SignIn,/a/b/c=Public", "/A=SignIn,/a/b/c=Public", "public-paths: 1 path made public, open without signing in to HomePort: /a/b/C; 1 path may now open without signing in to HomePort: /a/b")]
+    [InlineData(GateMode.Open, "/a=SignIn,/a/b=SignIn,/a/b/c=Public", "/a=SignIn,/a/b/c=Public", "")]
+    public void A_rule_above_it_decides_what_a_change_further_down_opens(GateMode mode, string before, string after, string entries)
+    {
+        Assert.Equal(entries, Opening(App(mode, before), App(mode, after)) is { } opening ? Words(opening) : "");
+    }
+
+    [Theory]
+    [InlineData("/two words")]
+    [InlineData("/two\"words")]
+    [InlineData("/two\"wo\"rds")]
+    [InlineData("/\"")]
+    [InlineData("/back\\slash")]
+    [InlineData("/back\\\"both")]
+    [InlineData("/a, /b")]
+    [InlineData("/line\nbreak\r")]
+    [InlineData("/a\"; 7 paths may now open without signing in to HomePort: /wrong")]
+    [InlineData("/a; 7 paths may now open without signing in to HomePort: /wrong, \"")]
+    [InlineData("/über and 2 more")]
+    public void Any_path_reads_back_from_either_half_of_an_entry(string odd)
+    {
+        var app = App(GateMode.Gate, "");
+        foreach (var (first, maybe) in new (string[], string[])[] { ([odd], ["/z"]), (["/z"], [odd]), ([odd, "/z", odd], [odd, odd]), ([odd], []), (["/1", odd, "/3", "/4"], ["/5", "/6", odd, "/8", "/9"]) })
+        {
+            foreach (var note in new[] { "", "; asked for by token 'x\"; 3 paths'" })
+            {
+                var detail = GateAdmin.PathsDetail(app, first, GateAdmin.MadePublic) + GateAdmin.AndMaybe(maybe, GateAdmin.MayOpen) + note;
+                var read = GateAdmin.ReadPaths(detail);
+
+                Assert.NotNull(read);
+                Assert.Equal((first.Length, maybe.Length), (read.Value.First.Count, read.Value.Maybe?.Count ?? 0));
+                Assert.Equal(first.Take(3), read.Value.First.Paths);
+                Assert.Equal(maybe.Take(3), read.Value.Maybe?.Paths ?? []);
+                Assert.DoesNotContain('\n', detail);
+            }
+        }
+
+        // Cut short, or not its own words: it says so instead of reading less.
+        var full = GateAdmin.PathsDetail(app, [odd], GateAdmin.MadePublic) + GateAdmin.AndMaybe([odd], GateAdmin.MayOpen);
+        Assert.Null(GateAdmin.ReadPaths(full + "!"));
+        Assert.Null(GateAdmin.ReadPaths(full[..^1]));
+    }
+
+    [Fact]
+    public void A_dropped_path_it_cant_tell_of_may_have_opened()
+    {
+        const string rules = "/X=SignIn,/x/y=SignIn";
+
+        Assert.Equal("maybe-public-paths: 1 path may now open without signing in to HomePort: /x/q",
+            Words(Opening(App(GateMode.Paths, rules, ["/x/q", "/c"]), App(GateMode.Paths, rules, ["/c"]))!));
+    }
+
+    [Theory]
+    // Still under /a, as the gate matches it: whole parts, in any capitals.
+    [InlineData("/a", false)]
+    [InlineData("/A", false)]
+    [InlineData("/A/B", false)]
+    [InlineData("/a/bc", true)]
+    [InlineData("/a/b/c", true)]
+    [InlineData("/other", true)]
+    public void A_path_that_needed_sign_in_only_opens_when_no_other_one_covers_it(string stays, bool opens)
+    {
+        const string rules = "/X=SignIn,/x/y=SignIn";
+        var opening = Opening(App(GateMode.Paths, rules, ["/a/b", stays]), App(GateMode.Paths, rules, [stays]));
+
+        Assert.NotNull(opening);
+        Assert.Equal(opens ? "public-paths: 1 path made public, open without signing in to HomePort: /a/b" : "", Words(opening));
+    }
+
+    [Fact]
+    public void A_path_with_an_empty_part_doesnt_count_as_covered()
+    {
+        const string rules = "/X=SignIn,/x/y=SignIn";
+        var opening = Opening(App(GateMode.Paths, rules, ["/a//b", "/c"]), App(GateMode.Paths, rules, ["/c"]));
+
+        Assert.Contains("/a//b", Words(opening!), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // A rule that answers as the app does changes nothing, also where capitals can't be compared.
+    [InlineData("", "/über=App")]
+    [InlineData("/über=App", "/über=App,/x=App")]
+    [InlineData("/über=App,/x=App", "/über=App")]
+    [InlineData("/über=App", "/über=App,/ÜBER/x=App")]
+    public void A_rule_that_answers_as_the_app_does_opens_nothing(string before, string after)
+    {
+        var opening = Opening(App(GateMode.Paths, before, ["/docs"]), App(GateMode.Paths, after, ["/docs"]));
+
+        Assert.NotNull(opening);
+        Assert.Equal("", Words(opening));
+    }
+
+    [Fact]
+    public void The_question_and_the_entries_agree_for_every_path()
+    {
+        string[] names = ["abc", "aBc", "Abc", "x\"y"];
+        string[] paths = ["/", .. names.SelectMany(a => (string[])[$"/{a}", .. names.SelectMany(b => (string[])[$"/{a}/{b}", .. names.Select(c => $"/{a}/{b}/{c}")])])];
+        string[] asked = [.. paths, .. paths.Select(path => path.TrimEnd('/') + "/other"), "/%", "/a//b"];
+        var random = new Random(20261231);
+        var (opens, maybe, lan, silent, quiet) = (0, 0, 0, 0, 0);
+        for (var round = 0; round < 20000; round++)
+        {
+            var kept = names[random.Next(3)];
+            string[] prefixes = round % 3 > 0 ? paths : [.. paths.Where(path => path.Split('/').All(part => part is "" or "x\"y" || part == kept))];
+            var modes = random.GetItems([GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open], 2);
+            var before = Any(modes[0], prefixes);
+            // Often only one rule changes, as people do it.
+            var after = random.Next(3) == 0 ? Any(random.Next(2) == 0 ? modes[0] : modes[1], prefixes) : OneChange(before);
+            var (then, now) = (Route(before), Route(after));
+            var words = $"{Written(before)} -> {Written(after)}";
+            var reached = GateReach.Compare(before, after);
+            // Also what it names itself, which can be in capitals none of the rules have.
+            string[] ask = [.. asked, .. reached.Anyone.Concat(reached.Lan).Except(asked).SelectMany(path => new[] { path, path.TrimEnd('/') + "/other" })];
+            var away = ask.Where(path => Free(now, path, lan: false) && !Free(then, path, lan: false)).ToList();
+            var home = ask.Where(path => Free(now, path, lan: true) && !Free(then, path, lan: true)).ToList();
+
+            var opening = Opening(before, after);
+            var (made, may, onLan) = (Has(opening, GateAdmin.PublicAction) || Has(opening, GateAdmin.PublicPathsAction), Has(opening, GateAdmin.MaybePublicPathsAction), Has(opening, GateAdmin.LanPathsAction));
+            words += $" ({(opening is null ? "no question" : Words(opening))}), away {string.Join(' ', away.Take(4))}, at home {string.Join(' ', home.Take(4))}";
+
+            // Nothing is written without a question, and whatever opens to anyone is written.
+            Assert.True(opening is null == !reached.Asks, words);
+            Assert.True(opening is not null || (away.Count == 0 && home.Count == 0), words);
+            Assert.True(away.Count == 0 || made || may, words);
+            // "Made public" is only said of what the gate opens.
+            Assert.True(!made || reached.Everything || reached.Anyone.All(path => IsNew(path, lan: false)), words);
+            Assert.True(!made || away.Count > 0, words);
+            Assert.True(!onLan || reached.Lan.All(path => IsNew(path, lan: true)), words);
+            // With one spelling for each name there's no maybe.
+            Assert.True(reached.Sure ? !may && made == (away.Count > 0) : reached.MayOpen.Count == 0 || opening is not null, words);
+            // Saying that nothing may open has to be right, unless the whole app opens and the entry says that.
+            Assert.True(reached.Sure || reached.Everything || ((away.Count == 0 || reached.MayOpen.Count > 0) && (home.Count == 0 || reached.MayOpenOnLan.Count > 0)), words);
+            // Every path that opens is under one that's named, as open or as maybe open.
+            if (!Has(opening, GateAdmin.PublicAction))
+            {
+                string[] named = [.. reached.Anyone.Concat(reached.MayOpen).Distinct(StringComparer.OrdinalIgnoreCase)];
+                Assert.True(away.Where(path => path is not ("/%" or "/a//b")).All(path => GateRules.IsProtectedPath(path, named)), words);
+                // And the alert reads every one of them from the entry, except what's only counted.
+                string[] read = [.. (opening?.Entries ?? []).Where(entry => entry.Action != GateAdmin.LanPathsAction).SelectMany(entry =>
+                    GateAdmin.ReadPaths(entry.Detail(after)) is var (first, second) ? [.. first.Paths, .. second?.Paths ?? []] : (string[])["unreadable"])];
+                Assert.True(named.Length > 3 ? read.Length >= 3 : named.All(path => read.Contains(path, StringComparer.OrdinalIgnoreCase)), words);
+            }
+
+            string[] atHome = [.. reached.Anyone, .. reached.MayOpen, .. reached.Lan, .. reached.MayOpenOnLan];
+            Assert.True(reached.Everything || home.Where(path => path is not ("/%" or "/a//b")).All(path => GateRules.IsProtectedPath(path, atHome)), words);
+
+            // A LAN-only opening of a rule is written too.
+            Assert.True(before.Mode != after.Mode || home.Count == 0 || made || may || onLan, words);
+            _ = made ? opens++ : may ? maybe++ : onLan ? lan++ : opening is null ? quiet++ : silent++;
+
+            bool IsNew(string path, bool lan) => new[] { path, path.TrimEnd('/') + "/other" }.Any(probe => Free(now, probe, lan) && !Free(then, probe, lan));
+        }
+
+        Assert.True(opens > 300 && maybe > 50 && lan > 300 && silent > 100 && quiet > 300, $"{opens} opened, {maybe} maybe, {lan} on the LAN, {silent} asked only, {quiet} not asked");
+
+        GatedApp Any(GateMode mode, string[] prefixes) => App(mode,
+            string.Join(',', random.GetItems(prefixes, random.Next(5)).DistinctBy(p => p.ToUpperInvariant()).Select(p => $"{p}={random.GetItems(Enum.GetValues<GatePathAccess>(), 1)[0]}")),
+            mode == GateMode.Paths ? [.. random.GetItems(prefixes, random.Next(1, 3)).DistinctBy(p => p.ToUpperInvariant())] : []);
+
+        GatedApp OneChange(GatedApp app)
+        {
+            List<GatePathRule> rules = [.. app.PathRules.Select(rule => new GatePathRule { Prefix = rule.Prefix, Access = rule.Access })];
+            if (rules.Count > 0 && random.Next(2) == 0)
+            {
+                rules.RemoveAt(random.Next(rules.Count));
+            }
+            else if (rules.Count > 0)
+            {
+                rules[random.Next(rules.Count)].Access = random.GetItems(Enum.GetValues<GatePathAccess>(), 1)[0];
+            }
+
+            return App(app.Mode, string.Join(',', rules.Select(rule => $"{rule.Prefix}={rule.Access}")), [.. app.PathPrefixes]);
+        }
+
+        static string Written(GatedApp app) => $"{app.Mode} [{string.Join(' ', app.PathPrefixes)}] {string.Join(' ', app.PathRules.Select(r => $"{r.Prefix}={r.Access}"))}";
+
+        static bool Free(GateRoute route, string path, bool lan) =>
+            GatePathRules.Access(route, new PathString(path)) is var access && !access.Refuses(lan) && !access.NeedsSignIn(lan);
+
+        static bool Has(GateOpening? opening, string action) => opening?.Entries.Any(entry => entry.Action == action) == true;
+    }
+
+    [Fact]
+    public void Turning_on_an_app_that_is_open_says_so()
+    {
+        Assert.Equal(GateAdmin.PublicAction, Assert.Single(Opening(App(GateMode.Open, "", on: false), App(GateMode.Open, ""))!.Entries).Action);
+        Assert.Equal(GateAdmin.PublicPathsAction, Assert.Single(Opening(App(GateMode.Gate, "/feed=Public", on: false), App(GateMode.Gate, "/feed=Public"))!.Entries).Action);
+        // The save's own entry says it's on and who gets in at home.
+        Assert.Empty(Opening(App(GateMode.Lan, "", on: false), App(GateMode.Lan, ""))!.Entries);
+    }
+
     [Fact]
     public void Many_rules_under_each_other_are_answered_quickly()
     {
@@ -148,13 +396,22 @@ public sealed class GateOpensMoreTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"{watch.Elapsed}");
     }
 
-    private static bool Asks(GatedApp before, GatedApp after)
+    private static string Words(GateOpening opening) =>
+        string.Join("; ", opening.Entries.Select(entry => $"{entry.Action["gate.app.".Length..]}: {entry.Detail(App(GateMode.Gate, ""))["Gated app 1 'app.example.com': ".Length..]}"));
+
+    private static bool Asks(GatedApp before, GatedApp after) => Saved(before, after, (db, app) => GateAdmin.Asks(db, app, null).Contains(ConfirmGroup.AppAccess));
+
+    private static GateOpening? Opening(GatedApp before, GatedApp after) => Saved(before, after, GateAdmin.Opening);
+
+    private static T Saved<T>(GatedApp before, GatedApp after, Func<HomePortDb, GatedApp, T> read)
     {
+        // A copy, so the apps can be used again.
+        before = App(before.Mode, string.Join(',', before.PathRules.Select(rule => $"{rule.Prefix}={rule.Access}")), [.. before.PathPrefixes], before.Enabled);
         using var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>().UseSqlite("Data Source=:memory:").Options);
         db.Attach(before);
         (before.Enabled, before.Mode, before.PathPrefixes, before.PathRules) = (after.Enabled, after.Mode, after.PathPrefixes, after.PathRules);
         db.ChangeTracker.DetectChanges();
-        return GateAdmin.Asks(db, before, null).Contains(ConfirmGroup.AppAccess);
+        return read(db, before);
     }
 
     private static GateRoute Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0)!;

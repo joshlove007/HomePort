@@ -102,7 +102,7 @@
                     <span class="hp-sign-ins-logo" aria-hidden="true"><ProviderLogo ProviderId="@link.Id" /></span>
                     <span class="hp-sign-ins-name">
                         <strong>@link.Name</strong>
-                        <span class="hp-muted hp-account-small">Linked since @link.Since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)@(link.Usable ? "" : _following ? ". Not used while HomePort takes its people from SHIP" : ". Turned off by an admin, so it can't be used now")</span>
+                        <span class="hp-muted hp-account-small">Linked since @AccountTime.Day(link.Since)@(link.Usable ? "" : _following ? ". Not used while HomePort takes its people from SHIP" : ". Turned off by an admin, so it can't be used now")</span>
                     </span>
                     <a class="hp-account-button" href="@Here(AccountLinkEndpoints.AskUnlink, link.Id)" aria-label="@($"Unlink {link.Name}")">Unlink</a>
                 </li>

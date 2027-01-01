@@ -83,6 +83,8 @@ internal static partial class ActivityText
         ["gate.app.delete"] = "deleted a gated app",
         ["gate.app.public"] = "made a gated app public",
         ["gate.app.public-paths"] = "made paths of a gated app public",
+        ["gate.app.maybe-public-paths"] = "changed paths of a gated app that may now be public",
+        ["gate.app.lan-paths"] = "opened paths of a gated app on the LAN",
         ["gate.app.trust"] = "trusted an app with HomePort sessions",
         ["gate.addresses"] = "changed the app address settings",
         ["gate.wildcard"] = "tested the app domain wildcard",
