@@ -57,7 +57,7 @@ internal static partial class ImportRunner
     {
         var refused = await AdminPage.RunAsCallerAsync(scopes, caller, time, (services, current) => current.GroupId != GroupLevels.Admin
             ? Task.FromResult<AdminError?>(new AdminError(StatusCodes.Status403Forbidden, "Only admins can do that."))
-            : SignInProof.RequireAndKeepAsync(AdminCall.ForPage(services, current), code, "import-code", cancellationToken));
+            : SignInProof.RequireAndKeepAsync(AdminCall.ForPage(services, current), ConfirmGroup.Backups, code, "import-code", cancellationToken));
         if (refused is not null)
         {
             return (null, null, refused);

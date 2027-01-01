@@ -160,12 +160,16 @@ public sealed partial class AdminConfirmTests : IDisposable
     public async Task One_confirmation_covers_the_next_saves_of_the_same_session()
     {
         var caller = await SetUpAsync();
-        Confirmed.Again(_factory.Services, caller);
+        await Confirmed.ForHoursAsync(_factory.Services, caller, Ct);
 
         Assert.Null(await RunAsync("gate: server", caller));
         Assert.Null(await RunAsync("mail: server", caller));
 
-        await _factory.UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Id, "another"), Ct));
+        await _factory.UpdateAsync(db =>
+        {
+            db.Sessions.Add(new Session { Id = "another", UserId = caller.Id!.Value, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1) });
+            return db.SaveChangesAsync(Ct);
+        });
         Assert.Equal("stepup.needs-2fa", (await RunAsync("audit: shorter", caller with { SessionId = "another" }))?.Code);
     }
 
@@ -175,11 +179,11 @@ public sealed partial class AdminConfirmTests : IDisposable
         var caller = await SetUpAsync();
         await using var scope = _factory.Services.CreateAsyncScope();
 
-        Assert.NotNull(await AdminCall.ForPage(scope.ServiceProvider, caller).ConfirmAsync(Ct));
-        Assert.NotNull(await new AdminCall(scope.ServiceProvider, caller, new AdminVia(AdminVia.Api)).ConfirmAsync(Ct));
-        Assert.Null(await AdminCall.ForCommandLine(scope.ServiceProvider).ConfirmAsync(Ct));
-        Assert.Null(await new AdminCall(scope.ServiceProvider, caller, AdminVia.SetupToken).ConfirmAsync(Ct));
-        Assert.Null(await new AdminCall(scope.ServiceProvider, caller with { IsScopedToken = true }, AdminVia.Token(1, "script"), new HashSet<string>()).ConfirmAsync(Ct));
+        Assert.NotNull(await AdminCall.ForPage(scope.ServiceProvider, caller).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.NotNull(await new AdminCall(scope.ServiceProvider, caller, new AdminVia(AdminVia.Api)).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.Null(await AdminCall.ForCommandLine(scope.ServiceProvider).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.Null(await new AdminCall(scope.ServiceProvider, caller, AdminVia.SetupToken).ConfirmAsync(ConfirmGroup.Addresses, Ct));
+        Assert.Null(await new AdminCall(scope.ServiceProvider, caller with { IsScopedToken = true }, AdminVia.Token(1, "script"), new HashSet<string>()).ConfirmAsync(ConfirmGroup.Addresses, Ct));
     }
 
     [Fact]
@@ -359,17 +363,17 @@ public sealed partial class AdminConfirmTests : IDisposable
                     ? new GateAppForm { Host = "new.example.com", BackendUrl = "http://192.168.0.30/" }
                     : GateAdmin.ToForm(await call.Db.GatedApps.AsNoTracking().SingleAsync(Ct), new HashSet<int>(), new HashSet<int>());
                 edit(form);
-                return await GateAdmin.SaveAppAsync(call.Db, current, TimeProvider.System, options, form, call.ConfirmAsync, services.GetRequiredService<SecretStore>());
+                return await GateAdmin.SaveAppAsync(call.Db, current, TimeProvider.System, options, form, token => call.ConfirmAsync(ConfirmGroup.Addresses, token), services.GetRequiredService<SecretStore>());
             }
 
-            Task<AdminError?> Lan(string networks, bool on = true) => GateAdmin.SaveSettingsAsync(call.Db, current, TimeProvider.System, options, on, networks, call.ConfirmAsync);
+            Task<AdminError?> Lan(string networks, bool on = true) => GateAdmin.SaveSettingsAsync(call.Db, current, TimeProvider.System, options, on, networks, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
 
             async Task<AdminError?> ImportLan(params string[] networks) =>
                 (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options,
-                    $$"""{ "format": "homeport-gate/1.1", "lanNetworks": {{JsonSerializer.Serialize(networks)}}, "apps": [] }""", call.ConfirmAsync)).Error;
+                    $$"""{ "format": "homeport-gate/1.1", "lanNetworks": {{JsonSerializer.Serialize(networks)}}, "apps": [] }""", token => call.ConfirmAsync(ConfirmGroup.Addresses, token))).Error;
 
             async Task<AdminError?> Import(string app) =>
-                (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options, $$"""{ "format": "homeport-gate/1.1", "apps": [{{app}}] }""", call.ConfirmAsync)).Error;
+                (await GateImport.ImportAsync(call.Db, current, TimeProvider.System, options, $$"""{ "format": "homeport-gate/1.1", "apps": [{{app}}] }""", token => call.ConfirmAsync(ConfirmGroup.Addresses, token))).Error;
 
             async Task<AdminError?> Mail(Action<MailSettings> edit, string? password = SecretStore.Masked)
             {
@@ -382,7 +386,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             {
                 var settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, Ct);
                 edit(settings);
-                return await SelfServiceAdmin.SaveAsync(services, current, settings, SecretStore.Masked, call.ConfirmAsync);
+                return await SelfServiceAdmin.SaveAsync(services, current, settings, SecretStore.Masked, token => call.ConfirmAsync(ConfirmGroup.SignIn, token));
             }
 
             async Task<AdminError?> Alerts(Action<SecurityAlertSettings> edit, string? webhook = SecretStore.Masked, string? signing = SecretStore.Masked, string? ntfy = SecretStore.Masked, string? topic = SecretStore.Masked)
@@ -399,7 +403,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 await store.SaveAsync(SecurityAlertSettings.Section, settings, Ct);
             }
 
-            Task<AdminError?> Retention(int days) => AuditRetention.SetDaysAsync(call.Db, current, days, TimeProvider.System, call.ConfirmAsync, Ct);
+            Task<AdminError?> Retention(int days) => AuditRetention.SetDaysAsync(call.Db, current, days, TimeProvider.System, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
             async Task<AdminError?> SignInPage(Action<SigninSettings> edit)
             {
                 var (form, ldap) = (await store.GetAsync<SigninSettings>(SigninSettings.Section, Ct), await store.GetAsync<LdapSettings>(LdapSettings.Section, Ct));
@@ -408,7 +412,7 @@ public sealed partial class AdminConfirmTests : IDisposable
             }
 
             Task<AdminError?> Forward(string hosts, string? page = null) =>
-                ForwardAuthPage.SaveSettingsAsync(call.Db, current, TimeProvider.System, hosts, page is not null, page, null, call.ConfirmAsync);
+                ForwardAuthPage.SaveSettingsAsync(call.Db, current, TimeProvider.System, hosts, page is not null, page, null, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
             async Task<AdminError?> Default(int group) =>
                 (await GroupsAdmin.UpdateAsync(call, group, new GroupsAdmin.GroupEdit(MakeDefault: true), requireImage: false, Ct)).Error;
 
@@ -441,10 +445,10 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "import: header rule": return await Import("""{ "host": "app.example.com", "headerRules": [{ "on": "response", "action": "set", "name": "Link", "value": "</a.css>" }] }""");
                 case "sign-in page: links": return await SignInPage(s => s.ResetUrl = "https://reset.example.net");
                 case "sign-in page: words": return await SignInPage(s => (s.Title, s.ResetText) = ("Welcome", "Lost it?"));
-                case "logbook: shorter": return await LogbookSources.SetRetentionAsync(services, current, 30, call.ConfirmAsync, Ct);
-                case "logbook: longer": return await LogbookSources.SetRetentionAsync(services, current, 700, call.ConfirmAsync, Ct);
-                case "logbook: later silence warning": return await LogbookSources.SetSilenceAsync(services, current, 10_080, call.ConfirmAsync, Ct);
-                case "logbook: earlier silence warning": return await LogbookSources.SetSilenceAsync(services, current, 30, call.ConfirmAsync, Ct);
+                case "logbook: shorter": return await LogbookSources.SetRetentionAsync(services, current, 30, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
+                case "logbook: longer": return await LogbookSources.SetRetentionAsync(services, current, 700, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
+                case "logbook: later silence warning": return await LogbookSources.SetSilenceAsync(services, current, 10_080, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
+                case "logbook: earlier silence warning": return await LogbookSources.SetSilenceAsync(services, current, 30, token => call.ConfirmAsync(ConfirmGroup.Mail, token), Ct);
                 case "gate: who gets in": return await Gate(f => (f.MinGroupId, f.ShowOnStartPage) = (GroupLevels.AnySignedIn, true));
                 case "gate: off": return await Gate(f => f.Enabled = false);
                 case "gate: less for the app": return await Gate(f => f.CookieAllowList = "");
@@ -463,7 +467,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                     var tab = new Tab { Name = "Notes", Url = "http://192.168.0.40:8080/", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User };
                     call.Db.Tabs.Add(tab);
                     await call.Db.SaveChangesAsync(Ct);
-                    return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, tab, new AppAddressRequest { ConfirmTrust = true }, call.ConfirmAsync)).Error;
+                    return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, tab, new AppAddressRequest { ConfirmTrust = true }, token => call.ConfirmAsync(ConfirmGroup.Addresses, token))).Error;
                 case "mail: server": return await Mail(m => m.Host = "smtp.example.net");
                 case "mail: password": return await Mail(_ => { }, "synthetic-new");
                 case "mail: links": return await Mail(m => m.PortalUrl = "https://elsewhere.example.net");
@@ -479,7 +483,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "recovery: nothing": return await Recovery(_ => { });
                 case "attributes":
                     return await UserAttributesSection.SaveAsync(services, current, TimeProvider.System,
-                        [new("keycloak", "Keycloak", false, CanUseGraph: false, new IdentityMapping { DisplayName = "nickname" })], call.ConfirmAsync);
+                        [new("keycloak", "Keycloak", false, CanUseGraph: false, new IdentityMapping { DisplayName = "nickname" })], token => call.ConfirmAsync(ConfirmGroup.People, token));
                 case "audit: shorter": return await Retention(30);
                 case "audit: longer": return await Retention(700);
                 case "audit: forever": return await Retention(0);

@@ -8,6 +8,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Ship;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Ship;
@@ -574,6 +575,55 @@ public sealed class ShipWidgetTests : IDisposable
         Assert.Contains("Ship__Metrics__Enabled=true", off.Message, StringComparison.Ordinal);
         Assert.Equal((false, "Can't reach SHIP. Check the URL.", (AdminError?)null), down);
         _app.AssertNotLogged(Token);
+    }
+
+    // Save and Test follow the choice for "Tabs and apps", and until it's confirmed nothing is read, sent or saved.
+    [Theory]
+    [InlineData(nameof(ConfirmChoice.Follow), false, false)]
+    [InlineData(nameof(ConfirmChoice.Follow), true, true)]
+    [InlineData(nameof(ConfirmChoice.EveryTime), true, false)]
+    [InlineData(nameof(ConfirmChoice.Never), false, true)]
+    public async Task Another_connection_follows_the_choice_for_tabs_and_apps(string choice, bool inHours, bool passes)
+    {
+        const string Typed = "another-synthetic-token-0123456789";
+        await SetUpAsync();
+        var user = await _app.Factory.AddUserAsync("ship-admin", GroupLevels.Admin);
+        var admin = new CurrentUser(user.Id, user.Username, GroupLevels.Admin, "ship-admins-session");
+        await _app.Factory.UpdateAsync(db =>
+        {
+            var now = DateTime.UtcNow;
+            db.Sessions.Add(new Session { Id = admin.SessionId!, UserId = user.Id, Created = now.AddHours(-1), LastSeen = now, Expires = now.AddHours(1) });
+            // Something to confirm with that the hours below stand for.
+            db.Users.Where(u => u.Id == user.Id).ExecuteUpdate(s => s.SetProperty(u => u.PasswordHash, "synthetic"));
+            return db.SaveChangesAsync(Cancel);
+        });
+        var settings = new StepUpSettings { Required = false };
+        foreach (var group in Enum.GetValues<ConfirmGroup>())
+        {
+            // The others are set the other way round, so only this group's choice can decide.
+            settings.Choose(group, group == ConfirmGroup.Apps ? Enum.Parse<ConfirmChoice>(choice) : passes ? ConfirmChoice.EveryTime : ConfirmChoice.Never);
+        }
+
+        await _app.SaveAsync(StepUpSettings.Section, settings);
+        if (inHours)
+        {
+            await Confirmed.ForHoursAsync(_app.Factory.Services, admin, Cancel);
+        }
+
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var call = AdminCall.ForPage(scope.ServiceProvider, admin) with { Confirmation = new Confirmation(null) };
+        var form = Settings(s => s.Url = "https://elsewhere.test");
+
+        var test = await ShipAdmin.TestAsync(call, form, Typed, Cancel);
+        Assert.Equal(passes ? null : ConfirmGroup.Apps, test.Refused?.Ask?.Group);
+        Assert.Equal(passes, _app.Upstream.Requests.Count > 0);
+
+        var saved = await ShipAdmin.SaveAsync(call, form, Typed, Cancel);
+        Assert.Equal(passes ? null : ConfirmGroup.Apps, saved?.Ask?.Group);
+        Assert.Equal(passes ? Typed : Token, await _app.SecretAsync(ShipSettings.TokenSecret));
+
+        // The saved connection never asks.
+        Assert.Null((await ShipAdmin.TestAsync(call, passes ? form : Settings(), SecretStore.Masked, Cancel)).Refused);
     }
 
     [Fact]

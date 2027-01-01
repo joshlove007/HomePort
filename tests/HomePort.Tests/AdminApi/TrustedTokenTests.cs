@@ -320,7 +320,7 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
     private async Task<string?> SetAsync(User admin, int id, bool on, string? code)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null));
+        var call = AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, "trust-" + admin.Id));
         return (await ApiTokenTrust.SetAsync(call, id, on, code, Cancel))?.Code;
     }
 

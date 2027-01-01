@@ -44,7 +44,7 @@
 
     /// <summary>What it says while <see cref="CanSave"/> is false: what to do first.</summary>
     [Parameter]
-    public string Waiting { get; set; } = "Confirm it's you first";
+    public string Waiting { get; set; } = string.Empty;
 
     [Parameter]
     public EventCallback OnSave { get; set; }

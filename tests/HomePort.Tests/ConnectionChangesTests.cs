@@ -141,16 +141,16 @@ public sealed class ConnectionChangesTests : IAsyncLifetime
         var file = SecretFile("one");
         Assert.Null(await SaveShipAsync(new ShipSettings { Url = Old }));
 
-        Assert.True(SignInProof.Asks((await Save(new ShipSettings { Url = New }, null))!));
-        Assert.True(SignInProof.Asks((await Save(new ShipSettings { Url = Old, TokenFile = file }, null))!));
-        Assert.True(SignInProof.Asks((await Save(new ShipSettings { Url = Old }, Token))!));
+        Assert.Equal(ConfirmGroup.Apps, (await Save(new ShipSettings { Url = New }, null))?.Ask?.Group);
+        Assert.Equal(ConfirmGroup.Apps, (await Save(new ShipSettings { Url = Old, TokenFile = file }, null))?.Ask?.Group);
+        Assert.Equal(ConfirmGroup.Apps, (await Save(new ShipSettings { Url = Old }, Token))?.Ask?.Group);
         // The page sends an empty token field while none is stored.
         Assert.Null(await Save(new ShipSettings { Url = Old + "/", ShowLink = true }, string.Empty));
         Assert.Equal("SHIP settings", (await _factory.AuditAsync("homepage.update")).OrderBy(e => e.Id).Last().Detail);
 
         Assert.Null(await SaveShipAsync(new ShipSettings { Url = Old }, Token));
         Assert.Null(await Save(new ShipSettings { Url = Old, RefreshMs = 30_000 }, SecretStore.Masked));
-        Assert.True(SignInProof.Asks((await Save(new ShipSettings { Url = Old }, string.Empty))!));
+        Assert.Equal(ConfirmGroup.Apps, (await Save(new ShipSettings { Url = Old }, string.Empty))?.Ask?.Group);
     }
 
     [Fact]

@@ -140,7 +140,7 @@ internal static class BackupsAdmin
             return (null, new AdminError(StatusCodes.Status404NotFound, "That backup is gone already."));
         }
 
-        return await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused
+        return await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), ConfirmGroup.Backups, code, Purpose, cancellationToken) is { } refused
             ? (null, refused)
             : (services.GetRequiredService<BackupExports>().Add(path, admin.Id!.Value, name, keep: true), null);
     }
@@ -230,7 +230,7 @@ internal static class BackupsAdmin
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, problem));
         }
 
-        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused)
+        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), ConfirmGroup.Backups, code, Purpose, cancellationToken) is { } refused)
         {
             return (null, refused);
         }
@@ -483,7 +483,7 @@ internal static class BackupsAdmin
             return (null, StagedChanged);
         }
 
-        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused)
+        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), ConfirmGroup.Backups, code, Purpose, cancellationToken) is { } refused)
         {
             return (null, refused);
         }

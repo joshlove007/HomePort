@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.AdminApi;
 
 namespace HomePort.Web.Tabs;
@@ -24,7 +25,7 @@ internal static class PortalSettingsAdmin
         var store = call.Services.GetRequiredService<SettingsStore>();
         var stored = await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         var before = await store.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
-        if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(cancellationToken) is { } unconfirmed)
+        if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;
         }
