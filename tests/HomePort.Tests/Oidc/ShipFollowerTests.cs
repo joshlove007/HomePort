@@ -633,7 +633,7 @@ public sealed class ShipFollowerTests : IDisposable
         using var client = await _test.SignedInClientAsync(user);
         if (hereFirst)
         {
-            await DisableByHandAsync(boss, user.Id, true);
+            await OnlyDisableAsync(user.Id);
         }
 
         await ReadAsync();
@@ -876,7 +876,9 @@ public sealed class ShipFollowerTests : IDisposable
             var gets = gives is { } given ? Math.Max(level, given) : level;
             Assert.Equal((level, gives is null, gets), (level, after.Disabled, after.GroupId));
             Assert.Equal((before.Username, before.DisplayName, before.Email), (after.Username, after.DisplayName, after.Email));
-            Assert.Equal((level, gives is not null && gets == GroupLevels.Admin), (level, await CallAsync(tokens[level]) == System.Net.HttpStatusCode.OK));
+            // An Admin had disabled them, so the token that was left ends with the session.
+            Assert.NotEqual(System.Net.HttpStatusCode.OK, await CallAsync(tokens[level]));
+            Assert.Equal((level, gives is not null), (level, await _test.WithDbAsync(db => db.ApiTokens.Where(t => t.UserId == id).Select(t => t.Revoked != null).SingleAsync(Ct))));
             if (gives is not null)
             {
                 Assert.Equal(0, await OpenSessionsAsync(id));
@@ -930,6 +932,9 @@ public sealed class ShipFollowerTests : IDisposable
         var text = await response.Content.ReadAsStringAsync(Ct);
         return response.IsSuccessStatusCode ? null : text.Contains(ShipMode.Code, StringComparison.Ordinal) ? ShipMode.Code : throw new InvalidOperationException(text);
     }
+
+    // Disabled, with the sessions still there.
+    private Task<int> OnlyDisableAsync(int id) => _test.WithDbAsync(db => db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Disabled, true), Ct));
 
     private Task<int> OpenSessionsAsync(int id) => _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == id && !s.Revoked, Ct));
 

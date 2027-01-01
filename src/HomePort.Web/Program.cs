@@ -103,6 +103,7 @@ await app.Services.GetRequiredService<EdgeListeners>().LoadAsync(CancellationTok
 // While the audit entries that show where old password hashes came from are still there (auth-and-sso.md §9 item 20).
 await HomePort.Web.Auth.DirectoryPasswordCopy.RecordAllAsync(app.Services, CancellationToken.None);
 
+app.UseQuickStop();
 UnreadableHosts.Use(app);
 app.UseEdgeRequests();
 app.UseHomePortHosting(options);
