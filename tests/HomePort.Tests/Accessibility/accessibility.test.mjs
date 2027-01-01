@@ -331,7 +331,6 @@ test('a tab without the dot shows one only while its app is off, also when a che
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
 });
 
-const settle = () => new Promise(resolve => { setImmediate(resolve); });
 
 // One docked tab, with dock-host.js and portal.js as the portal loads them. Only the timers a test runs go off.
 const APP = 'https://ship.example.test';

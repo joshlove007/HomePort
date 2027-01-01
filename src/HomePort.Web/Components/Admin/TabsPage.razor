@@ -193,13 +193,13 @@ else
 
     /// <summary>Opens that tab's editor (<c>/admin/tabs?edit=12</c>), for the portal's "Edit tab" link.</summary>
     [SupplyParameterFromQuery(Name = "edit")]
-    public int? EditId { get; set; }
+    public string? EditQuery { get; set; }
 
     /// <summary>Back from docking an app that wasn't finished: its editor again, as it was filled in (<c>/admin/tabs?docking=back</c>).</summary>
     [SupplyParameterFromQuery(Name = "docking")]
     public string? Docking { get; set; }
 
-    /// <summary>"again" with <see cref="EditId"/>: that docked tab's editor with its pairing screen open (<see cref="Components.Portal.FramePaneStatus.PairHref"/>).</summary>
+    /// <summary>"again" with <see cref="EditQuery"/>: that docked tab's editor with its pairing screen open (<see cref="Components.Portal.FramePaneStatus.PairHref"/>).</summary>
     [SupplyParameterFromQuery(Name = "pair")]
     public string? Pair { get; set; }
 
@@ -213,7 +213,7 @@ else
 
     // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
     // same link can be used again later.
-    private (int Id, bool PairAgain)? _pendingEdit;
+    private (int? Id, bool PairAgain)? _pendingEdit;
     private bool _leavingAddress;
     private bool _pendingDocking;
 
@@ -248,9 +248,9 @@ else
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        if (EditId is { } id)
+        if (EditQuery is { } wanted)
         {
-            _pendingEdit = (id, Pair == "again");
+            _pendingEdit = (QueryNumber.Read(wanted), Pair == "again");
         }
     }
 
@@ -330,7 +330,7 @@ else
             return;
         }
 
-        if (EditId is not null)
+        if (EditQuery is not null)
         {
             if (!_leavingAddress)
             {
@@ -348,7 +348,7 @@ else
         }
         else
         {
-            Snackbar.Add("That tab doesn't exist any more.", Severity.Warning);
+            Snackbar.Add("There's no such tab (any more).", Severity.Warning);
         }
     }
 
@@ -470,7 +470,7 @@ else
             { d => d.PairAgain, pairAgain },
         };
         await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
-            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true, CloseOnNavigation = true });
     }
 
     /// <summary>

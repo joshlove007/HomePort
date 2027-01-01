@@ -290,11 +290,11 @@
 
     /// <summary>Opens that person over the list (<c>/admin/users?person=12</c>), for a hit in Ctrl+K (<see cref="Portal.PeopleSearch"/>).</summary>
     [SupplyParameterFromQuery(Name = "person")]
-    public int? PersonId { get; set; }
+    public string? PersonQuery { get; set; }
 
-    // The person to open, once the address is the list's own again: a dialog closes when the address changes, and the
-    // same person can be picked again later.
-    private int? _pendingPerson;
+    // The person to open, once the address is the list's own again, so the same person can be picked again later. The
+    // dialogs here close when the address changes (CloseOnNavigation: by itself only another page closes them).
+    private string? _pendingPerson;
 
     private List<UserRow> _rows = [];
     private List<Group> _groups = [];
@@ -419,22 +419,22 @@
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        _pendingPerson = PersonId ?? _pendingPerson;
+        _pendingPerson = PersonQuery ?? _pendingPerson;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await base.OnAfterRenderAsync(firstRender);
-        if (_pendingPerson is not { } id || _groups.Count == 0)
+        if (_pendingPerson is not { } wanted || _groups.Count == 0)
         {
             return;
         }
 
-        if (PersonId is not null)
+        if (PersonQuery is not null)
         {
-            if (_leavingAddress != id)
+            if (_leavingAddress != wanted)
             {
-                _leavingAddress = id;
+                _leavingAddress = wanted;
                 Navigation.NavigateTo("/admin/users", replace: true);
             }
 
@@ -442,7 +442,9 @@
         }
 
         (_pendingPerson, _leavingAddress) = (null, null);
-        if (!_rows.Any(r => r.User.Id == id))
+        // Anything can stand in an address: text that isn't an id is nobody, like an id that nobody has.
+        var id = QueryNumber.Read(wanted);
+        if (id is not null && !_rows.Any(r => r.User.Id == id))
         {
             // Added since this list was read.
             await ReloadIfAdminAsync();
@@ -454,11 +456,11 @@
         }
         else
         {
-            Snackbar.Add("That person isn't in the list any more.", Severity.Warning);
+            Snackbar.Add("That person isn't in this list.", Severity.Info);
         }
     }
 
-    private int? _leavingAddress;
+    private string? _leavingAddress;
 
     // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open. SHIP's list
     // is only read for whoever may see it (ShipAccess).
@@ -526,7 +528,7 @@
             { d => d.Subject, row.Ship!.Id.ToString("D") },
             { d => d.Edit, EditInShip(row) },
         };
-        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>(row.User.NameToShow, parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
+        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>(row.User.NameToShow, parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, CloseOnNavigation = true });
         await dialog.Result;
         if (_checking is not null)
         {
@@ -658,7 +660,7 @@
             { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };
-        await Dialogs.ShowAsync<UserDialog>(user is null ? "Add user" : $"Edit {user.Username}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        await Dialogs.ShowAsync<UserDialog>(user is null ? "Add user" : $"Edit {user.Username}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnNavigation = true });
     }
 
     private Task<AdminError?> CreateAsync(UserForm form) =>
@@ -692,7 +694,7 @@
             { d => d.RemoveElsewhere, self ? "Unlink your own under Account > Security." : "An Admin can remove them." },
             { d => d.Save, async password => await SetPasswordAsync(user.Id, password) is null },
         };
-        await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnNavigation = true });
     }
 
     private Task<AdminError?> SetPasswordAsync(int id, string password) =>
