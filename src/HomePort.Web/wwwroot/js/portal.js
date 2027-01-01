@@ -411,7 +411,7 @@
   };
 
   const knownFailure = (pane, frame) =>
-    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
+    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint || null;
 
   // A server hint stays until the tab editor checks the app again, so an app that has since started allowing HomePort
   // would keep its card. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first
@@ -435,7 +435,7 @@
           return;
         }
         delete pane.dataset.frameHint;
-        if (pane.dataset.state === 'failed' && pane.dataset.reason === 'blocked') {
+        if (pane.dataset.state === 'failed' && (pane.dataset.reason === 'blocked' || pane.dataset.reason === 'forgotten')) {
           navigate(pane, false);
         }
       })
@@ -786,7 +786,7 @@
     pane.hidden = false;
     load(pane);
     // Only when a pane is shown, not when it's preloaded out of sight.
-    if (pane.dataset.frameHint === 'blocked') {
+    if (pane.dataset.frameHint) {
       recheckHint(pane);
     }
     current = pane;
@@ -901,7 +901,7 @@
         navigation.hello = true;
       }
       // The server may have called it down (it can't always reach what the browser can): the hello says otherwise.
-      if (navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'down') {
+      if (navigation && pane.dataset.state === 'failed' && (pane.dataset.reason === 'down' || pane.dataset.reason === 'forgotten')) {
         delete pane.dataset.reason;
         pane.dataset.state = 'loading';
       }
@@ -913,6 +913,9 @@
       if (pane.dataset.state === 'loaded' && !pane.dataset.hint && !navigations.get(pane)?.dismissed) {
         pane.dataset.hint = 'dock';
       }
+    } else if (kind === 'forgotten' && pane.dataset.state !== 'failed') {
+      // No hello, and the app told HomePort's server that it doesn't know HomePort: what the frame shows is an error page.
+      fail(pane, 'forgotten');
     }
   });
 

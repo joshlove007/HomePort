@@ -9,6 +9,7 @@
 //   badge     { badge: { count?, tone, label, reason? } | null }.  results   { requestId, query, items: [{ kind, label, detail?, path }], late? }.
 //   shortcut  Ctrl+K inside the app, while its frame has focus.  reset     a new document: forget sections and badge.
 //   open      { path }: a card is about to open that page in the app's tab.
+//   forgotten the app no longer knows HomePort (Dock/DockKnown.cs), after a nohello.
 //   nohello   no hello within 4 s of the frame's load (again after each try that fails, see "Trying again").
 // API (window.HomePortDock): docked(pane), state(pane), granted(pane, token), navigate(pane, path), search(query),
 //   leaveAlone(pane), loadAgain(frame, url), dropQueued(), cancelSearch(), searchPanes(), searchLimits(pane), cleanPath(path, origin), cleanText(text, limit).
@@ -158,6 +159,10 @@
         noLoad: 0,
         // Trying again: null, or { tries, timer, due, over, loading, at }.
         retry: null,
+        // No hello, and the app told HomePort's server that it doesn't know HomePort any more.
+        forgotten: false,
+        // Counts the times somebody gave the frame an address, so an answer about an earlier one is dropped.
+        starts: 0,
         // Since the frame got its address: it said hello, or somebody clicked into it.
         spoke: false,
         touched: false,
@@ -479,7 +484,8 @@
     if (isSurface(pane)) {
       pane.dataset.state = 'nohello';
       const said = pane.querySelector('[data-dock-said]');
-      const text = trying ? said?.dataset.trying : said?.dataset.gaveUp;
+      pane.toggleAttribute('data-dock-forgotten', state(pane).forgotten);
+      const text = trying ? said?.dataset.trying : state(pane).forgotten ? said?.dataset.forgotten : said?.dataset.gaveUp;
       // Only a change is written, so a screen reader hears it once and not at every try.
       if (said && said.textContent !== text) {
         said.textContent = text;
@@ -492,7 +498,9 @@
     clearTimeout(s.retry?.timer);
     clearTimeout(s.noLoad);
     s.retry = null;
+    s.forgotten = false;
     pane.removeAttribute('data-dock-trying');
+    pane.removeAttribute('data-dock-forgotten');
   };
 
   const reveal = pane => {
@@ -616,6 +624,39 @@
     }
   };
 
+  // Why no hello came: HomePort's server can ask the app itself whether it still knows HomePort. Then trying again won't
+  // help, so that ends. Several cards of one app share a question.
+  const KNOWN_MS = 5000;
+  const questions = new Map();
+  const askKnown = id => {
+    const last = questions.get(id);
+    if (last && performance.now() - last.at < KNOWN_MS) {
+      return last.answer;
+    }
+    const answer = fetch(`/api/dock/${encodeURIComponent(id)}/known`, { method: 'GET', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(response => (response?.ok ? response.json() : null))
+      .then(body => body?.state === 'forgotten')
+      .catch(() => false);
+    questions.set(id, { at: performance.now(), answer });
+    return answer;
+  };
+  const askWhy = pane => {
+    const s = state(pane);
+    const { starts } = s;
+    if (!pane.dataset.tabId) {
+      return;
+    }
+    askKnown(pane.dataset.tabId).then(forgotten => {
+      // Meanwhile it said hello, or somebody started over.
+      if (!forgotten || s.starts !== starts || s.welcomed || !s.retry || s.retry.loading) {
+        return;
+      }
+      s.forgotten = true;
+      giveUp(pane);
+      emit(pane, 'forgotten', {});
+    });
+  };
+
   const noHello = pane => {
     const s = state(pane);
     clearTimeout(s.noHello);
@@ -634,6 +675,7 @@
     }
     emit(pane, 'reset', {});
     emit(pane, 'nohello', {});
+    askWhy(pane);
   };
 
   // A frame that somebody else gave an address (the tab was opened, reloaded or closed, a card was drawn): a new start.
@@ -644,6 +686,7 @@
       return;
     }
     forgetTries(pane);
+    s.starts += 1;
     s.spoke = false;
     s.touched = false;
     s.byItself = false;
@@ -699,6 +742,7 @@
     // The click may have brought the window's focus back too, and that has just started a try.
     if (retry) {
       Object.assign(retry, { tries: 0, over: false });
+      state(pane).forgotten = false;
       say(pane, true);
       if (!retry.loading || performance.now() - retry.at > 1000) {
         tryNow(pane);

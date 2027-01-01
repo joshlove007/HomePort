@@ -45,6 +45,9 @@ internal sealed record DockFetchResult<T>(T? Value, string? Error) where T : cla
     /// <summary>The app answered and said no (framing refused), as opposed to no usable answer at all.</summary>
     public bool Refused { get; init; }
 
+    /// <summary>The app's own page names who may show it, and HomePort isn't one of them: a stricter <see cref="Refused"/>, never from X-Frame-Options or an error page alone.</summary>
+    public bool LeavesHostOut { get; init; }
+
     /// <summary>For a look at an address: what kind of nothing it found.</summary>
     public DockMiss Miss { get; init; }
 
@@ -295,7 +298,11 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
 
         if (!lists.All(sources => FrameCheck.SourcesAllow(sources, app, host)))
         {
-            return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.") { Refused = true };
+            return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.")
+            {
+                Refused = true,
+                LeavesHostOut = (int)response.StatusCode < 500,
+            };
         }
 
         // Allowed, but maybe by a wildcard that lets any site show it.

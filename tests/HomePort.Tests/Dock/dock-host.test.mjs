@@ -76,7 +76,7 @@ class FakeSurface extends FakePane {
 
   // The status line; writes counts what a screen reader would hear.
   said = {
-    dataset: { trying: 'Trying again', gaveUp: 'No answer' },
+    dataset: { trying: 'Trying again', gaveUp: 'No answer', forgotten: 'Not paired' },
     text: '',
     writes: [],
     get textContent() { return this.text; },
@@ -98,7 +98,7 @@ class FakeSurface extends FakePane {
 const page = (...panes) => pageWith({}, ...panes);
 
 /** The same, with options: `accent` is what the page's --hp-blue holds. */
-const pageWith = ({ accent = '' }, ...panes) => {
+const pageWith = ({ accent = '', answers = {} }, ...panes) => {
   const window = new EventTarget();
   const document = new EventTarget();
   const events = [];
@@ -110,7 +110,7 @@ const pageWith = ({ accent = '' }, ...panes) => {
   const posts = [];
   const fetch = (url, options) => {
     posts.push({ url, method: options.method, credentials: options.credentials, body: options.body });
-    return Promise.resolve();
+    return Promise.resolve(answers[url]?.());
   };
   window.location = { assign: url => assigned.push(url) };
   document.documentElement = { dataset: {} };
@@ -785,6 +785,58 @@ test('a surface is tried again further and further apart, and says so once', () 
 
   same(host.waiting(), []);
   same(surface.said.writes, ['Trying again', 'No answer']);
+});
+
+const knownAnswer = state => ({ ok: true, json: () => Promise.resolve({ state }) });
+const settle = () => new Promise(resolve => { setImmediate(resolve); });
+
+test('an app that no longer knows HomePort is not tried again, and a card says so', async () => {
+  const pane = new FakePane('SHIP', APP, ALL);
+  const surface = new FakeSurface('account.security');
+  pane.dataset.tabId = '7';
+  surface.dataset.tabId = '7';
+  const host = pageWith({ answers: { '/api/dock/7/known': () => knownAnswer('forgotten') } }, pane, surface);
+  host.load(pane);
+  host.load(surface);
+  host.runAfter(4000);
+  await settle();
+
+  same(host.waiting(), []);
+  assert.equal(host.of('forgotten').length, 2);
+  assert.equal(surface.said.textContent, 'Not paired');
+  assert.ok(surface.attributes.has('data-dock-forgotten'));
+  // Two frames of one app, one question.
+  assert.equal(host.posts.length, 1);
+
+  countLoads(surface);
+  click(host, surface.button);
+  assert.equal(surface.said.textContent, 'Trying again');
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  assert.equal(surface.dataset.state, 'ready');
+  assert.ok(!surface.attributes.has('data-dock-forgotten'));
+});
+
+test('any other answer, and one that comes after a hello, changes nothing', async () => {
+  for (const state of ['known', 'unknown']) {
+    const surface = new FakeSurface('account.security');
+    surface.dataset.tabId = '7';
+    const host = pageWith({ answers: { '/api/dock/7/known': () => knownAnswer(state) } }, surface);
+    host.load(surface);
+    host.runAfter(4000);
+    await settle();
+    assert.equal(surface.said.textContent, 'Trying again');
+    same(host.waiting(), [5000]);
+  }
+
+  const late = new FakeSurface('account.security');
+  late.dataset.tabId = '7';
+  const host = pageWith({ answers: { '/api/dock/7/known': () => knownAnswer('forgotten') } }, late);
+  host.load(late);
+  host.runAfter(4000);
+  host.receive(surfaceHello(), { source: late.frame.contentWindow });
+  await settle();
+  assert.equal(late.dataset.state, 'ready');
+  assert.equal(host.of('forgotten').length, 0);
 });
 
 test('a hello during the tries shows the surface and ends them', () => {

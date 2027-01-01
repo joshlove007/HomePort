@@ -16,7 +16,14 @@ internal enum UserAction
 }
 
 /// <summary>The question asked before an action that ends sessions, weakens sign-in or can't be undone.</summary>
-internal sealed record UserConfirmation(string Title, string Message, string Yes);
+internal sealed record UserConfirmation(string Title, string Message, string Yes)
+{
+    /// <summary>What happens then, one by one, under the message.</summary>
+    public IReadOnlyList<string> Points { get; init; } = [];
+
+    /// <summary>What to do afterwards, under the points.</summary>
+    public string? Afterwards { get; init; }
+}
 
 internal sealed record UserMenuItem(UserAction Action, string Label, string Icon, UserConfirmation? Confirm = null)
 {
