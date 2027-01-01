@@ -400,7 +400,8 @@ h1:focus {
   margin: 0;
 }
 
-.hp-dock-surface:not([data-dock-forgotten]) .hp-dock-surface-pair,
+.hp-dock-surface:not([data-frame-hint="forgotten"]) .hp-dock-surface-pair,
+.hp-dock-surface[data-dock-trying] .hp-dock-surface-pair,
 .hp-dock-surface:not([data-state="nohello"]) .hp-dock-surface-ways {
   display: none;
 }

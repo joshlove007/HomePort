@@ -804,7 +804,7 @@ test('an app that no longer knows HomePort is not tried again, and a card says s
   same(host.waiting(), []);
   assert.equal(host.of('forgotten').length, 2);
   assert.equal(surface.said.textContent, 'Not paired');
-  assert.ok(surface.attributes.has('data-dock-forgotten'));
+  assert.equal(surface.dataset.frameHint, 'forgotten');
   // Two frames of one app, one question.
   assert.equal(host.posts.length, 1);
 
@@ -813,7 +813,7 @@ test('an app that no longer knows HomePort is not tried again, and a card says s
   assert.equal(surface.said.textContent, 'Trying again');
   host.receive(surfaceHello(), { source: surface.frame.contentWindow });
   assert.equal(surface.dataset.state, 'ready');
-  assert.ok(!surface.attributes.has('data-dock-forgotten'));
+  assert.equal(surface.dataset.frameHint, undefined);
 });
 
 test('a forgotten app is left alone when the window or the network comes back, until somebody presses Try again', async t => {

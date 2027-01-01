@@ -147,7 +147,8 @@ else
     // Only when the app's own page left HomePort out at its last check: any other refusal may have another
     // reason. Opened at another address, HomePort only knows that the app doesn't allow that one.
     private bool IsForgotten(MenuTab tab, Dock.DockedTab? dock) =>
-        dock is { Pause: null, App.LastCheckLeftOut: true } && _hints.IsBlocked(tab.Tab, _portal) && Dock.DockRules.Origin(Dock.DockConnect.HostFor(Options, _portal)) == Dock.DockRules.Origin(_portal);
+        dock is { Pause: null } && Dock.DockConnect.HostFor(Options, _portal) is var host && Dock.DockRules.Origin(host) == Dock.DockRules.Origin(_portal) &&
+        Dock.DockKnown.WasForgotten(_hints, tab.Tab, dock.App, host);
 
     private string? BadgeUrl(Dock.DockedTab? dock)
     {

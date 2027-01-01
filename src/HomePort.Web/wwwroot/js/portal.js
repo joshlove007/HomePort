@@ -410,15 +410,28 @@
     }
   };
 
+  // The one answer to "can this pane be shown?". What a check or the app itself said is dock-host.js's to set and clear.
   const knownFailure = (pane, frame) =>
-    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint || null;
+    pane.dataset.dockPause ? 'paused' : insecure(frame.dataset.src) ? 'insecure' : window.HomePortDock?.refusal(pane) ?? null;
 
   // A server hint stays until the tab editor checks the app again, so an app that has since started allowing HomePort
-  // would keep its card. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first
+  // would keep its card. A docked app that forgot HomePort is asked again for everybody, once per page. For co-admins (data-frame-recheck) the pane runs the same check once per page when it's first
   // opened (limited and audited like the editor's); an app that now allows HomePort loads as usual, and the server
   // drops the hint for everyone.
   const rechecked = new WeakSet();
+  const loadAllowed = pane => {
+    if (pane.dataset.state === 'failed' && (pane.dataset.reason === 'blocked' || pane.dataset.reason === 'forgotten')) {
+      navigate(pane, false);
+    }
+  };
   const recheckHint = pane => {
+    if (window.HomePortDock?.refusal(pane) === 'forgotten') {
+      if (!rechecked.has(pane)) {
+        rechecked.add(pane);
+        window.HomePortDock.recheck(pane);
+      }
+      return;
+    }
     if (pane.dataset.frameRecheck !== 'true' || rechecked.has(pane)) {
       return;
     }
@@ -434,33 +447,10 @@
         if (body?.verdict !== 'allowed') {
           return;
         }
-        delete pane.dataset.frameHint;
-        if (pane.dataset.state === 'failed' && (pane.dataset.reason === 'blocked' || pane.dataset.reason === 'forgotten')) {
-          navigate(pane, false);
-        }
+        window.HomePortDock.clearRefusal(pane);
+        loadAllowed(pane);
       })
       .catch(() => { });
-  };
-
-  // A docked app that no longer knew HomePort (Dock/DockKnown.cs) may have been paired again, or be allowed again, since:
-  // everybody's page asks once, when the pane is first opened. The server drops the hint for everyone when it's so.
-  const askKnown = pane => fetch(`/api/dock/${encodeURIComponent(pane.dataset.tabId)}/known`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-    .then(response => (response.ok ? response.json() : null))
-    .catch(() => null);
-  const recheckForgotten = pane => {
-    if (rechecked.has(pane)) {
-      return;
-    }
-    rechecked.add(pane);
-    askKnown(pane).then(body => {
-      if (body?.state !== 'known') {
-        return;
-      }
-      delete pane.dataset.frameHint;
-      if (pane.dataset.state === 'failed' && pane.dataset.reason === 'forgotten') {
-        navigate(pane, false);
-      }
-    });
   };
 
   // Only a page from this site can be looked into; one left blank didn't load.
@@ -807,9 +797,7 @@
     pane.hidden = false;
     load(pane);
     // Only when a pane is shown, not when it's preloaded out of sight.
-    if (pane.dataset.frameHint === 'forgotten') {
-      recheckForgotten(pane);
-    } else if (pane.dataset.frameHint) {
+    if (window.HomePortDock?.refusal(pane)) {
       recheckHint(pane);
     }
     current = pane;
@@ -916,13 +904,8 @@
       reportLocation(pane, event.detail);
     } else if (kind === 'ready') {
       forgetAsked(pane);
-      // Its hello proves it works: neither "Not loading?" nor the no-hello bar applies, nor what an earlier check found,
-      // or the next reload would cover it again. The server asks the app itself before it drops that too.
+      // Its hello proves it works: neither "Not loading?" nor the no-hello bar applies.
       clearHint(pane);
-      if (pane.dataset.frameHint) {
-        delete pane.dataset.frameHint;
-        askKnown(pane);
-      }
       // Said hello before its frame's load (a slow image, say): no need to wait for that load.
       const navigation = navigations.get(pane);
       if (navigation) {
@@ -941,10 +924,11 @@
       if (pane.dataset.state === 'loaded' && !pane.dataset.hint && !navigations.get(pane)?.dismissed) {
         pane.dataset.hint = 'dock';
       }
-    } else if (kind === 'forgotten' && (pane.dataset.state !== 'failed' || pane.dataset.reason === 'down')) {
-      // No hello, and the app told HomePort's server that it doesn't know HomePort: what the frame shows is an error page.
-      // It answered, so that's newer than a "down". The other cards (paused, insecure) have a reason of their own.
-      fail(pane, 'forgotten');
+    } else if (kind === 'forgotten') {
+      // What the frame shows is an error page. An app that can't be shown for another reason keeps that card.
+      fail(pane, knownFailure(pane, frameOf(pane)));
+    } else if (kind === 'known') {
+      loadAllowed(pane);
     }
   });
 

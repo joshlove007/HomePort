@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Dock;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -881,6 +882,14 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct));
         using var client = _fixture.Host.AnonymousClient();
         Assert.Contains("data-frame-hint=\"forgotten\"", await PaneAsync(), StringComparison.Ordinal);
+
+        // What was kept counts for this tab, its address as it is, and the address HomePort was opened at. The tab editor asks the same.
+        var (kept, left) = await SavedAsync("Comes back");
+        var hints = await InScopeAsync(services => TabFrameHints.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct));
+        Assert.True(DockKnown.WasForgotten(hints, kept!, left!, Host));
+        Assert.False(DockKnown.WasForgotten(hints, kept!, left!, new Uri("https://other.example.test")));
+        Assert.False(DockKnown.WasForgotten(hints, new Tab { Name = "Comes back", Id = tabId, Url = "https://moved.example.test/" }, left!, Host));
+        Assert.False(DockKnown.WasForgotten(hints, new Tab { Name = "Comes back", Id = tabId + 1000, Url = kept!.Url }, left!, Host));
 
         // Still forgotten: asking changes nothing.
         Assert.Equal("forgotten", await KnownAsync(client, tabId));

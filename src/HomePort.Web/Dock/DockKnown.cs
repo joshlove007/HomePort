@@ -63,6 +63,12 @@ internal sealed class DockKnown(DockFetch fetch, TimeProvider time)
     }
 
     /// <summary>
+    /// What the last kept check of this tab said, for when the app itself doesn't answer now: it left HomePort out. Only for
+    /// the tab's address as it is and for HomePort on <paramref name="host"/>, since an app may allow one address and not another.
+    /// </summary>
+    public static bool WasForgotten(TabFrameHints hints, Tab tab, DockApp app, Uri host) => app.LastCheckLeftOut && hints.IsBlocked(tab, host);
+
+    /// <summary>
     /// The app said it knows HomePort on <paramref name="host"/>: a check kept from before that says otherwise goes, so the
     /// tab doesn't open with "isn't paired any more" on the next page or another device. Only a check for that same address,
     /// and only while it's still the last one.

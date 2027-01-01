@@ -584,7 +584,7 @@
                 DockStanding.Forgotten => true,
                 DockStanding.Known => false,
                 // It doesn't answer: what it said last time.
-                _ => dock.LastCheckLeftOut,
+                _ => await WasForgottenAsync(scope.ServiceProvider, dock),
             };
             // Undocked or checked again meanwhile: that knows better.
             if (_dock == dock)
@@ -719,6 +719,9 @@
             ? new(new Uri(gated.Origin), _snapshot?.Name ?? gated.Origin, info.Fixes) : null;
         await DockedChanged.InvokeAsync(_dock is not null);
     }
+
+    private async Task<bool> WasForgottenAsync(IServiceProvider services, DockApp dock) =>
+        DockKnown.WasForgotten(await TabFrameHints.LoadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None), Tab, dock, Host);
 
     private static string Granted(DockApp dock)
     {
@@ -1126,7 +1129,7 @@
             var outcome = await DockConnect.CheckAgainAsync(scope.ServiceProvider, await CallerAsync(), Tab.Id, Host, CancellationToken.None);
             var before = _dock?.LastCheck;
             await LoadAsync();
-            _forgotten = _dock?.LastCheckLeftOut == true;
+            _forgotten = _dock is { } dock && await WasForgottenAsync(scope.ServiceProvider, dock);
             // A check that got no clear answer (the app is down) isn't kept, and says so below.
             if (_forgotten && _dock?.LastCheck != before)
             {
