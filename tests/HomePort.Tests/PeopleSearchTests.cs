@@ -62,7 +62,8 @@ public sealed class PeopleSearchTests : IClassFixture<HomePortFactory>
         }
 
         var hit = Assert.Single(await _factory.QueryAsync(db => PeopleSearch.FindAsync(db, "jose ex", Ct)));
-        Assert.Equal(new PeopleSearch.Hit("José Example", "accent1", $"/admin/users?person={jose.Id}"), hit);
+        Assert.Equal(new PeopleSearch.Hit("José Example", "accent1", $"/admin/users?person={jose.Id}", Starts: true), hit);
+        Assert.False(Assert.Single(await _factory.QueryAsync(db => PeopleSearch.FindAsync(db, "ose ex", Ct))).Starts);
         Assert.Equal(PeopleSearch.MaxResults, (await _factory.QueryAsync(db => PeopleSearch.FindAsync(db, "crowd", Ct))).Count);
     }
 

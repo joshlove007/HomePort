@@ -36,19 +36,19 @@ class Element {
   querySelectorAll() { return []; }
 }
 
-// The template QuickSwitcher.razor gives Co-Admins: a heading and one row.
+// The template QuickSwitcher.razor gives Co-Admins: one row.
 const peopleTemplate = () => {
-  const row = name => {
+  const row = () => {
     const li = new Element();
     const parts = { a: new Element(), '.hp-palette-name': new Element(), '.hp-palette-detail': new Element() };
     parts.a.querySelector = selector => parts[selector];
     parts.a.parentElement = li;
     li.children = [parts.a];
     li.querySelector = selector => parts[selector];
-    li.cloneNode = () => row(name);
+    li.cloneNode = () => row();
     return li;
   };
-  return { dataset: { hpPeople: '/people' }, content: { querySelectorAll: () => [row('heading'), row('row')] } };
+  return { dataset: { hpPeople: '/people', hpPeopleLabel: 'People' }, content: { querySelector: () => row() } };
 };
 
 const page = ({ people, names = ['Alpha', 'Beta'] } = {}) => {
@@ -97,7 +97,6 @@ const page = ({ people, names = ['Alpha', 'Beta'] } = {}) => {
     list.children.splice(before ? list.children.indexOf(before) : list.children.length, 0, row);
   };
   list.querySelector = () => null;
-  Object.defineProperty(list, 'firstElementChild', { get: () => list.children[0] });
   const asked = [];
   const fetch = (url, options) => {
     const { query } = JSON.parse(options.body);
@@ -156,33 +155,35 @@ test('people are asked for after a pause, and a late answer to an earlier query 
   assert.deepEqual(p.people(), []);
 });
 
-test('a person goes before a row that only has the letters somewhere, and of those only a chosen one stays', async () => {
-  for (const chosen of [false, true]) {
-    const p = openPeople(() => [{ name: 'Alma', detail: 'alma', href: '/person/1' }], ['Alpha', 'Alpaca']);
-    p.type('aa');
-    const hidden = () => p.options.map(option => option.parentElement.hidden);
-    assert.deepEqual(hidden(), [false, false]);
-    if (chosen) {
-      p.key(p.input, 'ArrowDown');
-    }
-    p.tick(200);
-    p.asked[0].answer();
-    await settle();
-    assert.deepEqual(hidden(), [true, !chosen]);
-    assert.equal(p.input.attributes['aria-activedescendant'], chosen ? 'option-1' : 'hp-palette-person-0');
-  }
+// What the list shows from top to bottom, once the people are in.
+const order = async (names, people, query, before = () => {}) => {
+  const p = openPeople(() => people.map(([name, starts], index) => ({ name, starts, detail: null, href: `/person/${index}` })), names);
+  p.type(query);
+  before(p);
+  p.tick(200);
+  p.asked[0].answer();
+  await settle();
+  const rows = p.list.children.filter(row => !row.hidden).map(row => row.children[0]);
+  const name = row => row.dataset.hpName ?? row.querySelector('.hp-palette-name').textContent;
+  return { shown: rows.map(name), active: name(rows.find(row => row.id === p.input.attributes['aria-activedescendant'])) };
+};
+
+test('pages and people in one order: starting with it, then containing it, then only its letters', async () => {
+  assert.deepEqual(await order(['Malibu dashboard', 'Alice tools'], [['Alicia Example', true]], 'ali'),
+    { shown: ['Alice tools', 'Alicia Example', 'Malibu dashboard'], active: 'Alice tools' });
+  assert.deepEqual(await order(['A long list', 'Malibu dashboard', 'Alice tools'], [['Alicia Example', true], ['Rosalind Example', false]], 'ali'),
+    { shown: ['Alice tools', 'Alicia Example', 'Malibu dashboard', 'Rosalind Example', 'A long list'], active: 'Alice tools' });
+  assert.deepEqual(await order(['A long list', 'Malibu dashboard'], [['Alicia Example', true]], 'ali'),
+    { shown: ['Alicia Example', 'Malibu dashboard', 'A long list'], active: 'Alicia Example' });
 });
 
-test('a person whose name starts with it goes before a row that only has it in the middle, not before one that starts with it', async () => {
-  for (const [query, first] of [['lph', true], ['alp', false]]) {
-    const p = openPeople(() => [{ name: `${query}ie Example`, detail: null, href: '/person/1' }]);
-    p.type(query);
-    p.tick(200);
-    p.asked[0].answer();
-    await settle();
-    assert.equal(p.input.attributes['aria-activedescendant'], first ? 'hp-palette-person-0' : 'option-0');
-    assert.equal(p.list.children.findIndex(row => row.children[0].href) < p.list.children.indexOf(p.options[0].parentElement), first);
-  }
+test('people never go above a row that was chosen or has the mouse on it', async () => {
+  const names = ['Malibu dashboard', 'Alice tools', 'Mali guide'];
+  const found = [['Alicia Example', true]];
+  assert.deepEqual(await order(names, found, 'ali', p => p.key(p.input, 'ArrowDown')),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Malibu dashboard' });
+  assert.deepEqual(await order(names, found, 'ali', p => { p.list.querySelector = selector => selector.endsWith(':hover') ? p.options[0] : null; }),
+    { shown: ['Alice tools', 'Malibu dashboard', 'Alicia Example', 'Mali guide'], active: 'Alice tools' });
 });
 
 test('without the template nobody is asked for', () => {

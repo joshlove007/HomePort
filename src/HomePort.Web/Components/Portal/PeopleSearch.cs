@@ -23,7 +23,8 @@ internal static class PeopleSearch
 
     internal sealed record Question(string? Query);
 
-    internal sealed record Hit(string Name, string? Detail, string Href);
+    /// <param name="Starts">A name, or a word in one, starts with what was typed: js/palette.js puts them before pages that only contain it.</param>
+    internal sealed record Hit(string Name, string? Detail, string Href, bool Starts);
 
     /// <summary>Where a hit leads: the Users page, which opens that person over its list.</summary>
     public static string Href(int userId) => $"/admin/users?person={userId}";
@@ -60,8 +61,8 @@ internal static class PeopleSearch
                 .OrderBy(p => p.Rank).ThenBy(p => string.IsNullOrWhiteSpace(p.Person.DisplayName) ? p.Person.Username : p.Person.DisplayName, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Person.Id)
                 .Take(MaxResults)
                 .Select(p => string.IsNullOrWhiteSpace(p.Person.DisplayName)
-                    ? new Hit(p.Person.Username, p.Person.Email, Href(p.Person.Id))
-                    : new Hit(p.Person.DisplayName, p.Person.Username, Href(p.Person.Id))),
+                    ? new Hit(p.Person.Username, p.Person.Email, Href(p.Person.Id), p.Rank <= 2)
+                    : new Hit(p.Person.DisplayName, p.Person.Username, Href(p.Person.Id), p.Rank <= 2)),
         ];
     }
 

@@ -937,7 +937,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Once two letters are typed, Co-Admins
   and up also find people (`Components/Portal/PeopleSearch.cs`, asked by palette.js after a 200 ms pause, only from
   HomePort's own database); a hit is `/admin/users?person=<id>`, which opens them over the Users
-  list. No single-key shortcut such as `/`
+  list. Order: pages that start with it, people whose name does, pages that only contain it, other people, loose
+  matches; nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
   between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside

@@ -53,9 +53,8 @@
         </ul>
         @if (Entries.Any(entry => entry.AdminPage))
         {
-            <template data-hp-people="@PeopleSearch.Path">
+            <template data-hp-people="@PeopleSearch.Path" data-hp-people-label="@_text["People"]">
                 <ul>
-                    <li class="hp-palette-group" role="presentation">@_text["People"]</li>
                     <li role="presentation">
                         <a class="hp-palette-option" role="option" aria-selected="false" tabindex="-1" lang="und">
                             <span class="hp-palette-glyph">@HomePortHeader.Svg(Icons.Material.Filled.Person)</span>

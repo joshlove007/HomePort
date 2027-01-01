@@ -124,10 +124,9 @@
   };
 
   // --- People (Components/Portal/PeopleSearch.cs) --------------------------------------------------------------------
-  // For Co-Admins and up, who get the template: asked of HomePort only, after a 200 ms pause. They show after HomePort's own
-  // rows and before what docked apps find; or first, when a person's name starts with what was typed and no row of
-  // HomePort's own does as much. Rows that only have the letters somewhere give way to a person who was found,
-  // except the one somebody chose.
+  // For Co-Admins and up, who get the template: asked of HomePort only, after a 200 ms pause. One order for them and
+  // HomePort's own rows: pages that start with what was typed (or a word in them does), people whose name does, pages that
+  // only contain it, the other people, and last the rows that only have its letters somewhere. Docked apps' finds follow.
   const template = palette.querySelector('template[data-hp-people]');
   let asking = null;
   let pause = 0;
@@ -143,26 +142,29 @@
   };
 
   const showPeople = (found, query) => {
-    const [heading, sample] = template.content.querySelectorAll('li');
-    people = [heading.cloneNode(true), ...found.map((person, index) => {
-      const row = sample.cloneNode(true);
-      const option = row.querySelector('a');
+    const sample = template.content.querySelector('li');
+    const list = palette.querySelector('[role="listbox"]');
+    const row = (person, index) => {
+      const item = sample.cloneNode(true);
+      const option = item.querySelector('a');
       option.id = `hp-palette-person-${index}`;
       option.href = person.href;
       option.querySelector('.hp-palette-name').textContent = person.name;
-      option.querySelector('.hp-palette-detail').textContent = person.detail ?? '';
-      return row;
-    })];
-    const list = palette.querySelector('[role="listbox"]');
-    const own = Math.min(...entries.map(entry => score(entry, query)).filter(rank => rank > 0));
-    const first = !chosen && own > 2 && found.some(person => score({ name: fold(person.name), detail: '' }, query) <= 2 && score({ name: fold(person.name), detail: '' }, query) > 0);
-    entries.filter(entry => score(entry, query) === 5 && !(chosen && entry.option === active)).forEach(entry => {
-      entry.option.parentElement.hidden = true;
-    });
-    const before = first ? list.firstElementChild : list.querySelector('li[data-hp-dock-row]');
-    people.forEach(row => list.insertBefore(row, before));
-    if (first) {
-      setActive(people[1].querySelector('a'));
+      option.querySelector('.hp-palette-detail').textContent = [template.dataset.hpPeopleLabel, person.detail].filter(Boolean).join(' \u00b7 ');
+      return { item, starts: person.starts };
+    };
+    const shown = [...list.children];
+    const ranks = new Map(entries.filter(entry => !entry.option.parentElement.hidden).map(entry => [entry.option.parentElement, score(entry, query)]));
+    // Nothing above a row that somebody chose, or has the mouse on, is added to: it would move away under them.
+    const kept = (chosen ? active : list.querySelector('[role="option"]:hover'))?.parentElement;
+    const from = shown.indexOf(kept) + 1;
+    const after = rank => shown.find((item, index) => index >= from && ((ranks.get(item) ?? 0) > rank || (!kept || ranks.has(kept)) && item.dataset.hpDockRow !== undefined)) ?? null;
+    const places = [after(2), after(4)];
+    const rows = found.map(row);
+    rows.forEach(({ item, starts }) => list.insertBefore(item, places[starts ? 0 : 1]));
+    people = rows.map(({ item }) => item);
+    if (!chosen) {
+      setActive(visible()[0] ?? null);
     }
     document.dispatchEvent(new CustomEvent('hp:paletterows'));
   };
