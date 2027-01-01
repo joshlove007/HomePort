@@ -245,7 +245,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             var idToken = StringOf(json, "id_token");
             if (string.IsNullOrEmpty(idToken))
             {
-                throw new OidcSignInException($"{provider} sent no ID token, so HomePort can't tell who you are. Ask an Admin to check that the scopes in the single sign-on settings include openid.");
+                throw new OidcSignInException($"{provider} sent no ID token, so HomePort can't tell who you are. Ask an Admin to check that the scopes in the single sign-on settings include openid.") { StopsEverybody = true };
             }
 
             return new OidcTokens(idToken, StringOf(json, "access_token"));

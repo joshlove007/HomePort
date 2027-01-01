@@ -78,10 +78,11 @@ public sealed class OidcErrorTests : IDisposable
     [Fact]
     public void The_log_gets_one_short_line()
     {
-        var line = OidcErrors.ForLog("server_error", "first\r\nsecond\u2028third" + new string('x', 1000));
+        var line = OidcErrors.ForLog("server_error", "first\r\nsecond\u2028third\u202E" + new string('x', 1000));
 
-        Assert.StartsWith("server_error: first  second third", line, StringComparison.Ordinal);
-        Assert.Equal(300, line.Length);
+        Assert.StartsWith("server_error: first second third", line, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u202E', line);
+        Assert.InRange(line.Length, 200, 300);
     }
 
     [Fact]
@@ -115,6 +116,72 @@ public sealed class OidcErrorTests : IDisposable
 
         Assert.Equal(setUp, page.Contains("Set it up in SHIP", StringComparison.Ordinal));
         Assert.Equal(!setUp, page.Contains("Sign-in was cancelled or denied.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("server_error", true)]
+    [InlineData("invalid_client", true)]
+    [InlineData("invalid_grant", false)]
+    [InlineData("unmet_authentication_requirements", false)]
+    [InlineData("access_denied", false)]
+    public void Only_what_stops_everybody_counts_as_that(string code, bool everybody)
+    {
+        Assert.Equal(everybody, OidcErrors.ForAuthorizeError(code, null, "SHIP", ship: true).StopsEverybody);
+        Assert.Equal(everybody, OidcErrors.ForTokenError(code, null, [], false, "SHIP").StopsEverybody);
+    }
+
+    [Theory]
+    // Microsoft's codes in a link somebody made up, or from another provider.
+    [InlineData("entra", false, false)]
+    [InlineData("ship", true, false)]
+    [InlineData("entra", true, true)]
+    public async Task Microsofts_codes_only_count_from_entra_in_a_sign_in_started_here(string provider, bool started, bool counts)
+    {
+        await _test.ConfigureAsync(provider);
+        const string description = "AADSTS7000222: expired";
+        using var client = _test.Client();
+        using var response = await client.GetAsync(
+            started ? Callback(provider, await OidcTestApp.StartAsync(client, provider), "x", description) : new Uri($"/api/v2/oidc/{provider}/callback?error=x&error_description={Uri.EscapeDataString(description)}", UriKind.Relative), Ct);
+
+        Assert.Equal(counts, (await response.Content.ReadAsStringAsync(Ct)).Contains("client secret has expired", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_provider_without_a_name_reads_as_a_sentence()
+    {
+        using var client = _test.Client();
+
+        var page = await client.GetStringAsync(new Uri("/api/v2/oidc/nobody/callback?error=server_error", UriKind.Relative), Ct);
+
+        Assert.Contains("look in the identity provider", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("text/html,application/xhtml+xml", true)]
+    [InlineData("application/json", false)]
+    public async Task A_provider_that_cant_be_reached_shows_a_browser_a_page(string accept, bool page)
+    {
+        _test.Idp.DiscoveryDown = true;
+        await _test.ConfigureAsync("ship");
+        using var client = _test.Client();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/oidc/ship/authorize?rd=%2Faccount", UriKind.Relative));
+        request.Headers.Add("Accept", accept);
+
+        using var response = await client.SendAsync(request, Ct);
+
+        var body = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(page ? HttpStatusCode.OK : HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(page, body.Contains("SHIP can't be reached right now. Try again in a moment.", StringComparison.Ordinal));
+        Assert.Equal(page, body.Contains("href=\"/api/v2/oidc/ship/authorize?rd=%2Faccount\">Try again", StringComparison.Ordinal));
+        Assert.Equal(!page, body.Contains("Failed to generate authorization URL", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, "sign in again")]
+    [InlineData(true, "try again")]
+    public void Linking_an_account_isnt_called_signing_in(bool linking, string words)
+    {
+        Assert.Contains("come back here and " + words, OidcAssurance.NoSecondStepInShip("SHIP", canOpen: true, linking), StringComparison.Ordinal);
     }
 
     private async Task<string> AnswerAsync(string provider, string error, string? description)

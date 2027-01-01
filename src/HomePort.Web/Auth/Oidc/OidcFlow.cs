@@ -190,7 +190,7 @@ internal static partial class OidcFlow
             // SHIP wants one itself, the only time it gives a reason.
             var noSecondStep = firstUse && query["error"] == "access_denied" &&
                                (pending is { Retried: true, LinkTicket: null } || !string.IsNullOrWhiteSpace(query["error_description"]));
-            throw await OidcRefusals.ForAnswerAsync(http, providerId, noSecondStep, firstUse ? pending!.ReturnUrl : null);
+            throw await OidcRefusals.ForAnswerAsync(http, providerId, noSecondStep, firstUse ? pending : null);
         }
 
         if (code.Length == 0 || state.Length == 0)
@@ -528,7 +528,7 @@ internal static partial class OidcFlow
         }
         catch (OidcConfigurationException exception)
         {
-            throw new OidcSignInException(exception.Message);
+            throw new OidcSignInException(exception.Message) { StopsEverybody = true };
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
@@ -537,7 +537,7 @@ internal static partial class OidcFlow
 
         if (discovery.MissingField() is { } missing)
         {
-            throw new OidcSignInException($"Discovery document missing: {missing}");
+            throw new OidcSignInException($"Discovery document missing: {missing}") { StopsEverybody = true };
         }
 
         var clientId = provider.ClientId.Trim();

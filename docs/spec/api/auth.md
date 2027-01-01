@@ -229,7 +229,7 @@ HomePort may use any state store but must survive the cross-site top-level redir
 * **Auth:** none.
 * Errors (JSON envelope): `oidcEnabled` false -> **403** `"OIDC is not enabled"`; provider not enabled
   -> **404** `"Provider not enabled: <p>"`; discovery/authorization endpoint unavailable -> **500**
-  `"Failed to generate authorization URL"`.
+  `"Failed to generate authorization URL"`, or the HTML error page (HTTP 200) when the caller accepts `text/html`.
 * Success: **302** to the IdP `authorization_endpoint` with query: `response_type=code`, `client_id`,
   `redirect_uri` (= `<organizr base URL>api/v2/oidc/<provider>/callback`), `scope` (config scopes with
   commas turned into spaces), `state` (32 hex chars), `nonce` (32 hex chars), `code_challenge`

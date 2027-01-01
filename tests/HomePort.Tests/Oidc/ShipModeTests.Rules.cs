@@ -448,6 +448,11 @@ public sealed partial class ShipModeTests
         using var down = await ErrorAsync(client, await StartConfirmAsync(), "temporarily_unavailable");
         Assert.Contains("confirm=down", down.Headers.Location!.OriginalString, StringComparison.Ordinal);
 
+        _test.Idp.TokenError = (HttpStatusCode.ServiceUnavailable, "oops");
+        using var later = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=down", later.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        _test.Idp.TokenError = null;
+
         using var denied = await DeniedAsync(client, await StartConfirmAsync(), reason);
         Assert.Contains(result, denied.Headers.Location!.OriginalString, StringComparison.Ordinal);
 
@@ -533,6 +538,14 @@ public sealed partial class ShipModeTests
 
         Assert.Contains("SHIP can't reach the directory right now. Try again in a moment.", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/signin/local\"", page, StringComparison.Ordinal);
+
+        // The same when SHIP's token address is what fails, or SHIP no longer takes HomePort's secret.
+        foreach (var (status, body) in new[] { (HttpStatusCode.ServiceUnavailable, "oops"), (HttpStatusCode.Unauthorized, """{"error":"invalid_client"}""") })
+        {
+            _test.Idp.TokenError = (status, body);
+            using var later = await BackAsync(client, await OidcTestApp.StartAsync(client, OidcPresets.Ship));
+            Assert.Contains("href=\"/signin/local\"", await later.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
 
         // Turned away by SHIP: not something the Local account is for.
         using var denied = await ErrorAsync(client, await OidcTestApp.StartAsync(client, OidcPresets.Ship), "access_denied");

@@ -16,7 +16,8 @@ internal static class OidcRefusals
     /// browser started; only the log has it.
     /// </summary>
     /// <param name="noSecondStep">From SHIP, this refusal is about a missing second step.</param>
-    public static async Task<OidcSignInException> ForAnswerAsync(HttpContext http, string providerId, bool noSecondStep, string? returnUrl)
+    /// <param name="started">The sign-in this browser started and this answers, or null: anybody can make up a link here.</param>
+    public static async Task<OidcSignInException> ForAnswerAsync(HttpContext http, string providerId, bool noSecondStep, OidcPending? started)
     {
         string error = http.Request.Query["error"].ToString(), description = http.Request.Query["error_description"].ToString();
         var said = OidcErrors.ForLog(error, description);
@@ -24,7 +25,7 @@ internal static class OidcRefusals
         var config = await OidcConfig.LoadAsync(store, http.RequestAborted);
         if (!config.IsUsable(providerId) || OidcPresets.Find(providerId) is not { } preset)
         {
-            return new(OidcErrors.ForAuthorizeError(error, description, "The identity provider"), said);
+            return new(OidcErrors.ForAuthorizeError(error, null, OidcErrors.Unnamed), said);
         }
 
         var provider = config.GetProvider(providerId);
@@ -32,20 +33,26 @@ internal static class OidcRefusals
         if (isShip && noSecondStep)
         {
             var setUp = await SetUpInShipAsync(http, preset, provider, name);
-            return new(OidcAssurance.NoSecondStepInShip(name, canOpen: setUp is not null))
+            return new(OidcAssurance.NoSecondStepInShip(name, canOpen: setUp is not null, linking: started?.LinkUserId is not null))
             {
                 ProviderSaid = said,
                 SetUp = setUp,
-                SignInAgain = StartAgain(http, providerId, returnUrl),
+                SignInAgain = StartAgain(providerId, started?.ReturnUrl),
             };
         }
 
-        return new(OidcErrors.ForAuthorizeError(error, description, name, isShip), said)
-        {
-            // While HomePort follows SHIP it's the only other way in. Not for what's up to the person themselves.
-            OffersLocalAccount = error is not ("access_denied" or "login_required" or "interaction_required" or "account_selection_required" or "consent_required") &&
-                                 await ShipMode.IsOnAsync(http.RequestServices.GetRequiredService<HomePortDb>(), http.RequestAborted),
-        };
+        return new(OidcErrors.ForAuthorizeError(error, preset.IsEntra && started is not null ? description : null, name, isShip), said);
+    }
+
+    /// <summary>A sign-in couldn't even start: the provider didn't answer, or its address is set up wrong.</summary>
+    public static async Task<OidcSignInException> ForStartAsync(HttpContext http, string providerId, Exception cause, string? returnUrl)
+    {
+        var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
+        var (_, name) = await NameAsync(http, config, OidcPresets.Find(providerId)!, config.GetProvider(providerId));
+        var problem = cause is OidcConfigurationException
+            ? new OidcProblem(cause.Message)
+            : new OidcProblem($"{name} can't be reached right now. Try again in a moment.", $"Check that {name} is running and that HomePort's server can reach it.");
+        return new OidcProviderUnreachableException(problem, null) { SignInAgain = StartAgain(providerId, returnUrl) };
     }
 
     /// <summary>A second step is required and nothing could prove one.</summary>
@@ -58,7 +65,7 @@ internal static class OidcRefusals
         return new(OidcAssurance.RefusalMessage(provider, name, followsShip))
         {
             SetUp = setUp,
-            SignInAgain = setUp is null ? null : StartAgain(http, preset.Id, returnUrl),
+            SignInAgain = setUp is null ? null : StartAgain(preset.Id, returnUrl),
         };
     }
 
@@ -85,7 +92,7 @@ internal static class OidcRefusals
     }
 
     // Straight back to the provider, and on to the page they were after.
-    private static string StartAgain(HttpContext http, string providerId, string? returnUrl)
+    private static string StartAgain(string providerId, string? returnUrl)
     {
         var start = OidcFlow.AuthorizePath(providerId);
         return OidcFlow.IsLocalPath(returnUrl) ? QueryHelpers.AddQueryString(start, AuthSetup.ReturnUrlParameter, returnUrl!) : start;

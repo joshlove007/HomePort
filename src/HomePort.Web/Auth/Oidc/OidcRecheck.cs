@@ -187,7 +187,8 @@ internal static partial class OidcRecheck
         }
         catch (OidcSignInException exception)
         {
-            return await EndAsync(http, providerId, sessionId, userId, exception.Message, returnUrl);
+            LogRefused(Logger(http), providerId, exception.LogText);
+            return await EndAsync(http, providerId, sessionId, userId, exception.ProviderSaid is { Length: > 0 } said ? $"the provider answered {said}" : exception.Message, returnUrl);
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -304,6 +305,9 @@ internal static partial class OidcRecheck
 
     [LoggerMessage(EventId = 415, Level = LogLevel.Information, Message = "OIDC: the re-check with {Provider} ended a session of user {UserId}")]
     private static partial void LogEnded(ILogger logger, string provider, int userId);
+
+    [LoggerMessage(EventId = 421, Level = LogLevel.Warning, Message = "OIDC: the re-check with {Provider} was refused: {Reason}")]
+    private static partial void LogRefused(ILogger logger, string provider, string reason);
 }
 
 /// <summary>When each session's last re-check started, so one that didn't come back isn't started again on every page load.</summary>

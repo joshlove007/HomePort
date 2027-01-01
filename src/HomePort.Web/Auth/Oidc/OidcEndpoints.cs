@@ -98,6 +98,12 @@ internal static partial class OidcEndpoints
         catch (Exception exception) when (IsProviderFailure(exception))
         {
             LogStartFailed(Logger(http), exception, provider);
+            // Somebody who clicked "Sign in with ..." gets a page; Organizr's own clients get its JSON.
+            if (http.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase))
+            {
+                return OidcErrors.Page(await OidcRefusals.ForStartAsync(http, provider, exception, rd));
+            }
+
             return OrganizrResponse.Error("Failed to generate authorization URL", StatusCodes.Status500InternalServerError);
         }
     }

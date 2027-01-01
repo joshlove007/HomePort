@@ -406,7 +406,8 @@ reads again, up to three times.
   Somebody who has no second step in SHIP either gets a page with two buttons: **Set it up in SHIP** opens their profile
   on SHIP's saved address in a new tab (by itself, so "Always open SHIP inside HomePort" doesn't send them back), and
   **Sign in again** goes on to the page they were after.
-- When SHIP says it can't reach its directory, the sign-in page says that and links to the Local account.
+- When SHIP can't be reached, can't reach its directory or doesn't accept HomePort, the page says so and links to the
+  Local account.
 - A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
   names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.
 - When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.

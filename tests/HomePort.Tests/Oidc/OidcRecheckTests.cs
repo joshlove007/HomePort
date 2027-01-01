@@ -203,6 +203,21 @@ public sealed class OidcRecheckTests : IDisposable
         Assert.False((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
     }
 
+    [Fact]
+    public async Task What_the_provider_said_about_a_refused_re_check_is_kept()
+    {
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        _test.Idp.TokenError = (HttpStatusCode.BadRequest, """{"error":"invalid_grant","error_description":"The account\r\nwas moved."}""");
+        (await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}")).Dispose();
+
+        var detail = await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "signout.oidc-recheck").Select(a => a.Detail).SingleAsync(Ct));
+        Assert.Contains("(the provider answered invalid_grant: The account was moved.)", detail, StringComparison.Ordinal);
+        Assert.Contains(_test.Logs.Entries, entry => entry.Message.Contains("The account was moved.", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

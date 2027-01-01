@@ -124,7 +124,7 @@ internal static partial class OidcConfirm
             or OidcConfigurationException or TaskCanceledException && !http.RequestAborted.IsCancellationRequested)
         {
             LogFailed(Logger(http), providerId, exception.Message);
-            return Back(returnUrl, "failed");
+            return Back(returnUrl, exception is HttpRequestException or TaskCanceledException or OidcProviderUnreachableException ? "down" : "failed");
         }
     }
 
@@ -174,7 +174,7 @@ internal static partial class OidcConfirm
         catch (OidcSignInException exception)
         {
             LogFailed(Logger(http), providerId, exception.LogText);
-            return Back(returnUrl, "failed");
+            return Back(returnUrl, exception is OidcProviderUnreachableException ? "down" : "failed");
         }
 
         await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
