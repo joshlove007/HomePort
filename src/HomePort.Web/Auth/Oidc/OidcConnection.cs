@@ -113,7 +113,9 @@ internal sealed record OidcSnapshot(OidcConfig Config, string Connection, string
             var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
             var provider = config.GetProvider(providerId);
             var file = string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? null : provider.ClientSecretFile.Trim();
-            var secret = provider.IsPublicClient ? null
+            // Only when it's sent: a file that doesn't answer mustn't hold up a sign-in that goes without it.
+            var unused = provider.IsPublicClient || (OidcPresets.Find(providerId) is { IsEntra: true } && provider.UsesCertificate);
+            var secret = unused ? null
                 : await services.GetRequiredService<SecretStore>().ResolveAsync(OidcProviderSettings.SecretName(providerId), file, cancellationToken);
             return new OidcSnapshot(config, OidcConnection.IdOf(provider), secret);
         }, cancellationToken);
