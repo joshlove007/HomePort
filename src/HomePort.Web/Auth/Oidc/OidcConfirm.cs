@@ -58,6 +58,7 @@ internal static partial class OidcConfirm
         "stale" => "Your provider didn't ask you to sign in again. Try once more.",
         "clock" => "Your provider's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.",
         "cancelled" => "Confirming was cancelled.",
+        "down" => "Your provider can't do this right now. Try again in a moment.",
         "unavailable" => "That sign-in can't confirm this.",
         "expired" => "Confirming took longer than 10 minutes. Try again.",
         _ => "Confirming didn't work. Try again.",
@@ -123,7 +124,7 @@ internal static partial class OidcConfirm
             or OidcConfigurationException or TaskCanceledException && !http.RequestAborted.IsCancellationRequested)
         {
             LogFailed(Logger(http), providerId, exception.Message);
-            return Back(returnUrl, "failed");
+            return Back(returnUrl, exception is OidcProviderUnreachableException || OidcErrors.NoAnswer(exception, OidcSender.Unknown) is OidcProviderUnreachableException ? "down" : "failed");
         }
     }
 
@@ -147,28 +148,33 @@ internal static partial class OidcConfirm
         }
 
         var db = services.GetRequiredService<HomePortDb>();
-        // SHIP says why: this person has no second step there. Without a reason they just went back.
-        if (secondStep && query["error"] == "access_denied" && !string.IsNullOrWhiteSpace(query["error_description"]) && (await ShipDirectory.ShipMode.ProviderIdsAsync(db, cancellationToken)).Contains(providerId))
+        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var provider = config.GetProvider(providerId);
+        var preset = OidcPresets.Find(providerId)!;
+        if (query["error"].ToString() is { Length: > 0 } error)
         {
-            return Back(returnUrl, "mfa");
+            var refused = OidcErrors.Answered(OidcErrorPlace.Callback, await OidcRefusals.WhoAsync(http, config, preset, provider), error, query["error_description"]);
+            LogFailed(Logger(http), providerId, refused.LogText);
+            // SHIP says why: this person has no second step there. Without a reason they just went back.
+            var noSecondStep = secondStep && error == "access_denied" && !string.IsNullOrWhiteSpace(query["error_description"]) &&
+                               (await ShipDirectory.ShipMode.ProviderIdsAsync(db, cancellationToken)).Contains(providerId);
+            return Back(returnUrl, noSecondStep ? "mfa" : refused is OidcProviderUnreachableException ? "down" : refused.StopsEverybody ? "failed" : "cancelled");
         }
 
-        if (query["error"].ToString().Length > 0 || query["code"].ToString() is not { Length: > 0 } code)
+        if (query["code"].ToString() is not { Length: > 0 } code)
         {
             return Back(returnUrl, "cancelled");
         }
 
-        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
-        var provider = config.GetProvider(providerId);
         OidcFlow.Redeemed redeemed;
         try
         {
-            redeemed = await OidcFlow.RedeemAsync(http, config, OidcPresets.Find(providerId)!, provider, pending, code);
+            redeemed = await OidcFlow.RedeemAsync(http, config, preset, provider, pending, code);
         }
         catch (OidcSignInException exception)
         {
-            LogFailed(Logger(http), providerId, exception.Message);
-            return Back(returnUrl, "failed");
+            LogFailed(Logger(http), providerId, exception.LogText);
+            return Back(returnUrl, exception is OidcProviderUnreachableException ? "down" : "failed");
         }
 
         await ShipDirectory.ShipMode.UseSecondStepAcrAsync(db, providerId, provider, cancellationToken);
@@ -197,7 +203,6 @@ internal static partial class OidcConfirm
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, OidcAssurance.ByProvider, null, now.UtcDateTime);
         var started = DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs);
-        var preset = OidcPresets.Find(providerId)!;
         var times = services.GetRequiredService<OidcSignInTimes>();
         // A provider that reports auth_time must show the person signed in just now, not an older sign-in replayed. SHIP always
         // reports it, so the one HomePort follows has to; others may leave it out.

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.DirectoryGroups;
@@ -21,6 +22,9 @@ public sealed partial class ShipModeTests
 {
     private const string MfaAcr = "mfa";
 
+    // By itself, so "Always open SHIP inside HomePort" doesn't send them back.
+    private const string SecurityPage = FakeIdp.Issuer + "/me?dock_standalone=1#authenticator";
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -40,6 +44,7 @@ public sealed partial class ShipModeTests
         using var second = await BackAsync(client, first.Headers.Location);
         var page = WebUtility.HtmlDecode(await second.Content.ReadAsStringAsync(Ct));
         Assert.Contains("Set it up in SHIP", page, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{SecurityPage}\" target=\"_blank\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain("Sign in another way", page, StringComparison.Ordinal);
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
 
@@ -213,7 +218,8 @@ public sealed partial class ShipModeTests
         Assert.Equal(clock, page.Contains("check the clock on both servers", StringComparison.Ordinal));
         Assert.Equal(fault, await TimeFaultAsync());
         Assert.Equal(clock, await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == "signin.oidc-refused" && a.Detail!.Contains(note), Ct)));
-        Assert.Equal(answer == "SHIP says no", page.Contains("SHIP says: \"Set up <two-step> first.\"", StringComparison.Ordinal));
+        // SHIP's reason came in the address, so it stays off the page.
+        Assert.DoesNotContain("two-step", page, StringComparison.Ordinal);
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
         if (answer == "turned off meanwhile")
         {
@@ -400,8 +406,14 @@ public sealed partial class ShipModeTests
         var raw = await denied.Content.ReadAsStringAsync(Ct);
         Assert.DoesNotContain("<first>", raw, StringComparison.Ordinal);
         var page = WebUtility.HtmlDecode(raw);
-        Assert.Contains("set it up in your account there", page, StringComparison.Ordinal);
-        Assert.Equal(reason is not null, page.Contains($"SHIP says: \"{reason}\"", StringComparison.Ordinal));
+        Assert.Contains("Set up an authenticator app in SHIP", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("<first>", page, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{SecurityPage}\" target=\"_blank\"", page, StringComparison.Ordinal);
+        // And back in afterwards, straight from the same page.
+        var again = SignInAgain().Match(page);
+        Assert.True(again.Success);
+        using var restarted = await client.GetAsync(new Uri(again.Groups["url"].Value, UriKind.Relative), Ct);
+        Assert.StartsWith(FakeIdp.Issuer, restarted.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
 
         // Cancelling an ordinary sign-in still says just that.
@@ -432,6 +444,19 @@ public sealed partial class ShipModeTests
             Assert.Equal("mfa", QueryHelpers.ParseQuery(start.Headers.Location!.Query)["acr_values"].ToString());
             return start.Headers.Location;
         }
+
+        using var down = await ErrorAsync(client, await StartConfirmAsync(), "temporarily_unavailable");
+        Assert.Contains("confirm=down", down.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Contains(_test.Logs.Entries, entry => entry.Category.EndsWith(nameof(OidcConfirm), StringComparison.Ordinal) && entry.Message.Contains("(The provider sent: temporarily_unavailable", StringComparison.Ordinal));
+
+        // Nobody cancelled this one.
+        using var refused = await ErrorAsync(client, await StartConfirmAsync(), "invalid_client");
+        Assert.Contains("confirm=failed", refused.Headers.Location!.OriginalString, StringComparison.Ordinal);
+
+        _test.Idp.TokenError = (HttpStatusCode.ServiceUnavailable, "oops");
+        using var later = await BackAsync(client, await StartConfirmAsync());
+        Assert.Contains("confirm=down", later.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        _test.Idp.TokenError = null;
 
         using var denied = await DeniedAsync(client, await StartConfirmAsync(), reason);
         Assert.Contains(result, denied.Headers.Location!.OriginalString, StringComparison.Ordinal);
@@ -504,6 +529,39 @@ public sealed partial class ShipModeTests
         var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(OidcPresets.Ship), Ct);
         return await OidcSignInTimes.FaultAsync(store, OidcPresets.Find(OidcPresets.Ship)!, provider, Ct);
     }
+
+    [Fact]
+    public async Task While_ships_directory_is_down_the_page_says_so_and_offers_the_local_account()
+    {
+        var id = Ship.Person("alex");
+        await _test.AddUserAsync("alex", GroupLevels.Admin, change: u => u.DirectoryObjectId = id);
+        await StartAsync();
+        using var client = _test.Client();
+
+        using var down = await ErrorAsync(client, await OidcTestApp.StartAsync(client, OidcPresets.Ship), "temporarily_unavailable");
+        var page = WebUtility.HtmlDecode(await down.Content.ReadAsStringAsync(Ct));
+
+        Assert.Contains("SHIP can't reach the directory right now. Try again in a moment.", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/signin/local\"", page, StringComparison.Ordinal);
+
+        // The same when SHIP's token address is what fails, or SHIP no longer takes HomePort's secret.
+        foreach (var (status, body) in new[] { (HttpStatusCode.ServiceUnavailable, "oops"), (HttpStatusCode.Unauthorized, """{"error":"invalid_client"}""") })
+        {
+            _test.Idp.TokenError = (status, body);
+            using var later = await BackAsync(client, await OidcTestApp.StartAsync(client, OidcPresets.Ship));
+            Assert.Contains("href=\"/signin/local\"", await later.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+
+        // Turned away by SHIP: not something the Local account is for.
+        using var denied = await ErrorAsync(client, await OidcTestApp.StartAsync(client, OidcPresets.Ship), "access_denied");
+        Assert.DoesNotContain("/signin/local", await denied.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    private static async Task<HttpResponseMessage> ErrorAsync(HttpClient client, Uri authorize, string error) =>
+        await client.GetAsync(new Uri($"/api/v2/oidc/ship/callback?error={error}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
+
+    [GeneratedRegex("""href="(?<url>/api/v2/oidc/ship/authorize[^"]*)">Sign in again""")]
+    private static partial Regex SignInAgain();
 
     private static async Task<HttpResponseMessage> DeniedAsync(HttpClient client, Uri authorize, string? reason) =>
         await client.GetAsync(new Uri($"/api/v2/oidc/ship/callback?error=access_denied{(reason is null ? null : $"&error_description={Uri.EscapeDataString(reason)}")}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
