@@ -122,6 +122,57 @@ public sealed class SecondStepNotNowTests : IDisposable
         Assert.Null(await OwnerAsync(user));
     }
 
+    private const string Whole = """{"issuer":"ISSUER","authorization_endpoint":"https://idp.test/a","token_endpoint":"https://idp.test/t","jwks_uri":"https://idp.test/k"}""";
+
+    /// <summary>Only a whole document for this address says whose the provider is. Anything else says nothing.</summary>
+    [Theory]
+    [InlineData("error", 503, "{}")]
+    [InlineData("redirect not followed", 302, "")]
+    [InlineData("empty", 200, "")]
+    [InlineData("html", 200, "<html>Sign in to the network</html>")]
+    [InlineData("null", 200, "null")]
+    [InlineData("list", 200, "[]")]
+    [InlineData("cut off", 200, """{"issuer":"https://login.micro""")]
+    [InlineData("no issuer", 200, """{"error":"bad gateway"}""")]
+    [InlineData("only an issuer", 200, """{"issuer":"https://login.microsoftonline.com/0a1b2c3d-0000-4000-8000-00000000ffff/v2.0"}""")]
+    [InlineData("empty issuer", 200, Whole, "")]
+    [InlineData("blank issuer", 200, Whole, "  ")]
+    [InlineData("malformed issuer", 200, Whole, "not an address")]
+    [InlineData("issuer template", 200, Whole, "https://login.microsoftonline.com/{tenantid}/v2.0")]
+    [InlineData("issuer that's a number", 200, """{"issuer":42}""")]
+    [InlineData("plain http", 200, Whole, "http://login.microsoftonline.com/0a1b2c3d-0000-4000-8000-00000000ffff/v2.0")]
+    [InlineData("somewhere else's", 200, Whole, "https://portal.example.net")]
+    [InlineData("somewhere else's, like a tenant", 200, Whole, "https://portal.example.net/0a1b2c3d-0000-4000-8000-00000000ffff/v2.0")]
+    [InlineData("odd characters", 200, Whole, TenantIssuer, "made-up")]
+    public async Task An_answer_that_isnt_the_providers_document_says_nothing(string what, int status, string body, string issuer = "", string charset = "utf-8")
+    {
+        var user = await EntraAdminAsync("contoso.example");
+        var session = await SessionAsync(user);
+        _test.Idp.DiscoveryAnswer = () =>
+        {
+            var content = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(body.Replace("ISSUER", issuer, StringComparison.Ordinal)));
+            content.Headers.TryAddWithoutValidation("Content-Type", what == "html" ? "text/html" : $"application/json; charset={charset}");
+            return new HttpResponseMessage((System.Net.HttpStatusCode)status) { Content = content };
+        };
+
+        // Read now, then from what was kept of it.
+        foreach (var kept in new[] { false, true })
+        {
+            Assert.Equal(SecondStep.NotNow, await StateAsync(user, inTransaction: kept));
+            Assert.Equal("auth.owner-second-step-unknown", (await OwnerAsync(user))?.Code);
+            Assert.All(await OffersAsync(user, session), offer => Assert.True(offer is { Password: false, Confirmed: false, Providers.Count: 0, NotNow.Count: 1 }, $"{offer}"));
+        }
+
+        // Once it was recognised, such an answer changes nothing.
+        _test.Idp.DiscoveryAnswer = null;
+        Forget();
+        Assert.Equal(SecondStep.Has, await StateAsync(user));
+        _test.Idp.DiscoveryAnswer = () => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body.Replace("ISSUER", issuer, StringComparison.Ordinal)) };
+        Forget();
+        Assert.Equal(SecondStep.Has, await StateAsync(user));
+        Assert.Equal(SecondStep.Has, await StateAsync(user, inTransaction: true));
+    }
+
     [Fact]
     public async Task Once_the_provider_answers_it_decides()
     {
@@ -158,6 +209,53 @@ public sealed class SecondStepNotNowTests : IDisposable
 
         Assert.StartsWith("This is your last way to confirm changes", error, StringComparison.Ordinal);
         Assert.True(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Changing_what_counts_as_a_second_step_is_confirmed_with_what_counted_before()
+    {
+        var user = await AdminAsync("keycloak", FakeIdp.Issuer, GroupLevels.Admin);
+        await SaveAsync("keycloak");
+        var session = await SessionAsync(user);
+        var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
+
+        async Task<AdminError?> TurnOffAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return await StepUpAdmin.SaveAsync(AdminCall.ForPage(scope.ServiceProvider, caller), new StepUpSettings { AcceptSso = false }, null, Ct);
+        }
+
+        async Task ConfirmAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await SignInProof.RememberAsync(scope.ServiceProvider, caller, "keycloak", FakeIdp.Issuer, secondStep: true, DateTime.UtcNow, forOwn: false, Ct);
+        }
+
+        Assert.Equal("stepup.needs-2fa", (await TurnOffAsync())?.Code);
+        var offer = (await OffersAsync(user, session))[1];
+        Assert.True(offer is { Password: false, Providers: [{ Id: "keycloak" }] }, $"{offer}");
+
+        // What was confirmed for the change before doesn't do again.
+        await ConfirmAsync();
+        Assert.Null(await TurnOffAsync());
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            Assert.False((await StepUp.SettingsAsync(scope.ServiceProvider, Ct)).AcceptSso);
+            Assert.Equal("stepup.needs-2fa", (await StepUpAdmin.SaveAsync(AdminCall.ForPage(scope.ServiceProvider, caller), new StepUpSettings(), null, Ct))?.Code);
+        }
+
+        // In a session from before, it isn't as if they never had one. A new one goes by what counts now.
+        await _test.WithDbAsync(db => db.Settings.Where(s => s.Name == StepUpSettings.Section).ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow), Ct));
+        foreach (var old in await OffersAsync(user, session))
+        {
+            Assert.True(old is { Password: false, Confirmed: false, Providers.Count: 0 }, $"{old}");
+            Assert.Contains("What counts as a second step was changed after you signed in", old.Missing, StringComparison.Ordinal);
+        }
+
+        await SaveAgeAsync(DateTime.UtcNow.AddHours(-1));
+        Assert.True((await OffersAsync(user, await SessionAsync(user)))[0].Password);
+
+        Assert.Equal([StepUpAdmin.WeakenAction], await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action.StartsWith("stepup.")).Select(a => a.Action).ToListAsync(Ct)));
     }
 
     [Fact]

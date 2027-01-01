@@ -607,7 +607,7 @@ A provider's second step counts only when all of these hold:
   sends that, the box says so and offers your password or a HomePort code (set one up at Account > Security);
 - you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
 
-While a provider's second step can't be used (it was changed or switched off after you signed in, or can't be reached), it's still your second
+While a provider's second step can't be used (it, or whether it counts, was changed or switched off after you signed in, or it can't be reached or doesn't answer as it should), it's still your second
 step: an Admin or Co-Admin isn't offered the password instead. HomePort says what helps: signing out and in again, or
 trying again later. A HomePort code, a recovery code and the Local account always work.
 
@@ -626,8 +626,9 @@ provider didn't say when they signed in. To close that gap, make the provider se
 A time more than 60 seconds in the future counts as none, because then one of the two clocks is wrong.
 While HomePort follows SHIP it is required: SHIP always sends it, so an answer without it confirms nothing.
 
-**Loosening the setting** (off, more hours, a group that asks less, a password where a second step was needed, or accepting
-single sign-on) always asks once, also within the hours. It's recorded as `stepup.weaken` and raises a security alert. Only
+**Loosening the setting** (off, more hours, a group that asks less, a password where a second step was needed) and
+changing whether single sign-on's second step counts, on or off, always ask once, also within the hours. You confirm with what
+counted before the change. It's recorded as `stepup.weaken` and raises a security alert. Only
 an Admin in a session can: tokens and the Organizr-compatible API can't. Restoring a backup keeps the stronger of the
 backup's choices and this install's, and says so. On the server, `admin approve-plan` can't use single sign-on: it takes a
 code, unless the setting is off, plans are set to **Don't ask**, or a password is enough for what can do most.

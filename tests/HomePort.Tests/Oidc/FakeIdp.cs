@@ -100,6 +100,9 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Other providers by their address: the discovery document there names that one as the issuer.</summary>
     public HashSet<string> Others { get; } = [];
 
+    /// <summary>What answers instead of the discovery document.</summary>
+    public Func<HttpResponseMessage>? DiscoveryAnswer { get; set; }
+
     /// <summary>The discovery document never answers.</summary>
     public bool DiscoveryHangs { get; set; }
 
@@ -158,6 +161,11 @@ internal sealed class FakeIdp : HttpMessageHandler
             if (DiscoveryHangs)
             {
                 await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            if (DiscoveryAnswer is not null)
+            {
+                return DiscoveryAnswer();
             }
 
             if (DiscoveryDown)

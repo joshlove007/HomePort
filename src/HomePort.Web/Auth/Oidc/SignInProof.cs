@@ -537,9 +537,11 @@ internal static class SignInProof
     }
 
     /// <summary>Why a linked provider can't confirm it now, and what helps.</summary>
-    public static string Words(StepUpNotNow provider) => provider.Changed
+    public static string Words(StepUpNotNow provider) => provider.Setting
+        ? $"What counts as a second step was changed after you signed in, so {provider.Name} can't confirm it's you in this session. Sign out, sign in again and come back here."
+        : provider.Changed
         ? $"{provider.Name} was changed or switched off after you signed in, so it can't confirm it's you in this session. Sign out, sign in again and come back here."
-        : $"HomePort can't reach {provider.Name} right now, so it can't confirm it's you. Try again in a few minutes.";
+        : $"HomePort can't reach {provider.Name} right now, or it doesn't answer as it should, so it can't confirm it's you. Try again in a few minutes.";
 
     /// <summary>What to tell the person who typed it.</summary>
     public static string Words(SignInProofProblem problem) => problem switch

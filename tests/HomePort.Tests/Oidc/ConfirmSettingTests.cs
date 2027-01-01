@@ -550,6 +550,45 @@ public sealed partial class ConfirmSettingTests : IDisposable
         Assert.False(await PassesAsync(carol with { SessionId = alice.SessionId }, ConfirmGroup.Apps));
     }
 
+    /// <summary>Every value of every setting into every other, with everything else at its default, switched on and off.</summary>
+    [Fact]
+    public async Task Each_choice_asks_unless_it_only_asks_for_more()
+    {
+        var (_, caller, client) = await SignedInAsync();
+        using var _1 = client;
+
+        async Task CheckAsync(bool asks, string what, Action<StepUpSettings> from, Action<StepUpSettings> to)
+        {
+            var (before, after) = (new StepUpSettings(), new StepUpSettings());
+            from(before);
+            to(after);
+            await StoreAsync(before);
+            var error = await SaveAsync(caller, after);
+            Assert.True(asks == (error?.Code == "stepup.needs-2fa") && asks == (error is not null), $"{what}: {error?.Code}");
+        }
+
+        foreach (var on in new[] { true, false })
+        {
+            await CheckAsync(true, $"sso on to off, {on}", s => s.Ask = on, s => (s.Ask, s.AcceptSso) = (on, false));
+            await CheckAsync(true, $"sso off to on, {on}", s => (s.Ask, s.AcceptSso) = (on, false), s => s.Ask = on);
+            await CheckAsync(true, $"required on to off, {on}", s => s.Ask = on, s => (s.Ask, s.Required) = (on, false));
+            await CheckAsync(false, $"required off to on, {on}", s => (s.Ask, s.Required) = (on, false), s => s.Ask = on);
+            await CheckAsync(true, $"more hours, {on}", s => s.Ask = on, s => (s.Ask, s.Hours) = (on, 9));
+            await CheckAsync(false, $"fewer hours, {on}", s => s.Ask = on, s => (s.Ask, s.Hours) = (on, 7));
+            foreach (var group in Enum.GetValues<ConfirmGroup>())
+            {
+                foreach (var (was, now) in Enum.GetValues<ConfirmChoice>().SelectMany(a => Enum.GetValues<ConfirmChoice>().Where(b => b != a).Select(b => (a, b))))
+                {
+                    await CheckAsync(now < was, $"{group} {was} to {now}, {on}", s => { s.Ask = on; s.Choose(group, was); }, s => { s.Ask = on; s.Choose(group, now); });
+                }
+            }
+        }
+
+        await CheckAsync(true, "off", _ => { }, s => s.Ask = false);
+        await CheckAsync(false, "on", s => s.Ask = false, _ => { });
+        await CheckAsync(true, "on, with less that counts", s => s.Ask = false, s => s.AcceptSso = false);
+    }
+
     [Fact]
     public void The_stronger_of_two_settings_wins_choice_by_choice()
     {
@@ -564,7 +603,10 @@ public sealed partial class ConfirmSettingTests : IDisposable
             Assert.Equal((true, 12, true, false), (both.Ask, both.Hours, both.Required, both.AcceptSso));
             Assert.Equal((ConfirmChoice.EveryTime, ConfirmChoice.EveryTime, ConfirmChoice.Follow),
                 (both.Chosen(ConfirmGroup.Plans), both.Chosen(ConfirmGroup.Mail), both.Chosen(ConfirmGroup.People)));
+            // What counts as a second step asks whichever way it changes.
+            both.AcceptSso = a.AcceptSso;
             Assert.False(a.IsWeakenedBy(both));
+            both.AcceptSso = b.AcceptSso;
             Assert.False(b.IsWeakenedBy(both));
         }
 

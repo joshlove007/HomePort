@@ -58,9 +58,12 @@ internal sealed class StepUpSettings
 
     public TimeSpan Window() => TimeSpan.FromHours(Math.Clamp(Hours, 1, MaxHours));
 
-    /// <summary>Whether saving <paramref name="next"/> over these lets more through.</summary>
+    /// <summary>
+    /// Whether saving <paramref name="next"/> over these asks for less, now or once it's switched on, or can take somebody's second step
+    /// away: single sign-on's either way, since without it a password can be all that's left.
+    /// </summary>
     public bool IsWeakenedBy(StepUpSettings next) =>
-        (Ask && (!next.Ask || next.Window() > Window())) || (Required && !next.Required) || (!AcceptSso && next.AcceptSso) ||
+        (Ask && !next.Ask) || (Ask == next.Ask && next.Window() > Window()) || (Required && !next.Required) || AcceptSso != next.AcceptSso ||
         Enum.GetValues<ConfirmGroup>().Any(group => next.Chosen(group) < Chosen(group));
 
     /// <summary>The stronger of each choice, for a restore: it never loosens what this install asks.</summary>
@@ -97,7 +100,8 @@ internal sealed record StepUpStatus(bool Required, bool HasCode, IReadOnlyList<S
 
 /// <summary>A linked provider that can't be used right now.</summary>
 /// <param name="Changed">Its settings were saved after this session began, or it was switched off, so a new one is needed. Otherwise HomePort can't reach it, and can't tell whether the link is to it.</param>
-internal sealed record StepUpNotNow(string Id, string Name, bool Changed);
+/// <param name="Setting">What changed is whether single sign-on's second step counts at all (<see cref="StepUpSettings.AcceptSso"/>).</param>
+internal sealed record StepUpNotNow(string Id, string Name, bool Changed, bool Setting = false);
 
 /// <param name="Counting">What can be used.</param>
 internal sealed record StepUpLinks(IReadOnlyList<StepUpProvider> Counting, IReadOnlyList<StepUpNotNow> NotNow)
@@ -163,7 +167,17 @@ internal static class StepUp
     /// <summary>As <see cref="SecondStepProvidersAsync"/>, with those that can't be used right now: they're a second step all the same.</summary>
     public static async Task<StepUpLinks> SecondStepLinksAsync(
         IServiceProvider services, int userId, string sessionId, StepUpSettings settings, CancellationToken cancellationToken) =>
-        settings.AcceptSso ? await LinkedAsync(services, userId, sessionId, secondStep: true, cancellationToken) : StepUpLinks.None;
+        settings.AcceptSso ? await LinkedAsync(services, userId, sessionId, secondStep: true, cancellationToken)
+        : await SettingsSavedSinceAsync(services, sessionId, cancellationToken) && await LinkedAsync(services, userId, sessionId, secondStep: true, cancellationToken) is var links
+            // Switched off since this session began: in it, that isn't as if they never had one.
+            ? new StepUpLinks([], [.. links.Counting.Select(p => new StepUpNotNow(p.Id, p.Name, Changed: true, Setting: true)), .. links.NotNow])
+            : StepUpLinks.None;
+
+    private static async Task<bool> SettingsSavedSinceAsync(IServiceProvider services, string sessionId, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        return await db.Sessions.AsNoTracking().AnyAsync(s => s.Id == sessionId && db.Settings.Any(x => x.Name == StepUpSettings.Section && x.Updated > s.Created), cancellationToken);
+    }
 
     /// <summary>
     /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SecondStepProvidersAsync"/>,
@@ -248,38 +262,50 @@ internal static class StepUp
     private static async Task<bool?> IsIssuerNowAsync(
         IServiceProvider services, HomePortDb db, OidcPreset preset, OidcProviderSettings provider, string issuer, bool linkedSince, CancellationToken cancellationToken)
     {
+        // Nobody's until it's shown: whatever goes wrong here ends in "can't tell".
         if (preset.DiscoveryUrlFor(provider) is not { } url)
         {
-            return false;
+            return null;
         }
 
-        if (services.GetService<IMemoryCache>() is { } cache && OidcHttp.CachedDiscovery(cache, url) is { } known)
-        {
-            await KnownIssuers.RememberAsync(services, db, preset, provider, known.Issuer, cancellationToken);
-            return known.Issuer == issuer;
-        }
-
+        var document = services.GetService<IMemoryCache>() is { } cache ? OidcHttp.CachedDiscovery(cache, url) : null;
         // Nobody waits for a provider inside a write transaction. Pages and the API look before theirs, which fills the cache.
-        if (db.Database.CurrentTransaction is null && services.GetService<OidcHttp>() is { } oidc)
+        if ((document is null || document.MissingField() is not null) && db.Database.CurrentTransaction is null && services.GetService<OidcHttp>() is { } oidc)
         {
             try
             {
-                var read = await oidc.GetDiscoveryAsync(url, fresh: false, CancellationToken.None).WaitAsync(AskLimit, cancellationToken);
-                await KnownIssuers.RememberAsync(services, db, preset, provider, read.Issuer, cancellationToken);
-                return read.Issuer == issuer;
+                document = await oidc.GetDiscoveryAsync(url, fresh: false, CancellationToken.None).WaitAsync(AskLimit, cancellationToken);
             }
-            catch (Exception exception) when (exception is OidcConfigurationException or HttpRequestException or System.Text.Json.JsonException or NotSupportedException or TimeoutException ||
-                                              (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
-                // It doesn't answer now.
+                // It doesn't answer now, or with something else.
             }
+        }
+
+        // Only a whole document says anything: that it's the link's, or, when it's the one for this address, that it's another's.
+        if (document is { Issuer: { } named } && document.MissingField() is null && (named == issuer || IsFor(url, named, preset)))
+        {
+            await KnownIssuers.RememberAsync(services, db, preset, provider, named, cancellationToken);
+            return named == issuer;
         }
 
         // An outage takes nobody's second step: what HomePort knows itself decides. The address is the issuer's own by the
         // standard (OpenID Connect Discovery §4). Entra set up by a domain names its tenant's id instead, so that's remembered.
-        return linkedSince || (Address(url) is { } address && address == Address(issuer.TrimEnd('/') + "/.well-known/openid-configuration")) ? true
+        return linkedSince || IsStandardAddress(url, issuer) ? true
             : await KnownIssuers.FindAsync(services, preset, provider, cancellationToken) is { } before ? before == issuer
             : null;
+    }
+
+    // Whether the document at this address is the one of that issuer, and not one some other address answered with.
+    private static bool IsFor(string url, string issuer, OidcPreset preset) =>
+        OidcHttp.IsSecureUrl(issuer) &&
+        (IsStandardAddress(url, issuer) ||
+         (preset.IsEntra && new Uri(issuer) is var tenant && new Uri(url).Authority == tenant.Authority &&
+          tenant.AbsolutePath.Trim('/').Split('/') is [var id, "v2.0"] && Guid.TryParseExact(id, "D", out _)));
+
+    private static bool IsStandardAddress(string url, string issuer)
+    {
+        return Address(url) is { } address && address == Address(issuer.TrimEnd('/') + "/.well-known/openid-configuration");
 
         static string? Address(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Path) : null;
     }

@@ -112,7 +112,8 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             throw new OidcConfigurationException($"The discovery document's {insecure} must be an https address {HttpsOnly}.");
         }
 
-        cache.Set(key, discovery, CacheFor);
+        // One that lacks what sign-in needs is no use for an hour: some page that answered instead, say.
+        cache.Set(key, discovery, discovery.MissingField() is null ? CacheFor : RetryAfterFailure);
         return discovery;
     }
 

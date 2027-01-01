@@ -9,7 +9,7 @@ internal static class StepUpAdmin
 {
     public const string UpdateAction = "stepup.update";
 
-    /// <summary>A change that asks for less than before; raises a security alert.</summary>
+    /// <summary>A change that asks for less than before, or changes what counts as a second step; raises a security alert.</summary>
     public const string WeakenAction = "stepup.weaken";
 
     public static async Task<AdminError?> SaveAsync(AdminCall call, StepUpSettings next, string? code, CancellationToken cancellationToken)

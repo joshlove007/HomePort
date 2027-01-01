@@ -138,8 +138,8 @@ public sealed class StepUpTests : IDisposable
         Assert.Equal("stepup.code", (await SaveAsync(admin, session, new StepUpSettings { Hours = 9 }, null))?.Code);
 
         // Asking for more needs nothing.
-        Assert.Null(await SaveAsync(admin, session, new StepUpSettings { AcceptSso = false, Hours = 2 }, null));
-        Assert.Equal("stepup.code", (await SaveAsync(admin, session, new StepUpSettings { Hours = 2 }, null))?.Code);
+        Assert.Null(await SaveAsync(admin, session, new StepUpSettings { Hours = 2 }, null));
+        Assert.Equal("stepup.code", (await SaveAsync(admin, session, new StepUpSettings { Hours = 3 }, null))?.Code);
         Assert.Null(await SaveAsync(admin, session, off, Code()));
 
         Assert.True(await CountsAsync(admin, sessionId: session));
