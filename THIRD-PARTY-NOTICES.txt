@@ -12,6 +12,10 @@ tab points to.
 
 The full license texts follow the list.
 
+HomePort also includes the public suffix list, src/HomePort.Web/Hosting/PublicSuffixes/public_suffix_list.dat, unmodified,
+from https://publicsuffix.org (https://github.com/publicsuffix/list). It is subject to the terms of the Mozilla Public
+License, v. 2.0: https://mozilla.org/MPL/2.0/. The file is in HomePort's source: https://github.com/joshlove007/HomePort.
+
 1. Font Awesome Free 7.3.1
    https://fontawesome.com  -  https://github.com/FortAwesome/Font-Awesome
    Copyright (c) 2026 Fonticons, Inc. (https://fontawesome.com), with Reserved Font Name "Font Awesome".

@@ -81,10 +81,16 @@ internal static class DockGate
         var signin = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         var forwardOnly = signin.OrganizrCookieOnlyForForwardAuth(services.GetRequiredService<HomePortOptions>());
         var active = found is { Enabled: true } && gate.ProxyEnabled && services.GetRequiredService<GateConfig>().Enabled;
-        return Info(app, host, found, entry, active, signin, forwardOnly);
+        var pairings = (await DockApps.LoadAsync(settings, cancellationToken)).Apps.Where(dock => dock.Value is { Gated: true, GatedChanged: false } &&
+            Uri.TryCreate(dock.Value.Origin, UriKind.Absolute, out var origin) && DockRules.Origin(origin) == DockRules.Origin(app)).ToDictionary();
+        // Only while its tab still docks it: an entry left behind by a tab that opens another way says nothing.
+        var paired = pairings.Count > 0 && (await db.Tabs.AsNoTracking().Where(tab => pairings.Keys.Contains(tab.Id)).ToListAsync(cancellationToken))
+            .Any(tab => DockApps.Applies(tab, pairings[tab.Id]));
+        return Info(app, host, found, entry, active, signin, forwardOnly, paired);
     }
 
-    private static DockGateInfo Info(Uri app, Uri host, GatedApp? found, IReadOnlyList<GatedApp> entry, bool active, SigninSettings signin, bool forwardOnly)
+    // paired: it's docked through the gate already, so it goes on where HomePort took the two for one site at the time.
+    private static DockGateInfo Info(Uri app, Uri host, GatedApp? found, IReadOnlyList<GatedApp> entry, bool active, SigninSettings signin, bool forwardOnly, bool paired)
     {
         var readers = entry.Where(a => a.Enabled && a.Id != found?.Id && !a.HostOnlyCookie).Select(a => a.Host).ToList();
         var cookies = found is null || !active ? null : found.ForwardCookies == GateCookieForwarding.OnlyNamed
@@ -96,7 +102,8 @@ internal static class DockGate
         {
             problem = "Gated docking needs the exact gate host without a trailing dot.";
         }
-        else if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps || !DockSites.SameSite(app.HostName(), host.HostName())))
+        else if (active && (app.Scheme != Uri.UriSchemeHttps || !app.IsDefaultPort || host.Scheme != Uri.UriSchemeHttps ||
+            !(DockSites.SameSite(app, host) || (paired && DockSites.LookedLikeOneSite(app.HostName(), host.HostName())))))
         {
             problem = "Gated docking needs HomePort and the app on the same site, both over https, at exactly the gate host on the default port.";
         }
@@ -241,7 +248,7 @@ internal static class DockGate
             var name = GateSettings.NormalizeHostName(app.HostName());
             var found = entries.FirstOrDefault(entry => GateSettings.NormalizeHostName(entry.Host) == name);
             var active = found is { Enabled: true } && gate.ProxyEnabled && config.Enabled;
-            if (Current(Info(app, host, found, entries, active, signin, forwardOnly), dock) is { } pause)
+            if (Current(Info(app, host, found, entries, active, signin, forwardOnly, dock.Gated), dock) is { } pause)
             {
                 result[id] = pause;
             }
