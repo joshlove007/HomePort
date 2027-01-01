@@ -91,6 +91,9 @@ public sealed class ShipDockedTests : IAsyncLifetime
         // The card alone is enough.
         await DockAsync(null, surfaces: "admin.group");
         Assert.DoesNotContain(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        // Without a group in the list there's nothing to open, whatever SHIP offers.
+        await _test.WithDbAsync(db => db.ShipGroups.ExecuteDeleteAsync(Ct));
+        Assert.Contains(hint, await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -117,7 +120,12 @@ public sealed class ShipDockedTests : IAsyncLifetime
         using var client = _test.App.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://home.example.test"), AllowAutoRedirect = false });
         using var signedIn = await client.GetAsync(new Uri($"/test/signin?user={_alexHere.Id}", UriKind.Relative), Ct);
 
-        Assert.Contains("Status in Other app", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id != _alexHere.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Locked, true), Ct));
+        var users = await GetAsync(client, "/admin/users");
+        Assert.Contains("Status in Other app", users, StringComparison.Ordinal);
+        // HomePort's own lock says nothing about that app, so its filter doesn't count it.
+        Assert.Contains("hp-access-pill-warn\">Locked", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-locked", users, StringComparison.Ordinal);
         var own = new DockStatusSource("SHIP", FakeIdp.Issuer, FakeIdp.Issuer + "/status", FakeIdp.Issuer);
         Assert.Equal("Status", own.Title(FakeIdp.Issuer));
         Assert.Equal("Status in SHIP", own.Title(null));

@@ -97,7 +97,7 @@
                         {
                             <span class="hp-access-pill" title="Emergency Admin account, signs in only at @LocalAccount.SignInPath">Local account</span>
                         }
-                        @if (context.User.Locked || context.Ship is { Locked: true })
+                        @if (IsLocked(context))
                         {
                             <span class="hp-access-pill hp-access-pill-warn">Locked</span>
                         }
@@ -158,7 +158,7 @@
         </MudTd>
         @if (_status is { } rowStatus)
         {
-            <MudTd DataLabel="@StatusTitle(rowStatus)"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)"></span></MudTd>
+            <MudTd DataLabel="@StatusTitle(rowStatus)"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)" data-locked="@(rowStatus.IsFollowed(_ship?.Origin) && IsLocked(context) ? "true" : null)"></span></MudTd>
         }
         <MudTd Class="hp-access-actions">
             @* Clicks here are the buttons' own, not the row's. *@
@@ -342,6 +342,9 @@
     private bool _following;
     private string? _shipProblem;
     private string? _shipAddress;
+    // Here or in SHIP: what the row says, and what the Locked filter goes by while HomePort follows that SHIP.
+    private static bool IsLocked(UserRow row) => row.User.Locked || row.Ship is { Locked: true };
+
     private Dictionary<int, string> _blocked = [];
 
     // SHIP's own pages and card, for people SHIP called an admin. SHIP checks them again whatever shows here.

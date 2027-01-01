@@ -249,10 +249,10 @@ else
         })];
     }
 
-    // The page to add a group of people on, for whoever may.
-    // Whether a group of SHIP's opens from here, in its card or on its page: who is in it can be changed there.
-    private bool _opensGroups => _access.SeesButtons && _ship is { } ship && (ship.GroupCard is not null || ship.Group(Guid.AllBitsSet, "groups") is not null);
+    // Whether there's a group of SHIP's here that opens, in its card or on its page: who is in it can be changed there.
+    private bool _opensGroups => _access.SeesButtons && _shipGroups.Count > 0 && _ship is { } ship && (ship.GroupCard is not null || ship.Group(Guid.AllBitsSet, "groups") is not null);
 
+    // The page to add a group of people on, for whoever may.
     private ShipLink? NewInShip => _access.SeesButtons ? _ship?.NewGroup("groups") : null;
 
     // SHIP's card for a group, as Users has one for a person.

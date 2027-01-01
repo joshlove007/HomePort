@@ -189,6 +189,20 @@ test('a filter hides the rows that don\'t match', async () => {
   assert.equal(page.requests[0].url, `${URL_}?ids=${ME},${ANN}`);
 });
 
+test('the locked filter also keeps a row HomePort calls locked itself, and the other filters don\'t', async () => {
+  const page = pageWith({ ids: [ME, ANN, ''], answers: [{ body: { users: [{ id: ME, locked: false }, { id: ANN, locked: false }] } }] });
+  page.cells[0].dataset.locked = 'true';
+  page.cells[2].dataset.locked = 'true';
+  await settle();
+
+  const press = name => page.sourceElement.children.find(child => child.className === 'hp-dock-status-filters')
+    .children.find(button => button.textContent === name).listener();
+  press('Locked');
+  assert.deepEqual(page.cells.map(cell => cell.row.hidden), [false, true, false]);
+  press('No MFA');
+  assert.deepEqual(page.cells.map(cell => cell.row.hidden), [true, true, true]);
+});
+
 test('other changes on the page don\'t ask again, signed in or out', async () => {
   const self = pageWith({ self: ME, answers: [{ body: { users: [{ id: ME }] } }] });
   const out = pageWith({ ids: [ME], answers: [{ status: 401 }] });

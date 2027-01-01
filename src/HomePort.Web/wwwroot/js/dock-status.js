@@ -208,7 +208,9 @@
       const row = cell.closest('tr');
       if (row) {
         const fact = facts.get(cell.dataset.hpDockStatusId);
-        row.hidden = Boolean(test) && !(fact && test(fact));
+        // A row HomePort itself calls locked is locked too (only set while HomePort follows this app).
+        const here = filter === 'locked' && cell.dataset.locked === 'true';
+        row.hidden = Boolean(test) && !here && !(fact && test(fact));
       }
     });
   };
