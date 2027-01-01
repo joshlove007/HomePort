@@ -67,8 +67,13 @@ internal static class OidcAdminRights
         return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
     }
 
-    private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider) =>
-        (Canonical(preset.DiscoveryUrlFor(provider)), provider.TenantId.Trim(), provider.ClientId.Trim());
+    private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider)
+    {
+        // Microsoft's tenant ID is the same however it's written, as sign-in compares it (OidcIdentity). Without an address of its own it's in the address too.
+        var tenant = preset.IsEntra && Guid.TryParse(provider.TenantId, out var id) ? id.ToString() : provider.TenantId.Trim();
+        var address = preset.DiscoveryUrlFor(new OidcProviderSettings { DiscoveryUrl = provider.DiscoveryUrl, TenantId = tenant, ClientId = provider.ClientId });
+        return (Canonical(address), tenant, provider.ClientId.Trim());
+    }
 
     // As it's requested (CredentialBindings compares it so too): the host without case or default port, the path and query as they are.
     private static string? Canonical(string? address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : address;

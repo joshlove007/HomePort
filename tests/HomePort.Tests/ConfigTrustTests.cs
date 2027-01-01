@@ -460,6 +460,19 @@ public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<Ho
         Assert.Contains($"switched off with it: {section}: trusting its two-factor, linking Admin and Co-Admin accounts automatically", detail, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("0A1B2C3D-0000-4000-8000-00000000ABCD", true)]
+    [InlineData("0a1b2c3d-0000-4000-8000-00000000abce", false)]
+    public async Task The_same_microsoft_tenant_id_in_capitals_keeps_what_was_trusted(string tenant, bool keeps)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        await SaveTrustedAsync("oidc.entra", "0a1b2c3d-0000-4000-8000-00000000abcd");
+
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["oidcEntraTenantId"] = tenant, ["oidcEntraClientSecret"] = "synthetic-client" })).AssertSuccess("Config items updated");
+
+        Assert.Equal(keeps ? (true, true, true, "strong") : (false, false, false, string.Empty), await TrustAsync("oidc.entra"));
+    }
+
     [Fact]
     public async Task A_first_setup_through_the_config_api_starts_with_the_defaults()
     {
@@ -475,12 +488,12 @@ public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<Ho
         Assert.Equal((true, false, false, string.Empty), await TrustAsync("oidc.entra"));
     }
 
-    private async Task SaveTrustedAsync(string section)
+    private async Task SaveTrustedAsync(string section, string tenant = "contoso.example")
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(section, new OidcProviderSettings
         {
-            TenantId = section == "oidc.entra" ? "contoso.example" : string.Empty, ClientId = "home",
+            TenantId = section == "oidc.entra" ? tenant : string.Empty, ClientId = "home",
             DiscoveryUrl = section == "oidc.entra" ? string.Empty : "https://nas.example.test/.well-known/openid-configuration",
             TrustProviderTwoFactor = true, LinkAdmins = true, TrustUsernames = true, TwoFactorAcr = "strong",
         }, Cancel);

@@ -744,6 +744,21 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(same, next.TrustProviderTwoFactor);
     }
 
+    [Theory]
+    [InlineData("0A1B2C3D-0000-4000-8000-00000000ABCD", "", true)]
+    [InlineData("0A1B2C3D-0000-4000-8000-00000000ABCD", "https://id.example.test/.well-known/openid-configuration", true)]
+    [InlineData("0a1b2c3d-0000-4000-8000-00000000abce", "", false)]
+    [InlineData("0a1b2c3d-0000-4000-8000-00000000abce", "https://id.example.test/.well-known/openid-configuration", false)]
+    [InlineData("contoso.example", "", false)]
+    public void A_microsoft_tenant_id_in_capitals_is_the_same_tenant(string written, string address, bool same)
+    {
+        var stored = new OidcProviderSettings { TenantId = "0a1b2c3d-0000-4000-8000-00000000abcd", DiscoveryUrl = address, ClientId = "home" };
+        var next = new OidcProviderSettings { TenantId = written, DiscoveryUrl = address, ClientId = "home" };
+
+        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("entra")!, stored, next).Count == 0);
+        Assert.Equal(same, next.TrustProviderTwoFactor);
+    }
+
     [Fact]
     public async Task A_first_setup_keeps_the_defaults_and_the_first_move_after_it_counts()
     {
