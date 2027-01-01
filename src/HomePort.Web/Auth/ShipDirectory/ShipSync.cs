@@ -53,7 +53,9 @@ internal sealed partial class ShipSync : IDisposable
     private long? _lastGood;
     private long? _failingSince;
     private int _failures;
-    private bool _readSinceStart;
+
+    // Where everybody was read from since the start. Another connection has to say who it has before its changes count.
+    private (string Provider, string Connection)? _everybodyFrom;
     private bool _alerted;
 
     // Where SHIP's next changes start, as long as the saved cursor is still the one it came after.
@@ -164,7 +166,7 @@ internal sealed partial class ShipSync : IDisposable
                     Forget();
                     return false;
                 default:
-                    // Somebody turned it off and on meanwhile. The next look reads again.
+                    // Somebody turned it off and on meanwhile, or SHIP has another address by now. The next look reads again.
                     _next = null;
                     return false;
             }
@@ -206,11 +208,30 @@ internal sealed partial class ShipSync : IDisposable
             throw new ShipFeedException(ShipFeedFailure.ClientRefused, missing!);
         }
 
+        try
+        {
+            return await ReadAndStoreAsync(services, db, target, cancellationToken);
+        }
+        catch (ShipFeedException)
+        {
+            // Nor does it count that the old address had trouble.
+            if (await target.IsStillAsync(db, cancellationToken))
+            {
+                throw;
+            }
+
+            return Stored.Moved;
+        }
+    }
+
+    private async Task<Stored> ReadAndStoreAsync(IServiceProvider services, HomePortDb db, ShipFeedTarget target, CancellationToken cancellationToken)
+    {
         var state = await services.GetRequiredService<SettingsStore>().GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
         var feed = services.GetRequiredService<ShipFeed>();
         var cursor = _cursor is { } known && known.Saved == state.Cursor ? known.Now : state.Cursor;
         // One from the future: the clock was set back since.
-        if (_readSinceStart && cursor is not null && state.Issuer == target.Issuer && state.SnapshotAt is { } full && Now - full < SnapshotEvery && full <= Now &&
+        var from = (target.ProviderId, target.Connection);
+        if (_everybodyFrom == from && cursor is not null && state.Issuer == target.Issuer && state.SnapshotAt is { } full && Now - full < SnapshotEvery && full <= Now &&
             !await ShipCopy.NeedsSnapshotAsync(db, cancellationToken))
         {
             try
@@ -236,7 +257,11 @@ internal sealed partial class ShipSync : IDisposable
         }
 
         var stored = await StoreAsync(target, state, snapshot.Cursor!, Now, await ShipCopy.CompareAsync(db, snapshot, Now, cancellationToken), cancellationToken);
-        _readSinceStart |= stored == Stored.Yes;
+        if (stored == Stored.Yes)
+        {
+            _everybodyFrom = from;
+        }
+
         return stored;
     }
 
@@ -247,28 +272,33 @@ internal sealed partial class ShipSync : IDisposable
         /// <summary>HomePort doesn't follow SHIP any more: the copy is gone, and mustn't come back.</summary>
         Off,
 
-        /// <summary>The copy isn't the one the answer was compared with.</summary>
+        /// <summary>The copy isn't the one the answer was compared with, or SHIP is no longer at the address that gave it.</summary>
         Moved,
     }
 
     // The copy, its cursor and the groups inside each level's group in one write. Only then does the cursor move on.
     private async Task<Stored> StoreAsync(ShipFeedTarget target, ShipDirectoryState before, string cursor, DateTime? snapshotAt, ShipCopyChange change, CancellationToken cancellationToken)
     {
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         if (!change.Any && snapshotAt is null && before.CursorAt is { } saved && Now - saved < CursorEvery && saved <= Now)
         {
+            if (!await target.IsStillAsync(db, cancellationToken))
+            {
+                return Stored.Moved;
+            }
+
             _cursor = (before.Cursor, cursor);
             return Stored.Yes;
         }
 
-        await using var scope = _scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var stored = Stored.Moved;
         await AdminWrite.RunAsync(db, async () =>
         {
             var links = await settings.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
             var state = await settings.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
-            if (!links.On || (state.Issuer, state.Cursor, state.SnapshotAt) != (before.Issuer, before.Cursor, before.SnapshotAt))
+            if (!links.On || (state.Issuer, state.Cursor, state.SnapshotAt) != (before.Issuer, before.Cursor, before.SnapshotAt) || !await target.IsStillAsync(db, cancellationToken))
             {
                 stored = links.On ? Stored.Moved : Stored.Off;
                 return AdminError.NotAuthorized;
@@ -397,7 +427,7 @@ internal sealed partial class ShipSync : IDisposable
     // Off: the next time it's on starts from scratch.
     private void Forget()
     {
-        (_cursor, _readSinceStart, _failures, _alerted, Status) = (null, false, 0, false, new());
+        (_cursor, _everybodyFrom, _failures, _alerted, Status) = (null, null, 0, false, new());
         (_next, _notBefore, _lastGood, _failingSince) = (After(Interval), null, null, null);
     }
 

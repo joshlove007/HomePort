@@ -977,7 +977,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   signs it in, with limits of its own. Anything new that disables, demotes, links or matches accounts must leave it
   alone.
 - **Users and groups from SHIP** (`Auth/ShipDirectory`): `ShipFeed` reads a snapshot or the changes, `ShipSnapshotBuilder`
-  refuses anything incomplete, and `ShipSync` keeps the copy (`ShipCopy`) up to date every minute. `ShipPlanner` works out
+  refuses anything incomplete, and `ShipSync` keeps the copy (`ShipCopy`) up to date every minute. A read only counts for
+  the address it was read from: `ShipFeedTarget.IsStillAsync` is asked inside the write. `ShipPlanner` works out
   what that means without a database. Only `ShipFollower` makes the accounts match, with its limits on losses, and only
   `ShipSwitch` turns it on and off or approves what waits. What it must remember about an account is in `ShipAccount`;
   a `BlockedReason` there means that SHIP disabled it, so disabling by hand clears it. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it
