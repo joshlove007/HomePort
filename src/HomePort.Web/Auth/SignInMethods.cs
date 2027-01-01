@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using Microsoft.EntityFrameworkCore;
@@ -181,12 +182,12 @@ internal static class SignInMethods
         await using var scope = scopes.CreateAsyncScope();
         var config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
-        var files = new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal);
+        var files = new List<SecretFiles.Read>();
         foreach (var (preset, provider) in config.UsableProviders())
         {
             if (await ReadFileAsync(secrets, preset.Id, provider, cancellationToken) is { } read)
             {
-                files[preset.Id] = read;
+                files.Add(read);
             }
         }
 
@@ -198,11 +199,27 @@ internal static class SignInMethods
         return new SecretFiles(files);
     }
 
-    /// <summary>For <see cref="KeepAnAdminWayInAsync{T}"/>: whether the secret file a provider is about to be saved with can be read.</summary>
-    public static async Task<SecretFiles> PrepareSaveAsync(SecretStore secrets, string providerId, OidcProviderSettings submitted, CancellationToken cancellationToken) =>
-        await ReadFileAsync(secrets, providerId, submitted, cancellationToken) is { } read
-            ? new(new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal) { [providerId] = read }, unknownCounts: true)
-            : SecretFiles.UnknownCount;
+    /// <summary>
+    /// For <see cref="KeepAnAdminWayInAsync"/>: whether the secret files of the providers that are on can be read, without asking
+    /// any provider. Before the write lock, since a file can be slow.
+    /// </summary>
+    /// <param name="submitted">A provider about to be saved, with the file it names then.</param>
+    /// <param name="alsoOff">For a change that may switch one on.</param>
+    public static async Task<SecretFiles> PrepareSaveAsync(
+        IServiceProvider services, CancellationToken cancellationToken, (string Id, OidcProviderSettings Settings)? submitted = null, bool alsoOff = false)
+    {
+        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var secrets = services.GetRequiredService<SecretStore>();
+        var providers = OidcPresets.All.Select(preset => (preset.Id, Settings: config.GetProvider(preset.Id))).Where(p => alsoOff || p.Settings.Enabled).ToList();
+        if (submitted is { } next)
+        {
+            providers.Add(next);
+        }
+
+        // Together, so several slow ones take no longer than one.
+        var reads = await Task.WhenAll(providers.Select(p => ReadFileAsync(secrets, p.Id, p.Settings, cancellationToken)));
+        return new(reads.OfType<SecretFiles.Read>(), unknownCounts: true);
+    }
 
     /// <summary>For the whole look at a secret file: its links, opening it and reading it. A network folder can hang at each.</summary>
     private static readonly TimeSpan FileLimit = TimeSpan.FromSeconds(10);
@@ -215,7 +232,7 @@ internal static class SignInMethods
         }
 
         // A file reference never goes to the database, so the read may outlive this request.
-        return new(reference, await ReadOnceAsync(
+        return new(providerId, reference, await ReadOnceAsync(
             reference, async () => await secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, CancellationToken.None) is { Length: > 0 }, FileLimit, cancellationToken));
     }
 
@@ -254,19 +271,22 @@ internal static class SignInMethods
 
     /// <summary>
     /// Runs <paramref name="save"/>, a change to how people sign in, and refuses it when no active Admin could sign in after
-    /// it while one could before. Runs in the caller's write transaction, which a refusal rolls back. It judges what HomePort
+    /// it while one could before, or when it stops a provider people are sent to (<see cref="SignInDependence"/>). Runs in the caller's write transaction, which a refusal rolls back. It judges what HomePort
     /// itself knows and never asks a provider or the directory: whatever it can't tell counts as a way in, so an outage
     /// doesn't block the save that repairs it.
     /// </summary>
-    /// <param name="refuse">Makes the refusal from its message; <paramref name="save"/> returns null when it saved.</param>
-    public static async Task<T?> KeepAnAdminWayInAsync<T>(
-        IServiceProvider services, SecretFiles files, Func<string, T> refuse, Func<Task<T?>> save, CancellationToken cancellationToken)
-        where T : class
+    /// <param name="save">Returns null when it saved.</param>
+    /// <param name="named">Whether the caller may hear what the providers are called here.</param>
+    public static async Task<AdminError?> KeepAnAdminWayInAsync(
+        IServiceProvider services, SecretFiles files, Func<Task<AdminError?>> save, CancellationToken cancellationToken, bool named = true)
     {
-        var could = await AnyAdminCanAsync(services, files, cancellationToken);
+        var before = await SignInDependence.LoadAsync(services, files, named, cancellationToken);
+        // Once by the files as they were read, and once as if every file could be read: one that's only away for a moment
+        // mustn't make the last way in look lost already.
+        var (could, couldWithFiles) = (await AnyAdminCanAsync(services, files, cancellationToken), await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken));
         return await save() is { } refused ? refused
-            : could && !await AnyAdminCanAsync(services, files, cancellationToken) ? refuse(NoAdminLeft)
-            : null;
+            : (could && !await AnyAdminCanAsync(services, files, cancellationToken)) || (couldWithFiles && !await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken)) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: "signin.no-admin-left")
+            : SignInDependence.Problem(before, await SignInDependence.LoadAsync(services, files, named, cancellationToken));
     }
 
     public const string NoAdminLeft =
@@ -368,7 +388,7 @@ internal static class SignInMethods
 
     /// <summary>The <c>file:</c> reference sign-in reads the client secret from (<see cref="SecretStore.ResolveAsync"/>), or null.</summary>
     private static string? SecretFileReference(OidcProviderSettings provider) =>
-        provider.ClientSecretFile.Trim() is { Length: > 0 } reference && reference.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal)
+        provider.ClientSecretFile?.Trim() is { Length: > 0 } reference && reference.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal)
             ? reference
             : null;
 }
@@ -378,10 +398,12 @@ internal static class SignInMethods
 /// provider id and the reference it read. <see cref="None"/> counts no file-backed secret.
 /// </summary>
 /// <param name="unknownCounts">See <see cref="UnknownCounts"/>.</param>
-internal sealed class SecretFiles(IReadOnlyDictionary<string, SecretFiles.Read> reads, bool unknownCounts = false)
+internal sealed class SecretFiles(IEnumerable<SecretFiles.Read> reads, bool unknownCounts = false)
 {
+    private readonly Dictionary<(string, string), bool> _readable = reads.DistinctBy(read => (read.ProviderId, read.Reference)).ToDictionary(read => (read.ProviderId, read.Reference), read => read.Readable);
+
     /// <summary>Nothing was read, and what isn't known counts (<see cref="UnknownCounts"/>).</summary>
-    public static SecretFiles UnknownCount { get; } = new(new Dictionary<string, Read>(), unknownCounts: true);
+    public static SecretFiles UnknownCount { get; } = new([], unknownCounts: true);
 
     /// <summary>
     /// What HomePort can't tell without asking somebody else counts as working: a file nobody read, a provider whose
@@ -389,10 +411,10 @@ internal sealed class SecretFiles(IReadOnlyDictionary<string, SecretFiles.Read> 
     /// </summary>
     public bool UnknownCounts => unknownCounts;
 
-    public static SecretFiles None { get; } = new(new Dictionary<string, Read>());
+    public static SecretFiles None { get; } = new([]);
 
-    internal sealed record Read(string Reference, bool Readable);
+    internal sealed record Read(string ProviderId, string Reference, bool Readable);
 
     public bool IsReadable(string providerId, string reference) =>
-        reads.TryGetValue(providerId, out var read) && read.Reference == reference ? read.Readable : unknownCounts;
+        _readable.TryGetValue((providerId, reference), out var readable) ? readable : unknownCounts;
 }

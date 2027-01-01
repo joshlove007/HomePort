@@ -474,12 +474,22 @@
                 return;
             }
 
+            // A scope of its own, and before the write lock: a file can be slow.
+            SecretFiles files;
+            await using (var scope = Scopes.CreateAsyncScope())
+            {
+                files = await SignInMethods.PrepareSaveAsync(scope.ServiceProvider, CancellationToken.None);
+            }
+
             if (access == SettingsAccess.CoAdmin)
             {
                 _isAdmin = false;
-                var stored = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
-                stored.CopyPageTextFrom(form.Signin);
-                await Settings.SaveAsync(SigninSettings.Section, stored);
+                if (await AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, _) => SigninSettingsAdmin.SavePageTextAsync(services, form.Signin, files, CancellationToken.None)) is { } unsaved)
+                {
+                    Snackbar.Add(unsaved.Message, Severity.Error);
+                    return;
+                }
+
                 _saved.Take(form);
                 Snackbar.Add(SavedMessage, Severity.Success);
                 return;
@@ -495,7 +505,7 @@
             var moved = 0;
             // One transaction: the settings and the directory links they describe change together.
             if (await ConfirmBox.RunAsync(Dialogs, () => AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) => SigninSettingsAdmin.SaveAsync(
-                    AdminCall.ForPage(services, caller), form.Signin, form.Ldap, form.BindPassword, null, ReenterBindPassword, n => moved = n, CancellationToken.None))) is { } refused)
+                    AdminCall.ForPage(services, caller), form.Signin, form.Ldap, form.BindPassword, null, ReenterBindPassword, n => moved = n, CancellationToken.None, files))) is { } refused)
             {
                 Snackbar.Add(refused.Message, Severity.Error);
                 return;

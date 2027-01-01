@@ -1,6 +1,7 @@
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.SecurityAlerts;
 using HomePort.Web.Settings;
@@ -36,11 +37,23 @@ internal static class SigninSettingsAdmin
         !SecretStore.KeepsStored(submitted) && (stored || !string.IsNullOrEmpty(submitted));
 
     /// <summary>Saves the page's form. <paramref name="moved"/> hears how many directory accounts went to the new address.</summary>
+    /// <param name="files">From <see cref="SignInMethods.PrepareSaveAsync"/>, before the write lock.</param>
     /// <param name="reenter">What to say when the stored lookup password may not go to the new servers.</param>
     public static Task<AdminError?> SaveAsync(
-        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken) =>
-        SignInMethods.KeepAnAdminWayInAsync(call.Services, SecretFiles.UnknownCount, NoAdminLeft,
-            () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken);
+        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken, SecretFiles? files = null) =>
+        SignInMethods.KeepAnAdminWayInAsync(call.Services, files ?? SecretFiles.UnknownCount,
+            () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken, named: call.Allows(AgentScopes.Read));
+
+    /// <summary>Saves only what the sign-in page says, which a Co-Admin may change too.</summary>
+    public static Task<AdminError?> SavePageTextAsync(IServiceProvider services, SigninSettings form, SecretFiles files, CancellationToken cancellationToken) =>
+        SignInMethods.KeepAnAdminWayInAsync(services, files, async () =>
+        {
+            var settings = services.GetRequiredService<SettingsStore>();
+            var stored = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+            stored.CopyPageTextFrom(form);
+            await settings.SaveAsync(SigninSettings.Section, stored, cancellationToken);
+            return null;
+        }, cancellationToken);
 
     /// <summary>
     /// Whether passwords would go to the directory less safely with <paramref name="after"/>: no LDAPS or StartTLS any more, no
@@ -93,8 +106,6 @@ internal static class SigninSettingsAdmin
             return copy;
         }
     }
-
-    internal static AdminError NoAdminLeft(string message) => new(StatusCodes.Status409Conflict, message, Code: "signin.no-admin-left");
 
     private static async Task<AdminError?> SaveFormAsync(
         AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken)
