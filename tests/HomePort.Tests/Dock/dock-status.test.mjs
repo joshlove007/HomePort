@@ -104,6 +104,7 @@ const pageWith = ({ self, followed, ids = [], answers, mfaFix }) => {
   vm.runInContext(source, context);
   // An unrelated change elsewhere on the page.
   const elsewhere = () => observers.forEach(callback => callback([{ target: {} }]));
+  const observed = record => observers.forEach(callback => callback([record]));
   const addCell = id => cells.push(new FakeElement({ hpDockStatusId: id }, { hidden: false }));
   // In-app navigation: the address changes and the page's content is swapped, the document (and script) staying.
   const goTo = pathname => {
@@ -113,7 +114,7 @@ const pageWith = ({ self, followed, ids = [], answers, mfaFix }) => {
   };
   const news = detail => document.dispatchEvent(Object.assign(new Event('hp:dock'), { detail }));
   const comeBack = () => window.dispatchEvent(new Event('focus'));
-  return { comeBack, sourceElement, cells, requests, elsewhere, addCell, goTo, news, reloads: () => reloads };
+  return { comeBack, sourceElement, cells, requests, elsewhere, observed, addCell, goTo, news, reloads: () => reloads };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -200,6 +201,67 @@ test('other changes on the page don\'t ask again, signed in or out', async () =>
   assert.equal(self.requests.length, 1);
   assert.equal(out.requests.length, 1);
 });
+
+for (const [before, after, now, old] of [['locked', 'nothing', /All set/, /Locked/], ['nothing', 'locked', /Locked/, /All set/]]) {
+  test(`an older answer that comes late never undoes a newer one: ${after} after ${before}`, async () => {
+    const ann = state => ({ id: ANN, ...(state === 'locked' ? { locked: true } : {}) });
+    let list;
+    let first;
+    const page = pageWith({
+      ids: [ME, ANN],
+      answers: [
+        new Promise(resolve => { list = resolve; }),
+        new Promise(resolve => { first = resolve; }),
+        { body: { mfaAvailable: false, users: [ann(after)] } },
+      ],
+    });
+    // Twice while the whole list is still being read, and the answers come in reverse order.
+    page.news({ kind: 'changed', what: 'user', id: ANN });
+    page.news({ kind: 'changed', what: 'user', id: ANN });
+    await settle();
+    assert.equal(page.requests.length, 3);
+    assert.match(page.cells[1].text, now);
+
+    first({ body: { users: [ann(before)] } });
+    await settle();
+    assert.doesNotMatch(page.cells[1].text, old);
+
+    list({ body: { mfaAvailable: true, users: [{ id: ME, mfaEnrolled: false }, ann(before)] } });
+    await settle();
+    assert.match(page.cells[1].text, now);
+    assert.doesNotMatch(page.cells[1].text, old);
+    // The others still get theirs, and what the newest answer says about second factors holds.
+    assert.match(page.cells[0].text, /All set/);
+  });
+}
+
+test('somebody the app no longer answers for keeps no old status', async () => {
+  const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN, lastSignIn: '2026-01-02' }] } }, { body: { users: [] } }] });
+  await settle();
+  assert.match(page.cells[1].title, /2026-01-02/);
+
+  page.news({ kind: 'changed', what: 'user', id: ANN });
+  await settle();
+
+  assert.equal(page.cells[1].text, '');
+  assert.equal(page.cells[1].title, undefined);
+  assert.match(page.cells[0].text, /All set/);
+});
+
+test('a row that gets another account drops the old status and asks for the new one', async () => {
+  const other = '22222222-2222-3333-4444-555555555555';
+  const page = pageWith({ ids: [ANN], answers: [{ body: { users: [{ id: ANN, locked: true }] } }, { body: { users: [{ id: other }] } }] });
+  await settle();
+
+  page.cells[0].dataset.hpDockStatusId = other;
+  page.observed({ type: 'attributes', target: page.cells[0] });
+  assert.equal(page.cells[0].text, '');
+
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(page.requests[1].url, `${URL_}?ids=${other}`);
+  assert.match(page.cells[0].text, /All set/);
+});
+
 test('news of a change in the app reads that person again, and nobody else', async () => {
   const page = pageWith({ ids: [ME, ANN], answers: [{ body: { users: [{ id: ME }, { id: ANN }] } }, { body: { users: [{ id: ANN, disabled: true }] } }, { status: 500 }] });
   await settle();
@@ -215,11 +277,15 @@ test('news of a change in the app reads that person again, and nobody else', asy
   assert.match(page.cells[1].text, /Disabled/);
   assert.match(page.cells[0].text, /All set/);
 
-  // No answer this time: what was known stays.
+  // No answer this time: what was known is old by now, so nothing is shown, and the next look asks again.
   news();
   await settle();
   assert.equal(page.requests.length, 3);
-  assert.match(page.cells[1].text, /Disabled/);
+  assert.equal(page.cells[1].text, '');
+  assert.match(page.cells[0].text, /All set/);
+  page.elsewhere();
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(page.requests[3].url, `${URL_}?ids=${ANN}`);
 });
 
 test('coming back to the list asks again', async () => {

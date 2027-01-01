@@ -26,6 +26,11 @@
   const asked = new Set();
   let current = null;
   let generation = 0;
+  // Each look at the cells has a number, and newest says which one asked about somebody last. Only that one's answer
+  // counts: a slow older one must not undo what a change brought.
+  let looks = 0;
+  const newest = new Map();
+  let mfaLook = 0;
   // Whether the app offers a second factor at all (C12): false only when it says so; undefined from an older app.
   let mfaAvailable;
   const forget = () => {
@@ -139,6 +144,7 @@
   const drawCell = cell => {
     const fact = facts.get(cell.dataset.hpDockStatusId);
     cell.replaceChildren();
+    cell.removeAttribute('title');
     if (!fact) {
       return;
     }
@@ -319,7 +325,12 @@
       const round = generation;
       const wanted = [...new Set(cells().map(cell => cell.dataset.hpDockStatusId).filter(id => GUID.test(id || '') && !asked.has(id)))];
       // Marked before asking, so a second refresh while this one waits doesn't ask again.
-      wanted.forEach(id => asked.add(id));
+      looks += 1;
+      const look = looks;
+      wanted.forEach(id => {
+        asked.add(id);
+        newest.set(id, look);
+      });
       for (let start = 0; start < wanted.length; start += BATCH) {
         const ids = wanted.slice(start, start + BATCH);
         const answer = await read(url, ids);
@@ -334,9 +345,14 @@
           sources().forEach(signInPrompt);
           break;
         }
+        // Asked again after a change, and no answer, or one without them: what was known is old, and none is better.
+        ids.filter(id => newest.get(id) === look && facts.delete(id) && !answer).forEach(id => asked.delete(id));
         if (answer) {
-          answer.users.forEach(fact => facts.set(fact.id, fact));
-          mfaAvailable = answer.mfaAvailable;
+          answer.users.filter(fact => newest.get(fact.id) === look).forEach(fact => facts.set(fact.id, fact));
+          if (look >= mfaLook) {
+            mfaLook = look;
+            mfaAvailable = answer.mfaAvailable;
+          }
           sources().forEach(live => live.querySelector('.hp-dock-status-note')?.remove());
         }
       }
@@ -369,9 +385,11 @@
   const ours = node => node instanceof Element && node.closest('[data-hp-dock-status-id], [data-hp-dock-status-source]') !== null;
   new MutationObserver(records => {
     // What this script draws itself doesn't count.
-    if (records.every(record => ours(record.target))) {
+    if (records.every(record => record.type !== 'attributes' && ours(record.target))) {
       return;
     }
+    // The same row with another account in the app: the old one's status goes at once.
+    records.filter(record => record.type === 'attributes').forEach(record => drawCell(record.target));
     if (!loadedTopLevelOnly && topLevelOnly()) {
       location.reload();
       return;
@@ -397,7 +415,7 @@
         }
       }
     }, 150);
-  }).observe(document.body, { childList: true, subtree: true });
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-hp-dock-status-id'] });
 
   // Blazor keeps the document, and its Content-Security-Policy, across admin pages. Admin pages are all loaded with a
   // policy that reaches the app (AdminLayout); a document loaded before the app was paired doesn't, so it loads again.
@@ -420,7 +438,7 @@
     }
   });
 
-  // A card says somebody changed: their facts are read again. The old ones stay until the answer.
+  // A card says somebody changed: their facts are read again. The old ones stay until that read is over.
   document.addEventListener('hp:dock', event => {
     const { kind, what, id } = event.detail ?? {};
     if (kind === 'changed' && what === 'user' && !signedOut && asked.delete(id)) {
