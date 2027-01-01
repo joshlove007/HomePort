@@ -113,8 +113,9 @@ public sealed class QuickStopTests
             Assert.Equal(GateAccessLog.MaxQueued + 1, output.Lines);
         }
 
+        // The host waits for this one as well, and would do so for its whole 30 seconds.
+        await log.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5), Cancel);
         output.Free.Set();
-        await log.ExecuteTask!.WaitAsync(Guard, Cancel);
     }
 
     [Fact]
@@ -175,24 +176,20 @@ public sealed class QuickStopTests
     /// <summary>Standard output that nobody reads for now: a write blocks its thread, as the console's does.</summary>
     private sealed class HeldOutput : StringWriter
     {
+        private int _lines;
+
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public ManualResetEventSlim Free { get; } = new();
 
-        public int Lines { get; private set; }
+        public int Lines => Volatile.Read(ref _lines);
 
         public override Task WriteLineAsync(ReadOnlyMemory<char> buffer, CancellationToken cancellationToken = default)
         {
             Reached.TrySetResult();
             Free.Wait(Guard, CancellationToken.None);
-            Lines++;
+            Interlocked.Increment(ref _lines);
             return Task.CompletedTask;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            Free.Dispose();
-            base.Dispose(disposing);
         }
     }
 

@@ -53,7 +53,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
 
     private long _dropped;
     private int _writing;
-    private volatile bool _givenUp;
+    private readonly TaskCompletionSource _givenUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public bool Enabled => options.GateAccessLog;
 
@@ -189,11 +189,15 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!Enabled)
+        if (Enabled)
         {
-            return;
+            // Writing to the console blocks its thread. The host waits for this method too, so it ends when the stop gives up.
+            await Task.WhenAny(Task.Run(() => WriteAsync(stoppingToken), CancellationToken.None), _givenUp.Task);
         }
+    }
 
+    private async Task WriteAsync(CancellationToken stoppingToken)
+    {
         var reader = _queue.Reader;
         try
         {
@@ -220,7 +224,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
         await Task.Yield();
         try
         {
-            while (!_givenUp && reader.Count > 0)
+            while (!_givenUp.Task.IsCompleted && reader.Count > 0)
             {
                 await WriteBatchAsync(reader, stoppingToken);
             }
@@ -236,7 +240,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(StopWithin);
         await base.StopAsync(limit.Token);
-        _givenUp = true;
+        _givenUp.TrySetResult();
         if (_queue.Reader.Count + Volatile.Read(ref _writing) + Interlocked.Exchange(ref _dropped, 0) is > 0 and var lost)
         {
             LogLost(logger, lost);
@@ -247,7 +251,7 @@ internal sealed partial class GateAccessLog(HomePortOptions options, TimeProvide
     {
         // A batch at a time, so a queue that never empties still gets flushed and its drops reported.
         var output = Output;
-        for (var written = 0; !_givenUp && written < BatchSize && reader.TryRead(out var entry); written++)
+        for (var written = 0; !_givenUp.Task.IsCompleted && written < BatchSize && reader.TryRead(out var entry); written++)
         {
             // Not cancelled by a stop: the line would be lost halfway.
             Volatile.Write(ref _writing, 1);
