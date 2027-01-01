@@ -713,6 +713,16 @@ a.hp-list-title {
   gap: 8px;
 }
 
+.hp-confirm-points {
+  margin: 12px 0;
+  padding-left: 20px;
+  list-style: disc;
+}
+
+.hp-confirm-points li + li {
+  margin-top: 6px;
+}
+
 .hp-dock-list {
   margin: 4px 0;
   padding-left: 20px;
