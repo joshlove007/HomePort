@@ -2,11 +2,13 @@
 @using HomePort.Web.Dock
 @using HomePort.Web.Users
 @using HomePort.Web.Users.Identity
+@inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 
 @implements IUnsavedEdits
 <MudDialog>
     <DialogContent>
+        <NavigationLock OnBeforeInternalNavigation="LeavingAsync" />
         <MudStack Spacing="3">
             @if (_managedLabels.Count > 0)
             {
@@ -86,6 +88,11 @@
 </MudDialog>
 
 @code {
+    // A link in here was followed, and what was edited may go.
+    private bool _leaving;
+
+    private async Task LeavingAsync(LocationChangingContext context) => _leaving = await UnsavedDialogs.MayLeaveAsync(Dialogs, this, context);
+
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -155,7 +162,7 @@
 
     private readonly FormSnapshot _opened = new(emptyIsNull: true);
 
-    public bool HasUnsavedEdits => _opened.IsDirty(_form);
+    public bool HasUnsavedEdits => !_leaving && _opened.IsDirty(_form);
 
     private bool Promoting => _form.GroupId <= GroupLevels.CoAdmin && (IsNew || _form.GroupId < Form.GroupId);
     private List<string> _managedLabels = [];

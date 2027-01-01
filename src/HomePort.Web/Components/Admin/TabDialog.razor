@@ -4,6 +4,7 @@
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
+@inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
 
@@ -13,6 +14,7 @@
 @implements IDisposable
 <MudDialog Class="hp-tab-dialog">
     <DialogContent>
+        <NavigationLock OnBeforeInternalNavigation="LeavingAsync" />
         @if (_done)
         {
             @* Saved: what happened, and nothing left to edit (Done closes without saving again). *@
@@ -44,7 +46,7 @@
                 </TabOpensChoice>
                 <DockSection @ref="_dockSection" Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="docked => _docked = docked"
                              Changed="StateHasChanged" Saved="DockSavedAsync" ActionChanged="action => _dockAction = action" Fixed="ChooseDocked"
-                             LookChanged="look => _look = look" Returning="Returning" />
+                             LookChanged="look => _look = look" Returning="Returning" PairAgain="PairAgain" />
 
                 <section aria-labelledby="tab-basics">
                     <h3 id="tab-basics" class="hp-dialog-section-title">Basics</h3>
@@ -333,6 +335,11 @@
 </MudDialog>
 
 @code {
+    // A link in here was followed, and what was edited may go.
+    private bool _leaving;
+
+    private async Task LeavingAsync(LocationChangingContext context) => _leaving = await UnsavedDialogs.MayLeaveAsync(Dialogs, this, context);
+
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -381,6 +388,10 @@
     /// <summary>Back from a pairing that wasn't finished: the editor starts as it was filled in then.</summary>
     [Parameter]
     public HomePort.Web.Dock.PendingDock? Returning { get; set; }
+
+    /// <summary>The app no longer knows HomePort: opens with the pairing screen of a docked tab.</summary>
+    [Parameter]
+    public bool PairAgain { get; set; }
 
     // Docked tabs keep the app's address and Dock's own frame security (DockSection).
     private bool _docked;
@@ -557,7 +568,7 @@
     }
 
     // What was filled in before pairing isn't saved anywhere else.
-    public bool HasUnsavedEdits => !_done && (Returning is not null || _opened.IsDirty(Edits));
+    public bool HasUnsavedEdits => !_leaving && !_done && (Returning is not null || _opened.IsDirty(Edits));
 
     private IReadOnlyList<(int Id, string Label)> Choices => GroupLabels.Choices(Groups);
 

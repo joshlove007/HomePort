@@ -131,6 +131,7 @@ app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
 app.MapDockChanged();
 app.MapShipActivity();
+HomePort.Web.Dock.DockKnown.Map(app);
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapSigninBackgroundEndpoints();
