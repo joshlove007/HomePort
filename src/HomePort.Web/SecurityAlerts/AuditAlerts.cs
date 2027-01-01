@@ -178,12 +178,7 @@ internal static partial class AuditAlerts
                 { Always = true });
                 break;
             case Auth.SignInChanges.ByTokenAction:
-                // A key per token: the first one always goes out, and more within minutes follow in one summary.
-                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An API token changed how people sign in",
-                    $"API token {entry.Via?.Split(':')[^1]} of {Name(entry.Username)} changed the sign-in settings. The audit log says which ones. If this wasn't planned, " +
-                    "revoke the token on the API tokens page and check Admin > Sign-in and Admin > Single sign-on.",
-                    entry.Time, "signin-by-token:" + entry.Via, entry.Username)
-                { Always = true });
+                await SignInByTokenAsync(scan, entry, cancellationToken);
                 break;
             case ApiTokens.ApiTokensAdmin.WidenedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An API token's access was widened",
@@ -262,6 +257,9 @@ internal static partial class AuditAlerts
                     "Change it back on Admin > Sign-in if this wasn't planned.",
                     entry.Time, "protection-off:stepup:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
+                break;
+            // What a token did to single sign-on is in that change's own alert (SignInByTokenAsync): one alert for one change.
+            case Auth.Oidc.OidcAdminActions.LinkAdminsAction or Auth.Oidc.OidcAdminActions.ProviderAction or Auth.Oidc.OidcAdminActions.AdminGroupsAction when IsByToken(entry):
                 break;
             case Auth.Oidc.OidcAdminActions.LinkAdminsAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Single sign-on may link admin accounts",
@@ -499,6 +497,37 @@ internal static partial class AuditAlerts
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in turned off for admin {Name(name)}",
             $"{by}. {Name(name)} now signs in with a password alone until they set it up again.",
             entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", name));
+    }
+
+    private static bool IsByToken(AuditEntry entry) => entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// A token changed sign-in settings. Each change goes out at once and says what it was, unless every field of it is known to
+    /// be harmless (<see cref="Settings.TokenField.Harmless"/>): those share a key for the token, and its summary names them.
+    /// </summary>
+    private static async Task SignInByTokenAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
+    {
+        // "API token 5 'name': area field, area field": HomePort's own words after the last quote. The name before it is typed.
+        var start = entry.Detail?.LastIndexOf("': ", StringComparison.Ordinal) ?? -1;
+        string[] fields = start < 0 ? [] : entry.Detail![(start + 3)..].Split(", ", StringSplitOptions.RemoveEmptyEntries);
+
+        // What the same save wrote about single sign-on: it's all in one transaction, and this entry is its last.
+        var before = await scan.Db.AuditLog.AsNoTracking().Where(a => a.Id < entry.Id && a.Via == entry.Via && a.Action == Auth.SignInChanges.ByTokenAction)
+            .MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
+        var also = await scan.Db.AuditLog.AsNoTracking().Where(a => a.Id > before && a.Id < entry.Id && a.Via == entry.Via &&
+                (a.Action == Auth.Oidc.OidcAdminActions.ProviderAction || a.Action == Auth.Oidc.OidcAdminActions.LinkAdminsAction || a.Action == Auth.Oidc.OidcAdminActions.AdminGroupsAction))
+            .OrderBy(a => a.Id).Select(a => new { a.Action, a.Detail }).ToListAsync(cancellationToken);
+
+        var harmless = fields.Length > 0 && Array.TrueForAll(fields, field => Settings.TokenFields.IsHarmless(field[(field.LastIndexOf(' ') + 1)..])) &&
+            also.TrueForAll(a => a.Action == Auth.Oidc.OidcAdminActions.ProviderAction);
+        var what = fields.Length > 0 ? string.Join(", ", fields) : "the sign-in settings";
+        var details = harmless ? string.Empty : string.Concat(also.Select(a => $" {a.Detail}."));
+        scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, harmless ? "An API token changed sign-in settings" : "An API token changed how people sign in",
+            $"API token {entry.Via?.Split(':')[^1]} of {Name(entry.Username)} changed {what}.{details}" +
+            (also.Count > 0 && !harmless ? " Whoever controls a single sign-on provider can sign in as the people linked to it." : string.Empty) +
+            " If this wasn't planned, revoke the token on the API tokens page and check Admin > Sign-in and Admin > Single sign-on.",
+            entry.Time, harmless ? "signin-by-token:" + entry.Via : "signin-by-token:change:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+        { Always = true, Subjects = harmless ? fields : [], NameAgain = true });
     }
 
     private static void ApiKey(ScanContext scan, AuditEntry entry) =>

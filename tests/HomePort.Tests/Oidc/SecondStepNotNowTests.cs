@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
@@ -171,6 +172,188 @@ public sealed class SecondStepNotNowTests : IDisposable
         Forget();
         Assert.Equal(SecondStep.Has, await StateAsync(user));
         Assert.Equal(SecondStep.Has, await StateAsync(user, inTransaction: true));
+    }
+
+    [Fact]
+    public async Task Several_providers_are_asked_at_the_same_time_and_a_silent_one_not_again_soon()
+    {
+        string[] providers = ["keycloak", "authentik", "generic"];
+        var user = await AtOtherAddressesAsync(providers);
+        var session = await SessionAsync(user);
+        _test.Idp.DiscoveryHangs = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.All(await OffersAsync(user, session), offer => Assert.True(offer is { Password: false, Providers.Count: 0, NotNow.Count: 3 }, $"{offer}"));
+
+        // All of that is one wait: one after the other would be three, and another three for each look.
+        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 2 * StepUp.AskLimit);
+        Assert.Equal(3, _test.Idp.DiscoveryRequests);
+
+        // A save asks again at once. Here every section is saved again with it.
+        _test.Idp.DiscoveryHangs = false;
+        await SaveAsync("generic", p => p.DiscoveryUrl = "https://generic.example.com/.well-known/openid-configuration", DateTime.UtcNow.AddMinutes(-30));
+        await OffersAsync(user, session);
+        Assert.Equal(6, _test.Idp.DiscoveryRequests);
+    }
+
+    /// <summary>Both answer after the limit, while the first is still being decided about.</summary>
+    [Fact]
+    public async Task An_answer_that_comes_too_late_counts_the_next_time()
+    {
+        string[] providers = ["keycloak", "generic"];
+        var user = await AtOtherAddressesAsync(providers);
+        var session = await SessionAsync(user);
+        _test.Idp.DiscoveryHangs = true;
+        var cache = _test.App.Services.GetRequiredService<IMemoryCache>();
+        _test.Reads.Before = _ =>
+        {
+            // Only once both are noted as silent, which is right after the answers were taken: other reads go on during the wait.
+            var late = ((MemoryCache)cache).Keys.OfType<(string, string, DateTime)>().Count() == providers.Length;
+            foreach (var provider in late ? providers : [])
+            {
+                cache.Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"), JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        Assert.Equal((0, 2), await LinksAsync());
+        _test.Reads.Before = null;
+        Assert.Equal((2, 0), await LinksAsync());
+        Assert.Equal(2, _test.Idp.DiscoveryRequests);
+
+        async Task<(int, int)> LinksAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            var links = await StepUp.SecondStepLinksAsync(scope.ServiceProvider, user.Id, session, Ct);
+            return (links.Counting.Count, links.NotNow.Count);
+        }
+    }
+
+    [Fact]
+    public async Task Somebody_with_a_code_waits_for_no_provider()
+    {
+        var user = await EntraAdminAsync("contoso.example");
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", Ct);
+        }
+
+        var session = await SessionAsync(user);
+        foreach (var hangs in new[] { true, false })
+        {
+            _test.Idp.DiscoveryHangs = hangs;
+            Assert.All(await OffersAsync(user, session), offer => Assert.True(offer is { Code: true, NotNow.Count: 0 }, $"{offer}"));
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            Assert.True((await StepUp.StatusAsync(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, session), Ct)).HasCode);
+        }
+
+        Assert.Equal(0, _test.Idp.DiscoveryRequests);
+    }
+
+    /// <summary>Where it takes a second step, what they confirmed at a provider earlier only counts while that's known to be theirs, which is asked for unless they have a code.</summary>
+    [Theory]
+    [InlineData(false, false, false, 1)]
+    [InlineData(false, true, true, 1)]
+    [InlineData(true, false, false, 0)]
+    [InlineData(true, true, false, 0)]
+    public async Task An_earlier_confirmation_at_a_provider_asks_it_only_without_a_code(bool code, bool answers, bool confirmed, int asked)
+    {
+        var user = await EntraAdminAsync("contoso.example");
+        var session = await SessionAsync(user);
+        _test.Idp.DiscoveryHangs = !answers;
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        if (code)
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", Ct);
+        }
+
+        await SignInProof.RecordAsync(scope.ServiceProvider, session, user, SignInProof.WithSecondStep + "entra", null, Ct);
+
+        var refused = await SignInProof.RequireAsync(AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, session)), ConfirmGroup.Mail, null, "test", Ct, need: ConfirmNeed.SecondStep);
+
+        Assert.Equal(confirmed, refused is null);
+        Assert.Equal(asked, _test.Idp.DiscoveryRequests);
+    }
+
+    /// <summary>Nobody's second step counts, so the box looks for anybody they can sign in with: in the same wait, by the same answers.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task One_box_waits_once_also_for_providers_without_a_second_step(bool acceptSso)
+    {
+        string[] providers = ["keycloak", "generic"];
+        var user = await AtOtherAddressesAsync(providers);
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            await store.SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false, AcceptSso = acceptSso }, Ct);
+            var generic = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("generic"), Ct);
+            generic.TrustProviderTwoFactor = false;
+            await store.SaveAsync(OidcProviderSettings.SectionFor("generic"), generic, Ct);
+            return true;
+        });
+        await SaveAgeAsync(DateTime.UtcNow.AddHours(-1));
+        var session = await SessionAsync(user);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
+
+        _test.Idp.DiscoveryHangs = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 1.8 * StepUp.AskLimit);
+        Assert.Equal(2, _test.Idp.DiscoveryRequests);
+
+        // Once they answer, the one without a second step still isn't one.
+        _test.Idp.DiscoveryHangs = false;
+        foreach (var provider in providers)
+        {
+            scope.ServiceProvider.GetRequiredService<IMemoryCache>().Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"),
+                JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
+        }
+
+        var links = await StepUp.SecondStepLinksAsync(scope.ServiceProvider, user.Id, session, Ct);
+        Assert.Equal(acceptSso ? ["keycloak"] : [], links.Counting.Select(p => p.Id));
+        Assert.Equal(["generic", "keycloak"], (await StepUp.LinkedProvidersAsync(scope.ServiceProvider, user.Id, session, Ct)).Select(p => p.Id).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>Settings that can't be read don't say that somebody has no second step, and a script hears that they're the reason.</summary>
+    [Theory]
+    [InlineData("oidc", "null", false)]
+    [InlineData("oidc", " null ", false)]
+    [InlineData("oidc", "\tnull\t", false)]
+    [InlineData("oidc", "\rnull\r", false)]
+    [InlineData("oidc", "\nnull\n", false)]
+    [InlineData("oidc.keycloak", "null", false)]
+    [InlineData("oidc.keycloak", " \t\r\nnull \t\r\n", false)]
+    [InlineData("shipDirectory", "\r\nnull\n", false, true)]
+    [InlineData("shipDirectory", "null", false, true)]
+    [InlineData("shipDirectory", "null", true)]
+    [InlineData("oidc.keycloak", """{"enabled":true,"clientId":null,"discoveryUrl":"DISCOVERY"}""", false)]
+    [InlineData("oidc.authentik", "null", true)]
+    [InlineData("known-issuer.keycloak", "null", true)]
+    public async Task Settings_that_cant_be_read_take_nobodys_second_step(string section, string json, bool has, bool localAccount = false)
+    {
+        if (localAccount)
+        {
+            await _test.AddUserAsync("emergency", GroupLevels.Admin, change: u => u.IsLocalAccount = true);
+        }
+
+        var user = await AdminAsync("keycloak", FakeIdp.Issuer, GroupLevels.Admin);
+        await SaveAsync("keycloak");
+        Assert.Equal(SecondStep.Has, await StateAsync(user));
+        await _test.WithDbAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Ct);
+            db.Settings.Add(new SettingsSection { Name = section, Json = json.Replace("DISCOVERY", FakeIdp.DiscoveryUrl, StringComparison.Ordinal), Updated = DateTime.UtcNow.AddHours(-1) });
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Equal(has ? SecondStep.Has : SecondStep.NotNow, await StateAsync(user));
+        Assert.Equal(has ? null : (409, "settings.unreadable"), await OwnerAsync(user) is { } refused ? (refused.Status, refused.Code) : ((int, string?)?)null);
+        foreach (var offer in await OffersAsync(user, await SessionAsync(user)))
+        {
+            Assert.True(offer is { Password: false, Confirmed: false } && offer.Providers.Count == (has ? 1 : 0), $"{offer}");
+        }
     }
 
     [Fact]
@@ -389,6 +572,23 @@ public sealed class SecondStepNotNowTests : IDisposable
             return db.SaveChangesAsync(Ct);
         });
         return id;
+    }
+
+    // Linked to each of these, at addresses that don't say whose they are, so only an answer does.
+    private async Task<User> AtOtherAddressesAsync(string[] providers)
+    {
+        var user = await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "made-up");
+        foreach (var provider in providers)
+        {
+            await SaveAsync(provider, p => p.DiscoveryUrl = $"https://{provider}.example.com/.well-known/openid-configuration");
+            await _test.WithDbAsync(db =>
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = provider, Issuer = $"https://{provider}.example.com/realm", Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow.AddDays(-2) });
+                return db.SaveChangesAsync(Ct);
+            });
+        }
+
+        return user;
     }
 
     private void Forget() => ((MemoryCache)_test.App.Services.GetRequiredService<IMemoryCache>()).Clear();

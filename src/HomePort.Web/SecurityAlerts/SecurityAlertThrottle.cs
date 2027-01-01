@@ -172,7 +172,7 @@ internal sealed class SecurityAlertThrottle
         public void Hold(SecurityAlert alert)
         {
             HeldBack++;
-            foreach (var name in alert.Subjects.Where(name => !Names.Contains(name, StringComparer.Ordinal) && !First.Subjects.Contains(name, StringComparer.Ordinal)))
+            foreach (var name in alert.Subjects.Where(name => !Names.Contains(name, StringComparer.Ordinal) && (alert.NameAgain || !First.Subjects.Contains(name, StringComparer.Ordinal))))
             {
                 if (Names.Count < NamesKept)
                 {

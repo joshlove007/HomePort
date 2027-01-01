@@ -27,12 +27,12 @@ public sealed class SecondStepRulesTests : IDisposable
     private static bool HasNone(SecondStepFacts f) =>
         !f.LinkedBefore
         || f.Sso == SsoCounts.NotAllAlong
-        || (!f.Saved && (!f.Trusted || !f.On))
-        || (!f.Saved && f.Sso == SsoCounts.Yes && f.Document == SaysWho.Another)
-        || (!f.Saved && f.Sso == SsoCounts.Yes && f.Document == SaysWho.Nothing && f.Remembered == SaysWho.Another);
+        || (f.Readable && !f.Saved && (!f.Trusted || !f.On))
+        || (f.Readable && !f.Saved && f.Sso == SsoCounts.Yes && f.Document == SaysWho.Another)
+        || (f.Readable && !f.Saved && f.Sso == SsoCounts.Yes && f.Document == SaysWho.Nothing && f.Remembered == SaysWho.Another);
 
     private static bool Counts(SecondStepFacts f) =>
-        f is { LinkedBefore: true, Sso: SsoCounts.Yes, Saved: false, Trusted: true, On: true } &&
+        f is { LinkedBefore: true, Sso: SsoCounts.Yes, Saved: false, Trusted: true, On: true, Readable: true } &&
         (f.Document == SaysWho.Theirs || (f.Document == SaysWho.Nothing && (f.Remembered == SaysWho.Theirs || (f.Remembered == SaysWho.Nothing && f.Fits))));
 
     private static IEnumerable<SecondStepFacts> All() =>
@@ -44,7 +44,8 @@ public sealed class SecondStepRulesTests : IDisposable
         from document in Enum.GetValues<SaysWho>()
         from remembered in Enum.GetValues<SaysWho>()
         from fits in YesNo
-        select new SecondStepFacts(before, sso, saved, trusted, enabled, document, remembered, fits);
+        from readable in YesNo
+        select new SecondStepFacts(before, sso, saved, trusted, enabled, document, remembered, fits, readable);
 
     [Fact]
     public void Every_combination_has_the_answer_written_out_here_and_every_row_is_used()
@@ -82,7 +83,8 @@ public sealed class SecondStepRulesTests : IDisposable
             return db.SaveChangesAsync(Ct);
         });
 
-        foreach (var facts in All())
+        // What can't be read has its own test (Settings_that_cant_be_read_take_nobodys_second_step).
+        foreach (var facts in All().Where(facts => facts.Readable))
         {
             // A link made with the settings as they are is from after the last save, so that can't be since the session began. And
             // one from since the session began is from after any save before it.

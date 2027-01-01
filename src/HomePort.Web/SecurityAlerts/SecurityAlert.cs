@@ -53,6 +53,9 @@ internal sealed record SecurityAlert(
     /// <summary>The accounts (names, redacted) or addresses it's about, for summaries that merge several.</summary>
     public IReadOnlyList<string> Subjects { get; init; } = [];
 
+    /// <summary>The summary of those held back names their <see cref="Subjects"/> even if the first alert had the same.</summary>
+    public bool NameAgain { get; init; }
+
     public static string Key(SecurityEvent kind) => kind switch
     {
         SecurityEvent.NewAdmin => "new-admin",

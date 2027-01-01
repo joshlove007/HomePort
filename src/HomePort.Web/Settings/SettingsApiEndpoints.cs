@@ -547,6 +547,6 @@ internal static partial class SettingsApiEndpoints
     private static readonly AdminError Asks = new(StatusCodes.Status403Forbidden, "Confirm it's you.", Code: "stepup.confirm");
 
     /// <summary>Never overwrites what it can't read.</summary>
-    private static readonly AdminError Unreadable = new(StatusCodes.Status409Conflict,
+    internal static readonly AdminError Unreadable = new(StatusCodes.Status409Conflict,
         "The saved settings can't be read, so they weren't changed. Restore a backup from when they could, on the Backup & restore page.", Code: "settings.unreadable");
 }

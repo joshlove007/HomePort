@@ -24,8 +24,9 @@ internal enum SsoCounts
 /// <param name="Document">Its discovery document, read now or kept from before.</param>
 /// <param name="Remembered">Who it was when it last said so, with the address, tenant and client it has now (<see cref="Oidc.KnownIssuers"/>).</param>
 /// <param name="Fits">The link was made with the settings as they are, or the address is its issuer's own.</param>
+/// <param name="Readable">The stored settings that say all this can be read.</param>
 internal sealed record SecondStepFacts(
-    bool LinkedBefore, SsoCounts Sso, bool Saved, bool Trusted, bool On, SaysWho Document, SaysWho Remembered, bool Fits);
+    bool LinkedBefore, SsoCounts Sso, bool Saved, bool Trusted, bool On, SaysWho Document, SaysWho Remembered, bool Fits, bool Readable);
 
 /// <summary>One row of <see cref="SecondStepRules.Table"/>. What's null doesn't matter in it.</summary>
 internal sealed record SecondStepRule(SecondStep Answer, string Because)
@@ -46,9 +47,11 @@ internal sealed record SecondStepRule(SecondStep Answer, string Because)
 
     public bool? Fits { get; init; }
 
+    public bool? Readable { get; init; }
+
     public bool Matches(SecondStepFacts facts) =>
         Is(LinkedBefore, facts.LinkedBefore) && Is(Sso, facts.Sso) && Is(Saved, facts.Saved) && Is(Trusted, facts.Trusted) &&
-        Is(On, facts.On) && Is(Document, facts.Document) && Is(Remembered, facts.Remembered) && Is(Fits, facts.Fits);
+        Is(On, facts.On) && Is(Document, facts.Document) && Is(Remembered, facts.Remembered) && Is(Fits, facts.Fits) && Is(Readable, facts.Readable);
 
     private static bool Is<T>(T? wanted, T value) where T : struct => wanted is not { } one || EqualityComparer<T>.Default.Equals(one, value);
 }
@@ -64,6 +67,7 @@ internal static class SecondStepRules
     [
         new(SecondStep.None, "linked after the session began, so the account had none when it did") { LinkedBefore = false },
         new(SecondStep.None, "single sign-on's second step didn't count at any time since") { Sso = SsoCounts.NotAllAlong },
+        new(SecondStep.NotNow, "the stored settings can't be read, so HomePort can't tell") { Readable = false },
         new(SecondStep.NotNow, "the provider was changed or switched off since, and its second step may have counted before; a new session goes by what it is now") { Saved = true },
         new(SecondStep.None, "nobody trusts its second step") { Trusted = false },
         new(SecondStep.None, "it's switched off") { On = false },
