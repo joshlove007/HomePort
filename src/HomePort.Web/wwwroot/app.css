@@ -508,6 +508,10 @@ h1:focus {
   font-size: .875rem;
 }
 
+.hp-dock-status-mfa a {
+  text-decoration: underline;
+}
+
 /* A docked app's page after its name (js/dock-ui.js): quieter than the name, cut first when room runs out. */
 .hp-header-crumb {
   font-weight: 400;
