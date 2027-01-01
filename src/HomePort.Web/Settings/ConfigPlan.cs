@@ -389,7 +389,7 @@ internal sealed class ConfigPlan
         {
             // As on the provider's page; before the check that an Admin can still get in, which has to see the result.
             var before = rows.TryGetValue(name, out var stored) ? ConfigView.Parse(stored.Json) : [];
-            if (OidcAdminRights.ForgetTrust(name, before, sections[name], now) is { Count: > 0 } off)
+            if (OidcAdminRights.ForgetTrust(name, before, sections[name], await ProviderConnection.ChangedAtAsync(db, name, now, cancellationToken)) is { Count: > 0 } off)
             {
                 Forgotten.Add($"{name}: {OidcAdminRights.Listed(off)}");
             }

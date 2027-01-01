@@ -9,9 +9,12 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Admin.Oidc;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests.Oidc;
 
@@ -326,6 +329,57 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Single(_calls);
     }
 
+    /// <summary>A session from before counts as from before, whatever the clock says.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_clock_set_back_before_the_address_changes_names_nobody(bool unknown)
+    {
+        using var client = await SignedInAsync();
+        _test.Time.ClockSet -= TimeSpan.FromMinutes(2);
+        await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
+        await ProviderAsync(p => p.DiscoveryUrl = FakeIdp.DiscoveryUrl);
+        if (unknown)
+        {
+            await ProviderAsync(p => p.ConnectionChanged = null, asSaved: false);
+            await OidcConnection.StartAsync(_test.App.Services, Ct);
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client));
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+
+        // Once the clock is past it, whoever signs in counts.
+        _test.Time.Offset += TimeSpan.FromMinutes(3);
+        _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
+        using var again = _test.Client();
+        using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        await ClickAsync(client);
+        await ClickAsync(again);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
+    }
+
+    [Fact]
+    public void Two_changes_at_the_same_instant_have_two_times()
+    {
+        var preset = OidcPresets.Find(OidcPresets.Ship)!;
+        var now = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        var times = new List<DateTime?>();
+        var stored = new OidcProviderSettings { DiscoveryUrl = "https://a.example.test/.well-known/openid-configuration", ClientId = "home", ConnectionChanged = now };
+        foreach (var address in new[] { "https://b.example.test/.well-known/openid-configuration", "https://a.example.test/.well-known/openid-configuration" })
+        {
+            var next = FormSnapshot.Copy(stored);
+            next.DiscoveryUrl = address;
+            OidcAdminRights.ForgetTrust(preset, stored, next, now);
+            // As it's kept and read again.
+            stored = FormSnapshot.Copy(next);
+            times.Add(stored.ConnectionChanged);
+        }
+
+        Assert.Equal([now.AddTicks(1), now.AddTicks(2)], times);
+    }
+
     /// <summary>An update, or a backup that was restored: HomePort can't know what changed before it started.</summary>
     [Fact]
     public async Task Without_a_time_nobody_is_named_until_they_sign_in_again()
@@ -378,9 +432,10 @@ public sealed partial class ShipActivityTests : IDisposable
 
     /// <summary>Signed in at one SHIP and asked for HomePort's code while the address changes: that sid is the old SHIP's.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_sign_in_waiting_for_its_code_ends_when_the_address_changes(bool changes)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task A_sign_in_waiting_for_its_code_ends_when_the_address_changes(bool changes, bool clockBack)
     {
         const string key = "JBSWY3DPEHPK3PXP";
         using var first = await SignedInAsync();
@@ -397,6 +452,11 @@ public sealed partial class ShipActivityTests : IDisposable
         using var callback = await _test.SignInAsync(client, OidcPresets.Ship);
         var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
         var html = await client.GetStringAsync(page, Ct);
+        if (clockBack)
+        {
+            _test.Time.ClockSet -= TimeSpan.FromMinutes(2);
+        }
+
         if (changes)
         {
             await ProviderAsync(p => p.DiscoveryUrl = "https://ship2.example.com/.well-known/openid-configuration");
@@ -433,6 +493,37 @@ public sealed partial class ShipActivityTests : IDisposable
 
         Assert.True((await SessionAsync(s => s.ProviderSid == "sid-2")).Revoked);
         Assert.False((await SessionAsync(s => s.ProviderSid == "sid-1")).Revoked);
+    }
+
+    /// <summary>Without a secret HomePort has nothing to prove itself with, and that's when an Admin needs the line most.</summary>
+    [Theory]
+    [InlineData(OidcProviderSettings.AuthSecret)]
+    [InlineData(OidcProviderSettings.AuthNone)]
+    public async Task Ships_page_says_it_cant_work_without_a_client_secret(string auth)
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        Assert.Contains("about a minute after", await NoteAsync(OidcPresets.Ship), StringComparison.Ordinal);
+        Assert.DoesNotContain("hp-ship-activity", await NoteAsync("keycloak"), StringComparison.Ordinal);
+
+        await ProviderAsync(p => p.ClientAuth = auth);
+        if (auth == OidcProviderSettings.AuthSecret)
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().ApplyAsync(OidcProviderSettings.SecretName(OidcPresets.Ship), string.Empty, Ct);
+        }
+
+        Assert.Contains("keep people signed in to SHIP. SHIP sign-in has no client secret. Make one", await NoteAsync(OidcPresets.Ship), StringComparison.Ordinal);
+
+        await ProviderAsync(p => p.ClientId = string.Empty);
+        Assert.DoesNotContain("hp-ship-activity", await NoteAsync(OidcPresets.Ship), StringComparison.Ordinal);
+
+        async Task<string> NoteAsync(string provider)
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+            return await renderer.Dispatcher.InvokeAsync(async () =>
+                (await renderer.RenderComponentAsync<ShipActivityNote>(ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(ShipActivityNote.ProviderId)] = provider }))).ToHtmlString());
+        }
     }
 
     [Fact]
@@ -614,7 +705,8 @@ public sealed partial class ShipActivityTests : IDisposable
         change(provider);
         if (asSaved)
         {
-            OidcAdminRights.ForgetTrust(OidcPresets.Find(OidcPresets.Ship)!, before, provider, _test.Time.GetUtcNow().UtcDateTime);
+            var now = await ProviderConnection.ChangedAtAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), "oidc.ship", _test.Time.GetUtcNow().UtcDateTime, Ct);
+            OidcAdminRights.ForgetTrust(OidcPresets.Find(OidcPresets.Ship)!, before, provider, now);
         }
 
         await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), provider, Ct);

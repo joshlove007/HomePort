@@ -8,7 +8,7 @@
    the once-a-minute tick of the BrowserZone around it. *@
 @if (_isShip)
 {
-    <MudText Class="mb-4" id="hp-ship-activity">@Text(Activity.State)</MudText>
+    <MudText Class="mb-4" id="hp-ship-activity">@Text(Activity.State, _missing)</MudText>
 }
 
 @code {
@@ -19,6 +19,9 @@
     private BrowserZone? Clock { get; set; }
 
     private bool _isShip;
+
+    // Why HomePort can't tell SHIP anything, whatever SHIP allows.
+    private string? _missing;
 
     protected override void OnInitialized()
     {
@@ -41,10 +44,15 @@
     protected override async Task OnParametersSetAsync()
     {
         await using var scope = Scopes.CreateAsyncScope();
-        _isShip = (await ShipFeedTarget.FindAsync(scope.ServiceProvider, CancellationToken.None)).Target?.ProviderId == ProviderId;
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<SettingsStore>();
+        // Only the one SHIP sign-in goes through, and only once it has a client ID: before that the page has enough to say.
+        var addresses = await ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, CancellationToken.None);
+        _isShip = ShipSignIn.Find(await OidcConfig.LoadAsync(store, CancellationToken.None), addresses)?.Id == ProviderId;
+        _missing = _isShip ? (await ShipFeedTarget.FindAsync(services, CancellationToken.None)).Missing : null;
     }
 
-    internal static string Text(ShipActivityState state) => state switch
+    internal static string Text(ShipActivityState state, string? missing = null) => missing is not null ? $"Using HomePort doesn't keep people signed in to SHIP. {missing}" : state switch
     {
         ShipActivityState.On => "Using HomePort keeps people signed in to SHIP too.",
         ShipActivityState.NotAllowed =>

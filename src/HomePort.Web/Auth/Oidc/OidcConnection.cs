@@ -37,7 +37,7 @@ internal static class OidcConnection
             {
                 if (Without(row) is { } settings)
                 {
-                    settings[Property] = now;
+                    settings[Property] = await ProviderConnection.ChangedAtAsync(db, row.Name, now, cancellationToken);
                     // Not Updated: nobody saved the provider, and a confirmed second step only counts until somebody does.
                     row.Json = settings.ToJsonString();
                 }

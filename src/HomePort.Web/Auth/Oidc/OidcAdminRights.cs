@@ -87,10 +87,13 @@ internal static class OidcAdminRights
     /// What the form started from. Somebody else may have saved the new address since, which switched this off: a form from
     /// before that only still says on, nobody chose it for the new one.
     /// </param>
+    /// <param name="now">From <see cref="ProviderConnection.ChangedAtAsync"/>.</param>
     /// <returns>What went off, in the page's words.</returns>
     public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next, DateTime now, OidcProviderSettings? loaded = null)
     {
-        next.ConnectionChanged = Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged : now;
+        next.ConnectionChanged = Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged
+            // Never the same twice, so whoever compares two of them sees every change.
+            : stored.ConnectionChanged is { } last && last >= now ? last.AddTicks(1) : now;
         var moved = Moved(stored);
         var stale = loaded is not null && Moved(loaded);
         if (!moved && !stale)
