@@ -56,10 +56,18 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
 
     private const string Client = nameof(ShipActivity);
 
+    // The browser says how old a click is in whole seconds, and its report takes a moment to arrive.
+    private static readonly TimeSpan Inexact = TimeSpan.FromSeconds(1);
+
     // When a click was noted, measured like the waits below, and how long ago it already was then.
     private readonly record struct Used(long Noted, TimeSpan Ago);
 
     private readonly ConcurrentDictionary<string, Used> _notes = new(StringComparer.Ordinal);
+
+    // When each session left the lock screen; null while it's being unlocked. From before this start nobody knows, so then
+    // the start counts as it.
+    private readonly ConcurrentDictionary<string, long?> _unlocked = new(StringComparer.Ordinal);
+    private readonly long _started = time.GetTimestamp();
 
     // Only one round at a time touches these. Waits are measured, not read off the clock: somebody may set that back.
     private readonly SemaphoreSlim _round = new(1, 1);
@@ -112,6 +120,27 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         _notes.AddOrUpdate(sessionId, used, (_, noted) => AgeOf(noted) < AgeOf(used) ? noted : used);
     }
 
+    /// <summary>
+    /// Runs <paramref name="unlock"/>, which takes this session off the lock screen. Nothing done before that counts, also
+    /// when the browser only reports it afterwards: nothing done on the lock screen may (C30 §4), and unlocking doesn't either.
+    /// </summary>
+    public async Task<bool> UnlockAsync(string sessionId, Func<Task<bool>> unlock)
+    {
+        _unlocked[sessionId] = null;
+        try
+        {
+            return await unlock();
+        }
+        finally
+        {
+            _unlocked[sessionId] = time.GetTimestamp();
+        }
+    }
+
+    private bool IsFromBeforeUnlock(string sessionId, Used used) =>
+        !_unlocked.TryGetValue(sessionId, out var at) ? AgeOf(used) > time.GetElapsedTime(_started)
+        : at is not { } unlocked || AgeOf(used) + Inexact > time.GetElapsedTime(unlocked);
+
     private TimeSpan AgeOf(Used used) => time.GetElapsedTime(used.Noted) + used.Ago;
 
     /// <summary>One round: tells SHIP about everything noted since the last, or keeps it while SHIP asked for time.</summary>
@@ -123,6 +152,12 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             foreach (var note in _notes.Where(note => AgeOf(note.Value) >= MaxAge))
             {
                 _notes.TryRemove(note);
+            }
+
+            // By now anything from before is too old anyway.
+            foreach (var entry in _unlocked.Where(entry => entry.Value is { } at && time.GetElapsedTime(at) >= MaxAge + Inexact))
+            {
+                _unlocked.TryRemove(entry);
             }
 
             // Also with nothing to send: a change of the connection has to be seen soon, for the page.
@@ -241,7 +276,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         var named = new List<(KeyValuePair<string, Used>, string)>();
         foreach (var note in notes)
         {
-            if (AgeOf(note.Value) < MaxAge && sids.TryGetValue(note.Key, out var sid) && OidcSessionInfo.IsRawSid(sid))
+            if (AgeOf(note.Value) < MaxAge && !IsFromBeforeUnlock(note.Key, note.Value) && sids.TryGetValue(note.Key, out var sid) && OidcSessionInfo.IsRawSid(sid))
             {
                 named.Add((note, sid));
             }
@@ -348,7 +383,9 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             if (OidcHttp.StringOf(document.RootElement, "access_token") is { Length: > 0 and <= 8192 } token && token.All(c => c is > ' ' and < '\x7f'))
             {
                 var seconds = document.RootElement.TryGetProperty("expires_in", out var expires) && expires.ValueKind == JsonValueKind.Number && expires.TryGetInt32(out var given) ? given : 60;
-                return ((token, from, TimeSpan.FromSeconds(Math.Clamp(seconds - 30, 0, 3600))), Answer.Taken, null);
+                // Dropped half a minute before its end, or halfway for a short one, which then still does for its round.
+                seconds = Math.Clamp(seconds, 0, 3600);
+                return ((token, from, TimeSpan.FromSeconds(Math.Max(seconds - 30, seconds / 2.0))), Answer.Taken, null);
             }
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)

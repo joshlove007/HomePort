@@ -27,6 +27,7 @@ public sealed partial class ShipActivityTests : IDisposable
     private readonly List<Dictionary<string, DateTime>> _calls = [];
     private readonly Queue<HttpResponseMessage> _answers = [];
     private int _tokens;
+    private int _expires = 300;
     private HttpResponseMessage? _noToken;
 
     public ShipActivityTests() => _test.Ship.Instead = request =>
@@ -35,7 +36,7 @@ public sealed partial class ShipActivityTests : IDisposable
         {
             _tokens++;
             Assert.Equal(ShipActivity.Scope, _test.Ship.TokenForm["scope"]);
-            return _noToken ?? FakeShipFeed.Json(new { access_token = $"token-{_tokens}", token_type = "Bearer", expires_in = 300 });
+            return _noToken ?? FakeShipFeed.Json(new { access_token = $"token-{_tokens}", token_type = "Bearer", expires_in = _expires });
         }
 
         Assert.Equal(new Uri(FakeIdp.Issuer + "/api/session/v1/activity"), request.RequestUri);
@@ -85,6 +86,7 @@ public sealed partial class ShipActivityTests : IDisposable
     public async Task A_click_is_passed_on_once_with_when_it_was()
     {
         using var client = await SignedInAsync();
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
         var before = _test.Time.GetUtcNow().UtcDateTime;
 
         Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 10));
@@ -102,11 +104,7 @@ public sealed partial class ShipActivityTests : IDisposable
     public async Task A_page_opened_by_a_person_counts()
     {
         using var client = await SignedInAsync();
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/account/security")
-        {
-            Headers = { { "Sec-Fetch-User", "?1" }, { "Sec-Fetch-Mode", "navigate" }, { "Sec-Fetch-Dest", "document" }, { "Accept", "text/html" } },
-        };
-        using var page = await client.SendAsync(request, Ct);
+        using var page = await OpenAsync(client);
 
         Assert.Contains("js/activity", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         await Activity.RoundAsync(Ct);
@@ -152,6 +150,81 @@ public sealed partial class ShipActivityTests : IDisposable
         await Activity.RoundAsync(Ct);
         await ChangeAsync(_ => true, s => s.ScreenLocked = false);
         await Activity.RoundAsync(Ct);
+
+        Assert.Empty(_calls);
+    }
+
+    /// <summary>C30 §4: nothing done on the lock screen counts, whenever it's reported, and neither does unlocking.</summary>
+    [Theory]
+    [InlineData("on the lock screen")]
+    [InlineData("before it")]
+    [InlineData("reported after the unlock")]
+    [InlineData("reported after the unlock, unlocked just now")]
+    [InlineData("reported after a restart")]
+    public async Task Only_what_is_done_after_unlocking_counts(string click)
+    {
+        using var client = await SignedInAsync();
+        await ChangeAsync(_ => true, s => s.User!.PasswordHash = LocalPasswords.Hash(s.User, "synthetic-1"));
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        if (click == "before it")
+        {
+            await ClickAsync(client);
+        }
+
+        await PostAsync(client, "/api/v2/users/lock", new { });
+        _test.Time.Offset += TimeSpan.FromSeconds(20);
+        if (click == "on the lock screen")
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await ClickAsync(client));
+            using var opened = await OpenAsync(client);
+        }
+
+        if (click == "reported after a restart")
+        {
+            // All a new start knows is that the session isn't locked now.
+            await ChangeAsync(_ => true, s => s.ScreenLocked = false);
+            using var restarted = ActivatorUtilities.CreateInstance<ShipActivity>(_test.App.Services);
+            restarted.Note((await SessionAsync(_ => true)).Id, TimeSpan.FromSeconds(10));
+            await restarted.RoundAsync(Ct);
+            Assert.Empty(_calls);
+            return;
+        }
+
+        await PostAsync(client, "/api/v2/users/unlock", new { password = "synthetic-1" });
+        if (click == "reported after the unlock")
+        {
+            _test.Time.Offset += TimeSpan.FromSeconds(30);
+            Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 35));
+        }
+        else if (click == "reported after the unlock, unlocked just now")
+        {
+            // Rounded down by the browser.
+            Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 0));
+        }
+
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+
+        _test.Time.Offset += TimeSpan.FromSeconds(10);
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 5));
+        // An older one that comes in later doesn't take its place.
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 50));
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(["sid-1"], Assert.Single(_calls).Keys);
+    }
+
+    [Fact]
+    public async Task A_round_while_it_is_being_unlocked_sends_nothing_from_before()
+    {
+        using var client = await SignedInAsync();
+        await ClickAsync(client);
+        var id = (await SessionAsync(_ => true)).Id;
+
+        Assert.True(await Activity.UnlockAsync(id, async () =>
+        {
+            await Activity.RoundAsync(Ct);
+            return true;
+        }));
 
         Assert.Empty(_calls);
     }
@@ -390,6 +463,7 @@ public sealed partial class ShipActivityTests : IDisposable
     public async Task Setting_the_clock_makes_a_click_neither_newer_nor_older(int ahead, int wait, bool sent)
     {
         using var client = await SignedInAsync();
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
         _test.Time.ClockSet += TimeSpan.FromMinutes(ahead);
         _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(wait - 1)) } });
         Activity.Note((await SessionAsync(s => s.ProviderSid == "sid-1")).Id, TimeSpan.FromSeconds(10));
@@ -413,6 +487,7 @@ public sealed partial class ShipActivityTests : IDisposable
     {
         using var client = await SignedInAsync();
         var id = (await SessionAsync(s => s.ProviderSid == "sid-1")).Id;
+        _test.Time.Offset += TimeSpan.FromMinutes(5);
         Activity.Note(id, TimeSpan.FromSeconds(100));
         _test.Time.ClockSet -= TimeSpan.FromMinutes(10);
         Activity.Note(id, TimeSpan.FromSeconds(20));
@@ -827,6 +902,51 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Equal(1, _tokens);
     }
 
+    /// <summary>A token that lasts less than half a minute does for its round, and never longer than it lasts.</summary>
+    [Fact]
+    public async Task A_short_token_is_used_for_its_round_and_not_after_its_end()
+    {
+        _expires = 20;
+        using var client = await SignedInAsync();
+        for (var i = 0; i < 150; i++)
+        {
+            Activity.Note($"session-{i}", TimeSpan.Zero);
+        }
+
+        var user = (await SessionAsync(_ => true)).UserId;
+        await _test.WithDbAsync(async db =>
+        {
+            db.Sessions.AddRange(Enumerable.Range(0, 150).Select(i => new Session
+            {
+                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
+            }));
+            return await db.SaveChangesAsync(Ct);
+        });
+        await Activity.RoundAsync(Ct);
+        Assert.Equal((2, 1), (_calls.Count, _tokens));
+
+        _test.Time.Offset += TimeSpan.FromSeconds(20);
+        await ClickAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal((3, 2), (_calls.Count, _tokens));
+    }
+
+    /// <summary>Every call to SHIP puts its path right behind this address.</summary>
+    [Theory]
+    [InlineData("/.well-known/openid-configuration")]
+    [InlineData("//.well-known/openid-configuration")]
+    [InlineData("/")]
+    public async Task Ships_address_never_ends_in_a_slash(string typed)
+    {
+        using var client = await SignedInAsync();
+        await ProviderAsync(p => p.DiscoveryUrl = FakeIdp.Issuer + typed);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+
+        var (target, _) = await ShipFeedTarget.FindAsync(scope.ServiceProvider, Ct);
+
+        Assert.Equal(FakeIdp.Issuer, target?.Issuer);
+    }
+
     [Fact]
     public async Task A_sid_or_token_is_never_logged()
     {
@@ -905,6 +1025,8 @@ public sealed partial class ShipActivityTests : IDisposable
 
     private async Task<HttpClient> SignedInAsync()
     {
+        // There from the start, as its worker sees to outside the tests.
+        _ = Activity;
         await _test.ConfigureAsync(OidcPresets.Ship, provider: p => p.BackChannelLogout = true);
         await _test.NoSecondFactorAsync();
         await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
@@ -946,6 +1068,21 @@ public sealed partial class ShipActivityTests : IDisposable
         }
 
         await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), provider, Ct);
+    }
+
+    private static async Task PostAsync(HttpClient client, string path, object body)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(path, UriKind.Relative), body, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private static async Task<HttpResponseMessage> OpenAsync(HttpClient client)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/account/security")
+        {
+            Headers = { { "Sec-Fetch-User", "?1" }, { "Sec-Fetch-Mode", "navigate" }, { "Sec-Fetch-Dest", "document" }, { "Accept", "text/html" } },
+        };
+        return await client.SendAsync(request, Ct);
     }
 
     private static async Task<HttpStatusCode> ClickAsync(HttpClient client, int ago = 0)
