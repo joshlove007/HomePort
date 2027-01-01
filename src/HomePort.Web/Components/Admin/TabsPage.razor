@@ -524,7 +524,7 @@ else
         IEnumerable<string>? changed = null;
         if (isNew)
         {
-            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab), call.ConfirmAsync, CancellationToken.None) is { } refused)
+            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab), token => call.ConfirmAsync(ConfirmGroup.Apps, token), CancellationToken.None) is { } refused)
             {
                 return refused;
             }
@@ -541,7 +541,7 @@ else
                 return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
             }
 
-            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab, existing), call.ConfirmAsync, CancellationToken.None) is { } refused)
+            if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab, existing), token => call.ConfirmAsync(ConfirmGroup.Apps, token), CancellationToken.None) is { } refused)
             {
                 return refused;
             }
@@ -551,7 +551,7 @@ else
 
         await db.SaveChangesAsync();
         var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
-        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, call.ConfirmAsync);
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
         if (addressError is not null)
         {
             return addressError;

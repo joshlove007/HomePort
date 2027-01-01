@@ -69,7 +69,7 @@ internal static class UsersCompatEndpoints
         (string? Stamp, AdminError? Error) confirmation = default;
         if (person && await MakesAdminAsync(db, cancellationToken))
         {
-            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, ConfirmGroup.People, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
             db.ChangeTracker.Clear();
         }
 
@@ -139,7 +139,7 @@ internal static class UsersCompatEndpoints
         var person = CompatCaller.IsPerson(http, caller);
         if (person && NeedsProof(caller, target, body))
         {
-            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, ConfirmGroup.People, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
             db.ChangeTracker.Clear();
         }
 
@@ -223,8 +223,7 @@ internal static class UsersCompatEndpoints
 
     private static bool NeedsProof(CurrentUser caller, User user, CompatBody body) =>
         caller.Id != user.Id &&
-        ((user.GroupId <= GroupLevels.CoAdmin && ChangesCredential(user, body)) ||
-         (body.TryInt("group_id", out var groupId) && groupId <= GroupLevels.CoAdmin && groupId < user.GroupId));
+        ChangesAdmin(user, body);
 
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
     private static async Task<AdminError?> ApplyAsync(
@@ -350,6 +349,17 @@ internal static class UsersCompatEndpoints
             return OrganizrResponse.Error("Cannot delete your own user", StatusCodes.Status409Conflict);
         }
 
+        // Another Admin's or Co-Admin's takes the caller's own confirmation, as changing it does.
+        (string? Stamp, AdminError? Error) confirmation = default;
+        var person = CompatCaller.IsPerson(http, caller);
+        if (person && await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is { GroupId: <= GroupLevels.CoAdmin } target &&
+            UserRules.CheckCanManage(caller, target) is null)
+        {
+            var body = await CompatBody.ReadAsync(http.Request);
+            confirmation = await Auth.Oidc.SignInProof.ForApiAsync(http, caller, ConfirmGroup.People, body.Text("code"), body.Text("current_password"), ProofFor, passwordField: "current_password");
+            db.ChangeTracker.Clear();
+        }
+
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
@@ -358,7 +368,7 @@ internal static class UsersCompatEndpoints
                 return new AdminError(StatusCodes.Status404NotFound, "id not found");
             }
 
-            if (!CompatCaller.IsPerson(http, caller) && user.GroupId <= GroupLevels.CoAdmin)
+            if (!person && user.GroupId <= GroupLevels.CoAdmin)
             {
                 return KeyRefused;
             }
@@ -366,6 +376,12 @@ internal static class UsersCompatEndpoints
             if (await UserRules.CheckDeleteAsync(db, caller, user, cancellationToken) is { } refused)
             {
                 return refused;
+            }
+
+            if (user.GroupId <= GroupLevels.CoAdmin &&
+                (confirmation.Error ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, confirmation.Stamp, cancellationToken)) is { } notConfirmed)
+            {
+                return notConfirmed;
             }
 
             await UserRules.DeleteAsync(db, user, cancellationToken);

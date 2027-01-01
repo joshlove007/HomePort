@@ -50,9 +50,9 @@
                     <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
                 }
             </MudSelect>
-            @if (NeedsProof)
+            @if (Promoting)
             {
-                <StepUpField SignIn="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="@(Promoting ? "Yes, give them admin rights" : "Yes, change how they sign in")" Why="@Why" OnEnter="SaveAsync" CanEnter="!_saving" />
+                <MudAlert Severity="Severity.Warning" Dense="true">Making someone @(_form.GroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin") gives them admin rights.</MudAlert>
             }
             @if (!IsNew)
             {
@@ -77,7 +77,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_saving || (NeedsProof && !_confirmReady))" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -140,18 +140,6 @@
     private IReadOnlyList<DockManageLink> _manage = [];
     private IReadOnlyList<SkippedValue> _skipped = [];
     private bool _saving;
-    private StepUpField? _field;
-    private bool _confirmReady;
-
-    // Making someone an Admin or Co-Admin, or changing how one signs in, is confirmed (UserFormSave.GuardAsync).
-    private bool NeedsProof => UserFormSave.NeedsProof(IsNew ? null : _before, _form);
-
-    private string Why => Promoting
-        ? $"Making someone {(_form.GroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin")} gives them admin rights, so confirm it's you."
-        : "This changes how an Admin or Co-Admin signs in, so confirm it's you.";
-
-    // The account as it was opened, for NeedsProof.
-    private User _before = new() { Username = string.Empty };
 
     private readonly FormSnapshot _opened = new(emptyIsNull: true);
 
@@ -177,7 +165,6 @@
             Locked = Form.Locked,
             Disabled = Form.Disabled,
         };
-        _before = new User { Username = Form.Username, Email = Form.Email, PrincipalName = Form.PrincipalName, OtherEmails = Form.OtherEmails, GroupId = Form.GroupId };
         _opened.Take(_form);
         _managedLabels = [.. Managed.Values.Distinct()];
     }
@@ -238,14 +225,9 @@
         _saving = true;
         try
         {
-            _form.ConfirmCode = NeedsProof && _field is not null ? await _field.TakeCodeAsync() : null;
             if (await Save(_form))
             {
                 Dialog.Close(DialogResult.Ok(true));
-            }
-            else if (_field is not null)
-            {
-                await _field.RefreshAsync();
             }
         }
         finally

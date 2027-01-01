@@ -257,7 +257,7 @@ internal static class DockConnect
     /// pages, a password card among them. What it gets afterwards only shrinks without pairing again.
     /// </summary>
     public static Task<AdminError?> ConfirmAsync(IServiceProvider services, CurrentUser caller, Confirmation confirmation, CancellationToken cancellationToken) =>
-        (AdminCall.ForPage(services, caller) with { Confirmation = confirmation }).ConfirmAsync(cancellationToken);
+        (AdminCall.ForPage(services, caller) with { Confirmation = confirmation }).ConfirmAsync(ConfirmGroup.Apps, cancellationToken);
 
     /// <summary>"Check again": the framing check for a docked tab; a refusal is remembered on the tab's pane.</summary>
     public static async Task<DockOutcome> CheckAgainAsync(IServiceProvider services, CurrentUser caller, int tabId, Uri host, CancellationToken cancellationToken)

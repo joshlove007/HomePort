@@ -98,7 +98,7 @@ internal static class LocalAccount
         }
 
         // Last, because it uses up the Admin's own code.
-        if (!commandLine && await Oidc.SignInProof.RequireAsync(call, confirm, "local-account-code", cancellationToken) is { } refused)
+        if (!commandLine && await Oidc.SignInProof.RequireAsync(call, ConfirmGroup.People, confirm, "local-account-code", cancellationToken) is { } refused)
         {
             return (null, refused);
         }
@@ -153,7 +153,7 @@ internal static class LocalAccount
             return (null, new AdminError(StatusCodes.Status409Conflict, "Set up the Local account first."));
         }
 
-        if (await Oidc.SignInProof.RequireAsync(call, confirm, "local-account-code", cancellationToken) is { } refused)
+        if (await Oidc.SignInProof.RequireAsync(call, ConfirmGroup.People, confirm, "local-account-code", cancellationToken, ConfirmNeed.NoRecoveryCode) is { } refused)
         {
             return (null, refused);
         }
@@ -179,7 +179,7 @@ internal static class LocalAccount
             return refused;
         }
 
-        if (await Oidc.SignInProof.RequireAsync(call, confirm, "local-account-code", cancellationToken) is { } unconfirmed)
+        if (await Oidc.SignInProof.RequireAsync(call, ConfirmGroup.People, confirm, "local-account-code", cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;
         }

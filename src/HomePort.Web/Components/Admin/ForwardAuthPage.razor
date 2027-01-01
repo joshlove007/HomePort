@@ -105,7 +105,7 @@
         try
         {
             await ChangeConfirmedAsync("These decide where people are sent when they sign in.", call =>
-                SaveSettingsAsync(call.Db, call.Caller, Time, _hosts, _redirect, _redirectUrl, _resolvable, call.ConfirmAsync), "Saved");
+                SaveSettingsAsync(call.Db, call.Caller, Time, _hosts, _redirect, _redirectUrl, _resolvable, token => call.ConfirmAsync(ConfirmGroup.Addresses, token)), "Saved");
         }
         finally
         {

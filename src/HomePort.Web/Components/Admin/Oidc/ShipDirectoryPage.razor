@@ -196,14 +196,7 @@
                 }
             }
 
-            @if (_saved.IsDirty(Snapshot))
-            {
-                <MudPaper Outlined="true" Class="pa-4 mt-4">
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">These groups will decide who is an Admin, so confirm it's you before you save.</MudText>
-                    <StepUpField ForSettings="true" @ref="_field" @bind-Ready="_confirmReady" ConfirmLabel="Yes, it's me" OnEnter="SaveAsync" CanEnter="@(!_busy && _snapshot is not null)" />
-                </MudPaper>
-            }
-            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(_confirmReady && _snapshot is not null)" OnSave="SaveAsync" OnDiscard="Discard" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" CanSave="@(_snapshot is not null)" Waiting="HomePort hasn't read SHIP yet" OnSave="SaveAsync" OnDiscard="Discard" />
         }
     </ChildContent>
 </AdminPageShell>
@@ -253,28 +246,20 @@
     private ShipSignedIn _signedIn = new(new HashSet<int>(), new HashSet<int>());
     private readonly HashSet<string> _known = [];
     private ShipOnlyByCode? _onlyByCode;
-    private StepUpField? _onField;
 
     // Without a name it's a session that doesn't say how it began.
     private sealed record SignedInWith(string? Name, bool IsPassword, bool IsShip, bool IsCut);
 
     private SignedInWith _signedInWith = new(null, false, false, true);
     private bool _canLink;
-    private bool _onReady;
 
     private ShipFollowing? _following;
     private readonly HashSet<int> _approved = [];
-    private StepUpField? _approveField;
-    private bool _approveReady;
 
     private bool _turningOff;
     private bool _putBack;
     private List<ShipUndoRow>? _undo;
     private readonly HashSet<int> _undoTicks = [];
-    private StepUpField? _offField;
-    private bool _offReady;
-    private StepUpField? _field;
-    private bool _confirmReady;
 
     private object Snapshot => _choices;
 
@@ -458,8 +443,7 @@
         _busy = true;
         try
         {
-            var code = _field is null ? null : await _field.TakeCodeAsync();
-            var error = await ChangeInScopeAsync((services, caller) => ShipDirectoryAdmin.SaveAsync(services, caller, Time, snapshot, issuer, [.. Chosen], code, CancellationToken.None), "Levels saved");
+            var error = await ChangeInScopeAsync((services, caller) => ShipDirectoryAdmin.SaveAsync(services, caller, Time, snapshot, issuer, [.. Chosen], null, CancellationToken.None), "Levels saved");
             if (error is null && _stored.On)
             {
                 await Sync.ReadAsync(TimeSpan.Zero, CancellationToken.None);
@@ -504,8 +488,7 @@
         _busy = true;
         try
         {
-            var code = _onField is null ? null : await _onField.TakeCodeAsync();
-            var error = await ShipSwitch.TurnOnAsync(Scopes, Caller, Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(_ticks), new HashSet<string>(_known), code, CancellationToken.None);
+            var error = await ConfirmBox.RunAsync(Dialogs, () => ShipSwitch.TurnOnAsync(Scopes, Caller, Time, ShipSwitch.Fingerprint(plan), new HashSet<int>(_ticks), new HashSet<string>(_known), null, CancellationToken.None));
             if (error is null)
             {
                 Snackbar.Add("HomePort follows SHIP now", Severity.Success);
@@ -545,8 +528,7 @@
             var approval = new ShipApproval(
                 [.. following.Held.Where(r => _approved.Contains(r.AccountId!.Value)).Select(r => new ShipHeldLoss(r.AccountId!.Value, r.After))],
                 [.. following.Matches.Where(r => _approved.Contains(r.AccountId!.Value)).Select(r => r.AccountId!.Value)]);
-            var code = _approveField is null ? null : await _approveField.TakeCodeAsync();
-            if (await ChangeInScopeAsync((services, caller) => ShipSwitch.ApproveAsync(services, caller, Time, approval, code, CancellationToken.None), "Done") is { Status: StatusCodes.Status409Conflict })
+            if (await ChangeInScopeAsync((services, caller) => ShipSwitch.ApproveAsync(services, caller, Time, approval, null, CancellationToken.None), "Done") is { Status: StatusCodes.Status409Conflict })
             {
                 await LoadAsync();
             }
@@ -571,9 +553,8 @@
         _busy = true;
         try
         {
-            var code = _offField is null ? null : await _offField.TakeCodeAsync();
             var error = await ChangeInScopeAsync(
-                (services, caller) => ShipSwitch.TurnOffAsync(services, caller, Time, _undo, new HashSet<int>(_undoTicks), code, CancellationToken.None), "HomePort no longer follows SHIP");
+                (services, caller) => ShipSwitch.TurnOffAsync(services, caller, Time, _undo, new HashSet<int>(_undoTicks), null, CancellationToken.None), "HomePort no longer follows SHIP");
             if (error is null)
             {
                 _turningOff = false;
@@ -701,9 +682,8 @@
                 {
                     @ChangeList(plan)
                     <MudText Typo="Typo.body2" Class="mb-2">HomePort makes a backup first, and you can turn this off again.</MudText>
-                    <StepUpField ForSettings="true" @ref="_onField" @bind-Ready="_onReady" ConfirmLabel="Yes, follow SHIP" OnEnter="TurnOnAsync" CanEnter="!_busy" />
                     <div class="d-flex gap-2 mt-3">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="TurnOnAsync" Disabled="@(_busy || !_onReady)">Turn on now</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="TurnOnAsync" Disabled="_busy">Turn on now</MudButton>
                         <MudButton OnClick="() => _turningOn = false" Disabled="_busy">Cancel</MudButton>
                     </div>
                 }
@@ -920,8 +900,7 @@
                     }
                     @if (_approved.Count > 0)
                     {
-                        <StepUpField ForSettings="true" @ref="_approveField" @bind-Ready="_approveReady" ConfirmLabel="Yes, go ahead" OnEnter="ApproveAsync" CanEnter="!_busy" />
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="ApproveAsync" Disabled="@(_busy || !_approveReady)">Go ahead with the ticked ones</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="ApproveAsync" Disabled="_busy">Go ahead with the ticked ones</MudButton>
                     }
                 </MudCardContent>
             </MudCard>
@@ -965,9 +944,8 @@
                             }
                         }
                     }
-                    <StepUpField ForSettings="true" @ref="_offField" @bind-Ready="_offReady" ConfirmLabel="Yes, stop following SHIP" OnEnter="TurnOffAsync" CanEnter="!_busy" />
                     <div class="d-flex gap-2 mt-3">
-                        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="TurnOffAsync" Disabled="@(_busy || !_offReady)">Turn off now</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="TurnOffAsync" Disabled="_busy">Turn off now</MudButton>
                         <MudButton OnClick="() => _turningOff = false" Disabled="_busy">Cancel</MudButton>
                     </div>
                 }

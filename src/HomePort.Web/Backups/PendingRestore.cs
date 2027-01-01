@@ -224,7 +224,7 @@ internal static partial class PendingRestore
 
                         // The warnings are kept before the tokens change: after a crash in between, the next start finds
                         // nothing left to revoke, and nobody would hear of it.
-                        string?[] found = [codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, addressNote, tokens.Warning];
+                        string?[] found = [codesCleared > 0 ? RecoveryCodesCleared(codesCleared) : null, addressNote, tokens.Warning, KeepConfirming(staged, liveExisted ? live : null)];
                         marker = marker with { Warnings = [.. (marker.Warnings ?? []).Union(found.OfType<string>(), StringComparer.Ordinal)] };
                         Write(folder, marker);
                         tokens.Apply(staged, time.GetUtcNow().UtcDateTime);
@@ -510,7 +510,7 @@ internal static partial class PendingRestore
 
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = stagedPath, Pooling = false }.ToString());
         connection.Open();
-        if (!SchemaObjects(connection).Any(o => o.Type == "table" && string.Equals(o.Name, "Settings", StringComparison.OrdinalIgnoreCase)))
+        if (!HasSettings(connection))
         {
             return null;
         }
@@ -539,6 +539,64 @@ internal static partial class PendingRestore
         KeepSection(connection, Address.AddressSettings.Section, json is null || !readable ? null : JsonSerializer.Serialize(settings, Json));
         return note;
     }
+
+    /// <summary>
+    /// A restore never loosens "Confirm it's you" (<see cref="Auth.StepUpSettings"/>): of each choice in the archive's database
+    /// and the one at <paramref name="livePath"/> (null: none, so the defaults), the stronger stays. Returns what to say when
+    /// that isn't the archive's.
+    /// </summary>
+    internal static string? KeepConfirming(string stagedPath, string? livePath)
+    {
+        Auth.StepUpSettings? now = null;
+        if (livePath is not null && new FileInfo(livePath).Length > 0)
+        {
+            using var live = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = livePath, Pooling = false }.ToString());
+            live.Open();
+            try
+            {
+                now = ReadConfirming(live);
+            }
+            catch (SqliteException)
+            {
+                // A damaged database: the defaults then.
+            }
+        }
+
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = stagedPath, Pooling = false }.ToString());
+        connection.Open();
+        if (!HasSettings(connection))
+        {
+            return null;
+        }
+
+        var archived = ReadConfirming(connection);
+        var stronger = archived.StrongerOf(now ?? new Auth.StepUpSettings());
+        if (stronger.Same(archived))
+        {
+            return null;
+        }
+
+        KeepSection(connection, Auth.StepUpSettings.Section, JsonSerializer.Serialize(stronger, Json));
+        return "The backup asked less often to confirm it's you before sensitive changes. HomePort kept the stronger choices (Admin > Sign-in).";
+    }
+
+    private static Auth.StepUpSettings ReadConfirming(SqliteConnection connection)
+    {
+        using var read = connection.CreateCommand();
+        read.CommandText = "SELECT Json FROM Settings WHERE Name = $name COLLATE NOCASE";
+        read.Parameters.AddWithValue("$name", Auth.StepUpSettings.Section);
+        try
+        {
+            return read.ExecuteScalar() is string json && JsonSerializer.Deserialize<Auth.StepUpSettings>(json, Json) is { } settings ? settings.Copy() : new();
+        }
+        catch (JsonException)
+        {
+            return new();
+        }
+    }
+
+    private static bool HasSettings(SqliteConnection connection) =>
+        SchemaObjects(connection).Any(o => o.Type == "table" && string.Equals(o.Name, "Settings", StringComparison.OrdinalIgnoreCase));
 
     // The archive's section gives way to this one, or to none.
     private static void KeepSection(SqliteConnection connection, string name, string? json)

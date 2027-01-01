@@ -150,8 +150,8 @@ else
             return;
         }
 
-        await ChangeAsync(
-            (db, caller) => SessionActions.RevokeForUserAsync(db, caller, user.Id, session.Handle, Time, CancellationToken.None),
+        await ChangeInScopeAsync((services, caller) => UserFormSave.GuardOtherAdminAsync(services, caller, user.Id, () =>
+            SessionActions.RevokeForUserAsync(services.GetRequiredService<HomePortDb>(), caller, user.Id, session.Handle, Time, CancellationToken.None), CancellationToken.None),
             $"Signed out the session on {session.Device}");
     }
 
@@ -165,8 +165,8 @@ else
             return;
         }
 
-        await ChangeAsync(
-            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
+        await ChangeInScopeAsync((services, caller) => UserFormSave.GuardOtherAdminAsync(services, caller, user.Id, () =>
+            SessionActions.SignOutEverywhereAsync(services.GetRequiredService<HomePortDb>(), caller, user.Id, Time, CancellationToken.None), CancellationToken.None),
             $"Signed {user.Username} out everywhere");
     }
 

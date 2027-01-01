@@ -89,7 +89,7 @@ internal static class HttpsAdmin
                 .TryAsync(call, HttpsSettings.Section, next, UpdateAction, detail, requestHost, code, checksConnection: turns, cancellationToken);
         }
 
-        if (await call.ConfirmSecondStepAsync(code, cancellationToken) is { } notThem)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, code, ConfirmNeed.SecondStep) is { } notThem)
         {
             return notThem;
         }

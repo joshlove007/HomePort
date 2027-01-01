@@ -168,7 +168,7 @@ internal static class ApiTokensAdmin
 
         // Every other token a person makes: it outlives their session, and a password change. The setup call has its own token.
         if (!request.Scopes.Contains(AgentScopes.AdminHigh) && !certificates && !request.NeverExpires && call.Via.Kind is not (AdminVia.Cli or AdminVia.Setup) &&
-            await SignInProof.RequireAsync(call, request.TwoFactorCode, "token-create-code", cancellationToken) is { } notConfirmed)
+            await SignInProof.RequireAsync(call, ConfirmGroup.Tokens, request.TwoFactorCode, "token-create-code", cancellationToken) is { } notConfirmed)
         {
             return (null, notConfirmed);
         }
@@ -260,7 +260,7 @@ internal static class ApiTokensAdmin
         AdminAudit.Add(call, NeverExpiresAction, string.Create(CultureInfo.InvariantCulture, $"API token {id}"));
 
     private static async Task<AdminError?> CheckNeverExpiresCodeAsync(AdminCall call, User owner, string? code, CancellationToken cancellationToken) =>
-        (await SignInProof.RequireSecondStepAsync(call, owner, code, "token-never-expires-code", cancellationToken)).Named("token.never-expires-");
+        (await SignInProof.RequireAsync(call, ConfirmGroup.StrongTokens, code, "token-never-expires-code", cancellationToken, ConfirmNeed.SecondStep)).Named("token.never-expires-");
 
     /// <summary>
     /// Pushes a token's end date out to <paramref name="days"/> from now, up to its kind's maximum, so whatever uses it
@@ -296,7 +296,7 @@ internal static class ApiTokensAdmin
         }
 
         // Giving one that never expires an end date only takes something away.
-        if (!high && !row.NeverExpires && await SignInProof.RequireAsync(call, twoFactorCode, "token-extend-code", cancellationToken) is { } unconfirmed)
+        if (!high && !row.NeverExpires && await SignInProof.RequireAsync(call, ConfirmGroup.Tokens, twoFactorCode, "token-extend-code", cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;
         }
@@ -374,8 +374,8 @@ internal static class ApiTokensAdmin
         {
             // certificates:write takes a second step, as when making the token.
             var unconfirmed = NeedsSecondStep(scopes) && !NeedsSecondStep(oldScopes)
-                ? await SignInProof.RequireSecondStepAsync(call, row.User!, twoFactorCode, UpdatePurpose, cancellationToken)
-                : await SignInProof.RequireAsync(call, twoFactorCode, UpdatePurpose, cancellationToken);
+                ? await SignInProof.RequireAsync(call, ConfirmGroup.StrongTokens, twoFactorCode, UpdatePurpose, cancellationToken, ConfirmNeed.SecondStep)
+                : await SignInProof.RequireAsync(call, ConfirmGroup.Tokens, twoFactorCode, UpdatePurpose, cancellationToken);
             if (unconfirmed is not null)
             {
                 return unconfirmed.Named("token.update-");
@@ -626,7 +626,7 @@ internal static class ApiTokensAdmin
 
     /// <summary>
     /// <see cref="AgentScopes.AdminHigh"/> and <see cref="AgentScopes.CertificatesWrite"/> only from an Admin on the API tokens page, who confirms it's them
-    /// (<see cref="SignInProof.RequireSecondStepAsync"/>).
+    /// (<see cref="ConfirmNeed.SecondStep"/>).
     /// </summary>
     private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, User owner, string scope, string? code, CancellationToken cancellationToken)
     {
@@ -637,7 +637,7 @@ internal static class ApiTokensAdmin
                 scope + " is only given on the API tokens page, by the Admin the token is for, confirming it's them.", Code: "token.high-needs-page");
         }
 
-        return (await SignInProof.RequireSecondStepAsync(call, owner, code, "admin-high-code", cancellationToken)).Named("token.high-");
+        return (await SignInProof.RequireAsync(call, ConfirmGroup.StrongTokens, code, "admin-high-code", cancellationToken, ConfirmNeed.SecondStep)).Named("token.high-");
     }
 
     /// <summary>The tokens, newest first, from <paramref name="afterId"/> (a page's cursor) on.</summary>
