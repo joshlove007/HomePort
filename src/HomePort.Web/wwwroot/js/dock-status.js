@@ -259,6 +259,8 @@
           const text = own.id === self
             ? ownStatus(own, source.dataset.followed === 'true' ? null : source.dataset.tab || 'the app')
             : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`;
+          // An earlier "Sign in" line goes in any case.
+          source.querySelector('.hp-dock-status-note')?.remove();
           if (text) {
             note(source, text);
           }

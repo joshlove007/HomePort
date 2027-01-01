@@ -108,7 +108,8 @@ const pageWith = ({ self, followed, ids = [], answers }) => {
     shown = pathname === '/admin/users';
     elsewhere();
   };
-  return { sourceElement, cells, requests, elsewhere, addCell, goTo, reloads: () => reloads };
+  const comeBack = () => window.dispatchEvent(new Event('focus'));
+  return { comeBack, sourceElement, cells, requests, elsewhere, addCell, goTo, reloads: () => reloads };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -156,6 +157,17 @@ test('your own status shows only when it is really yours', async () => {
   assert.equal(same.sourceElement.text, 'Your password doesn\'t expire.');
   assert.match(theirs.sourceElement.text, /signed in to SHIP as someone else/);
   assert.doesNotMatch(theirs.sourceElement.text, /expire/);
+});
+
+test('after signing in the sign-in line goes, also when there is nothing else to say', async () => {
+  const page = pageWith({ self: ME, followed: true, answers: [{ status: 401 }, { body: { users: [{ id: ME }] } }] });
+  await settle();
+  const line = page.sourceElement.querySelector('.hp-dock-status-note');
+  assert.match(line.text, /Sign in to SHIP/);
+
+  page.comeBack();
+  await settle();
+  assert.equal(line.removed, true);
 });
 
 test('a filter hides the rows that don\'t match', async () => {
