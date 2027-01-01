@@ -814,7 +814,7 @@ test('a hello during the tries shows the surface and ends them', () => {
   assert.equal(surface.said.textContent, '');
   assert.ok(surface.frame.focused);
   // Only the wait for something to read, no try.
-  same(host.waiting(), [2500]);
+  same(host.waiting(), [4500]);
   assert.equal(loads(), 1);
 });
 
@@ -1007,6 +1007,26 @@ test('a card that stays small is shown after a while', () => {
   host.receive(resize(25), from);
   host.runTimers();
 
+  assert.equal(surface.dataset.drawn, '');
+});
+
+test('an app that renews its session and loads again is covered the whole time', () => {
+  const surface = new FakeSurface('admin.user');
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.receive(surfaceHello(), from);
+  host.load(surface);
+  host.receive(resize(97), from);
+  // Only the long wait is left, and the second document starts it again.
+  assert.deepEqual(host.waiting(), [4500]);
+  host.receive(surfaceHello(), from);
+  host.load(surface);
+  assert.deepEqual(host.waiting(), [4500]);
+  assert.equal(surface.dataset.state, 'ready');
+  assert.equal(surface.dataset.drawn, undefined);
+
+  host.receive(resize(236), from);
+  host.runAfter(80);
   assert.equal(surface.dataset.drawn, '');
 });
 

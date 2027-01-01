@@ -35,9 +35,12 @@
   const MAX_BYTES = 16 * 1024;
   const NO_HELLO_MS = 4000;
   // A card says hello before it has anything to show, and then reports how tall it is. From DRAWN_PX on that's something to
-  // read; a smaller one, such as a line that says no, is shown after DRAWN_MS.
+  // read; a smaller one, such as a line that says no, is shown after DRAWN_MS. That's long enough for an app whose session
+  // ended: it first offers to sign in, renews by itself and loads again, and until then HomePort's words stay.
   const DRAWN_PX = 120;
-  const DRAWN_MS = 2500;
+  const DRAWN_MS = 4500;
+  // The same for a card that was there already and is told about somebody else: it has had its time to sign in.
+  const REDRAWN_MS = 2500;
   // Apps draw in steps (a placeholder, then the real thing): shown once the height has stood still this long.
   const SETTLED_MS = 80;
   // Trying again: the waits before each try, how long a frame may take to load anything at all (an app that's only slow
@@ -281,6 +284,7 @@
     post(pane, welcome);
     if (isSurface(pane)) {
       reveal(pane);
+      s.signedInBy = performance.now() + DRAWN_MS;
       expectDrawing(pane);
       sendContext(pane);
     }
@@ -325,12 +329,12 @@
       // As above.
     }
   });
-  const expectDrawing = pane => {
+  const expectDrawing = (pane, wait = DRAWN_MS) => {
     const s = state(pane);
     clearTimeout(s.drawing);
     delete pane.dataset.drawn;
     s.height = 0;
-    s.drawing = setTimeout(() => drawn(pane), DRAWN_MS);
+    s.drawing = setTimeout(() => drawn(pane), wait);
   };
 
   // The kinds only one surface takes (§8.3).
@@ -375,7 +379,7 @@
       changed.forEach(pane => {
         if (pane && states.has(pane)) {
           if (grantedTo(pane, 'surfaces')) {
-            expectDrawing(pane);
+            expectDrawing(pane, Math.max(REDRAWN_MS, state(pane).signedInBy - performance.now()));
           }
           sendContext(pane);
           // A card that was loaded in advance and got no answer: now somebody wants it.
