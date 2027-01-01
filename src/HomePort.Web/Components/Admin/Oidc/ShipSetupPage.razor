@@ -86,6 +86,8 @@ else
                 </li>
                 <li>Add an app with client ID <code id="ship-client-id">@ShipSignIn.SuggestedClientId</code><CopyButton For="ship-client-id" What="the client ID" />, name <code>HomePort</code> and
                     this redirect URI: <code id="ship-redirect-uri" class="hp-copy-value">@RedirectUri</code><CopyButton For="ship-redirect-uri" What="the redirect URI" /></li>
+                <li>If SHIP asks where to go after signing out: <code id="ship-signed-out" class="hp-copy-value">@SignedOutUri</code><CopyButton For="ship-signed-out" What="the address after signing out" />.
+                    Signing out of HomePort then signs out of SHIP too.</li>
                 <li>Under <strong>Who may sign in</strong>, name your groups (or <code>everyone</code>).</li>
                 <li>Under <strong>Scopes</strong>, allow <code>@(_groupsScope ? "openid, profile, email, groups" : "openid, profile, email")</code>.</li>
                 @if (_groupsScope)
@@ -149,7 +151,11 @@ else
     private List<string> _resumes = [];
     private (bool Ok, string Message)? _check;
 
-    private string RedirectUri => OidcFlow.RedirectUri(string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl, OidcPresets.Ship);
+    private string BaseUrl => string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl;
+
+    private string RedirectUri => OidcFlow.RedirectUri(BaseUrl, OidcPresets.Ship);
+
+    private string SignedOutUri => OidcLogout.SignedOutUrl(BaseUrl);
 
     private ShipSetupRequest Request => new(_address, _clientId, _secret, _groupsScope, _linkByUsername, _adminsSecondStep, null);
 

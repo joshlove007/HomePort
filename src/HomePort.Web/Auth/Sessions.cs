@@ -107,6 +107,7 @@ internal static class Sessions
             }
             else
             {
+                await Oidc.OidcChooser.RefusedAsync(context.HttpContext, sessionId);
                 await context.HttpContext.SignOutAsync(AuthSetup.Scheme);
             }
 

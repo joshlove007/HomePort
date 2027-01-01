@@ -188,7 +188,8 @@ public sealed class ShipSignInTests : IDisposable
     [Fact]
     public async Task A_ship_recheck_without_an_id_token_signs_in_again_instead()
     {
-        await _test.ConfigureAsync(OidcPresets.Ship);
+        // An Admin turned signing out at SHIP too off, so nothing needed the ID token yet.
+        await _test.ConfigureAsync(OidcPresets.Ship, provider: p => p.SignOutChosen = true);
         using var client = _test.Client();
         using (var signedIn = await _test.SignInAsync(client, OidcPresets.Ship))
         {

@@ -119,7 +119,7 @@ internal static partial class OidcRecheck
         var hint = OidcSessionInfo.UnprotectIdToken(services, row.IdTokenHint) is { Length: <= MaxHintLength } token ? token : null;
         // SHIP refuses prompt=none without it, on an error page of its own that never comes back: sign in again instead,
         // which keeps the token.
-        if (hint is null && await IsShipAsync(services, db, store, preset, cancellationToken))
+        if (hint is null && await ShipSignIn.IsShipAsync(services, preset, cancellationToken))
         {
             return await EndSessionAsync(http, providerId, sessionId, CurrentUser.From(http).Id!.Value, "there's no ID token to ask SHIP about", returnUrl);
         }
@@ -218,7 +218,7 @@ internal static partial class OidcRecheck
         }
 
         var info = OidcSessionInfo.From(providerId, redeemed.IdClaims, null,
-            provider.KeepsIdTokenHint ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null, now);
+            provider.KeepsIdTokenHint(await ShipSignIn.IsShipAsync(services, preset, cancellationToken)) ? OidcSessionInfo.ProtectIdToken(services, redeemed.Tokens.IdToken) : null, now);
         var logouts = services.GetRequiredService<OidcRecentLogouts>();
         int landedIn;
         try
@@ -285,10 +285,6 @@ internal static partial class OidcRecheck
         await Sessions.EndAsync(http);
         return $"{http.Request.PathBase}{AuthSetup.SignInPath}?ended={EndedNote}&{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}";
     }
-
-    private static async Task<bool> IsShipAsync(IServiceProvider services, HomePortDb db, SettingsStore store, OidcPreset preset, CancellationToken cancellationToken) =>
-        preset.Id == OidcPresets.Ship ||
-        ShipSignIn.Find(await OidcConfig.LoadAsync(store, cancellationToken), await ShipSignIn.AddressesAsync(db, store, cancellationToken)) == preset;
 
     // The provider's error code only (its words are the provider's own), kept to what an error code looks like.
     private static string Sanitize(string error) => new([.. error.Where(c => char.IsAsciiLetterOrDigit(c) || c == '_').Take(40)]);
