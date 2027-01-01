@@ -551,7 +551,7 @@ else
 
         await db.SaveChangesAsync();
         var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
-        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, (group, token) => call.ConfirmAsync(group, token));
         if (addressError is not null)
         {
             return addressError;

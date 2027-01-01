@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using HomePort.Web.Users;
 using Microsoft.AspNetCore.Components.Endpoints;
 using Microsoft.EntityFrameworkCore;
@@ -70,9 +71,9 @@ internal static partial class OidcRecheck
         return http.GetEndpoint()?.Metadata.GetMetadata<ComponentTypeMetadata>() is not null;
     }
 
-    /// <summary>Whether a session last confirmed at <paramref name="checkedAt"/> is due a re-check.</summary>
+    /// <summary>Whether a session last confirmed at <paramref name="checkedAt"/> is due a re-check. A time ahead (<see cref="ClockAhead"/>) is due now.</summary>
     internal static bool IsDue(DateTime checkedAt, int hours, DateTime now) =>
-        hours > 0 && now - checkedAt >= TimeSpan.FromHours(Math.Min(hours, OidcProviderSettings.MaxRecheckHours));
+        hours > 0 && ClockAhead.HasPassed(TimeSpan.FromHours(Math.Min(hours, OidcProviderSettings.MaxRecheckHours)), checkedAt, now);
 
     /// <summary>Whether the provider's <c>error</c> keeps the session (it's having trouble) rather than ending it.</summary>
     internal static bool KeepsSession(string error) => error is "server_error" or "temporarily_unavailable";
@@ -317,14 +318,14 @@ internal sealed class OidcRecheckAttempts(int capacity = 10_000)
     {
         lock (_lock)
         {
-            if (_started.TryGetValue(sessionId, out var started) && now - started < OidcRecheck.RetryAfter)
+            if (_started.TryGetValue(sessionId, out var started) && !ClockAhead.HasPassed(OidcRecheck.RetryAfter, started, now))
             {
                 return false;
             }
 
             if (_started.Count >= capacity)
             {
-                foreach (var old in _started.Where(pair => now - pair.Value >= OidcRecheck.RetryAfter).Select(pair => pair.Key).ToList())
+                foreach (var old in _started.Where(pair => ClockAhead.HasPassed(OidcRecheck.RetryAfter, pair.Value, now)).Select(pair => pair.Key).ToList())
                 {
                     _started.Remove(old);
                 }

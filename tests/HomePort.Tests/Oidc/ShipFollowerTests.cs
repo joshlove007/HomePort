@@ -445,6 +445,67 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Contains(await AuditAsync("user.update"), a => a.Detail == $"User {user.Id} 'alex': enabled, from SHIP; in group 0");
     }
 
+    [Theory]
+    [InlineData("disabled in SHIP", GroupLevels.Admin)]
+    [InlineData("disabled in SHIP", GroupLevels.CoAdmin)]
+    [InlineData("came from SHIP, put back as before", GroupLevels.Admin)]
+    [InlineData("disabled before SHIP, put back as before", GroupLevels.Admin)]
+    public async Task An_admin_it_disabled_confirms_again_once_they_are_let_back_in(string way, int level)
+    {
+        var (fromShip, before) = (way.StartsWith("came", StringComparison.Ordinal), way.StartsWith("disabled before", StringComparison.Ordinal));
+        var alex = Ship.Person("alex", email: "alex@example.com");
+        // The groups here only make Admins and users, so the Co-Admin gets that level by hand below.
+        (level == GroupLevels.Admin ? _admins : _family).Add(alex);
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var id = fromShip ? 0 : (await _test.AddUserAsync("alex", level, change: u => (u.DirectoryObjectId, u.Disabled) = (alex, before))).Id;
+        Assert.Null(await TurnOnAsync(boss));
+        id = fromShip ? await _test.WithDbAsync(db => db.Users.Where(u => u.DirectoryObjectId == alex).Select(u => u.Id).SingleAsync(Ct)) : id;
+        if (before)
+        {
+            await DisableByHandAsync(boss, id, false);
+        }
+
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(s => s.SetProperty(u => u.GroupId, level), Ct));
+        var person = await UserAsync(id);
+        Assert.False(person.Disabled);
+        var caller = await CallerAsync(person);
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await SignInProof.RecordAsync(scope.ServiceProvider, caller.SessionId!, person, "code", null, Ct);
+        }
+
+        // Once with what was just given, then by the hours.
+        Assert.True(await ConfirmedAsync());
+        Assert.True(await ConfirmedAsync());
+
+        if (way == "disabled in SHIP")
+        {
+            Item(alex)["enabled"] = false;
+            await ReadAsync();
+            Assert.True((await UserAsync(id)).Disabled);
+            Item(alex)["enabled"] = true;
+            await ReadAsync();
+        }
+        else
+        {
+            Assert.Null(await TurnOffAsync(boss, await UndoRowsAsync()));
+            Assert.True((await UserAsync(id)).Disabled);
+            await DisableByHandAsync(boss, id, false);
+        }
+
+        // Also if the session had been kept, and at the level from before.
+        await _test.WithDbAsync(db => db.Sessions.Where(s => s.UserId == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, false), Ct));
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(s => s.SetProperty(u => u.GroupId, level), Ct));
+        Assert.False((await UserAsync(id)).Disabled);
+        Assert.False(await ConfirmedAsync());
+
+        async Task<bool> ConfirmedAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return await SignInProof.RequireAsync(AdminCall.ForPage(scope.ServiceProvider, caller), ConfirmGroup.Apps, null, "test-code", Ct) is null;
+        }
+    }
+
     [Fact]
     public async Task What_waits_never_holds_up_what_comes_later()
     {
