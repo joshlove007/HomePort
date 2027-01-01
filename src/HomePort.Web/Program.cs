@@ -105,6 +105,7 @@ await app.Services.GetRequiredService<EdgeListeners>().LoadAsync(CancellationTok
 await HomePort.Web.Auth.DirectoryPasswordCopy.RecordAllAsync(app.Services, CancellationToken.None);
 await HomePort.Web.Auth.Oidc.OidcConnection.StartAsync(app.Services, CancellationToken.None);
 
+app.UseQuickStop();
 UnreadableHosts.Use(app);
 app.UseEdgeRequests();
 app.UseHomePortHosting(options);
@@ -131,6 +132,7 @@ app.MapOidcEndpoints();
 app.MapDirectoryGroupEndpoints();
 app.MapDockChanged();
 app.MapShipActivity();
+HomePort.Web.Components.Portal.PeopleSearch.Map(app);
 HomePort.Web.Dock.DockKnown.Map(app);
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();

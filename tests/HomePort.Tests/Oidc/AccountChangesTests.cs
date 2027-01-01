@@ -646,17 +646,32 @@ public sealed partial class AccountChangesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("menu")]
-    [InlineData("dialog")]
-    [InlineData("api")]
-    public async Task Enabling_an_account_ends_the_sessions_it_still_had(string by)
+    [InlineData("menu", false)]
+    [InlineData("dialog", false)]
+    [InlineData("api", false)]
+    [InlineData("menu", true)]
+    [InlineData("dialog", true)]
+    [InlineData("api", true)]
+    public async Task Enabling_an_account_ends_the_sessions_and_tokens_it_still_had(string by, bool byShip)
     {
         var (_, caller, client) = await SignedInAsync(Password);
         using var _1 = client;
         var bob = await _test.AddUserAsync("bob", GroupLevels.User);
         using var old = await _test.SignedInClientAsync(bob);
-        // Disabled long ago, when that left the sessions there.
-        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == bob.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct));
+        // Disabled, with a session and a token that are still there. Another token had ended already.
+        var ended = DateTime.UtcNow.AddDays(-2);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ApiTokens.Add(new ApiToken { Name = "script", TokenHash = ApiToken.HashOf(ApiTokenRules.Generate()), Scopes = "read", UserId = bob.Id, Created = ended, Expires = DateTime.UtcNow.AddDays(1) });
+            db.ApiTokens.Add(new ApiToken { Name = "ended", TokenHash = ApiToken.HashOf(ApiTokenRules.Generate()), Scopes = "read", UserId = bob.Id, Created = ended, Expires = ended.AddDays(1) });
+            if (byShip)
+            {
+                db.ShipAccounts.Add(new ShipAccount { UserId = bob.Id, BlockedReason = ShipReasons.Disabled });
+            }
+
+            await db.SaveChangesAsync(Ct);
+            return await db.Users.Where(u => u.Id == bob.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct);
+        });
 
         if (by == "api")
         {
@@ -669,8 +684,170 @@ public sealed partial class AccountChangesTests : IDisposable
         }
 
         Assert.Equal((false, 0), await _test.WithDbAsync(async db => (await db.Users.Where(u => u.Id == bob.Id).Select(u => u.Disabled).SingleAsync(Ct), await db.Sessions.CountAsync(s => s.UserId == bob.Id && !s.Revoked, Ct))));
+        // When SHIP had disabled them, their tokens were only paused.
+        Assert.Equal(byShip ? [] : ["ended", "script"], await _test.WithDbAsync(db => db.ApiTokens.Where(t => t.UserId == bob.Id && t.Revoked != null).OrderBy(t => t.Name).Select(t => t.Name).ToListAsync(Ct)));
+        Assert.EndsWith(byShip ? "disabled, 1 session(s) ended" : "disabled, 1 session(s) ended, 1 API token(s) revoked",
+            await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "user.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Ct)), StringComparison.Ordinal);
         using var page = await old.GetAsync(new Uri("/account", UriKind.Relative), Ct);
         Assert.NotEqual(HttpStatusCode.OK, page.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("api")]
+    public async Task Disabling_an_account_ends_its_sessions_and_tokens_for_good(string by)
+    {
+        var (_, caller, client) = await SignedInAsync(Password);
+        using var _1 = client;
+        Assert.Null(await GivePasswordAsync(client, Password));
+        var bob = await _test.AddUserAsync("bob", GroupLevels.Admin);
+        using var first = await _test.SignedInClientAsync(bob);
+        using var second = await _test.SignedInClientAsync(bob);
+        using var script = _test.App.CreateClient();
+        var token = ApiTokenRules.Generate();
+        script.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ApiTokens.Add(new ApiToken { Name = "script", TokenHash = ApiToken.HashOf(token), Scopes = ApiTokenScopes.Format([AgentScopes.Read, AgentScopes.Users]), UserId = bob.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            return await db.SaveChangesAsync(Ct);
+        });
+        // One that has ended: it's revoked as well, but not counted.
+        using var late = _test.App.CreateClient();
+        var lateToken = ApiTokenRules.Generate();
+        late.DefaultRequestHeaders.Authorization = new("Bearer", lateToken);
+        await EndsAsync(DateTime.UtcNow.AddDays(-1));
+        HttpClient[] theirs = [first, second, script];
+        foreach (var one in theirs)
+        {
+            Assert.Equal(HttpStatusCode.OK, await OpenAsync(one));
+        }
+
+        await SetAsync(true);
+        // One entry says it all.
+        Assert.EndsWith("disabled, 2 session(s) ended, 1 API token(s) revoked", await LastChangeAsync(), StringComparison.Ordinal);
+        await SetAsync(false);
+
+        // Enabled again, and nothing of theirs came back.
+        Assert.EndsWith("disabled", await LastChangeAsync(), StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Users.Where(u => u.Id == bob.Id).Select(u => u.Disabled).SingleAsync(Ct)));
+        foreach (var one in theirs)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(one));
+        }
+
+        // Also when its end is later after all.
+        await EndsAsync(DateTime.UtcNow.AddDays(1));
+        Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(late));
+        Assert.Equal(HttpStatusCode.OK, await OpenAsync(client));
+
+        Task EndsAsync(DateTime ends) => _test.WithDbAsync(async db =>
+        {
+            var hash = ApiToken.HashOf(lateToken);
+            if (await db.ApiTokens.SingleOrDefaultAsync(t => t.TokenHash == hash, Ct) is not { } row)
+            {
+                db.ApiTokens.Add(row = new ApiToken { Name = "late", TokenHash = hash, Scopes = ApiTokenScopes.Format([AgentScopes.Read, AgentScopes.Users]), UserId = bob.Id, Created = DateTime.UtcNow.AddDays(-2) });
+            }
+
+            row.Expires = ends;
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        async Task SetAsync(bool disabled)
+        {
+            if (by == "api")
+            {
+                Assert.Equal(HttpStatusCode.OK, (await AdminApiAsync(client, HttpMethod.Patch, $"/users/{bob.Id}", new { disabled, currentPassword = Password })).Status);
+            }
+            else
+            {
+                Assert.Null(await EditAsync(caller, bob.Id, f => f.Disabled = disabled));
+            }
+        }
+
+        static async Task<HttpStatusCode> OpenAsync(HttpClient client)
+        {
+            using var response = await client.GetAsync(new Uri("/api/admin/v1/users", UriKind.Relative), Ct);
+            return response.StatusCode;
+        }
+
+        async Task<string> LastChangeAsync() =>
+            (await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "user.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Ct)))!;
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("menu")]
+    [InlineData("api")]
+    [InlineData("compat")]
+    public async Task Locking_ends_the_sessions_and_unlocking_brings_none_back(string by)
+    {
+        var (_, caller, client) = await SignedInAsync(Password);
+        using var _1 = client;
+        Assert.Null(await GivePasswordAsync(client, Password));
+        var bob = await _test.AddUserAsync("bob", GroupLevels.Admin);
+        var ann = await _test.AddUserAsync("ann", GroupLevels.Admin);
+        using var bobs = await _test.SignedInClientAsync(bob);
+        using var anns = await _test.SignedInClientAsync(ann);
+        using var script = _test.App.CreateClient();
+        var token = ApiTokenRules.Generate();
+        script.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ApiTokens.Add(new ApiToken { Name = "script", TokenHash = ApiToken.HashOf(token), Scopes = ApiTokenScopes.Format([AgentScopes.Read, AgentScopes.Users]), UserId = bob.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            return await db.SaveChangesAsync(Ct);
+        });
+        Assert.Equal(HttpStatusCode.OK, await OpenAsync(script));
+
+        // The menu only unlocks.
+        await SetAsync(bob.Id, true, by == "menu" ? "page" : by);
+        Assert.EndsWith("locked, 1 session(s) ended", await LastChangeAsync(), StringComparison.Ordinal);
+        Assert.Equal(0, await LeftAsync(bob.Id));
+        Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(script));
+        await SetAsync(bob.Id, false, by);
+        Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(bobs));
+        Assert.Equal(HttpStatusCode.OK, await OpenAsync(script));
+
+        // Any session that is still there ends on the way back.
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == ann.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Locked, true), Ct));
+        Assert.Equal(1, await LeftAsync(ann.Id));
+        await SetAsync(ann.Id, false, by);
+        Assert.EndsWith("locked, 1 session(s) ended", await LastChangeAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(anns));
+
+        // Nothing turned, so nobody is signed out.
+        using var again = await _test.SignedInClientAsync(ann);
+        await SetAsync(ann.Id, false, by);
+        Assert.Equal(HttpStatusCode.OK, await OpenAsync(again));
+
+        async Task SetAsync(int id, bool locked, string way)
+        {
+            switch (way)
+            {
+                case "api":
+                    Assert.Equal(HttpStatusCode.OK, (await AdminApiAsync(client, HttpMethod.Patch, $"/users/{id}", new { locked, currentPassword = Password })).Status);
+                    break;
+                case "compat":
+                    Assert.Equal(HttpStatusCode.OK, await CompatAsync(client, id, new { locked = locked ? "1" : "0", current_password = Password }));
+                    break;
+                case "menu":
+                    Assert.Null(await AdminPage.RunAsCallerAsync(_test.Scopes, caller, TimeProvider.System, (services, current) => UserFormSave.LetInAsync(services, current, id, unlock: true, TimeProvider.System, Ct)));
+                    break;
+                default:
+                    Assert.Null(await EditAsync(caller, id, f => f.Locked = locked));
+                    break;
+            }
+        }
+
+        Task<int> LeftAsync(int id) => _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == id && !s.Revoked, Ct));
+
+        static async Task<HttpStatusCode> OpenAsync(HttpClient client)
+        {
+            using var response = await client.GetAsync(new Uri("/api/admin/v1/users", UriKind.Relative), Ct);
+            return response.StatusCode;
+        }
+
+        async Task<string> LastChangeAsync() =>
+            (await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "user.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Ct)))!;
     }
 
     // Asks also when nothing else does.

@@ -355,12 +355,12 @@
     private string? PasswordResult { get; set; }
 
     [SupplyParameterFromQuery(Name = "ended")]
-    private int? EndedSessions { get; set; }
+    private string? EndedSessions { get; set; }
 
     [SupplyParameterFromQuery(Name = "homeport-2fa")]
-    private int? HomePortTwoFactor { get; set; }
+    private string? HomePortTwoFactor { get; set; }
 
-    private bool ManageHomePortTwoFactor => HomePortTwoFactor == 1;
+    private bool ManageHomePortTwoFactor => HomePortTwoFactor == "1";
 
     private PasswordChangeOffer _offer;
 
@@ -511,7 +511,7 @@
                 : null;
     }
 
-    private string EndedText => EndedSessions switch
+    private string EndedText => QueryNumber.Read(EndedSessions) switch
     {
         null or 0 => "No other devices were signed in.",
         1 => "1 other session was signed out.",

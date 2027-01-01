@@ -310,7 +310,10 @@ with the reason, when that isn't clear: SHIP gives them no access, only the user
 linked group is missing. They sign in again, with SHIP's level if it's lower now. A better level and new names come with the
 next read. **An old account that was nobody's in SHIP** may
 have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
-person. Until then nobody gets in with it.
+person. Until then nobody gets in with it. **A disabled account** that only its user name ties to somebody in SHIP is
+listed there too. Ticking it only links the two: it stays disabled, with the level it has, until you enable it. A
+tick stands for the account and the SHIP person shown with it. When somebody on the list changed in SHIP meanwhile, HomePort
+asks you to look again.
 
 ### SHIP's pages and cards in HomePort
 
