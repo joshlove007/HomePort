@@ -367,6 +367,27 @@
   background: none;
 }
 
+/* "Docked" says why it can't be picked yet, so that stays easy to read. */
+.hp-open-card[data-hp-open-docked]:has(input:disabled) {
+  opacity: 1;
+}
+
+.hp-open-card[data-hp-open-docked]:has(input:disabled) .hp-open-card-title {
+  color: var(--mud-palette-text-secondary);
+}
+
+/* What HomePort found at the address, right under it. */
+.hp-dock-look {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 32px;
+  padding: 0 14px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
 .hp-open-quiet {
   display: inline-flex;
   align-items: center;
