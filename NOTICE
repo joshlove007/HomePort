@@ -16,6 +16,8 @@ icons CC BY 4.0, code MIT), Material Design Icons by Pictogrammers (Apache Licen
 Ahmed (MIT), Themify Icons by Themify (SIL OFL 1.1) and Weather Icons by Erik Flowers and Lukas Bischoff (SIL OFL 1.1).
 Attribution and full license texts are in THIRD-PARTY-NOTICES.txt.
 
+The public suffix list in src/HomePort.Web/Hosting/PublicSuffixes comes from https://publicsuffix.org (Mozilla Public License 2.0).
+
 The Microsoft logo on the "Sign in with Microsoft" button is a trademark of Microsoft, shown as Microsoft's sign-in
 branding guidelines describe.
 

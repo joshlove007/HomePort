@@ -199,7 +199,8 @@ internal static class ConfigUpdate
 
             if (plan.Changed.Count > 0)
             {
-                AdminAudit.Add(db, caller, time, "config.update", "Config keys: " + string.Join(", ", plan.Changed));
+                AdminAudit.Add(db, caller, time, "config.update", "Config keys: " + string.Join(", ", plan.Changed) +
+                    (plan.Forgotten.Count > 0 ? "; switched off with it: " + string.Join("; ", plan.Forgotten) : string.Empty));
                 await db.SaveChangesAsync(cancellationToken);
             }
 

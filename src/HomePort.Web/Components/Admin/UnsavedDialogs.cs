@@ -7,6 +7,11 @@ namespace HomePort.Web.Components.Admin;
 internal interface IUnsavedEdits
 {
     bool HasUnsavedEdits { get; }
+
+    /// <summary>The person wants to close the dialog, before they're asked anything: a save that's still waiting for something gives up.</summary>
+    void Closing()
+    {
+    }
 }
 
 /// <summary>
@@ -28,6 +33,11 @@ internal sealed class UnsavedDialogs(NavigationManager navigation) : DialogServi
         // False keeps the dialog open. The page under it changing (Back) closes it whatever it holds: there's nothing left to save to.
         public override bool Dismiss(DialogResult? result)
         {
+            if (result is { Canceled: true } && Dialog is IUnsavedEdits editor)
+            {
+                editor.Closing();
+            }
+
             if (result is { Canceled: true } && !_discard && Dialog is IUnsavedEdits { HasUnsavedEdits: true } && Path(navigation) == _page)
             {
                 _ = AskAsync();

@@ -16,7 +16,11 @@ Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-D
 - **Open HomePort at its public address** (`HomePort__PublicUrl`) when you dock: the app sends you back there.
 - **Same site helps.** Apps like SHIP sign people in with a popup, and that only works inside HomePort when HomePort
   and the app share a site, such as `homepage.example.com` and `ship.example.com`. Otherwise people sign in with
-  "Open in a new window".
+  "Open in a new window". Two names under a dynamic DNS provider's domain, such as `duckdns.org` or `synology.me`, are two
+  sites: many people share those. HomePort goes by the same list as browsers
+  (the Public Suffix List), so names under a shared parent that isn't on it, such as `cloudapp.azure.com`, count as one site.
+  The list comes with HomePort: after 180 days without an update, an Admin reads in the tab's dock settings that
+  it's getting old. After a year HomePort asks before docking an app that needs the same site. Docked apps go on working.
 - **Check `HomePort__CookieDomain`.** If it covers the app's address (for example `.example.com` while the app is
   `ship.example.com`), browsers would also send the app HomePort's sign-in cookies. HomePort lists them when you dock,
   and you either narrow the cookie domain or accept "weaker isolation" for that app. The tab then shows
@@ -28,21 +32,24 @@ You need to be an Admin in HomePort, and an admin in the app.
 
 1. Go to **Admin > Tabs** and press **Add tab** (or open the tab you already have for the app).
 2. Paste the app's address into **Address**, for example `https://ship.example.com`. HomePort looks for the app's Dock
-   manifest (`/.well-known/dock-app.json`), and when it finds one, **How should people open it?** gets another answer,
-   **Docked**. Pick it. Under the answers, HomePort shows:
+   manifest (`/.well-known/dock-app.json`). Under **How should people open it?** the answer **Docked** is greyed out until
+   it finds one, and says what it's waiting for. When HomePort can't reach the address, it says so under the address,
+   with **Try again**. Then pick **Docked**. Under the answers, HomePort shows:
    - the app's name and, in large type, its **address**: check it's the app you mean;
    - its sections, and what it asks for, each in a sentence with a box: light and dark mode, address and history,
      sections in the menu, a tab badge, search, Ctrl+K, and browser features such as the clipboard.
      Search starts unticked, because it sends what people type in HomePort's search to the app;
-   - whether it needs to share a site with HomePort, and any cookie warning.
+   - a question if it needs to share a site with HomePort and doesn't, and any cookie warning.
 
    The tab's name and icon are filled in from the app if you left them empty.
 3. Tick what you want to grant, then press **Pair with SHIP**, the main button at the bottom (it takes the place of
    **Add tab**; while something is still missing, the line over it says what). This window goes to SHIP's own pairing page (never a
    frame or a popup inside HomePort). SHIP's admin signs in there if needed, checks HomePort's address, and approves.
-   What you entered in the tab editor is kept for when you come back.
+   What you entered in the tab editor is kept for an hour: if you cancel in SHIP, **Back to the tab** opens the editor
+   as you left it.
 4. SHIP sends you back to HomePort's **Docking an app** page. Press **Finish**. HomePort checks that SHIP now allows
-   HomePort to show it, saves the tab, and says what SHIP may do and what its admin said no to.
+   HomePort to show it, saves the tab, and says what SHIP may do and what its admin said no to. If SHIP doesn't answer,
+   press **Try again**: the pairing works once, within 10 minutes, and a try that fails doesn't use it up.
 
 HomePort grants only what you ticked **and** SHIP's admin approved. Nothing is saved until the final check passes, and
 opening the page SHIP sends you back to changes nothing by itself.

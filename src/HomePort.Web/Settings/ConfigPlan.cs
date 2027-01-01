@@ -6,6 +6,7 @@ using HomePort.Import;
 using HomePort.Integrations.Netdata;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Plugins.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 
@@ -30,6 +31,9 @@ internal sealed class ConfigPlan
     /// (a secret masked, a setting at its current value) changes nothing and isn't written at all.
     /// </summary>
     public List<string> Changed { get; } = [];
+
+    /// <summary>What went off with a single sign-on provider's new address, tenant or client, for the audit log.</summary>
+    public List<string> Forgotten { get; } = [];
 
     public AdminError? Add(string key, JsonNode? value)
     {
@@ -383,6 +387,12 @@ internal sealed class ConfigPlan
 
         foreach (var name in touched)
         {
+            // As on the provider's page; before the check that an Admin can still get in, which has to see the result.
+            if (rows.TryGetValue(name, out var before) && OidcAdminRights.ForgetTrust(name, ConfigView.Parse(before.Json), sections[name]) is { Count: > 0 } off)
+            {
+                Forgotten.Add($"{name}: {OidcAdminRights.Listed(off)}");
+            }
+
             var json = sections[name].ToJsonString();
             if (rows.TryGetValue(name, out var row))
             {
