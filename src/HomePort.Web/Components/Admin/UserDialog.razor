@@ -56,7 +56,11 @@
             }
             @if (!IsNew)
             {
-                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (can't sign in until an admin unlocks it)" Color="Color.Warning" Disabled="IsSelf" />
+                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="@(ShipLocked ? "Locked in HomePort too" : "Locked (can't sign in until an admin unlocks it)")" Color="Color.Warning" Disabled="IsSelf" />
+                @if (ShipLocked)
+                {
+                    <ShipLockNote Unlock="ShipUnlock" />
+                }
                 <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(BlockedReason is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {Auth.ShipDirectory.ShipMode.Describe(BlockedReason)}")" Color="Color.Error" Disabled="@(IsSelf || (BlockedReason is not null && Form.Disabled))" />
             }
             @if (_surface is { } surface && _subject is not null)
@@ -120,6 +124,14 @@
     /// <summary>Why SHIP gives this account no access (<c>ShipReasons</c>), or null. It can't be turned on here then.</summary>
     [Parameter]
     public string? BlockedReason { get; set; }
+
+    /// <summary>SHIP has locked them: that's another lock than the one here.</summary>
+    [Parameter]
+    public bool ShipLocked { get; set; }
+
+    /// <summary>Where the caller can unlock them in SHIP, if they may.</summary>
+    [Parameter]
+    public ShipLink? ShipUnlock { get; set; }
 
     /// <summary>The account's <c>User.DirectoryObjectId</c>, shown read-only.</summary>
     [Parameter]

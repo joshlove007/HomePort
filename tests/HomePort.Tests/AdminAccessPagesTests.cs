@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Admin.Audit;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
 
@@ -14,7 +15,7 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private static readonly UserMenuFacts Everything = new("bob", IsSelf: false, CanManage: true, CanSignOut: true, CallerIsAdmin: true,
-        HasPassword: true, HasTwoFactor: true, CanLinkDirectory: true, HasSsoLinks: true, CanMakeLocal: true);
+        HasPassword: true, HasTwoFactor: true, CanLinkDirectory: true, HasSsoLinks: true, CanMakeLocal: true, Locked: true, Blocked: true);
 
     [Fact]
     public void Every_action_that_ends_sessions_weakens_sign_in_or_deletes_asks_first()
@@ -22,7 +23,7 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         var items = UserMenu.For(Everything).ToDictionary(i => i.Action);
 
         Assert.Equal(Enum.GetValues<UserAction>().Order(), items.Keys.Order());
-        foreach (var action in new[] { UserAction.SignOutEverywhere, UserAction.ResetTwoFactor, UserAction.LinkDirectory, UserAction.MakeLocal, UserAction.RemoveSsoLinks, UserAction.Delete })
+        foreach (var action in new[] { UserAction.Unlock, UserAction.Unblock, UserAction.SignOutEverywhere, UserAction.ResetTwoFactor, UserAction.LinkDirectory, UserAction.MakeLocal, UserAction.RemoveSsoLinks, UserAction.Delete })
         {
             Assert.NotNull(items[action].Confirm);
             Assert.Contains("bob", items[action].Confirm!.Message, StringComparison.Ordinal);
@@ -34,6 +35,34 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         {
             Assert.Null(admin[action].Confirm);
         }
+    }
+
+    [Fact]
+    public void HomePorts_own_lock_and_block_have_a_way_out_that_says_whose_they_are()
+    {
+        static string[] Labels(UserMenuFacts facts) => [.. UserMenu.For(facts).Where(i => i.Action is UserAction.Unlock or UserAction.Unblock).Select(i => i.Label)];
+
+        Assert.Equal(["Unlock…", "Enable…"], Labels(Everything));
+        Assert.Equal(["Unlock in HomePort…", "Enable in HomePort…"], Labels(Everything with { FollowsShip = true }));
+        Assert.Empty(Labels(Everything with { Locked = false, Blocked = false }));
+        Assert.Empty(Labels(Everything with { IsSelf = true }));
+        Assert.Empty(Labels(Everything with { CanManage = false }));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HomePorts_dialog_says_that_the_lock_is_ships(bool mayUnlock)
+    {
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var renderer = new Microsoft.AspNetCore.Components.Web.HtmlRenderer(provider, provider.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>());
+        var unlock = mayUnlock ? new HomePort.Web.Dock.ShipLink("/tab/SHIP?at=%2Fadmin%2Fusers%2F1", false) : null;
+        var html = await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<ShipLockNote>(
+            Microsoft.AspNetCore.Components.ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(ShipLockNote.Unlock)] = unlock }))).ToHtmlString());
+
+        Assert.Contains("Locked in SHIP", html, StringComparison.Ordinal);
+        Assert.Equal(mayUnlock, html.Contains("href=\"/tab/SHIP?at=", StringComparison.Ordinal));
+        Assert.Equal(!mayUnlock, html.Contains("Somebody with admin rights in SHIP", StringComparison.Ordinal));
     }
 
     [Fact]
