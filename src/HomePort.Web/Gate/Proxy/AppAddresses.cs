@@ -553,7 +553,7 @@ internal static class AppAddresses
             changed!.Add(nameof(GatedApp.HeaderRules));
         }
 
-        var opening = await GateAdmin.OpeningAsync(db, row);
+        var opening = GateAdmin.Opening(db, row);
         if (await GateAdmin.ConfirmAsync(db, row, opening, confirm, CancellationToken.None) is { } unconfirmed)
         {
             return (null, unconfirmed);
@@ -566,9 +566,9 @@ internal static class AppAddresses
             AdminAudit.Add(db, caller, time, created ? "gate.app.create" : "gate.app.update", Describe(row, tab, changed), via);
         }
 
-        if (opening is not null)
+        foreach (var (action, detail) in opening?.Entries ?? [])
         {
-            AdminAudit.Add(db, caller, time, opening.Action, opening.Detail(row), via);
+            AdminAudit.Add(db, caller, time, action, detail(row), via);
         }
 
         if (trusted)
