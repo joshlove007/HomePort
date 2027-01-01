@@ -58,6 +58,7 @@ internal static partial class OidcConfirm
         "stale" => "Your provider didn't ask you to sign in again. Try once more.",
         "clock" => "Your provider's clock and HomePort's don't agree, so HomePort can't tell whether you signed in just now. Ask an Admin to check the clock on both servers.",
         "cancelled" => "Confirming was cancelled.",
+        "down" => "Your provider can't do this right now. Try again in a moment.",
         "unavailable" => "That sign-in can't confirm this.",
         "expired" => "Confirming took longer than 10 minutes. Try again.",
         _ => "Confirming didn't work. Try again.",
@@ -153,6 +154,11 @@ internal static partial class OidcConfirm
             return Back(returnUrl, "mfa");
         }
 
+        if (query["error"].ToString() is "temporarily_unavailable" or "server_error")
+        {
+            return Back(returnUrl, "down");
+        }
+
         if (query["error"].ToString().Length > 0 || query["code"].ToString() is not { Length: > 0 } code)
         {
             return Back(returnUrl, "cancelled");
@@ -167,7 +173,7 @@ internal static partial class OidcConfirm
         }
         catch (OidcSignInException exception)
         {
-            LogFailed(Logger(http), providerId, exception.Message);
+            LogFailed(Logger(http), providerId, exception.LogText);
             return Back(returnUrl, "failed");
         }
 

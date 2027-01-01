@@ -210,7 +210,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     }
 
     /// <summary>Redeems the authorization code. Failures become a readable <see cref="OidcSignInException"/>.</summary>
-    public async Task<OidcTokens> ExchangeCodeAsync(string tokenEndpoint, IEnumerable<KeyValuePair<string, string>> form, bool usesCertificate, CancellationToken cancellationToken)
+    public async Task<OidcTokens> ExchangeCodeAsync(string tokenEndpoint, IEnumerable<KeyValuePair<string, string>> form, bool usesCertificate, string provider, CancellationToken cancellationToken)
     {
         RequireSecure(tokenEndpoint, "token_endpoint");
         HttpResponseMessage response;
@@ -222,7 +222,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogUnreachable(logger, exception, "token endpoint");
-            throw new OidcProviderUnreachableException("Failed to exchange authorization code. The identity provider couldn't be reached.");
+            throw new OidcProviderUnreachableException($"{provider} can't be reached right now. Try again in a moment.");
         }
 
         using (response)
@@ -232,18 +232,20 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             {
                 var error = body is { ValueKind: JsonValueKind.Object } e ? e : default;
                 var code = StringOf(error, "error");
-                var message = OidcErrors.ForTokenError(code, StringOf(error, "error_description"), CodesOf(error), usesCertificate);
+                var description = StringOf(error, "error_description");
+                var problem = OidcErrors.ForTokenError(code, description, CodesOf(error), usesCertificate, provider);
+                var said = OidcErrors.ForLog(code, description);
                 // The provider having trouble is worth trying again later (a re-check keeps the session meanwhile); an answer
                 // that isn't JSON at all is a maintenance or proxy page, not the provider's verdict.
                 var trouble = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests ||
                               code is "server_error" or "temporarily_unavailable" || body is not { ValueKind: JsonValueKind.Object };
-                throw trouble ? new OidcProviderUnreachableException(message) : new OidcSignInException(message);
+                throw trouble ? new OidcProviderUnreachableException(problem, said) : new OidcSignInException(problem, said);
             }
 
             var idToken = StringOf(json, "id_token");
             if (string.IsNullOrEmpty(idToken))
             {
-                throw new OidcSignInException("Failed to exchange authorization code. The identity provider sent no ID token (is the openid scope set?).");
+                throw new OidcSignInException($"{provider} sent no ID token, so HomePort can't tell who you are. Ask an Admin to check that the scopes in the single sign-on settings include openid.");
             }
 
             return new OidcTokens(idToken, StringOf(json, "access_token"));

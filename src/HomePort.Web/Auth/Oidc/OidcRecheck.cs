@@ -182,7 +182,7 @@ internal static partial class OidcRecheck
         }
         catch (OidcProviderUnreachableException exception)
         {
-            LogKept(Logger(http), providerId, exception.Message);
+            LogKept(Logger(http), providerId, exception.LogText);
             return Results.Redirect(returnUrl);
         }
         catch (OidcSignInException exception)

@@ -118,14 +118,14 @@ internal static partial class OidcFlow
         }
         catch (OidcSignInException exception)
         {
-            LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.Message);
+            LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.LogText);
             if (OidcShipStep.Answered(http) is { } asked)
             {
                 return OidcShipStep.Failed(http, asked, exception);
             }
 
             // Linking starts again on the account page; signing in is already done.
-            return OidcErrors.Page(http, exception.Message, retry: http.Items.ContainsKey(typeof(AccountLinkEndpoints)) ? AccountLinkEndpoints.Section : null);
+            return OidcErrors.Page(exception, retry: http.Items.ContainsKey(typeof(AccountLinkEndpoints)) ? AccountLinkEndpoints.Section : null);
         }
     }
 
@@ -186,18 +186,9 @@ internal static partial class OidcFlow
                 return OidcShipStep.Refused(http, pending, query["error_description"]);
             }
 
-            if (firstUse && pending is { Retried: true, LinkTicket: null } && query["error"] == "access_denied" &&
-                (await ShipMode.ProviderIdsAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)).Contains(providerId))
-            {
-                // HomePort asked SHIP for a second step (a link is retried for another reason, above), and this person has none there.
-                throw new OidcSignInException(OidcAssurance.NoSecondStepInShip(query["error_description"]));
-            }
-
-            // Only show the provider's own words for a sign-in this browser started, so a crafted link can't put
-            // arbitrary text on HomePort's page.
-            throw new OidcSignInException(firstUse
-                ? OidcErrors.ForAuthorizeError(query["error"].ToString(), query["error_description"])
-                : OidcErrors.ForAuthorizeError(query["error"].ToString(), null));
+            // HomePort asked SHIP for a second step (a link is retried for another reason, above), and this person has none there.
+            var noSecondStep = firstUse && pending is { Retried: true, LinkTicket: null } && query["error"] == "access_denied";
+            throw await OidcRefusals.ForAnswerAsync(http, providerId, noSecondStep, firstUse ? pending!.ReturnUrl : null);
         }
 
         if (code.Length == 0 || state.Length == 0)
@@ -390,7 +381,7 @@ internal static partial class OidcFlow
             case TwoFactorStep.Refuse:
                 await AuditAsync(db, now, user?.Id, user?.Username ?? newAccount!.Username, "signin.oidc-refused",
                     $"{providerId} didn't confirm a second sign-in step{(user is null ? "; no account was made" : null)}", cancellationToken);
-                throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, following));
+                throw await OidcRefusals.ForSecondStepAsync(http, preset, provider, following, pending.ReturnUrl);
             case TwoFactorStep.AskHomePortCode:
                 // Only an account with a code gets here, so never a new one.
                 return Results.Redirect(OidcTwoStep.Begin(http, user!, new OidcTwoStepState(info, providerTokens, pending.ReturnUrl ?? (http.Request.PathBase + "/").ToString(), account)));
@@ -469,7 +460,7 @@ internal static partial class OidcFlow
         // The last-Admin rule may have decided differently by the time the mapping was saved.
         if (info.SecondFactor is null && OidcAssurance.Requires(provider.TwoFactor, group))
         {
-            throw new OidcSignInException(OidcAssurance.RefusalMessage(provider, name, await ShipMode.IsOnAsync(db, cancellationToken)));
+            throw await OidcRefusals.ForSecondStepAsync(http, OidcPresets.Find(info.ProviderId)!, provider, await ShipMode.IsOnAsync(db, cancellationToken), returnUrl: null);
         }
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
@@ -558,7 +549,7 @@ internal static partial class OidcFlow
         };
         await AddClientAuthenticationAsync(http, preset, provider, discovery, form);
 
-        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, cancellationToken);
+        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, name, cancellationToken);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
         var claims = idClaims;
         // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone. So does a provider with
