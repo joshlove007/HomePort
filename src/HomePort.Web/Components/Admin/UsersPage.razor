@@ -341,6 +341,7 @@
     // The person to open, once the address is the list's own again, so the same person can be picked again later. The
     // dialogs here close when the address changes (CloseOnNavigation: by itself only another page closes them).
     private string? _pendingPerson;
+    private Func<bool> _pendingIsNewest = () => false;
 
     private protected List<UserRow> _rows = [];
     private List<Group> _groups = [];
@@ -365,8 +366,6 @@
     private ShipAccess _access = ShipAccess.None;
     private bool _shipAdmin => _access.SeesButtons;
 
-    // Counts the clicks on a person: only the newest may open the window.
-    private int _opening;
     private List<ShipPersonRow> _withoutAccount = [];
     private ShipChecking? _checking;
     private protected ShipCardWindow? _card;
@@ -472,10 +471,9 @@
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        if (PersonQuery is { } person)
+        if (PersonQuery is { } person && person != _pendingPerson)
         {
-            _pendingPerson = person;
-            _personLinks++;
+            (_pendingPerson, _pendingIsNewest) = (person, Pick());
         }
     }
 
@@ -498,9 +496,14 @@
             return;
         }
 
+        var isNewest = _pendingIsNewest;
         (_pendingPerson, _leavingAddress) = (null, null);
-        // SHIP's window isn't one of MudBlazor's, so the address changing doesn't close it, nor one that's on its way.
-        _opening++;
+        if (!isNewest())
+        {
+            return;
+        }
+
+        // SHIP's window isn't one of MudBlazor's, so the address changing doesn't close it.
         if (_card is { } card)
         {
             await card.LeaveAsync();
@@ -510,7 +513,6 @@
         var id = QueryNumber.Read(wanted);
         if (id is not null)
         {
-            var link = _personLinks;
             if (!await MayOpenAsync())
             {
                 return;
@@ -519,11 +521,11 @@
             // Added, changed or deleted since this list was read.
             await LoadAsync();
             StateHasChanged();
-            if (link != _personLinks)
-            {
-                // Somebody else was picked meanwhile.
-                return;
-            }
+        }
+
+        if (!isNewest())
+        {
+            return;
         }
 
         if (_rows.FirstOrDefault(r => r.User.Id == id) is { } row)
@@ -537,7 +539,6 @@
     }
 
     private string? _leavingAddress;
-    private int _personLinks;
 
     // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open. SHIP's list
     // is only read for whoever may see it (ShipAccess).
@@ -600,10 +601,10 @@
     private protected async Task OpenShipAsync(UserRow row)
     {
         var id = row.Ship!.Id;
-        var opening = ++_opening;
+        var isNewest = Pick();
         var groups = await ShipGroupsOfAsync(id);
         // Somebody else was clicked since, or the window was closed.
-        if (opening != _opening)
+        if (!isNewest())
         {
             return;
         }
@@ -632,7 +633,8 @@
 
     private protected async Task CardClosedAsync(string about)
     {
-        _opening++;
+        // What's still on its way was clicked before.
+        _ = Pick();
         if (_checking is null)
         {
             return;
@@ -681,6 +683,7 @@
         }
         else
         {
+            _ = Pick();
             Navigation.NavigateTo(SessionsPath(row.User));
         }
     }
@@ -690,8 +693,9 @@
     // A menu stays open until its item's handler returns, so close it before asking anything.
     private async Task PickAsync(UserRow row, UserMenuItem item)
     {
+        var isNewest = Pick();
         await CloseMenuAsync(row);
-        if (await MayOpenAsync())
+        if (await MayOpenAsync() && isNewest())
         {
             await RunAsync(row.User, item);
         }
@@ -699,8 +703,9 @@
 
     private async Task PickShipAsync(UserRow row)
     {
+        var isNewest = Pick();
         await CloseMenuAsync(row);
-        if (_ship?.UserCard is not null)
+        if (isNewest() && _ship?.UserCard is not null)
         {
             await OpenShipAsync(row);
         }
@@ -708,8 +713,12 @@
 
     private async Task PickDetailsAsync(UserRow row)
     {
+        var isNewest = Pick();
         await CloseMenuAsync(row);
-        await EditAsync(row.User);
+        if (isNewest())
+        {
+            await EditAsync(row.User);
+        }
     }
 
     private async Task CloseMenuAsync(UserRow row)
@@ -738,7 +747,8 @@
 
     private async Task AddAsync()
     {
-        if (!await MayOpenAsync())
+        var isNewest = Pick();
+        if (!await MayOpenAsync() || !isNewest())
         {
             return;
         }
@@ -748,16 +758,23 @@
     }
 
     // Fields a directory or single sign-on provider manages show read-only, with where they come from.
-    private async Task EditAsync(User user)
+    private protected async Task EditAsync(User user)
     {
+        var isNewest = Pick();
         if (!await MayOpenAsync())
         {
             return;
         }
 
-        var managed = await ReadAsync(db => UserIdentity.ManagedFieldsAsync(db, user.Id, CancellationToken.None));
-        await OpenDialogAsync(user, UserForm.From(user), managed.ToDictionary(m => m.Key.ToString(), m => m.Value.SourceLabel));
+        var managed = await ManagedFieldsOfAsync(user.Id);
+        if (isNewest())
+        {
+            await OpenDialogAsync(user, UserForm.From(user), managed);
+        }
     }
+
+    private protected virtual Task<Dictionary<string, string>> ManagedFieldsOfAsync(int id) => ReadAsync(async db =>
+        (await UserIdentity.ManagedFieldsAsync(db, id, CancellationToken.None)).ToDictionary(m => m.Key.ToString(), m => m.Value.SourceLabel));
 
     private async Task OpenDialogAsync(User? user, UserForm form, IReadOnlyDictionary<string, string> managed)
     {
@@ -795,11 +812,17 @@
 
     private async Task ResetPasswordAsync(User user)
     {
+        var isNewest = Pick();
         List<LinkedSignIn> linked;
         await using (var scope = Scopes.CreateAsyncScope())
         {
             linked = await LinkedSignIns.AfterPasswordAsync(
                 scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(), user.Id, CancellationToken.None);
+        }
+
+        if (!isNewest())
+        {
+            return;
         }
 
         var self = user.Id == Caller.Id;

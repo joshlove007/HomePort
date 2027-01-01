@@ -164,6 +164,60 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.DoesNotContain("Alexs group", await open.HtmlAsync(), StringComparison.Ordinal);
     }
 
+    /// <summary>HomePort's own editor and SHIP's window: whichever was clicked last, in whatever order the reads finish.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Of_an_editor_and_ships_window_only_the_one_clicked_last_opens(bool shipLast, bool lastReadsFirst)
+    {
+        await using var open = await OpenUsersAsync();
+        var shown = 0;
+        open.Services.GetRequiredService<MudBlazor.IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown++;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        open.Page.Held = [];
+        open.Page.HeldFields = new TaskCompletionSource<Dictionary<string, string>>();
+        Task edit, ship;
+        if (shipLast)
+        {
+            (edit, ship) = (open.Page.Edit("alex"), open.Page.Click("robin"));
+        }
+        else
+        {
+            (ship, edit) = (open.Page.Click("robin"), open.Page.Edit("alex"));
+        }
+
+        foreach (var answersShip in new[] { shipLast == lastReadsFirst, shipLast != lastReadsFirst })
+        {
+            if (answersShip)
+            {
+                open.Page.Held[_robin].SetResult(["Robins group"]);
+                await ship;
+            }
+            else
+            {
+                open.Page.HeldFields.SetResult([]);
+                await edit;
+            }
+        }
+
+        Assert.Equal(shipLast ? 0 : 1, shown);
+        var html = await open.HtmlAsync();
+        if (shipLast)
+        {
+            AssertShows(html, _robin, "robin", "Robins group", "alex");
+        }
+        else
+        {
+            Assert.DoesNotContain("Robins group", html, StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     [InlineData("level")]
     [InlineData("half the level")]
@@ -270,6 +324,12 @@ public sealed class ShipDockedTests : IAsyncLifetime
         public Dictionary<Guid, TaskCompletionSource<List<string>?>>? Held { get; set; }
 
         public Task Click(string username) => InvokeAsync(() => OpenShipAsync(_rows.Single(r => r.User.Username == username)));
+
+        public TaskCompletionSource<Dictionary<string, string>>? HeldFields { get; set; }
+
+        public Task Edit(string username) => InvokeAsync(() => EditAsync(_rows.Single(r => r.User.Username == username).User));
+
+        private protected override Task<Dictionary<string, string>> ManagedFieldsOfAsync(int id) => HeldFields?.Task ?? base.ManagedFieldsOfAsync(id);
 
         // As the browser does it: the link, and then the list's own address again.
         public Task Follow(string username) => InvokeAsync(async () =>

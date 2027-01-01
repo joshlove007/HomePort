@@ -10,6 +10,19 @@ using MudBlazor;
 
 namespace HomePort.Web.Components.Admin;
 
+/// <summary>How somebody stands now, next to who they were when their admin page was opened.</summary>
+internal enum AdminStanding
+{
+    /// <summary>Signed in, with the level the page was opened with.</summary>
+    AsOpened,
+
+    /// <summary>Still an Admin or Co-Admin, but the other one: what's on the page was read for the level they had.</summary>
+    Changed,
+
+    /// <summary>Signed out, or no longer a co-admin.</summary>
+    Gone,
+}
+
 /// <summary>
 /// Base for the admin editor pages. An interactive page lives as long as its connection, so each load or change gets
 /// its own database scope instead of one long-lived context, and every change re-reads the caller from the database
@@ -56,14 +69,11 @@ public abstract class AdminPage : ComponentBase
     {
         CallerPrincipal = (await AuthenticationState).User;
         Caller = CurrentUser.From(CallerPrincipal);
-        // The connection may be older than the page: going from one admin page to another keeps it, with who they were then.
-        if (await ResolveNowAsync() is { } now && now.GroupId != Caller.GroupId)
+        // AdminGate said so just before, and shows what to do if not. Here too, as a page may be used without it.
+        if (await IsStillAdminAsync())
         {
-            Caller = now;
-            CallerPrincipal = Sessions.CreatePrincipal(now.Id!.Value, now.Username!, now.GroupId, now.SessionId!);
+            await LoadAsync();
         }
-
-        await LoadAsync();
     }
 
     protected override Task OnAfterRenderAsync(bool firstRender) => _focus?.ApplyAsync() ?? Task.CompletedTask;
@@ -156,10 +166,10 @@ public abstract class AdminPage : ComponentBase
             Changes.Raise(this);
             switch (await StandingAsync())
             {
-                case Standing.AsOpened:
+                case AdminStanding.AsOpened:
                     await LoadAsync();
                     break;
-                case Standing.Changed:
+                case AdminStanding.Changed:
                     ShowChanged();
                     break;
             }
@@ -220,40 +230,48 @@ public abstract class AdminPage : ComponentBase
         return false;
     }
 
-    private enum Standing
+    private int _picks;
+
+    /// <summary>
+    /// Called at the click (or link) that is to open a window, before anything is read for it. Ask the answer right before
+    /// showing the window, with no await in between: false when something else was picked since, or the page was left.
+    /// </summary>
+    private protected Func<bool> Pick()
     {
-        /// <summary>Signed in, with the level the page was opened with.</summary>
-        AsOpened,
+        var (pick, page) = (++_picks, Path());
+        return () => pick == _picks && Path() == page;
 
-        /// <summary>Still an Admin or Co-Admin, but the other one: what's on the page was read for the level they had.</summary>
-        Changed,
-
-        /// <summary>Signed out, or no longer a co-admin.</summary>
-        Gone,
+        string Path() => new Uri(SignInNavigation.Uri).AbsolutePath;
     }
 
-    private async Task<Standing> StandingAsync() =>
-        GroupLevels.Allows(Caller.GroupId, GroupLevels.CoAdmin) &&
-        await ReadAsync(db => SessionRevalidation.FindAsOpenedAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null ? Standing.AsOpened
-        : await ResolveNowAsync() is not null ? Standing.Changed
-        : Standing.Gone;
+    private Task<AdminStanding> StandingAsync() => StandingAsync(Scopes, Caller, Time);
 
-    private Task<CurrentUser?> ResolveNowAsync() => ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None));
+    /// <summary>Whether somebody who opened an admin page as <paramref name="opened"/> may still use it, as the database says now.</summary>
+    internal static async Task<AdminStanding> StandingAsync(IServiceScopeFactory scopes, CurrentUser opened, TimeProvider time)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var now = time.GetUtcNow().UtcDateTime;
+        return GroupLevels.Allows(opened.GroupId, GroupLevels.CoAdmin) &&
+            await SessionRevalidation.FindAsOpenedAsync(db, opened, now, CancellationToken.None) is not null ? AdminStanding.AsOpened
+            : await ResolveCallerAsync(db, opened, now, CancellationToken.None) is not null ? AdminStanding.Changed
+            : AdminStanding.Gone;
+    }
 
-    private async Task<bool> IsStillAdminAsync() => await StandingAsync() == Standing.AsOpened;
+    private async Task<bool> IsStillAdminAsync() => await StandingAsync() == AdminStanding.AsOpened;
 
     /// <summary>Shows why a change was refused; when that's because the caller is signed out or has another level, with the way on.</summary>
     private protected async Task ShowRefusalAsync(AdminError error)
     {
         // Any "not allowed": some pages (backups) have their own wording for it.
-        var standing = error.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden ? await StandingAsync() : Standing.AsOpened;
-        if (standing == Standing.AsOpened)
+        var standing = error.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden ? await StandingAsync() : AdminStanding.AsOpened;
+        if (standing == AdminStanding.AsOpened)
         {
             Snackbar.Add(error.Message, Severity.Error);
             return;
         }
 
-        if (standing == Standing.Changed)
+        if (standing == AdminStanding.Changed)
         {
             ShowChanged();
             return;
@@ -316,8 +334,11 @@ public abstract class AdminPage : ComponentBase
     }
 
     /// <summary>Asks before something that can't be undone; the confirming button is the red one (UserConfirmDialog).</summary>
-    private protected Task<bool> ConfirmAsync(string title, string message, string yes = "Delete") =>
-        UserConfirmDialog.AskAsync(Dialogs, new UserConfirmation(title, message, yes));
+    private protected Task<bool> ConfirmAsync(string title, string message, string yes = "Delete")
+    {
+        _ = Pick();
+        return UserConfirmDialog.AskAsync(Dialogs, new UserConfirmation(title, message, yes));
+    }
 
     /// <summary>
     /// The caller as they are now, or null when their session was revoked or expired, they were locked or disabled, or

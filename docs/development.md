@@ -796,6 +796,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 </AdminPageShell>
 ```
 
+- **Who may see it:** `AdminGate.razor`, in the layout around every admin page, checks who's there again each time a page
+  opens: going from one admin page to another keeps the connection, and with it who they were when it began. With another
+  level by now it asks for a reload instead of showing the page.
 - **Header** (`.hp-page-header`): the `h1` (`Title`), one line saying what the page is for (`Description`, or
   `DescriptionContent` when it needs a link), an optional "Read the guide" link to `docs/<Docs>` on GitHub, an
   optional `Icon` before the title (a provider's logo) and the page's **one** primary action on the right (`Actions`).
