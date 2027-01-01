@@ -27,6 +27,7 @@ internal static class SignInChanges
         !call.IsToken ? null : (call.Caller.Id is { } owner ? await StepUp.SecondStepAsync(call.Services, owner, cancellationToken) : SecondStep.None) switch
         {
             SecondStep.Has => null,
+            SecondStep.NotNow when await StepUp.IsUnreadableAsync(call.Services, call.Caller.Id!.Value, cancellationToken) => Settings.SettingsApiEndpoints.Unreadable,
             SecondStep.NotNow => new AdminError(StatusCodes.Status503ServiceUnavailable,
                 "HomePort can't check right now that this token's Admin has a second step: their single sign-on can't be reached. Nothing was changed. Try again later.",
                 Code: "auth.owner-second-step-unknown"),

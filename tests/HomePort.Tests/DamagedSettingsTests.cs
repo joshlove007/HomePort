@@ -1,0 +1,195 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Backups;
+using HomePort.Web.SelfService;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+/// <summary>Whatever is stored in a settings section, people with a password can sign in and open Account &gt; Security.</summary>
+public sealed class DamagedSettingsTests : IDisposable
+{
+    private readonly SigninFixture _fixture = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose() => _fixture.Dispose();
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("every text and list null")]
+    [InlineData("every value an object")]
+    public async Task Signing_in_with_a_password_works_whatever_is_damaged(string damage)
+    {
+        var admin = await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin);
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "generic", Issuer = "https://id.example.com", Subject = "sub-alex", UserId = admin.Id, Linked = DateTime.UtcNow.AddDays(-1) });
+            await db.SaveChangesAsync(Ct);
+        });
+        var failed = new List<string>();
+        foreach (var (name, type) in Sections())
+        {
+            await _fixture.SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true });
+            await _fixture.SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings { Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration" });
+            await StoreAsync(name, damage.StartsWith("every", StringComparison.Ordinal) ? Every(type, damage.EndsWith("null", StringComparison.Ordinal)) : damage);
+            if (await ProblemAsync() is { } problem)
+            {
+                failed.Add($"{name}: {problem}");
+            }
+
+            await _fixture.Factory.UpdateAsync(async db => await db.Settings.ExecuteDeleteAsync(Ct));
+        }
+
+        Assert.True(failed.Count == 0, string.Join("\n", failed));
+    }
+
+    private static IEnumerable<(string Name, Type Type)> Sections() =>
+        SettingsCheck.KnownSections.Where(s => !s.Key.StartsWith("homepage", StringComparison.Ordinal)).Select(s => (s.Key, s.First()))
+            .Concat(OidcPresets.All.Select(p => (OidcProviderSettings.SectionFor(p.Id), typeof(OidcProviderSettings))))
+            .Append(("known-issuer.generic", typeof(KnownIssuers.Known)));
+
+    [Fact]
+    public async Task The_Local_account_signs_in_whatever_is_damaged()
+    {
+        var secret = Totp.NewSecret();
+        var local = await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => u.IsLocalAccount = true);
+        await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin);
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(local.Id), secret, Ct);
+            return true;
+        });
+        var failed = new List<string>();
+        foreach (var (name, _) in Sections())
+        {
+            await StoreAsync(name, "{");
+            await _fixture.Factory.UpdateAsync(async db => await db.Users.ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpLastStep, (long?)null), Ct));
+            using var client = _fixture.Factory.AnonymousClient();
+            var (url, ip) = (new Uri("/signin/local", UriKind.Relative), SigninFixture.NewIp());
+            using var page = await client.GetAsync(url, Ct);
+            using var response = await SigninFixture.PostFormAsync(client, ip, url, await page.Content.ReadAsStringAsync(Ct), "signin-local",
+                ("Username", "emergency"), ("Password", "Correct-horse-1"), ("Code", Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow))));
+            if (SigninFixture.FindCookie(response, AuthSetup.CookieName) is null)
+            {
+                failed.Add($"{name}: {(int)page.StatusCode}, then {(int)response.StatusCode}");
+            }
+
+            // HomePort may be following SHIP, so nobody else gets in with a password then.
+            if (name == ShipDirectorySettings.Section)
+            {
+                Assert.StartsWith("signing in", await ProblemAsync(), StringComparison.Ordinal);
+            }
+
+            await _fixture.Factory.UpdateAsync(async db => await db.Settings.ExecuteDeleteAsync(Ct));
+        }
+
+        Assert.True(failed.Count == 0, string.Join("\n", failed));
+    }
+
+    /// <summary>A password that may be the directory's doesn't sign in by itself, except the last Admin's.</summary>
+    [Fact]
+    public async Task While_the_directorys_settings_cant_be_read_only_HomePorts_own_passwords_work()
+    {
+        await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin, change: u => u.AuthSource = DirectoryIdentity.Provider);
+        await StoreAsync(LdapSettings.Section, "{");
+        Assert.Null(await ProblemAsync());
+
+        await _fixture.AddUserAsync("sam", "Correct-horse-1", GroupLevels.Admin);
+        Assert.StartsWith("signing in", await ProblemAsync(), StringComparison.Ordinal);
+        Assert.Null(await ProblemAsync("sam"));
+    }
+
+    /// <summary>What can't be read isn't taken for the defaults where those allow more, and isn't saved over a bit at a time.</summary>
+    [Fact]
+    public async Task What_stands_in_allows_less_and_is_never_saved()
+    {
+        foreach (var section in new[] { SelfServiceSettings.Section, SigninSettings.Section, StepUpSettings.Section, LdapSettings.Section })
+        {
+            await StoreAsync(section, "{");
+        }
+
+        await _fixture.WithScopeAsync(async services =>
+        {
+            var store = services.GetRequiredService<SettingsStore>();
+            var selfService = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, Ct);
+            Assert.True(selfService is { Damaged: true, RecoveryEnabled: false, RecoveryForAdmins: false, RegistrationOn: false });
+            var signin = await store.GetAsync<SigninSettings>(SigninSettings.Section, Ct);
+            Assert.True(signin is { MatchUserAgent: true, MatchUserIp: true, OrganizrCookieForwardAuthOnly: true, OrganizrCookieHostOnly: true, RetireLegacySessionCookie: true });
+            var stepUp = await store.GetAsync<StepUpSettings>(StepUpSettings.Section, Ct);
+            Assert.True(stepUp is { Ask: true, Required: true, Hours: 1 });
+            Assert.All(Enum.GetValues<ConfirmGroup>(), group => Assert.Equal(ConfirmChoice.EveryTime, stepUp.ChoiceFor(group)));
+            Assert.Equal(LdapSettings.External, (await store.GetAsync<LdapSettings>(LdapSettings.Section, Ct)).Mode);
+
+            await Assert.ThrowsAsync<JsonException>(() => store.SaveAsync(SigninSettings.Section, signin, Ct));
+            Assert.Equal("{", await services.GetRequiredService<HomePortDb>().Settings.Where(s => s.Name == SigninSettings.Section).Select(s => s.Json).SingleAsync(Ct));
+
+            // A page's whole form puts it right.
+            await store.SaveWholeAsync(SigninSettings.Section, signin, Ct);
+            Assert.False((await store.GetAsync<SigninSettings>(SigninSettings.Section, Ct)).Damaged);
+            return true;
+        });
+    }
+
+    private async Task<string?> ProblemAsync(string username = "alex")
+    {
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        using var page = await client.GetAsync(new Uri("/signin", UriKind.Relative), Ct);
+        if (page.StatusCode != HttpStatusCode.OK)
+        {
+            return $"the sign-in page says {(int)page.StatusCode}";
+        }
+
+        using var response = await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "signin", ("Username", username), ("Password", "Correct-horse-1"));
+        if (SigninFixture.FindCookie(response, AuthSetup.CookieName) is not { } cookie)
+        {
+            return $"signing in says {(int)response.StatusCode}";
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/account/security", UriKind.Relative));
+        request.Headers.Add("Cookie", $"{cookie.Name}={cookie.Value}");
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var account = await client.SendAsync(request, Ct);
+        return account.StatusCode == HttpStatusCode.OK ? null : $"Account > Security says {(int)account.StatusCode}";
+    }
+
+    private async Task StoreAsync(string section, string json) => await _fixture.Factory.UpdateAsync(async db =>
+    {
+        await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Ct);
+        db.Settings.Add(new SettingsSection { Name = section, Json = json, Updated = DateTime.UtcNow.AddDays(-1) });
+        await db.SaveChangesAsync(Ct);
+    });
+
+    private static string Every(Type type, bool nulls)
+    {
+        var json = JsonSerializer.SerializeToNode(Activator.CreateInstance(type), type, JsonSerializerOptions.Web) as JsonObject ?? [];
+        foreach (var name in json.Select(p => p.Key).ToList())
+        {
+            if (!nulls)
+            {
+                json[name] = new JsonObject();
+            }
+            else if (json[name] is JsonObject or JsonArray || json[name]?.GetValueKind() == JsonValueKind.String)
+            {
+                json[name] = null;
+            }
+        }
+
+        // On, so that what's damaged is used.
+        if (nulls && json.ContainsKey("enabled"))
+        {
+            json["enabled"] = true;
+        }
+
+        return json.ToJsonString();
+    }
+}

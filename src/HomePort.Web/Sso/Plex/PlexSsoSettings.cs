@@ -1,11 +1,12 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Sso.Plex;
 
 /// <summary>Settings section <c>sso.plex</c> (docs/import.md; Organizr's <c>ssoPlex</c>).</summary>
-internal sealed class PlexSsoSettings
+internal sealed class PlexSsoSettings : ReadableWhenDamaged
 {
     public const string Section = "sso.plex";
 

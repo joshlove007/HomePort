@@ -10,7 +10,7 @@ namespace HomePort.Web.SelfService;
 /// <c>hideRegistration</c>, <c>registrationPassword</c>). The registration password is the secret
 /// <see cref="RegistrationPasswordSecret"/>.
 /// </summary>
-internal sealed class SelfServiceSettings
+internal sealed class SelfServiceSettings : ReadableWhenDamaged
 {
     public const string Section = "signin.selfservice";
     public const string RegistrationPasswordSecret = "signin.registrationPassword";
@@ -70,4 +70,7 @@ internal sealed class SelfServiceSettings
 
     /// <summary>Groups people may register into: anything below Co-Admin except Guest (and the 998 "anyone signed in" level).</summary>
     public static bool IsAllowedGroup(int groupId) => groupId > GroupLevels.CoAdmin && groupId is not (GroupLevels.Guest or GroupLevels.AnySignedIn);
+
+    protected override void BeStrict() =>
+        RecoveryEnabled = false;
 }

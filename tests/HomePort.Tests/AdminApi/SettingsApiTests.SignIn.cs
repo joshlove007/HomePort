@@ -849,6 +849,40 @@ public sealed partial class SettingsApiTests
     }
 
     [Fact]
+    public async Task Each_provider_change_by_a_token_raises_one_alert_all_under_the_tokens_own_key()
+    {
+        var (token, id, _) = await SignInTokenAsync(high: true);
+        foreach (var name in new[] { "One", "Two", "Three" })
+        {
+            using var saved = await PatchAsync(Generic, token, $$"""{"name":"{{name}}"}""", (await GetAsync(Generic, token)).ETag);
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        }
+
+        var provider = await _factory.AuditAsync(OidcAdminActions.ProviderAction);
+        Assert.Equal(3, provider.Count);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var raised = new List<SecurityAlert>();
+        var scan = new ScanContext(scope.ServiceProvider.GetRequiredService<HomePortDb>(), new SecurityAlertSettings(), new FailedSignInCounter(), raised.Add, new SecurityAlertState());
+        foreach (var entry in provider.Concat(await _factory.AuditAsync(SignInChanges.ByTokenAction)))
+        {
+            await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
+        }
+
+        Assert.Equal(3, raised.Count);
+        Assert.Equal($"signin-by-token:api:{id}", Assert.Single(raised.Select(alert => alert.ThrottleKey).Distinct()));
+
+        // A person's alert at once, each of them.
+        raised.Clear();
+        foreach (var entry in provider)
+        {
+            entry.Via = null;
+            await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
+        }
+
+        Assert.Equal(3, raised.Select(alert => alert.ThrottleKey).Distinct().Count());
+    }
+
+    [Fact]
     public async Task A_token_without_read_hears_nothing_about_the_rest()
     {
         await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"name":"Private name","clientId":"homeport","discoveryUrl":"https://id.example.com"}""");

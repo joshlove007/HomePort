@@ -669,8 +669,8 @@ internal static class SignInProof
         }
 
         var settings = await StepUp.SettingsAsync(services, cancellationToken);
-        var links = await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, cancellationToken);
         var code = Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken));
+        var links = await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, cancellationToken, ask: !code);
         var asked = settings.Required && GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin);
         // For their own account an unclear one does as well, so there they can always set up a code.
         var unclear = code || !asked || own ? null : await UnclearAsync(services, sessionId, links.Counting, cancellationToken);
@@ -698,6 +698,7 @@ internal static class SignInProof
         return await PasswordChange.OfferAsync(db, user, ldap, cancellationToken) switch
         {
             PasswordChangeOffer.Available => true,
+            _ when ldap.Damaged => !string.IsNullOrEmpty(user.PasswordHash) && ldap.LocalPasswordWorks(user),
             PasswordChangeOffer.Directory => user.AuthSource == DirectoryIdentity.Provider ||
                 await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken),
             _ => false,

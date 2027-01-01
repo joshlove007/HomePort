@@ -132,10 +132,10 @@ internal static class SigninSettingsAdmin
         form.OrganizrCookieHostOnlySince = !form.OrganizrCookieHostOnly ? null
             : stored is { OrganizrCookieHostOnly: true, OrganizrCookieHostOnlySince: { } since } ? since
             : call.Time.GetUtcNow().UtcDateTime;
-        await settings.SaveAsync(SigninSettings.Section, form, cancellationToken);
+        await settings.SaveWholeAsync(SigninSettings.Section, form, cancellationToken);
         // Weaker TLS is audited on its own (no values), for the security alerts.
         TlsChanges.AuditIfWeakened(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap, ldap);
-        await settings.SaveAsync(LdapSettings.Section, ldap, cancellationToken);
+        await settings.SaveWholeAsync(LdapSettings.Section, ldap, cancellationToken);
         await secrets.ApplyAsync(LdapSettings.BindPasswordSecret, bindPassword, cancellationToken);
         moved(await DirectoryLinks.MoveToIssuerAsync(call.Db, oldIssuer, PasswordSignIn.DirectoryIssuer(ldap), call.Time.GetUtcNow().UtcDateTime, cancellationToken));
         return null;

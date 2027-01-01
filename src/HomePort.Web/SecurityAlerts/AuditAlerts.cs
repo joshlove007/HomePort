@@ -180,7 +180,7 @@ internal static partial class AuditAlerts
             case Auth.SignInChanges.ByTokenAction:
                 // A key per token: the first one always goes out, and more within minutes follow in one summary.
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An API token changed how people sign in",
-                    $"API token {entry.Via?.Split(':')[^1]} of {Name(entry.Username)} changed the sign-in settings. The audit log says which ones. If this wasn't planned, " +
+                    $"API token {entry.Via?.Split(':')[^1]} of {Name(entry.Username)} changed the sign-in settings. The audit log says which ones. Whoever controls a single sign-on provider can sign in as the people linked to it. If this wasn't planned, " +
                     "revoke the token on the API tokens page and check Admin > Sign-in and Admin > Single sign-on.",
                     entry.Time, "signin-by-token:" + entry.Via, entry.Username)
                 { Always = true });
@@ -270,7 +270,8 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:link-admins:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
-            case Auth.Oidc.OidcAdminActions.ProviderAction:
+            // A token's change says so itself in the same save (the case above), once for several.
+            case Auth.Oidc.OidcAdminActions.ProviderAction when entry.Via?.StartsWith("api:", StringComparison.Ordinal) != true:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A sign-in provider was changed",
                     $"{By(entry)} changed a single sign-on provider ({entry.Detail}). Whoever controls a provider can sign in as the " +
                     "people linked to it. Check it on Admin > Single sign-on if this wasn't planned.",

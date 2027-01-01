@@ -470,6 +470,12 @@ Keycloak and any other provider that follows the standards. All of them are stor
 
 ### The last way in stays
 
+**When stored settings can't be read** (after an edit of the database by hand, say), people can still sign in with their HomePort password and open Account >
+Security, and the Local account always gets in. HomePort then uses strict settings for that part and writes it to its log: a provider that can't be read is off but
+still counts as somebody's second step, password reset by email and registration are off, and every sensitive change asks. With damaged directory settings, a
+password that may be the directory's only signs in the last Admin. When it can't read whether it follows SHIP, only the Local account gets in, if there is one.
+Saving the Sign-in, Single sign-on, provider, email or password reset page again puts that part right, and so does restoring a backup.
+
 HomePort doesn't save a change to single sign-on, a provider, the directory or how passwords are checked when no Admin could sign in
 after it, while one could before. That goes for the pages and for `PUT /api/v2/config`. Set up
 [the Local account](#the-local-account) first, or give an Admin another way in that stays on.
@@ -595,7 +601,8 @@ window is blocked or scripts are off, HomePort's own page (`/account/confirm`) d
 
 **The hours belong to one session** and are kept on the server. They end when you sign out or are signed out, when your
 password or second factor changes, when your level changes, and when you're locked or disabled: let back in, you confirm
-again. Another browser asks for itself. API tokens and the Organizr
+again. Another browser asks for itself. What you confirmed with your password still counts after you save a provider, also when the password wouldn't be offered any
+more: otherwise an Admin who mistyped something in their only provider couldn't put it right. API tokens and the Organizr
 API key never have them.
 
 **Signing in with a second step counts as confirming**, from the moment of that sign-in: a HomePort code you entered, or a
@@ -618,7 +625,8 @@ A provider's second step counts only when all of these hold:
 - you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
 
 While a provider's second step can't be used (it, or whether it counts, was changed or switched off after you signed in, or it can't be reached or doesn't answer as it should), it's still your second
-step: an Admin or Co-Admin isn't offered the password instead. That goes for a linked provider whose second
+step: an Admin or Co-Admin isn't offered the password instead. HomePort asks the providers all at the same time and waits 3 seconds at most. One that didn't answer
+is asked again after 2 minutes, or at once after a save of its settings or a sign-in there. With a HomePort code nobody waits for a provider. That goes for a linked provider whose second
 step wasn't trusted too, because HomePort can't tell afterwards: after saving one, Admins and Co-Admins linked to it sign in again. HomePort says what helps: signing out and in again, or
 trying again later. A HomePort code, a recovery code and the Local account always work.
 

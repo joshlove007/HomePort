@@ -7,7 +7,7 @@ using HomePort.Web.Users.Avatars;
 namespace HomePort.Web.Auth;
 
 /// <summary>The sign-in page's background photo (settings section <c>signin.background</c>).</summary>
-internal sealed class SigninBackgroundSettings
+internal sealed class SigninBackgroundSettings : ReadableWhenDamaged
 {
     public const string Section = "signin.background";
 

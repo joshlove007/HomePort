@@ -174,6 +174,88 @@ public sealed class SecondStepNotNowTests : IDisposable
     }
 
     [Fact]
+    public async Task Several_providers_are_asked_at_the_same_time_and_a_silent_one_not_again_soon()
+    {
+        string[] providers = ["keycloak", "authentik", "generic"];
+        var user = await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "made-up");
+        foreach (var provider in providers)
+        {
+            // At an address that doesn't say whose it is, so only its answer does.
+            await SaveAsync(provider, p => p.DiscoveryUrl = $"https://{provider}.example.com/.well-known/openid-configuration");
+            await _test.WithDbAsync(db =>
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = provider, Issuer = $"https://{provider}.example.com/realm", Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow.AddDays(-2) });
+                return db.SaveChangesAsync(Ct);
+            });
+        }
+
+        var session = await SessionAsync(user);
+        _test.Idp.DiscoveryHangs = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.All(await OffersAsync(user, session), offer => Assert.True(offer is { Password: false, Providers.Count: 0, NotNow.Count: 3 }, $"{offer}"));
+
+        // All of that is one wait: one after the other would be three, and another three for each look.
+        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 2 * StepUp.AskLimit);
+        Assert.Equal(3, _test.Idp.DiscoveryRequests);
+
+        // A save asks again at once. Here every section is saved again with it.
+        _test.Idp.DiscoveryHangs = false;
+        await SaveAsync("generic", p => p.DiscoveryUrl = "https://generic.example.com/.well-known/openid-configuration", DateTime.UtcNow.AddMinutes(-30));
+        await OffersAsync(user, session);
+        Assert.Equal(6, _test.Idp.DiscoveryRequests);
+    }
+
+    [Fact]
+    public async Task Somebody_with_a_code_waits_for_no_provider()
+    {
+        var user = await EntraAdminAsync("contoso.example");
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", Ct);
+        }
+
+        var session = await SessionAsync(user);
+        foreach (var hangs in new[] { true, false })
+        {
+            _test.Idp.DiscoveryHangs = hangs;
+            Assert.All(await OffersAsync(user, session), offer => Assert.True(offer is { Code: true, NotNow.Count: 0 }, $"{offer}"));
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            Assert.True((await StepUp.StatusAsync(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, session), Ct)).HasCode);
+        }
+
+        Assert.Equal(0, _test.Idp.DiscoveryRequests);
+    }
+
+    /// <summary>Damaged settings don't say that somebody has no second step, and a script hears that they're the reason.</summary>
+    [Theory]
+    [InlineData("oidc", "{", false)]
+    [InlineData("oidc", """{"enabled":"perhaps"}""", false)]
+    [InlineData("oidc.keycloak", "{", false)]
+    [InlineData("oidc.keycloak", """{"enabled":true,"clientId":null,"discoveryUrl":"DISCOVERY"}""", false)]
+    [InlineData("oidc.authentik", "{", true)]
+    [InlineData("known-issuer.keycloak", "{", true)]
+    [InlineData("shipDirectory", "{", true)]
+    public async Task Settings_that_cant_be_read_take_nobodys_second_step(string section, string json, bool has)
+    {
+        var user = await AdminAsync("keycloak", FakeIdp.Issuer, GroupLevels.Admin);
+        await SaveAsync("keycloak");
+        Assert.Equal(SecondStep.Has, await StateAsync(user));
+        await _test.WithDbAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Ct);
+            db.Settings.Add(new SettingsSection { Name = section, Json = json.Replace("DISCOVERY", FakeIdp.DiscoveryUrl, StringComparison.Ordinal), Updated = DateTime.UtcNow.AddHours(-1) });
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Equal(has ? SecondStep.Has : SecondStep.NotNow, await StateAsync(user));
+        Assert.Equal(has ? null : (409, "settings.unreadable"), await OwnerAsync(user) is { } refused ? (refused.Status, refused.Code) : ((int, string?)?)null);
+        foreach (var offer in await OffersAsync(user, await SessionAsync(user)))
+        {
+            Assert.True(offer is { Password: false, Confirmed: false } && offer.Providers.Count == (has ? 1 : 0), $"{offer}");
+        }
+    }
+
+    [Fact]
     public async Task Once_the_provider_answers_it_decides()
     {
         var user = await EntraAdminAsync("contoso.example");

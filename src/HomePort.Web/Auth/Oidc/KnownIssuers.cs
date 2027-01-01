@@ -12,7 +12,7 @@ internal static class KnownIssuers
     // Not under "oidc.": nobody sets this, and the config API has no key for it.
     private static string Section(OidcPreset preset) => "known-issuer." + preset.Id;
 
-    internal sealed class Known
+    internal sealed class Known : ReadableWhenDamaged
     {
         public string? Address { get; set; }
 
@@ -21,11 +21,11 @@ internal static class KnownIssuers
         public string? Issuer { get; set; }
     }
 
-    /// <summary>The issuer, or null when this address and client haven't answered yet.</summary>
+    /// <summary>The issuer, or null when this address and client haven't answered yet, or what was kept can't be read.</summary>
     public static async Task<string?> FindAsync(IServiceProvider services, OidcPreset preset, OidcProviderSettings provider, CancellationToken cancellationToken)
     {
         var known = await services.GetRequiredService<SettingsStore>().GetAsync<Known>(Section(preset), cancellationToken);
-        return known.Issuer is { Length: > 0 } issuer && known.Address == preset.DiscoveryUrlFor(provider) && known.ClientId == provider.ClientId.Trim() ? issuer : null;
+        return known.Issuer is { Length: > 0 } issuer && known.Address == preset.DiscoveryUrlFor(provider) && known.ClientId == provider.ClientId?.Trim() ? issuer : null;
     }
 
     /// <summary>Keeps it when it's news. Not inside a write transaction: this has a context of its own, which would wait for that one.</summary>
@@ -41,7 +41,7 @@ internal static class KnownIssuers
         {
             await using var scope = services.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(Section(preset),
-                new Known { Address = preset.DiscoveryUrlFor(provider), ClientId = provider.ClientId.Trim(), Issuer = issuer }, cancellationToken);
+                new Known { Address = preset.DiscoveryUrlFor(provider), ClientId = provider.ClientId?.Trim(), Issuer = issuer }, cancellationToken);
         }
         catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)
         {

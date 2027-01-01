@@ -186,6 +186,7 @@ public sealed partial class SettingsApiTests
             await scope.ServiceProvider.GetRequiredService<SecretStore>().RemoveAsync(PasswordSignIn.TotpSecretName(owner.Id), Cancel);
         }
 
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
         await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), Broken);
 
         using var refused = await PatchAsync("sign-in", token, """{"title":"Hello"}""", etag);

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Mail;
 
@@ -7,7 +8,7 @@ namespace HomePort.Web.Mail;
 /// The SMTP server HomePort sends email through (settings section <c>mail</c>, edited on <c>/admin/email</c>). The
 /// password is the secret <see cref="PasswordSecret"/>, or a <c>file:</c> reference in <see cref="PasswordFile"/>.
 /// </summary>
-internal sealed class MailSettings
+internal sealed class MailSettings : ReadableWhenDamaged
 {
     public const string Section = "mail";
     public const string PasswordSecret = "mail.password";
@@ -53,7 +54,7 @@ internal sealed class MailSettings
 
     /// <summary>A server and a sender: enough to send.</summary>
     [JsonIgnore]
-    public bool IsConfigured => Host.Trim().Length > 0 && MailAddresses.IsUsable(FromAddress);
+    public bool IsConfigured => Host?.Trim().Length > 0 && MailAddresses.IsUsable(FromAddress);
 
     /// <summary>Where links in emails point: <see cref="PortalUrl"/>, else <paramref name="publicUrl"/>; null when neither is an http(s) address.</summary>
     public Uri? LinkBase(string? publicUrl) => ParseBase(PortalUrl) ?? ParseBase(publicUrl);
