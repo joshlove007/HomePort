@@ -41,7 +41,7 @@ internal static class ScreenLock
         var changed = await db.Sessions
             // The account's block and disabled flags (and for an unlock the stamp the password was checked under, and an
             // imported token's group) are part of the update, so an account blocked, reset, re-synced from the directory
-            // or moved to another group after the check can't unlock (blocking doesn't revoke sessions).
+            // or moved to another group after the check can't unlock (blocking ends the sessions there are, and one may be saved just after).
             .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now && !s.User!.Locked && !s.User.Disabled &&
                         (stamp == null || s.User.SecurityStamp == stamp) &&
                         (issuedGroupId == null || s.User.GroupId == issuedGroupId))

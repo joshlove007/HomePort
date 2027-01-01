@@ -321,7 +321,7 @@ internal static class UserFormSave
 
         user.Disabled = false;
         changed.Add("disabled");
-        await ForgetShipReasonAsync(db, user, cancellationToken);
+        var byShip = await ForgetShipReasonAsync(db, user, cancellationToken);
         if (enable is not null && enable.Level != user.GroupId)
         {
             db.AuditLog.Add(AdminAudit.MappedGroup(user, user.GroupId, enable.Level, Auth.ShipDirectory.ShipMode.Label, time.GetUtcNow().UtcDateTime));
@@ -329,6 +329,12 @@ internal static class UserFormSave
         }
 
         await EndSessionsAsync(db, user, time, changed, cancellationToken);
+        if (!byShip)
+        {
+            // As disabling does, for any that are left. When SHIP disabled them, their tokens were only paused.
+            await RevokeTokensAsync(db, user, time, changed, cancellationToken);
+        }
+
         return null;
     }
 
@@ -355,13 +361,17 @@ internal static class UserFormSave
         }
     }
 
-    // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.
-    private static async Task ForgetShipReasonAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own. True when it was
+    // SHIP that had disabled them.
+    private static async Task<bool> ForgetShipReasonAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
-        foreach (var followed in await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken))
+        var blocked = await db.ShipAccounts.Where(a => a.UserId == user.Id && a.BlockedReason != null).ToListAsync(cancellationToken);
+        foreach (var followed in blocked)
         {
             followed.BlockedReason = null;
         }
+
+        return blocked.Count > 0;
     }
 
     /// <summary>Sets a new HomePort password for account <paramref name="id"/> and signs it out everywhere (but the caller's own session).</summary>

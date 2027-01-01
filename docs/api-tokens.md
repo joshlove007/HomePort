@@ -210,8 +210,9 @@ as it did with Organizr.
 
 - It ended (**Works for** ran out) or was revoked.
 - The admin who made it is no longer an Admin, or their account is locked (they work again after that). Disabling the
-  account on the Users page or with the API revokes its tokens for good: make new ones after enabling it again. Deleting
-  the account deletes them.
+  account on the Users page or with the API revokes its tokens for good: make new ones after enabling it again. Enabling
+  revokes any that are still there. When SHIP disabled the account, its tokens are only paused. Deleting the account
+  deletes them.
 - It has **Only from** networks and the request came from elsewhere.
 - The address it comes from sent 10 tokens HomePort didn't accept in 15 minutes; tokens from that address are then
   refused until the window has passed. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks__0` so HomePort sees

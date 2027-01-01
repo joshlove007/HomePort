@@ -646,17 +646,32 @@ public sealed partial class AccountChangesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("menu")]
-    [InlineData("dialog")]
-    [InlineData("api")]
-    public async Task Enabling_an_account_ends_the_sessions_it_still_had(string by)
+    [InlineData("menu", false)]
+    [InlineData("dialog", false)]
+    [InlineData("api", false)]
+    [InlineData("menu", true)]
+    [InlineData("dialog", true)]
+    [InlineData("api", true)]
+    public async Task Enabling_an_account_ends_the_sessions_and_tokens_it_still_had(string by, bool byShip)
     {
         var (_, caller, client) = await SignedInAsync(Password);
         using var _1 = client;
         var bob = await _test.AddUserAsync("bob", GroupLevels.User);
         using var old = await _test.SignedInClientAsync(bob);
-        // Disabled, with a session that is still there.
-        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == bob.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct));
+        // Disabled, with a session and a token that are still there. Another token had ended already.
+        var ended = DateTime.UtcNow.AddDays(-2);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ApiTokens.Add(new ApiToken { Name = "script", TokenHash = ApiToken.HashOf(ApiTokenRules.Generate()), Scopes = "read", UserId = bob.Id, Created = ended, Expires = DateTime.UtcNow.AddDays(1) });
+            db.ApiTokens.Add(new ApiToken { Name = "ended", TokenHash = ApiToken.HashOf(ApiTokenRules.Generate()), Scopes = "read", UserId = bob.Id, Created = ended, Expires = ended.AddDays(1) });
+            if (byShip)
+            {
+                db.ShipAccounts.Add(new ShipAccount { UserId = bob.Id, BlockedReason = ShipReasons.Disabled });
+            }
+
+            await db.SaveChangesAsync(Ct);
+            return await db.Users.Where(u => u.Id == bob.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct);
+        });
 
         if (by == "api")
         {
@@ -669,6 +684,10 @@ public sealed partial class AccountChangesTests : IDisposable
         }
 
         Assert.Equal((false, 0), await _test.WithDbAsync(async db => (await db.Users.Where(u => u.Id == bob.Id).Select(u => u.Disabled).SingleAsync(Ct), await db.Sessions.CountAsync(s => s.UserId == bob.Id && !s.Revoked, Ct))));
+        // When SHIP had disabled them, their tokens were only paused.
+        Assert.Equal(byShip ? [] : ["script"], await _test.WithDbAsync(db => db.ApiTokens.Where(t => t.UserId == bob.Id && t.Revoked != null).Select(t => t.Name).ToListAsync(Ct)));
+        Assert.EndsWith(byShip ? "disabled, 1 session(s) ended" : "disabled, 1 session(s) ended, 1 API token(s) revoked",
+            await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "user.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Ct)), StringComparison.Ordinal);
         using var page = await old.GetAsync(new Uri("/account", UriKind.Relative), Ct);
         Assert.NotEqual(HttpStatusCode.OK, page.StatusCode);
     }
