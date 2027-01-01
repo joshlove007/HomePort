@@ -5,6 +5,7 @@ using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.JSInterop;
 using MudBlazor;
 
@@ -231,6 +232,7 @@ public abstract class AdminPage : ComponentBase
     }
 
     private int _picks;
+    private bool _watchesLeaving;
 
     /// <summary>
     /// Called at the click (or link) that is to open a window, before anything is read for it. Ask the answer right before
@@ -238,10 +240,27 @@ public abstract class AdminPage : ComponentBase
     /// </summary>
     private protected Func<bool> Pick()
     {
-        var (pick, page) = (++_picks, Path());
-        return () => pick == _picks && Path() == page;
+        var (pick, page) = (++_picks, Path(SignInNavigation.Uri));
+        if (!_watchesLeaving)
+        {
+            _watchesLeaving = true;
+            SignInNavigation.LocationChanged += Left;
+        }
 
-        string Path() => new Uri(SignInNavigation.Uri).AbsolutePath;
+        return () => pick == _picks;
+
+        // Counts as a pick too: coming back makes a new page, and this one is still waiting for its answer.
+        void Left(object? sender, LocationChangedEventArgs change)
+        {
+            if (Path(change.Location) != page)
+            {
+                _picks++;
+                _watchesLeaving = false;
+                SignInNavigation.LocationChanged -= Left;
+            }
+        }
+
+        static string Path(string address) => new Uri(address).AbsolutePath;
     }
 
     private Task<AdminStanding> StandingAsync() => StandingAsync(Scopes, Caller, Time);

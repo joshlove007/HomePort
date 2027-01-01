@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -88,6 +89,8 @@ public sealed class WidgetPlacementTests : IDisposable
     public async Task The_panel_reloads_its_status_when_the_settings_page_saves()
     {
         var coAdmin = await _factory.AddUserAsync("placement-reload", GroupLevels.CoAdmin);
+        using var signedIn = await _factory.SignedInClientAsync(coAdmin);
+        var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == coAdmin.Id, Ct));
         await _factory.UpdateAsync(async db =>
         {
             db.HomepageItems.Add(new HomepageItem { Type = "pihole", Enabled = true, Order = 1 });
@@ -98,7 +101,7 @@ public sealed class WidgetPlacementTests : IDisposable
         ((IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>())
             .Initialize("http://localhost/", "http://localhost/admin/homepage/pihole");
         await using var renderer = new HtmlRenderer(scope.ServiceProvider, NullLoggerFactory.Instance);
-        var auth = Task.FromResult(new AuthenticationState(Principal(coAdmin)));
+        var auth = Task.FromResult(new AuthenticationState(Sessions.CreatePrincipal(coAdmin.Id, coAdmin.Username, coAdmin.GroupId, session.Id)));
 
         var output = await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<CascadingValue<Task<AuthenticationState>>>(
             ParameterView.FromDictionary(new Dictionary<string, object?>

@@ -377,7 +377,7 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         }
     }
 
-    /// <summary>Two quick clicks on tabs, and then one whose page is left before its editor is read.</summary>
+    /// <summary>Two quick clicks on tabs, and then one whose page is left, and come back to, before its editor is read.</summary>
     [Fact]
     public async Task Only_the_tab_clicked_last_opens_and_none_once_the_page_was_left()
     {
@@ -407,9 +407,42 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         Assert.Equal(1, shown);
 
         var left = open.RunAsync(page => page.ClickAsync(first));
-        open.Leave("http://localhost/admin/users");
+        await open.GoToAsync("http://localhost/admin/users");
+        await open.GoToAsync("http://localhost/admin/tabs");
         open.Page.Held[first.Id].SetResult(first);
         await left;
+        Assert.Equal(1, shown);
+
+        // Another query is still the same page.
+        var stayed = open.RunAsync(page => page.ClickAsync(first));
+        await open.GoToAsync("http://localhost/admin/tabs?other=1");
+        open.Page.Held[first.Id].SetResult(first);
+        await stayed;
+        Assert.Equal(2, shown);
+    }
+
+    [Fact]
+    public async Task Nobody_opens_once_the_users_page_was_left()
+    {
+        await using var open = await OpenAsync<PeoplePage>("refresh-left-users", GroupLevels.Admin);
+        var shown = 0;
+        open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown++;
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        var held = open.Page.HeldFields = new TaskCompletionSource<Dictionary<string, string>>();
+
+        var left = open.RunAsync(page => page.ClickAsync(open.User.Id));
+        await open.GoToAsync("http://localhost/admin/tabs");
+        await open.GoToAsync("http://localhost/admin/users");
+        held.SetResult([]);
+        await left;
+        Assert.Equal(0, shown);
+
+        open.Page.HeldFields = null;
+        await open.RunAsync(page => page.ClickAsync(open.User.Id));
         Assert.Equal(1, shown);
     }
 
@@ -447,6 +480,10 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
     private sealed class PeoplePage : UsersPage
     {
         public int Reads { get; private set; }
+
+        public TaskCompletionSource<Dictionary<string, string>>? HeldFields { get; set; }
+
+        private protected override Task<Dictionary<string, string>> ManagedFieldsOfAsync(int id) => HeldFields?.Task ?? base.ManagedFieldsOfAsync(id);
 
         /// <summary>Happens once, during the next read.</summary>
         public Func<Task>? Meanwhile { get; set; }
@@ -605,8 +642,14 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             return open;
         }
 
-        public void Leave(string address) =>
-            typeof(NavigationManager).GetProperty(nameof(NavigationManager.Uri))!.SetValue(Services.GetRequiredService<NavigationManager>(), address);
+        /// <summary>The address changes, as the browser would tell the page.</summary>
+        public Task GoToAsync(string address) => _renderer.Dispatcher.InvokeAsync(() =>
+        {
+            var navigation = Services.GetRequiredService<NavigationManager>();
+            typeof(NavigationManager).GetProperty(nameof(NavigationManager.Uri))!.SetValue(navigation, address);
+            typeof(NavigationManager).GetMethod("NotifyLocationChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, [typeof(bool)])!
+                .Invoke(navigation, [true]);
+        });
 
         public Task TryAgainAsync() => _renderer.Dispatcher.InvokeAsync(_gate!.TryAgainAsync);
 
