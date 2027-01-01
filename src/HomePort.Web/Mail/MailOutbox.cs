@@ -52,7 +52,7 @@ internal sealed partial class MailOutbox(IServiceScopeFactory scopes, ILogger<Ma
             {
                 return;
             }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
+            catch (Exception exception)
             {
                 // The type only: messages can carry addresses or server replies.
                 LogWorkFailed(logger, exception.GetType().Name);

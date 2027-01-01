@@ -94,12 +94,13 @@ internal static class BackupsAdmin
     }
 
     /// <summary>
-    /// After a backup made by hand (this page or <c>POST /api/v2/backup</c>): audits it, applies the retention and saves.
+    /// After a backup made by hand (this page or <c>POST /api/v2/backup</c>): audits it and, once that's saved, applies the retention.
     /// </summary>
     internal static async Task KeepAsync(IServiceProvider services, CurrentUser caller, BackupFile backup, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "database.backup", $"Backup {backup.Name}");
+        await db.SaveChangesAsync(cancellationToken);
         await PruneAsync(services, caller, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
     }
@@ -139,7 +140,7 @@ internal static class BackupsAdmin
             return (null, new AdminError(StatusCodes.Status404NotFound, "That backup is gone already."));
         }
 
-        return await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused
+        return await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), ConfirmGroup.Backups, code, Purpose, cancellationToken) is { } refused
             ? (null, refused)
             : (services.GetRequiredService<BackupExports>().Add(path, admin.Id!.Value, name, keep: true), null);
     }
@@ -229,7 +230,7 @@ internal static class BackupsAdmin
             return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, problem));
         }
 
-        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused)
+        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), ConfirmGroup.Backups, code, Purpose, cancellationToken) is { } refused)
         {
             return (null, refused);
         }
@@ -482,7 +483,7 @@ internal static class BackupsAdmin
             return (null, StagedChanged);
         }
 
-        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), code, Purpose, cancellationToken) is { } refused)
+        if (await SignInProof.RequireAsync(AdminCall.ForPage(services, admin), ConfirmGroup.Backups, code, Purpose, cancellationToken) is { } refused)
         {
             return (null, refused);
         }

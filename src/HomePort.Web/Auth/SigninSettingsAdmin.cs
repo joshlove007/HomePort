@@ -59,7 +59,7 @@ internal static class SigninSettingsAdmin
 
         var stored = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         if (NeedsProof(stored, form, storedLdap, ldap, bindPassword, await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) &&
-            await new Confirmation(code).RequireAsync(call, Purpose, cancellationToken) is { } refused)
+            await new Confirmation(code).RequireAsync(call, ConfirmGroup.SignIn, Purpose, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -83,7 +83,7 @@ internal static class SigninSettingsAdmin
 
     /// <summary>Makes a new Organizr API key, which <paramref name="made"/> hears; it's shown once. As for an API token, one confirmation makes one key.</summary>
     public static async Task<AdminError?> NewApiKeyAsync(AdminCall call, string? code, Action<string> made, CancellationToken cancellationToken) =>
-        call.Caller.GroupId != GroupLevels.Admin ? AdminsOnly : await SignInProof.GuardAsync(call, code, Purpose, async () =>
+        call.Caller.GroupId != GroupLevels.Admin ? AdminsOnly : await SignInProof.GuardAsync(call, ConfirmGroup.SignIn, code, Purpose, async () =>
         {
             made(await call.Services.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(cancellationToken));
             AdminAudit.Add(call.Db, call.Caller, call.Time, AuditAlerts.ApiKeyAction, "New API key generated");
@@ -102,7 +102,7 @@ internal static class SigninSettingsAdmin
             return AdminsOnly;
         }
 
-        if (await new Confirmation(code).RequireAsync(call, Purpose, cancellationToken) is { } refused)
+        if (await new Confirmation(code).RequireAsync(call, ConfirmGroup.SignIn, Purpose, cancellationToken) is { } refused)
         {
             return refused;
         }

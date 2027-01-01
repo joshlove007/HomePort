@@ -1,28 +1,27 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Admin.Audit;
 
-/// <summary>Deletes audit entries older than <see cref="AuditSettings.RetentionDays"/>, shortly after start and then daily.</summary>
-internal sealed partial class AuditRetention(IServiceScopeFactory scopes, TimeProvider time, ILogger<AuditRetention> logger) : BackgroundService
+/// <summary>Deletes audit entries older than <see cref="AuditSettings.RetentionDays"/>, daily, once <see cref="CleanUpGuard"/> trusts the clock.</summary>
+internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanUpGuard guard, TimeProvider time, ILogger<AuditRetention> logger) : BackgroundService
 {
     /// <summary>Small batches keep each delete's write lock short, so sign-ins aren't held up behind a big purge.</summary>
     internal const int BatchSize = 1000;
-
-    private static readonly TimeSpan FirstRun = TimeSpan.FromMinutes(1);
 
     private static readonly TimeSpan Interval = TimeSpan.FromDays(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await Task.Delay(FirstRun, time, stoppingToken);
+        await Task.Delay(CleanUpGuard.FirstRun, time, stoppingToken);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                var deleted = await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
+                var deleted = !await guard.MayDeleteAsync(stoppingToken) ? 0 : await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
                 if (deleted > 0)
                 {
                     LogPruned(logger, deleted);

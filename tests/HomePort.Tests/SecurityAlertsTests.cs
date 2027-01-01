@@ -265,13 +265,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await AuditAsync("user.2fa.off", null, member);
         await AuditAsync("user.2fa.reset", $"two-factor sign-in turned off for user {admin.Id}", member);
         await AuditAsync(AuditAlerts.ApiKeyAction, "New API key generated", admin);
+        await AuditAsync(StepUpAdmin.WeakenAction, "Confirm it's you: off", admin);
         await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"], VerifyCertificate = false });
 
         var raised = await ScanAsync();
 
         Assert.All(raised, a => Assert.Equal(SecurityEvent.ProtectionOff, a.Event));
         Assert.Equal(
-            ["Two-factor sign-in turned off for admin alerts-2fa-admin", "API key replaced", "Directory (LDAP): TLS check weakened"],
+            ["Two-factor sign-in turned off for admin alerts-2fa-admin", "API key replaced", "Confirming sensitive actions was loosened", "Directory (LDAP): TLS check weakened"],
             raised.Select(a => a.Title));
         Assert.Contains("They turned it off themselves", raised[0].Text, StringComparison.Ordinal);
     }
@@ -531,6 +532,27 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
 
         Assert.DoesNotContain("Hunter2synthetic", SecurityAlertPayload.EmailBody(alert, new Uri("https://home.example.test/")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_try_that_ran_out_of_memory_is_a_failed_one()
+    {
+        await UseWebhookAsync();
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Memory check alert", "Synthetic", Now, "webhook-memory-check");
+        var tries = 0;
+        _fixture.Respond = request => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains(alert.Id.ToString(), StringComparison.Ordinal) &&
+            Interlocked.Increment(ref tries) == 1 ? throw new InsufficientMemoryException() : HttpStatusCode.OK;
+        try
+        {
+            await DeliverWithOwnSenderAsync(alert);
+        }
+        finally
+        {
+            _fixture.Respond = _ => HttpStatusCode.OK;
+        }
+
+        var delivery = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.AlertId == alert.Id, Ct));
+        Assert.Equal((true, 2), (delivery.Delivered, delivery.Attempts));
     }
 
     [Fact]

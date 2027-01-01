@@ -172,7 +172,7 @@ internal static partial class SettingsApiEndpoints
     private static async Task<AdminError?> SaveMailAsync(AdminCall call, MailArea before, MailArea next, MailChange body, CancellationToken cancellationToken)
     {
         var mail = await Store(call).GetCheckedAsync<MailSettings>(MailSettings.Section, cancellationToken);
-        // The file and the server together would send what's in any file HomePort can read somewhere.
+        // Which file the password comes from is chosen on the email page, by a person.
         if (call.IsToken && !string.IsNullOrWhiteSpace(next.PasswordFile) && next.PasswordFile != before.PasswordFile)
         {
             return new AdminError(StatusCodes.Status403Forbidden,

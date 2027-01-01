@@ -222,8 +222,7 @@
                                 @next.Words
                             </MudText>
                         }
-                        <StepUpField SecondStep="true" ForSettings="true" @key="_attempt" @ref="_stepUp" @bind-Ready="_ready" ConfirmLabel="Yes, it's me" OnEnter="SaveAsync" CanEnter="!_busy" />
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" Disabled="@(_busy || !_ready)">Save</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
                         <MudButton Variant="Variant.Text" Class="ml-2 mt-3" OnClick="LoadAsync" Disabled="_busy">Discard</MudButton>
                     </MudPaper>
                 }
@@ -383,9 +382,6 @@
     private bool _waiting;
     private HttpsWayIn? _wayIn;
     private bool _busy;
-    private bool _ready;
-    private int _attempt;
-    private StepUpField? _stepUp;
     private string? _server;
     private string? _serverProblem;
     private bool _checking;
@@ -465,7 +461,6 @@
         _status = Listeners.Status;
         _latest = Visitors.Latest();
         _server ??= _saved.LocalAddress;
-        (_ready, _attempt) = (false, _attempt + 1);
         await ReadStepsAsync();
     }
 
@@ -499,10 +494,9 @@
         _busy = true;
         try
         {
-            var code = _stepUp is null ? null : await _stepUp.TakeCodeAsync();
             var edit = new HttpsEdit(_state, _port, _redirectPort, _address, LocalToSave, _saved!.Version(), _hasTunnel, _tunnels, OverIt, You?.Address, _routerAccepted);
             var (host, wayIn) = (new Uri(Navigation.BaseUri).HostName(), Next);
-            if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, code, CancellationToken.None), "HTTPS settings saved") is null)
+            if (await ChangeInScopeAsync((services, caller) => HttpsAdmin.SaveAsync(AdminCall.ForPage(services, caller), edit, host, null, CancellationToken.None), "HTTPS settings saved") is null)
             {
                 await Changing.RefreshAsync();
                 await LoadAsync();

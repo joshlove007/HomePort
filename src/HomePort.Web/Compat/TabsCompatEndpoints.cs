@@ -245,7 +245,7 @@ internal static class TabsCompatEndpoints
         }
 
         var (stamp, error) = await Auth.Oidc.SignInProof.ForApiAsync(
-            http, caller, body.Text("code"), body.Text("current_password"), "making a tab lead to a new site", passwordField: "current_password");
+            http, caller, ConfirmGroup.Apps, body.Text("code"), body.Text("current_password"), "making a tab lead to a new site", passwordField: "current_password");
         db.ChangeTracker.Clear();
         return async cancellationToken => error ?? await Auth.Oidc.SignInProof.StillAsync(db, caller, stamp, cancellationToken);
     }

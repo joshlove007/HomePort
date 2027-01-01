@@ -121,6 +121,21 @@ internal static partial class GateMiddleware
             return;
         }
 
+        if (GatePaths.Refuses(route, context.Request.Path.Value))
+        {
+            if (GateRules.IsBrowserNavigation(context.Request))
+            {
+                await GatePages.BadPathAsync(context);
+            }
+            else
+            {
+                GatePages.Status(context, StatusCodes.Status400BadRequest);
+                await GateDockCors.RefusalAsync(context, route);
+            }
+
+            return;
+        }
+
         // A page at the bare prefix (/jellyfin) would resolve the app's relative links against / and leave its path, so
         // the browser goes to /jellyfin/ first, as a web server does for a folder. The query goes along.
         if (route.PathPrefix is { } prefix && context.Request.Path.Value?.Length == prefix.Length &&

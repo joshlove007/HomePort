@@ -282,6 +282,10 @@ HomePort can also answer on HTTPS without DSM's proxy, off by default: [HomePort
   long as they stay in the folder, so Kubernetes secrets work. Paths with `..`, network and device paths and anything in
   HomePort's data folder are never read. A setting that names another file stays as it
   is but counts as a missing file: its page and the log say which folder is allowed.
+
+  Like a stored secret, a file's secret only goes to the address it was set for. To change the address (or weaken the
+  certificate check), clear the file reference and save, then set it again. The audit log names the new address and the
+  file, never what's in it.
 - **Entra without a client secret.** The Entra provider page can make a certificate instead (kept in `/config/keys`,
   valid two years); upload the public `.cer` to the app registration under *Certificates & secrets*. Then there's no
   client secret to store at all.

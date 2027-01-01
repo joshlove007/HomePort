@@ -301,7 +301,7 @@ internal static class DockGate
             return new AdminError(StatusCodes.Status409Conflict, "Its settings were changed elsewhere meanwhile. Close this and open it again to see what's needed now.");
         }
 
-        if (await call.ConfirmAsync(cancellationToken) is { } refused)
+        if (await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -318,7 +318,7 @@ internal static class DockGate
             form.FixHttpRedirects = false;
             form.PassPortalCookies = false;
             form.HostOnlyCookie = true;
-            if (await GateAdmin.SaveAppAsync(call.Db, call.Caller, call.Time, call.Services.GetRequiredService<HomePortOptions>(), form, call.ConfirmAsync,
+            if (await GateAdmin.SaveAppAsync(call.Db, call.Caller, call.Time, call.Services.GetRequiredService<HomePortOptions>(), form, token => call.ConfirmAsync(ConfirmGroup.Addresses, token),
                     call.Services.GetRequiredService<SecretStore>()) is { } invalid)
             {
                 return invalid;

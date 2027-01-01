@@ -125,9 +125,8 @@
                         {
                             <MudCheckBox T="bool" @bind-Value="_accepted" Color="Color.Primary" Label="I understand, change it anyway" />
                         }
-                        <StepUpField SecondStep="true" ForSettings="true" @ref="_stepUp" @bind-Code="_code" @bind-Ready="_ready" ConfirmLabel="Yes, try these settings" OnEnter="SaveAsync" CanEnter="CanSave" />
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-address-save"
-                                   Disabled="@(!CanSave || !_ready)">Try for two minutes</MudButton>
+                                   Disabled="@(!CanSave)">Try for two minutes</MudButton>
                     }
                     <MudButton Variant="Variant.Text" Class="@(_check is null ? "ml-2" : "ml-2 mt-3")" Disabled="_busy" OnClick="LoadAsync">Discard</MudButton>
                 </MudPaper>
@@ -146,9 +145,6 @@
     private AddressField.State _cookieDomain = new("", "", true);
     private AddressField.State _hosts = new("", "", true);
     private AddressCheck? _check;
-    private StepUpField? _stepUp;
-    private string? _code;
-    private bool _ready;
     private bool _accepted;
     private bool _keepOldHost = true;
     private bool _busy;
@@ -233,7 +229,6 @@
     {
         _check = null;
         _accepted = false;
-        (_code, _ready) = (null, false);
     }
 
     private async Task ReviewAsync()
@@ -249,10 +244,9 @@
         _busy = true;
         try
         {
-            var code = _stepUp is null ? _code : await _stepUp.TakeCodeAsync();
             var edit = Edit();
             await ChangeInScopeAsync(
-                async (services, caller) => (await Address.SaveAsync(AdminCall.ForPage(services, caller), edit, CurrentHost, code, CancellationToken.None)).Error,
+                async (services, caller) => (await Address.SaveAsync(AdminCall.ForPage(services, caller), edit, CurrentHost, null, CancellationToken.None)).Error,
                 "The new settings are in use");
         }
         finally

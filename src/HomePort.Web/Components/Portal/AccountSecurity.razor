@@ -502,9 +502,8 @@
         }
 
         var status = await StepUp.StatusAsync(HttpContext.RequestServices, caller, Aborted);
-        return !status.Required ? "Sensitive admin actions don't ask for a second factor (Admin › Sign-in)."
-            : status.CanConfirm.Count > 0
-                ? $"You don't need a HomePort code for sensitive admin actions: your {string.Join(" or ", status.CanConfirm.Select(p => p.Name))} sign-in with two-step verification counts."
+        return status.CanConfirm.Count > 0
+                ? $"You don't need a HomePort code to confirm it's you before sensitive changes: your {string.Join(" or ", status.CanConfirm.Select(p => p.Name))} sign-in with two-step verification counts."
                 : null;
     }
 

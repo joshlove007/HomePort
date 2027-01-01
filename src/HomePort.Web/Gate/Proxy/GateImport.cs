@@ -396,7 +396,7 @@ internal static class GateImport
             error = await Components.Admin.AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, current) =>
             {
                 var call = AdminCall.ForPage(services, current) with { Confirmation = confirmation };
-                (plan, var importError) = await ImportAsync(call.Db, current, time, options, text, call.ConfirmAsync);
+                (plan, var importError) = await ImportAsync(call.Db, current, time, options, text, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
                 return importError;
             });
         }
