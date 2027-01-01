@@ -257,6 +257,24 @@ public sealed class LastWayInTests : IDisposable
         }
     }
 
+    /// <summary>One is left that nobody said anything about: the message doesn't claim to know, and says what to do for that one.</summary>
+    [Fact]
+    public async Task With_only_single_sign_on_a_provider_HomePort_cannot_tell_about_is_named()
+    {
+        var admin = await WithAnotherWayInAsync();
+        await SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings { Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration" });
+        await SaveAsync(SigninSettings.Section, new SigninSettings { Layout = SigninSettings.LayoutSsoOnly });
+
+        var refused = await SaveProviderAsync(admin, p => p.Enabled = false);
+
+        Assert.Contains("HomePort can't tell whether anybody could sign in with Other OpenID Connect", refused, StringComparison.Ordinal);
+        Assert.EndsWith("If Other OpenID Connect needs no client secret, choose the public client for it on its page.", refused, StringComparison.Ordinal);
+
+        // As it says.
+        await SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings { Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration", ClientAuth = OidcProviderSettings.AuthNone });
+        Assert.Null(await SaveProviderAsync(admin, p => p.Enabled = false));
+    }
+
     /// <summary>An Admin with a password and one who is the Local account: an Admin can sign in whatever happens to the provider.</summary>
     private async Task<CurrentUser> WithAnotherWayInAsync()
     {

@@ -46,14 +46,14 @@ internal sealed record SignInDependence(SignInDependence.Target? Redirect, SignI
             only = new(string.Empty, "single sign-on", false, false);
             foreach (var (preset, _) in usable)
             {
-                switch ((await TargetAsync(preset.Id)).Works)
+                // The first that works, else the first HomePort can't tell about.
+                var target = await TargetAsync(preset.Id);
+                if (target.Works == true)
                 {
-                    case true:
-                        return new(redirect, null, only with { Works = true });
-                    case null:
-                        only = only with { Works = null };
-                        break;
+                    return new(redirect, null, target);
                 }
+
+                only = only.Works is false && target.Works is null ? target : only;
             }
         }
 
@@ -67,7 +67,7 @@ internal sealed record SignInDependence(SignInDependence.Target? Redirect, SignI
             }
 
             var provider = config.GetProvider(preset.Id);
-            var name = preset.NameFor(provider);
+            var name = OidcAdmin.AdminName(preset, provider);
             if (!config.IsUsable(preset.Id) || OidcAdmin.Missing(preset, provider).Count > 0)
             {
                 return new(preset.Id, name, false, false);
@@ -88,8 +88,9 @@ internal sealed record SignInDependence(SignInDependence.Target? Redirect, SignI
             ? Refused("signin.ship-depends", "HomePort takes its people from SHIP, and they couldn't sign in with it after this. " +
                 "First stop following SHIP, under Admin > Single sign-on > Users and groups from SHIP." + Public(ship))
         : after.Only is { } only && Stopped(before.Only?.Works, only.Works)
-            ? Refused("signin.only-sso-depends", "the sign-in page only offers single sign-on, and nobody could sign in with any provider after this. " +
-                "First set up another provider, or choose another layout under Admin > Sign-in.")
+            ? Refused("signin.only-sso-depends", "the sign-in page only offers single sign-on, and " +
+                (only.Works is null ? $"HomePort can't tell whether anybody could sign in with {only.Name} after this. " : "nobody could sign in with any provider after this. ") +
+                "First set up another provider, or choose another layout under Admin > Sign-in." + Public(only))
         : null;
 
     // It can't be used now, and it wasn't like that already. One nobody knows about only counts as stopped when it had a secret before.
