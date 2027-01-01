@@ -128,10 +128,18 @@ const pageWith = ({ accent = '', stored = new Map() }, ...panes) => {
     timers[id - 1] = null;
   };
   const getComputedStyle = () => ({ getPropertyValue: name => (name === '--hp-blue' ? accent : '') });
+  const observers = [];
+  // Blazor says who a card is about: both attributes change at once.
+  const tellSubject = (pane, id) => {
+    pane.dataset.dockSubject = id;
+    const target = Object.assign(new FakeElement(), { closest: () => pane });
+    observers.at(-1)([{ target }, { target }]);
+  };
   const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
   const context = vm.createContext({
     window, document, localStorage, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch, Element: FakeElement,
     setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
+    MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} },
   });
   context.window.HomePortDock = undefined;
   vm.runInContext(source, context);
@@ -157,7 +165,7 @@ const pageWith = ({ accent = '', stored = new Map() }, ...panes) => {
       callback();
     }
   });
-  return { waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
+  return { tellSubject, waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -1019,4 +1027,56 @@ test('the account cards keep the room they took last time, and nothing else is r
   for (const odd of ['-1', '12', '999999', '1px;x', '']) {
     assert.equal(pageWith({ stored: new Map([['hp-dock-height:account.security', odd]]) }).kept.size, 0);
   }
+});
+
+const PERSON = '11111111-2222-3333-4444-555555555555';
+
+test('opening somebody tells a card that was loaded in advance once who it is about', () => {
+  const surface = new FakeSurface('admin.user');
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runTimers();
+  const before = sent(surface).length;
+
+  host.tellSubject(surface, PERSON);
+
+  same(sent(surface).slice(before).map(x => [x.message.type, x.message.subject?.id]), [['dock:context', PERSON]]);
+  // What it drew for nobody isn't shown for them.
+  assert.equal(surface.dataset.drawn, undefined);
+});
+
+test('a card loaded in advance that got no answer tries again at once when somebody is opened', () => {
+  const surface = new FakeSurface('admin.user');
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.load(surface);
+  host.runAfter(4000);
+  assert.equal(loads(), 0);
+
+  host.tellSubject(surface, PERSON);
+  assert.equal(loads(), 1);
+  assert.equal(surface.said.textContent, 'Trying again');
+
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  same(sent(surface).at(-1).message.subject.id, PERSON);
+});
+
+test('a card that took over from Try again gets the focus only once it can be seen', () => {
+  const surface = new FakeSurface('admin.user');
+  const plain = surface.querySelector.bind(surface);
+  surface.querySelector = selector => (selector === '.hp-dock-meanwhile' ? {} : plain(selector));
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.load(surface);
+  host.runAfter(4000);
+  host.document.activeElement = surface.button;
+
+  host.receive(surfaceHello(), from);
+  assert.ok(!surface.frame.focused);
+  host.document.activeElement = null;
+  host.receive(resize(236), from);
+  host.runAfter(80);
+  assert.ok(surface.frame.focused);
 });

@@ -362,6 +362,7 @@ h1:focus {
    keeps its room for the card. */
 .hp-dock-surface:has(> .hp-dock-meanwhile) {
   display: grid;
+  align-content: start;
 }
 
 .hp-dock-surface > .hp-dock-surface-frame,
