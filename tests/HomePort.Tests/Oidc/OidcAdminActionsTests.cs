@@ -678,7 +678,38 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
-    public void A_provider_still_being_set_up_and_what_the_same_save_turns_on_keep_their_trust()
+    public async Task A_form_from_before_somebody_elses_move_doesnt_turn_it_on_again()
+    {
+        await _test.ConfigureAsync(provider: p => (p.TrustProviderTwoFactor, p.LinkAdmins, p.TwoFactorAcr) = (true, true, "strong"));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var preset = OidcPresets.Find("keycloak")!;
+        var (loaded, first, second) = (await StoredProviderAsync(), await StoredProviderAsync(), await StoredProviderAsync());
+        IReadOnlyList<string>? heard = null;
+        first.ClientId = second.ClientId = "other";
+        Assert.Null(await SaveAsync(first, loaded));
+        Assert.Equal(3, heard!.Count);
+
+        // The other form only still says on; the page and the save both say it goes off.
+        Assert.Equal(3, OidcAdminRights.WouldForget(preset, await StoredProviderAsync(), second, loaded).Count);
+        Assert.Null(await SaveAsync(second, loaded));
+        Assert.Equal(3, heard!.Count);
+        var saved = await StoredProviderAsync();
+        Assert.Equal((false, false, string.Empty), (saved.TrustProviderTwoFactor, saved.LinkAdmins, saved.TwoFactorAcr));
+
+        // What somebody turned on for the new one since stays, and so does what this form turns on after loading it.
+        saved.LinkAdmins = true;
+        Assert.Null(await SaveAsync(saved, await StoredProviderAsync()));
+        Assert.Empty(heard!);
+        Assert.Null(await SaveAsync(second, loaded));
+        Assert.Equal(["trusting its two-factor", "the acr value that means multi-factor"], heard!);
+        Assert.True((await StoredProviderAsync()).LinkAdmins);
+
+        Task<string?> SaveAsync(OidcProviderSettings form, OidcProviderSettings from) =>
+            OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct, off => heard = off, from);
+    }
+
+    [Fact]
+    public void A_first_setup_and_what_the_same_save_turns_on_keep_their_trust()
     {
         var preset = OidcPresets.Find("keycloak")!;
         var stored = new OidcProviderSettings { DiscoveryUrl = "https://a.example.test/.well-known/openid-configuration", LinkAdmins = false };
@@ -713,60 +744,23 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(same, next.TrustProviderTwoFactor);
     }
 
-    [Theory]
-    [InlineData("never had one", true)]
-    [InlineData("never had one, saved again", true)]
-    [InlineData("signed in without one", false)]
-    [InlineData("removed", false)]
-    [InlineData("in a file", false)]
-    [InlineData("public client", false)]
-    [InlineData("from before HomePort kept track", false)]
-    public async Task Only_a_provider_nobody_could_finish_keeps_its_trust_when_it_moves_with_its_first_secret(string secret, bool keeps)
+    [Fact]
+    public async Task A_first_setup_keeps_the_defaults_and_the_first_move_after_it_counts()
     {
         var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin, change: u => u.PasswordHash = "x"));
-        if (secret == "from before HomePort kept track")
-        {
-            await _test.WithDbAsync(async db =>
-            {
-                await new SettingsStore(db, TimeProvider.System).SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings(), Ct);
-                return true;
-            });
-        }
+        await SaveAsync(p => p.DiscoveryUrl = FakeIdp.DiscoveryUrl);
+        await SaveAsync(p => (p.Enabled, p.ClientId) = (true, FakeIdp.ClientId));
+        Assert.True((await StoredProviderAsync()).TrustProviderTwoFactor);
 
-        var file = Path.Combine(_test.SecretFilesPath, "not-there-now");
-        await SaveAsync(secret == "removed" ? "synthetic-first" : string.Empty, p => (p.Enabled, p.ClientId, p.DiscoveryUrl, p.ClientAuth, p.ClientSecretFile) =
-            (true, FakeIdp.ClientId, FakeIdp.DiscoveryUrl, secret == "public client" ? OidcProviderSettings.AuthNone : OidcProviderSettings.AuthSecret,
-                secret == "in a file" ? SecretStore.FileReferencePrefix + file : string.Empty));
-        if (secret is "removed" or "never had one, saved again")
-        {
-            await SaveAsync(string.Empty, p => p.Name = "Home");
-        }
-        else if (secret == "signed in without one")
-        {
-            await _test.WithDbAsync(async db =>
-            {
-                await new SettingsStore(db, TimeProvider.System).SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true }, Ct);
-                return true;
-            });
-            _test.Idp.PublicClient = true;
-            using var signedIn = await _test.SignInAsync(_test.Client());
-            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
-        }
+        // Nobody signed in with it yet, and it never had its secret: that makes no difference.
+        await SaveAsync(p => p.DiscoveryUrl = "https://elsewhere.example.test/.well-known/openid-configuration");
+        Assert.False((await StoredProviderAsync()).TrustProviderTwoFactor);
 
-        // A form can't say it's unfinished.
-        await SaveAsync("synthetic-new", p => (p.DiscoveryUrl, p.ClientAuth, p.ClientSecretFile, p.AwaitsFirstSecret) =
-            ("https://elsewhere.example.test/.well-known/openid-configuration", OidcProviderSettings.AuthSecret, string.Empty, true));
-
-        var saved = await StoredProviderAsync();
-        Assert.Equal(keeps, saved.TrustProviderTwoFactor);
-        // It's finished now: the next move counts.
-        Assert.False(saved.AwaitsFirstSecret);
-
-        async Task SaveAsync(string typed, Action<OidcProviderSettings> change)
+        async Task SaveAsync(Action<OidcProviderSettings> change)
         {
             var form = await StoredProviderAsync();
             change(form);
-            Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, typed, Confirmed.Passed, Ct));
+            Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, string.Empty, Confirmed.Passed, Ct));
         }
     }
 

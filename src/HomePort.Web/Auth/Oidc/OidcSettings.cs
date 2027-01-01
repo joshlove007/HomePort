@@ -161,13 +161,6 @@ internal sealed class OidcProviderSettings
     /// <summary>The longest re-check interval accepted, a year.</summary>
     public const int MaxRecheckHours = 24 * 365;
 
-    /// <summary>
-    /// HomePort's own: it was first saved without the client secret it needs, and since then there never was one and nobody
-    /// signed in with it, so an Admin is still setting it up (<see cref="OidcAdminRights.ForgetTrust"/>). Kept by
-    /// <see cref="OidcAdminActions"/>, whatever a form says. Off when that isn't known.
-    /// </summary>
-    public bool AwaitsFirstSecret { get; set; }
-
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;
 

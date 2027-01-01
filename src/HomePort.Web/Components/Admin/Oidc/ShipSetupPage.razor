@@ -249,7 +249,7 @@ else
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off, _stored)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 return;

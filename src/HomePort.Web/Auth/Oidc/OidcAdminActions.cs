@@ -136,10 +136,11 @@ internal static class OidcAdminActions
     /// as anyone linked to it, and its second step can stand in for a HomePort code, so any change is confirmed
     /// (<paramref name="confirmation"/>), recorded and raises a security alert.
     /// </summary>
+    /// <param name="loaded">What the caller's form started from, when that may be older than what's saved now.</param>
     /// <param name="forgotten">Hears what was switched off with a new address, tenant or client (<see cref="OidcAdminRights.ForgetTrust"/>), if anything.</param>
     public static async Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
-        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null)
+        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
     {
         IReadOnlyList<string> off = [];
         var error = await InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
@@ -204,11 +205,9 @@ internal static class OidcAdminActions
             submitted.Attributes = stored.Attributes;
             // A copy: a refused save is tried again with the same form, which must still say what it's about to switch off.
             submitted = FormSnapshot.Copy(submitted);
-            off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted);
+            off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted, loaded);
             secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
             var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
-            var canProveItself = submitted.IsPublicClient || submitted.UsesCertificate || submitted.ClientSecretFile.Length > 0 || hadSecret || secretChanged;
-            submitted.AwaitsFirstSecret = !canProveItself && (stored.AwaitsFirstSecret || !await db.Settings.AnyAsync(s => s.Name == section, cancellationToken));
             if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
             {
                 return null;
@@ -241,21 +240,6 @@ internal static class OidcAdminActions
 
         return error;
     }
-
-    /// <summary>Somebody got in without the client secret (the provider asks for none), so <paramref name="providerId"/> isn't being set up any more.</summary>
-    public static Task SetUpWithoutSecretAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>
-        InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
-        {
-            var store = services.GetRequiredService<SettingsStore>();
-            var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken);
-            if (provider.AwaitsFirstSecret)
-            {
-                provider.AwaitsFirstSecret = false;
-                await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), provider, cancellationToken);
-            }
-
-            return (string?)null;
-        }, cancellationToken));
 
     /// <summary>A provider's saved settings and whether it has a stored client secret, read together.</summary>
     public static Task<(OidcProviderSettings Stored, bool HasSecret)> SavedProviderAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>

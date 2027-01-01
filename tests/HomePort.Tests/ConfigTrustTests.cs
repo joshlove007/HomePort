@@ -2,8 +2,10 @@ using System.Net;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
 
@@ -432,6 +434,63 @@ public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<Ho
 
         // Without a discovery URL, the tenant decides where sign-in sends the secret.
         (await PutAsync(admin, "oidcEntraTenantId", "fabrikam.example")).AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.Message("oidcEntraClientSecret"));
+    }
+
+    [Theory]
+    [InlineData("oidc.synology", "oidcSynologyClientId", "other")]
+    [InlineData("oidc.synology", "oidcSynologyDiscoveryUrl", "https://other.example.test/.well-known/openid-configuration")]
+    [InlineData("oidc.entra", "oidcEntraClientId", "other")]
+    [InlineData("oidc.entra", "oidcEntraTenantId", "fabrikam.example")]
+    [InlineData("oidc.entra", "oidcEntraDiscoveryUrl", "https://other.example.test/.well-known/openid-configuration")]
+    public async Task What_a_provider_was_trusted_with_goes_off_with_another_address_tenant_or_client(string section, string key, string value)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        await SaveTrustedAsync(section);
+        var secretKey = section == "oidc.entra" ? "oidcEntraClientSecret" : "oidcSynologyClientSecret";
+
+        // The same provider keeps it all.
+        (await PutAsync(admin, section == "oidc.entra" ? "oidcEntraName" : "oidcSynologyName", "Work")).AssertSuccess("Config items updated");
+        Assert.Equal((true, true, true, "strong"), await TrustAsync(section));
+
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [key] = value, [secretKey] = "synthetic-client" })).AssertSuccess("Config items updated");
+
+        Assert.Equal((false, false, false, string.Empty), await TrustAsync(section));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var detail = await scope.ServiceProvider.GetRequiredService<HomePortDb>().AuditLog.Where(a => a.Action == "config.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Cancel);
+        Assert.Contains($"switched off with it: {section}: trusting its two-factor, linking Admin and Co-Admin accounts automatically", detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_first_setup_through_the_config_api_starts_with_the_defaults()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+
+        // All at once, or in two steps.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["oidcSynologyClientId"] = "home", ["oidcSynologyDiscoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration" }))
+            .AssertSuccess("Config items updated");
+        (await PutAsync(admin, "oidcEntraTenantId", "contoso.example")).AssertSuccess("Config items updated");
+        (await PutAsync(admin, "oidcEntraClientId", "home")).AssertSuccess("Config items updated");
+
+        Assert.Equal((true, false, false, string.Empty), await TrustAsync("oidc.synology"));
+        Assert.Equal((true, false, false, string.Empty), await TrustAsync("oidc.entra"));
+    }
+
+    private async Task SaveTrustedAsync(string section)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(section, new OidcProviderSettings
+        {
+            TenantId = section == "oidc.entra" ? "contoso.example" : string.Empty, ClientId = "home",
+            DiscoveryUrl = section == "oidc.entra" ? string.Empty : "https://nas.example.test/.well-known/openid-configuration",
+            TrustProviderTwoFactor = true, LinkAdmins = true, TrustUsernames = true, TwoFactorAcr = "strong",
+        }, Cancel);
+    }
+
+    private async Task<(bool, bool, bool, string)> TrustAsync(string section)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(section, Cancel);
+        return (saved.TrustProviderTwoFactor, saved.LinkAdmins, saved.TrustUsernames, saved.TwoFactorAcr);
     }
 
     [Fact]

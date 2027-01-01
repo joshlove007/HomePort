@@ -293,6 +293,8 @@ else if (_provider is not null)
     private IReadOnlyList<string> _forgotten = [];
     private bool _busy;
     private OidcProviderSettings? _stored;
+    // What the form started from; _stored is read again after a refused save.
+    private OidcProviderSettings? _loaded;
     private bool _hasStoredSecret;
 
     private bool UsesSecret => _provider is not null && !(_preset!.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient;
@@ -310,7 +312,7 @@ else if (_provider is not null)
         _stored is { ClientSecretFile.Length: > 0 } && _provider is not null &&
         HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(OidcProviderSettings.SectionFor(_preset!.Id), _stored, _provider);
 
-    private IReadOnlyList<string> WouldForget => _isAdmin && _stored is not null ? OidcAdminRights.WouldForget(_preset!, _stored, _provider!) : [];
+    private IReadOnlyList<string> WouldForget => _isAdmin && _stored is not null ? OidcAdminRights.WouldForget(_preset!, _stored, _provider!, _loaded) : [];
 
     private string? FileProblem => HomePort.Web.Settings.CredentialBindings.FileProblem(OidcProviderSettings.SectionFor(_preset!.Id), _stored!, _provider!);
 
@@ -356,7 +358,7 @@ else if (_provider is not null)
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
         _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
-        _stored = FormSnapshot.Copy(_provider);
+        _stored = _loaded = FormSnapshot.Copy(_provider);
         if (!_preset.IsEntra && _provider.UsesCertificate)
         {
             // Only Entra signs with HomePort's certificate; sign-in treats anything else as a client secret.
@@ -418,7 +420,7 @@ else if (_provider is not null)
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off, _loaded)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused != OidcAdminActions.AdminOnly)

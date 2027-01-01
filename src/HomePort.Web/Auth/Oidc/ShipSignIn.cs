@@ -190,7 +190,7 @@ internal static class ShipSignIn
     /// must answer first. Settings this page doesn't ask about are kept.
     /// </summary>
     public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken, Confirmation? confirmation = null,
-        Action<IReadOnlyList<string>>? forgotten = null)
+        Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
     {
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
         {
@@ -233,7 +233,7 @@ internal static class ShipSignIn
 
         confirmation ??= new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
-                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten) is { } refused)
+                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten, loaded) is { } refused)
         {
             // There's no file field here to clear.
             return refused == CredentialBindings.ReenterFile("client secret") ? SecretFileMoved : refused;
