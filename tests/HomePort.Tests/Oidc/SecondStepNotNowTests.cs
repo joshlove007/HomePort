@@ -206,7 +206,9 @@ public sealed class SecondStepNotNowTests : IDisposable
         var cache = _test.App.Services.GetRequiredService<IMemoryCache>();
         _test.Reads.Before = _ =>
         {
-            foreach (var provider in _test.Idp.DiscoveryRequests == 2 ? providers : [])
+            // Only once both are noted as silent, which is right after the answers were taken: other reads go on during the wait.
+            var late = ((MemoryCache)cache).Keys.OfType<(string, string, DateTime)>().Count() == providers.Length;
+            foreach (var provider in late ? providers : [])
             {
                 cache.Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"), JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
             }
