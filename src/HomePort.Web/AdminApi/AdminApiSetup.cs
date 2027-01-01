@@ -60,6 +60,13 @@ internal static partial class AdminApiSetup
                 catch (Exception) when (body?.Refusal is not null && !http.Response.HasStarted)
                 {
                     await body.AnswerAsync();
+                    return;
+                }
+
+                // ASP.NET Core catches it when it reads the body for the endpoint, and answers with a bare status.
+                if (body?.Refusal is not null && !http.Response.HasStarted)
+                {
+                    await body.AnswerAsync();
                 }
 
                 return;
@@ -101,6 +108,12 @@ internal static partial class AdminApiSetup
                 http.Response.Clear();
                 await AdminProblem.WriteAsync(http, StatusCodes.Status500InternalServerError, "server-error",
                     "Something went wrong in HomePort. Nothing about it is in this answer; an Admin can read GET /api/admin/v1/diagnostics.");
+                return;
+            }
+
+            if (body?.Refusal is not null && !http.Response.HasStarted)
+            {
+                await body.AnswerAsync();
                 return;
             }
 

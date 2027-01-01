@@ -34,24 +34,41 @@ internal static class TwoFactorReset
                 return Results.Text(OwnNeedsCode, statusCode: StatusCodes.Status409Conflict);
             }
 
-            if (await Users.UserFormSave.IsAdminAsync(db, id, http.RequestAborted))
+            string? stamp = null;
+            var admin = await Users.UserFormSave.IsAdminAsync(db, id, http.RequestAborted);
+            if (admin)
             {
                 // The antiforgery token may have come in a header, without a form.
                 var form = http.Request.HasFormContentType ? await http.Request.ReadFormAsync(http.RequestAborted) : FormCollection.Empty;
-                var (stamp, refused) = await Oidc.SignInProof.ForApiAsync(
+                (stamp, var refused) = await Oidc.SignInProof.ForApiAsync(
                     http, caller, ConfirmGroup.People, form["code"], form["current_password"], "resetting an Admin's or Co-Admin's two-factor sign-in", passwordField: "current_password");
-                if ((refused ?? await Oidc.SignInProof.StillAsync(db, caller, stamp, http.RequestAborted)) is { } error)
+                if (refused is not null)
                 {
-                    return Results.Text(error.Message, statusCode: error.Status);
+                    return Results.Text(refused.Message, statusCode: refused.Status);
                 }
             }
 
-            if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+            var found = false;
+            var error = await AdminWrite.RunAsync(db, async () =>
             {
-                return Results.Text(SaveCheck.PageMessage, statusCode: gone.Status);
-            }
+                if (admin)
+                {
+                    if (await Oidc.SignInProof.StillAsync(db, caller, stamp, http.RequestAborted) is { } changed)
+                    {
+                        return changed;
+                    }
+                }
+                else if (await Users.UserFormSave.IsAdminAsync(db, id, http.RequestAborted))
+                {
+                    return new AdminError(StatusCodes.Status409Conflict, "Their group changed meanwhile, so nothing was changed. Try again.");
+                }
 
-            return await ResetAsync(db, secrets, time, id, caller, http.RequestAborted) ? Results.NoContent() : Results.NotFound();
+                found = await ResetAsync(db, secrets, time, id, caller, http.RequestAborted);
+                return null;
+            }, http.RequestAborted);
+            return error is not null ? Results.Text(SaveCheck.Refused(http) ? SaveCheck.PageMessage : error.Message, statusCode: error.Status)
+                : found ? Results.NoContent()
+                : Results.NotFound();
         }).RequireGroup(GroupLevels.Admin);
 
     /// <summary>Removes the user's TOTP secret, recovery codes and last used step, and records who did it. False when there's no such user, or it's the Local account, which always needs it.</summary>

@@ -20,6 +20,7 @@ using HomePort.Web.Sso.Plex;
 using HomePort.Web.Sso.Seerr;
 using HomePort.Web.Tabs;
 using HomePort.Web.Users;
+using HomePort.Web.Users.Avatars;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -103,7 +104,7 @@ public sealed partial class CallerWithoutBodyTests(HalfwayFixture fixture) : ICl
     [InlineData("DELETE", "/api/v2/backup/BACKUP", false)]
     [InlineData("PUT", "/api/v2/database/journal/WAL", false)]
     [InlineData("POST", "/api/v2/sso/jellyfin/plugin", false)]
-    [InlineData("DELETE", "/api/v2/token/SESSION", false)]
+    [InlineData("DELETE", "/api/v2/token/SESSION", true)]
     [InlineData("POST", "/api/v2/homepage/sabnzbd/queue/pause", false)]
     [InlineData("POST", "/homepage/sabnzbd/queue/pause", false)]
     [InlineData("POST", "/api/v2/homepage/ombi/requests/movie/7", false)]
@@ -198,10 +199,8 @@ public sealed partial class CallerWithoutBodyTests(HalfwayFixture fixture) : ICl
         }
 
         var page = await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Cancel);
-        using var request = Request("POST", what switch { "picture" => "/account/picture/remove", "plex" => PlexSso.UnlinkPath, _ => TwoFactorReset.PathFor(target.Id) });
-        request.Headers.Add(AdminApiAccessExtensions.AntiforgeryHeader, WebUtility.HtmlDecode(AntiforgeryToken().Match(page).Groups["value"].Value));
 
-        var (status, text, location) = await SendAsync(client, request, () => SignOutAsync(person.Id), atLock: false);
+        var (status, text, location) = await SendAsync(client, Form(), () => SignOutAsync(person.Id), atLock: true);
 
         if (what == "plex")
         {
@@ -210,12 +209,101 @@ public sealed partial class CallerWithoutBodyTests(HalfwayFixture fixture) : ICl
         else
         {
             Assert.True(status == HttpStatusCode.Unauthorized, $"{(int)status} {text}");
+            Assert.Contains("nothing was changed", text, StringComparison.Ordinal);
         }
 
         Assert.Equal("plex.png", await _factory.QueryAsync(db => db.Users.Where(u => u.Id == person.Id).Select(u => u.Image).SingleAsync(Cancel)));
         Assert.Equal("example", await _factory.QueryAsync(db => db.Users.Where(u => u.Id == target.Id).Select(u => u.TotpRecoveryCodes).SingleAsync(Cancel)));
         var secret = PlexSsoSettings.TokenSecretName(person.Id);
         Assert.True(await _factory.QueryAsync(db => db.Secrets.AnyAsync(s => s.Name == secret, Cancel)));
+
+        await _factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == person.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, false), Cancel));
+        var allowed = await SendAsync(client, Form(), () => Task.CompletedTask, atLock: true);
+
+        Assert.True(allowed.Status is HttpStatusCode.Redirect or HttpStatusCode.NoContent, $"{(int)allowed.Status} {allowed.Text}");
+        Assert.Equal(what != "picture", await _factory.QueryAsync(db => db.Users.AnyAsync(u => u.Id == person.Id && u.Image == "plex.png", Cancel)));
+        Assert.Equal(what != "2fa", await _factory.QueryAsync(db => db.Users.AnyAsync(u => u.Id == target.Id && u.TotpRecoveryCodes == "example", Cancel)));
+        Assert.Equal(what != "plex", await _factory.QueryAsync(db => db.Secrets.AnyAsync(s => s.Name == secret, Cancel)));
+
+        HttpRequestMessage Form()
+        {
+            var request = Request("POST", what switch { "picture" => "/account/picture/remove", "plex" => PlexSso.UnlinkPath, _ => TwoFactorReset.PathFor(target.Id) });
+            request.Headers.Add(AdminApiAccessExtensions.AntiforgeryHeader, WebUtility.HtmlDecode(AntiforgeryToken().Match(page).Groups["value"].Value));
+            return request;
+        }
+    }
+
+    [Fact]
+    public async Task A_picture_that_wasnt_saved_leaves_no_file()
+    {
+        var (client, person) = await PersonAsync();
+        using var owned = client;
+        var folder = _factory.Services.GetRequiredService<AvatarFiles>().Folder;
+        var before = Files();
+        var page = await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Cancel);
+        using var request = Request("POST", AvatarEndpoints.UploadPath);
+        using var picture = new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="));
+        request.Content = new MultipartFormDataContent
+        {
+            { new StringContent(WebUtility.HtmlDecode(AntiforgeryToken().Match(page).Groups["value"].Value)), "__RequestVerificationToken" },
+            { picture, "picture", "picture.png" },
+        };
+        var written = 0;
+
+        var (status, text, _) = await SendAsync(client, request, () =>
+        {
+            written = Files().Length - before.Length;
+            return SignOutAsync(person.Id);
+        }, atLock: true);
+
+        Assert.True(status == HttpStatusCode.Unauthorized, $"{(int)status} {text}");
+        Assert.Equal(1, written);
+        Assert.Equal(before, Files());
+        Assert.Equal(person.Image, await _factory.QueryAsync(db => db.Users.Where(u => u.Id == person.Id).Select(u => u.Image).SingleAsync(Cancel)));
+
+        string[] Files() => Directory.Exists(folder) ? [.. Directory.GetFiles(folder).Order(StringComparer.Ordinal)] : [];
+    }
+
+    [Theory]
+    [InlineData("/api/admin/v1/tabs/TAB/frame-check", null)]
+    [InlineData("/api/tabs/frame-check", """{"url":"http://127.0.0.1:9","tabId":TAB}""")]
+    public async Task What_a_frame_check_found_is_kept_for_somebody_still_signed_in(string path, string? body)
+    {
+        var (client, person) = await PersonAsync();
+        using var owned = client;
+        var tab = new Tab { Name = Unique("made"), Url = "http://127.0.0.1:9", Image = "plex.png" };
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+        });
+        var id = tab.Id.ToString(CultureInfo.InvariantCulture);
+        var page = await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Cancel);
+        using var request = Request("POST", path.Replace("TAB", id, StringComparison.Ordinal), body?.Replace("TAB", id, StringComparison.Ordinal));
+        request.Headers.Add(AdminApiAccessExtensions.AntiforgeryHeader, WebUtility.HtmlDecode(AntiforgeryToken().Match(page).Groups["value"].Value));
+
+        var (status, text, _) = await SendAsync(client, request, () => SignOutAsync(person.Id), atLock: true);
+
+        Assert.True(status == HttpStatusCode.Unauthorized, $"{(int)status} {text}");
+        Assert.Contains("nothing was changed", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>ASP.NET Core reads these bodies itself and would answer without a word.</summary>
+    [Theory]
+    [InlineData("/api/plugins/chat/messages", """{"text":"Hello"}""")]
+    [InlineData("/api/tabs/frame-check", """{"url":"http://127.0.0.1:9"}""")]
+    public async Task A_refusal_while_the_body_is_read_says_so(string path, string body)
+    {
+        await SaveAsync(ChatSettings.Section, new ChatSettings { Enabled = true });
+        var (client, person) = await PersonAsync();
+        using var owned = client;
+        fixture.Halfway = () => SignOutAsync(person.Id);
+
+        using var response = await client.SendAsync(Request("POST", path, body), Cancel);
+
+        Assert.Null(fixture.Halfway);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("nothing was changed", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
     }
 
     [Theory]

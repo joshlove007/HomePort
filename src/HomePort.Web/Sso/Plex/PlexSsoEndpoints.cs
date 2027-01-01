@@ -149,16 +149,20 @@ internal static partial class PlexSsoEndpoints
             return Results.Unauthorized();
         }
 
-        if (await SaveCheck.RefusalAsync(db, cancellationToken) is not null)
+        var refused = await AdminWrite.RunAsync(db, async () =>
+        {
+            var name = PlexSsoSettings.TokenSecretName(userId);
+            if (await db.Secrets.AnyAsync(s => s.Name == name, cancellationToken))
+            {
+                db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, UserId = userId, Username = caller.Username, Action = "user.plex.unlink" });
+                await secrets.RemoveAsync(name, cancellationToken);
+            }
+
+            return null;
+        }, cancellationToken);
+        if (refused is not null)
         {
             return ToSignIn();
-        }
-
-        var name = PlexSsoSettings.TokenSecretName(userId);
-        if (await db.Secrets.AnyAsync(s => s.Name == name, cancellationToken))
-        {
-            db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, UserId = userId, Username = caller.Username, Action = "user.plex.unlink" });
-            await secrets.RemoveAsync(name, cancellationToken);
         }
 
         PlexPendingPin.Clear(http);

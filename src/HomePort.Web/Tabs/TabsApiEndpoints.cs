@@ -355,12 +355,16 @@ internal static class TabsApiEndpoints
             return new AdminError(StatusCodes.Status429TooManyRequests, FrameCheckGate.LimitMessage, Code: "rate-limited").ToProblem();
         }
 
-        if (await SaveCheck.RefusalAsync(call.Db, cancellationToken) is { } gone)
+        var gone = await AdminWrite.RunAsync(call.Db, async () =>
+        {
+            await TabFrameHints.RecordAsync(call.Db, call.Services.GetRequiredService<SettingsStore>(), id, tab.Url, portal, result.Verdict, cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (gone is not null)
         {
             return gone.ToProblem();
         }
 
-        await TabFrameHints.RecordAsync(call.Db, call.Services.GetRequiredService<SettingsStore>(), id, tab.Url, portal, result.Verdict, cancellationToken);
         return TypedResults.Ok(new FrameCheckAnswer(result.Verdict.ToString().ToLowerInvariant(), result.Message, result.SuggestNewWindow));
     }
 
