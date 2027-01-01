@@ -632,7 +632,7 @@ public sealed class ShipFollowerTests : IDisposable
         using var client = await _test.SignedInClientAsync(user);
         if (hereFirst)
         {
-            await DisableByHandAsync(boss, user.Id, true);
+            await OnlyDisableAsync(user.Id);
         }
 
         await ReadAsync();
@@ -929,6 +929,9 @@ public sealed class ShipFollowerTests : IDisposable
         var text = await response.Content.ReadAsStringAsync(Ct);
         return response.IsSuccessStatusCode ? null : text.Contains(ShipMode.Code, StringComparison.Ordinal) ? ShipMode.Code : throw new InvalidOperationException(text);
     }
+
+    // Disabled, with the sessions still there.
+    private Task<int> OnlyDisableAsync(int id) => _test.WithDbAsync(db => db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Disabled, true), Ct));
 
     private Task<int> OpenSessionsAsync(int id) => _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == id && !s.Revoked, Ct));
 

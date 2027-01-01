@@ -209,7 +209,9 @@ as it did with Organizr.
 ## When a token stops working
 
 - It ended (**Works for** ran out) or was revoked.
-- The admin who made it is no longer an Admin, or their account was locked or disabled (as for their sessions). Deleting the account deletes its tokens.
+- The admin who made it is no longer an Admin, or their account is locked (they work again after that). Disabling the
+  account on the Users page or with the API revokes its tokens for good: make new ones after enabling it again. Deleting
+  the account deletes them.
 - It has **Only from** networks and the request came from elsewhere.
 - The address it comes from sent 10 tokens HomePort didn't accept in 15 minutes; tokens from that address are then
   refused until the window has passed. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks__0` so HomePort sees
