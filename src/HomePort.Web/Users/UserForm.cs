@@ -235,27 +235,21 @@ internal static class UserFormSave
             user.RotateSecurityStamp();
         }
 
-        if (user.Disabled && !form.Disabled && await Auth.ShipDirectory.ShipMode.IsBlockedAsync(db, user.Id, cancellationToken))
-        {
-            return Auth.ShipDirectory.ShipMode.BlockedInShip;
-        }
-
         if (form.Locked != user.Locked)
         {
             user.Locked = form.Locked;
             changed.Add("locked");
         }
 
-        var enabled = false;
-        if (form.Disabled != user.Disabled)
+        if (form.Disabled && !user.Disabled)
         {
-            user.Disabled = form.Disabled;
+            user.Disabled = true;
             changed.Add("disabled");
             await ForgetShipReasonAsync(db, user, cancellationToken);
-            if (enabled = !form.Disabled)
-            {
-                await EndOldSessionsAsync(db, user, time, changed, cancellationToken);
-            }
+        }
+        else if (user.Disabled && !form.Disabled && await EnableAsync(db, user, time, changed, cancellationToken) is { } refused)
+        {
+            return refused;
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
@@ -265,7 +259,7 @@ internal static class UserFormSave
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        return enabled ? await Auth.ShipDirectory.ShipFollower.CatchUpAsync(db, user.Id, time, cancellationToken) : null;
+        return null;
     }
 
     /// <summary>
@@ -294,35 +288,49 @@ internal static class UserFormSave
             return null;
         }
 
-        List<string> changed = [unlock ? "locked" : "disabled"];
+        var changed = new List<string>();
         if (unlock)
         {
             user.Locked = false;
+            changed.Add("locked");
         }
-        else
+        else if (await EnableAsync(db, user, time, changed, cancellationToken) is { } refused)
         {
-            if (await Auth.ShipDirectory.ShipMode.IsBlockedAsync(db, user.Id, cancellationToken))
-            {
-                return Auth.ShipDirectory.ShipMode.BlockedInShip;
-            }
-
-            user.Disabled = false;
-            await ForgetShipReasonAsync(db, user, cancellationToken);
-            await EndOldSessionsAsync(db, user, time, changed, cancellationToken);
+            return refused;
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
         await db.SaveChangesAsync(cancellationToken);
-        return unlock ? null : await Auth.ShipDirectory.ShipFollower.CatchUpAsync(db, user.Id, time, cancellationToken);
+        return null;
     }
 
-    // Enabled again, they sign in again: what they had open may be from another level, or from long ago.
-    private static async Task EndOldSessionsAsync(HomePortDb db, User user, TimeProvider time, List<string> changed, CancellationToken cancellationToken)
+    // The one way an account is enabled by hand. They sign in again: what they had open may be from another level, or from
+    // long ago. While HomePort follows SHIP it asks SHIP's saved copy first, and never leaves more than that gives. A level
+    // only goes down here, for an account that didn't work, so the last Admin can't be lost by it.
+    private static async Task<AdminError?> EnableAsync(HomePortDb db, User user, TimeProvider time, List<string> changed, CancellationToken cancellationToken)
     {
-        if (await UserRules.RevokeSessionsAsync(db, user.Id, time.GetUtcNow().UtcDateTime, cancellationToken) is > 0 and var ended)
+        var enable = (await Auth.ShipDirectory.ShipFollower.EnablesAsync(db, time, cancellationToken)).GetValueOrDefault(user.Id);
+        if (enable?.Refusal is { } refusal)
+        {
+            return refusal;
+        }
+
+        var now = time.GetUtcNow().UtcDateTime;
+        user.Disabled = false;
+        changed.Add("disabled");
+        await ForgetShipReasonAsync(db, user, cancellationToken);
+        if (enable is not null && enable.Level != user.GroupId)
+        {
+            db.AuditLog.Add(AdminAudit.MappedGroup(user, user.GroupId, enable.Level, Auth.ShipDirectory.ShipMode.Label, now));
+            user.GroupId = enable.Level;
+        }
+
+        if (await UserRules.RevokeSessionsAsync(db, user.Id, now, cancellationToken) is > 0 and var ended)
         {
             changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ended} session(s) ended"));
         }
+
+        return null;
     }
 
     // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.

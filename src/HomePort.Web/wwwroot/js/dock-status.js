@@ -240,7 +240,22 @@
   };
 
   // --- Running ---------------------------------------------------------------------------------------------------
+  // A card that came back while a read was out may have signed the person in after that read was refused.
+  let reading = 0;
+  let cardCame = false;
   const refresh = async () => {
+    reading += 1;
+    try {
+      await readAll();
+    } finally {
+      reading -= 1;
+      if (reading === 0 && cardCame) {
+        cardCame = false;
+        again();
+      }
+    }
+  };
+  const readAll = async () => {
     for (const source of sources()) {
       const url = source.dataset.url;
       if (!url) {
@@ -315,7 +330,11 @@
   // Or in a card on this page: the card loads again once it's done, and that proves nothing yet, so it's only asked.
   document.addEventListener('hp:dock', event => {
     if (event.detail?.kind === 'ready' && event.detail.pane?.dataset.dockSurface) {
-      again();
+      if (reading > 0) {
+        cardCame = true;
+      } else {
+        again();
+      }
     }
   });
   window.addEventListener('focus', again);
@@ -346,6 +365,8 @@
       signedOut = false;
       filter = 'all';
     }
+    // At once, or the list would move down under somebody's click when they come.
+    sources().filter(source => !source.dataset.self).forEach(drawFilters);
     clearTimeout(pending);
     pending = setTimeout(() => {
       if (sources().length > 0) {

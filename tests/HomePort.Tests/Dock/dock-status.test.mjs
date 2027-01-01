@@ -215,6 +215,35 @@ test('other changes on the page don\'t ask again, signed in or out', async () =>
   assert.equal(self.requests.length, 1);
   assert.equal(out.requests.length, 1);
 });
+
+test('a card that comes back while the list is being asked gets one more read, and no loop', async () => {
+  let refuse;
+  const page = pageWith({ ids: [ME], answers: [new Promise(resolve => { refuse = resolve; }), { status: 401 }, { body: { users: [{ id: ME }] } }] });
+  page.card('ready');
+  refuse({ status: 401 });
+  await settle();
+
+  // The session wasn't renewed after all: nothing is asked until the card loads again.
+  assert.equal(page.requests.length, 2);
+  assert.match(page.sourceElement.text, /Sign in to SHIP/);
+
+  page.card('ready');
+  await settle();
+  assert.equal(page.requests.length, 3);
+  assert.match(page.cells[0].text, /All set/);
+});
+
+test('the filters are there as soon as the list is, not with the answer', async () => {
+  const page = pageWith({ ids: [ME], answers: [] });
+  await settle();
+  page.goTo('/admin/tabs');
+  page.sourceElement.children = [];
+
+  page.goTo('/admin/users');
+
+  assert.ok(page.sourceElement.querySelector('.hp-dock-status-filters'));
+});
+
 test('coming back to the list asks again', async () => {
   const page = pageWith({ ids: [ME], answers: [{ body: { users: [{ id: ME, locked: true }] } }, { body: { users: [{ id: ME }] } }] });
   await settle();

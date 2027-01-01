@@ -51,6 +51,8 @@
     <!-- The service worker /sw.js serves, and the one that removes it when the installable app is off (Pwa/PwaEndpoints.cs). -->
     <EmbeddedResource Include="Pwa\service-worker.js" LogicalName="PwaWorker.js" />
     <EmbeddedResource Include="Pwa\service-worker-off.js" LogicalName="PwaWorkerOff.js" />
+    <!-- Which names strangers share (Hosting/PublicSuffixList.cs). -->
+    <EmbeddedResource Include="Hosting\PublicSuffixes\public_suffix_list.dat" LogicalName="PublicSuffixList.dat" />
     <EmbeddedResource Include="..\..\llms.txt" LogicalName="HomePortAgents.txt" />
     <!-- The six pairing words of Logbook sources (Logbook/LogbookKeys.cs), the same list senders copy. -->
     <EmbeddedResource Include="..\..\docs\vectors\pairing-words.txt" LogicalName="LogbookPairingWords.txt" />

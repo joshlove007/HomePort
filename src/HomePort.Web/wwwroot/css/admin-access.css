@@ -10,6 +10,18 @@
   margin-bottom: 16px;
 }
 
+/* The docked app's filters (js/dock-status.js) come a moment later: their lines are kept free, so the list doesn't move. */
+.hp-access-filters .hp-dock-status-source {
+  flex-basis: 100%;
+  min-height: 29px;
+}
+
+@media (max-width: 679px) {
+  .hp-access-filters .hp-dock-status-source {
+    min-height: 64px;
+  }
+}
+
 .hp-access-search {
   flex: 0 1 320px;
   min-width: 220px;

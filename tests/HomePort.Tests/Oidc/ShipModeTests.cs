@@ -207,7 +207,7 @@ public sealed partial class ShipModeTests : IDisposable
         Assert.Equal(2, await db.AuditLog.CountAsync(a => a.Action == "user.update" && a.Detail!.Contains("alex"), Ct));
 
         // What SHIP blocks stays blocked, and a Co-Admin can't let an Admin in.
-        Assert.Equal(ShipMode.BlockedInShip, await UserFormSave.LetInAsync(scope.ServiceProvider, caller, blocked.Id, unlock: false, _test.Time, Ct));
+        Assert.Equal(ShipMode.Code, (await UserFormSave.LetInAsync(scope.ServiceProvider, caller, blocked.Id, unlock: false, _test.Time, Ct))?.Code);
         var helper = new CurrentUser(alex.Id, alex.Username, GroupLevels.CoAdmin, null);
         Assert.NotNull(await UserFormSave.LetInAsync(scope.ServiceProvider, helper, admin.Id, unlock: true, _test.Time, Ct));
         Assert.True(await db.Users.AsNoTracking().Where(u => u.Id == blocked.Id).Select(u => u.Disabled).SingleAsync(Ct));
@@ -235,7 +235,7 @@ public sealed partial class ShipModeTests : IDisposable
         Assert.Equal(ShipMode.DeleteInShip, await UserFormSave.DeleteAsync(db, caller, alex.Id, _test.Time, Ct));
         var enable = UserForm.From(blocked);
         enable.Disabled = false;
-        Assert.Equal(ShipMode.BlockedInShip, await UserFormSave.UpdateAsync(db, services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, blocked.Id, enable, _test.Time, Ct));
+        Assert.Equal(ShipMode.Code, (await UserFormSave.UpdateAsync(db, services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, blocked.Id, enable, _test.Time, Ct))?.Code);
         Assert.Equal(
             new[] { IdentityField.DisplayName, IdentityField.Email, IdentityField.Username }.Order(),
             (await UserIdentity.ManagedFieldsAsync(db, alex.Id, Ct)).Keys.Order());

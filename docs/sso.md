@@ -297,8 +297,10 @@ The last Admin from SHIP never stops being one without an Admin's yes either. Ea
 **Somebody who was shut out and comes back** gets what SHIP gives them now, not what they had.
 
 **An account you disable by hand** stays disabled, whatever SHIP says. When SHIP disables or deletes them too, their
-sessions end, and it can only be enabled again once SHIP lets them in. Enabling gives them the level SHIP gives them by then, and
-they sign in again. **An old account that was nobody's in SHIP** may
+sessions end, and it can only be enabled again once SHIP lets them in. **Enabling** goes by what SHIP last said, and says no,
+with the reason, when that isn't clear: SHIP gives them no access, only the user name ties them to somebody there, or a
+linked group is missing. They sign in again, with SHIP's level if it's lower now. A better level and new names come with the
+next read. **An old account that was nobody's in SHIP** may
 have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
 person. Until then nobody gets in with it.
 
@@ -311,8 +313,9 @@ do there happens in SHIP:
   card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
 - SHIP and HomePort each have a lock of their own. The menu's **Unlock…** takes away SHIP's, and **Unlock in HomePort…** and
   **Enable in HomePort…** take away what an Admin set in HomePort; they show only when there's something to take away.
-  Without SHIP the menu has them too, as **Unlock…** and **Enable…**. Somebody SHIP disabled, deleted or blocked
-  can't be enabled in HomePort, whichever of the two disabled them first, and also not while SHIP is down.
+  Without SHIP the menu has them too, as **Unlock…** and **Enable…**. Somebody SHIP gives no
+  access, or no clear answer about, can't be enabled in HomePort, whichever of the two disabled them first, and also not
+  while SHIP is down. The menu says why.
 - Press a SHIP group's name to see it in SHIP's card. This needs the **Group editor card** (SHIP 1.5.5 or newer).
 - **Edit**, **Add user**, a group's **Edit and members** and **Add a group of people** open SHIP's own page in its tab, with
   a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.
@@ -533,6 +536,13 @@ it has passed its second step: one refused or sent back to the provider leaves n
 its own code for that sign-in. When it's off, only HomePort's own code counts, and people who set one up are asked for
 it after every sign-in with that provider. Before this setting existed, HomePort never asked for its own code after a
 single sign-on; with the defaults it still doesn't.
+
+**With another address, tenant or client** for a provider, HomePort switches off what you trusted the old one with: this
+switch, linking admins automatically, linking people by user name, and the `acr` value that means multi-factor (SHIP's `mfa`
+stays). The page says so before and after saving; a change through `PUT /api/v2/config` names it in the audit log, and an Organizr
+import in its report. Turn them on again if you trust the new one too. Pinned keys stay. Another way
+to write the same address isn't a move, and neither is a first setup, from no address or no client ID. When that
+second step is the only thing that lets any Admin in, the move is refused until there's another way, such as the Local account.
 
 When the provider did the second step, **Account › Security** says *Two-step verification: done at {provider}* for
 that session.

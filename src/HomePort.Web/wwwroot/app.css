@@ -2645,3 +2645,16 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   flex-wrap: wrap;
   gap: 12px;
 }
+
+/* Why an action isn't in the menu: a sentence, so it wraps. */
+.hp-menu-why {
+  max-width: 18rem;
+  white-space: normal;
+}
+
+/* The only place that says why, so as readable as any other small print, though it can't be picked. */
+.mud-menu-item.hp-menu-why.mud-disabled,
+.mud-menu-item.hp-menu-why.mud-disabled * {
+  color: var(--mud-palette-text-secondary) !important;
+  opacity: 1;
+}
