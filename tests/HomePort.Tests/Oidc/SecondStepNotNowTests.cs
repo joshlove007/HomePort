@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
@@ -177,18 +178,7 @@ public sealed class SecondStepNotNowTests : IDisposable
     public async Task Several_providers_are_asked_at_the_same_time_and_a_silent_one_not_again_soon()
     {
         string[] providers = ["keycloak", "authentik", "generic"];
-        var user = await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "made-up");
-        foreach (var provider in providers)
-        {
-            // At an address that doesn't say whose it is, so only its answer does.
-            await SaveAsync(provider, p => p.DiscoveryUrl = $"https://{provider}.example.com/.well-known/openid-configuration");
-            await _test.WithDbAsync(db =>
-            {
-                db.ExternalLogins.Add(new ExternalLogin { Provider = provider, Issuer = $"https://{provider}.example.com/realm", Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow.AddDays(-2) });
-                return db.SaveChangesAsync(Ct);
-            });
-        }
-
+        var user = await AtOtherAddressesAsync(providers);
         var session = await SessionAsync(user);
         _test.Idp.DiscoveryHangs = true;
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -203,6 +193,38 @@ public sealed class SecondStepNotNowTests : IDisposable
         await SaveAsync("generic", p => p.DiscoveryUrl = "https://generic.example.com/.well-known/openid-configuration", DateTime.UtcNow.AddMinutes(-30));
         await OffersAsync(user, session);
         Assert.Equal(6, _test.Idp.DiscoveryRequests);
+    }
+
+    /// <summary>Both answer after the limit, while the first is still being decided about.</summary>
+    [Fact]
+    public async Task An_answer_that_comes_too_late_counts_the_next_time()
+    {
+        string[] providers = ["keycloak", "generic"];
+        var user = await AtOtherAddressesAsync(providers);
+        var session = await SessionAsync(user);
+        _test.Idp.DiscoveryHangs = true;
+        var cache = _test.App.Services.GetRequiredService<IMemoryCache>();
+        _test.Reads.Before = _ =>
+        {
+            foreach (var provider in _test.Idp.DiscoveryRequests == 2 ? providers : [])
+            {
+                cache.Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"), JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        Assert.Equal((0, 2), await LinksAsync());
+        _test.Reads.Before = null;
+        Assert.Equal((2, 0), await LinksAsync());
+        Assert.Equal(2, _test.Idp.DiscoveryRequests);
+
+        async Task<(int, int)> LinksAsync()
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            var links = await StepUp.SecondStepLinksAsync(scope.ServiceProvider, user.Id, session, Ct);
+            return (links.Counting.Count, links.NotNow.Count);
+        }
     }
 
     [Fact]
@@ -226,15 +248,20 @@ public sealed class SecondStepNotNowTests : IDisposable
         Assert.Equal(0, _test.Idp.DiscoveryRequests);
     }
 
-    /// <summary>Damaged settings don't say that somebody has no second step, and a script hears that they're the reason.</summary>
+    /// <summary>Settings that can't be read don't say that somebody has no second step, and a script hears that they're the reason.</summary>
     [Theory]
     [InlineData("oidc", "{", false)]
     [InlineData("oidc", """{"enabled":"perhaps"}""", false)]
     [InlineData("oidc.keycloak", "{", false)]
-    [InlineData("oidc.keycloak", """{"enabled":true,"clientId":null,"discoveryUrl":"DISCOVERY"}""", false)]
+    [InlineData("shipDirectory", "{", false)]
     [InlineData("oidc.authentik", "{", true)]
     [InlineData("known-issuer.keycloak", "{", true)]
-    [InlineData("shipDirectory", "{", true)]
+    [InlineData("oidc", "null", false)]
+    [InlineData("oidc.keycloak", "null", false)]
+    [InlineData("shipDirectory", "null", false)]
+    [InlineData("oidc.keycloak", """{"enabled":true,"clientId":null,"discoveryUrl":"DISCOVERY"}""", false)]
+    [InlineData("oidc.authentik", "null", true)]
+    [InlineData("known-issuer.keycloak", "null", true)]
     public async Task Settings_that_cant_be_read_take_nobodys_second_step(string section, string json, bool has)
     {
         var user = await AdminAsync("keycloak", FakeIdp.Issuer, GroupLevels.Admin);
@@ -471,6 +498,23 @@ public sealed class SecondStepNotNowTests : IDisposable
             return db.SaveChangesAsync(Ct);
         });
         return id;
+    }
+
+    // Linked to each of these, at addresses that don't say whose they are, so only an answer does.
+    private async Task<User> AtOtherAddressesAsync(string[] providers)
+    {
+        var user = await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "made-up");
+        foreach (var provider in providers)
+        {
+            await SaveAsync(provider, p => p.DiscoveryUrl = $"https://{provider}.example.com/.well-known/openid-configuration");
+            await _test.WithDbAsync(db =>
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = provider, Issuer = $"https://{provider}.example.com/realm", Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow.AddDays(-2) });
+                return db.SaveChangesAsync(Ct);
+            });
+        }
+
+        return user;
     }
 
     private void Forget() => ((MemoryCache)_test.App.Services.GetRequiredService<IMemoryCache>()).Clear();

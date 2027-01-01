@@ -47,6 +47,12 @@ internal static class ShipMode
     // Null when what's stored can't be read.
     private static async Task<ShipDirectorySettings?> SettingsAsync(HomePortDb db, CancellationToken cancellationToken)
     {
+        // Stored as null, it reads like settings nobody ever saved.
+        if (await db.Settings.AnyAsync(s => s.Name == ShipDirectorySettings.Section && s.Json.Trim() == "null", cancellationToken))
+        {
+            return null;
+        }
+
         try
         {
             return await new SettingsStore(db, TimeProvider.System).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);

@@ -83,7 +83,7 @@ public sealed class SecondStepRulesTests : IDisposable
             return db.SaveChangesAsync(Ct);
         });
 
-        // What can't be read is DamagedSettingsTests'.
+        // What can't be read has its own test (Settings_that_cant_be_read_take_nobodys_second_step).
         foreach (var facts in All().Where(facts => facts.Readable))
         {
             // A link made with the settings as they are is from after the last save, so that can't be since the session began. And
