@@ -450,9 +450,15 @@
         var id = QueryNumber.Read(wanted);
         if (id is not null)
         {
-            // Added, changed or deleted since this list was read.
             var link = _personLinks;
-            await ReloadIfAdminAsync();
+            if (!await MayOpenAsync())
+            {
+                return;
+            }
+
+            // Added, changed or deleted since this list was read.
+            await LoadAsync();
+            StateHasChanged();
             if (link != _personLinks)
             {
                 // Somebody else was picked meanwhile.
@@ -570,7 +576,7 @@
     // A row opens its person: the edit dialog, or their sessions when the caller may only look.
     private async Task OpenAsync(TableRowClickEventArgs<UserRow> click)
     {
-        if (click.Item is { } row)
+        if (click.Item is { } row && await MayOpenAsync())
         {
             await OpenAsync(row);
         }
@@ -584,7 +590,7 @@
         }
         else if (row.Facts.CanManage)
         {
-            await EditAsync(row.User);
+            await ShowEditorAsync(row.User);
         }
         else
         {
@@ -648,6 +654,14 @@
 
     // Fields a directory or single sign-on provider manages show read-only, with where they come from.
     private async Task EditAsync(User user)
+    {
+        if (await MayOpenAsync())
+        {
+            await ShowEditorAsync(user);
+        }
+    }
+
+    private async Task ShowEditorAsync(User user)
     {
         var managed = await ReadAsync(db => UserIdentity.ManagedFieldsAsync(db, user.Id, CancellationToken.None));
         await OpenDialogAsync(user, UserForm.From(user), managed.ToDictionary(m => m.Key.ToString(), m => m.Value.SourceLabel));

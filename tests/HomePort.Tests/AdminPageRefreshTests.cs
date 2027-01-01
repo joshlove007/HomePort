@@ -217,13 +217,81 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         Assert.Equal(2, shown);
     }
 
+    [Theory]
+    [InlineData("people")]
+    [InlineData("tabs")]
+    public async Task A_link_followed_after_the_rights_are_gone_opens_and_reads_nothing(string page)
+    {
+        var target = await _factory.AddUserAsync($"refresh-target-{page}", GroupLevels.User);
+        var tab = await _factory.QueryAsync(async db =>
+        {
+            var added = new Tab { Name = $"Linked {page}", Url = "https://app.example.test", Type = TabType.Iframe, Enabled = true };
+            db.Tabs.Add(added);
+            await db.SaveChangesAsync(Ct);
+            return added;
+        });
+        if (page == "people")
+        {
+            await CheckAsync<PeoplePage>(p => p.FollowAsync(target.Id), p => p.Reads);
+        }
+        else
+        {
+            await CheckAsync<TabListPage>(p => p.FollowAsync(tab.Id), p => p.Reads);
+        }
+
+        async Task CheckAsync<T>(Func<T, Task<AdminError?>> follow, Func<T, int> reads)
+            where T : AdminPage
+        {
+            await using var open = await OpenAsync<T>($"refresh-rights-{page}");
+            var shown = 0;
+            open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+            {
+                shown++;
+                dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+            await open.RunAsync(follow);
+            Assert.Equal(1, shown);
+            var before = reads(open.Page);
+            await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == open.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.User), Ct));
+
+            await open.RunAsync(follow);
+
+            Assert.Equal((1, before), (shown, reads(open.Page)));
+            Assert.Equal(AdminPage.SignedOutMessage, Assert.Single(open.Snackbar.ShownSnackbars).Message);
+        }
+    }
+
+    private sealed class TabListPage : TabsPage
+    {
+        public int Reads { get; private set; }
+
+        private protected override Task LoadAsync()
+        {
+            Reads++;
+            return base.LoadAsync();
+        }
+
+        public async Task<AdminError?> FollowAsync(int id)
+        {
+            EditQuery = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OnParametersSet();
+            EditQuery = null;
+            await OnAfterRenderAsync(firstRender: false);
+            return null;
+        }
+    }
+
     private sealed class PeoplePage : UsersPage
     {
+        public int Reads { get; private set; }
+
         /// <summary>Happens once, during the next read.</summary>
         public Func<Task>? Meanwhile { get; set; }
 
         private protected override async Task LoadAsync()
         {
+            Reads++;
             if (Meanwhile is { } happens)
             {
                 Meanwhile = null;

@@ -190,6 +190,21 @@ public abstract class AdminPage : ComponentBase
         }
     }
 
+    /// <summary>
+    /// Before something is opened on a page that may have been open for a while: whether the caller may still administer, as
+    /// the database says now. Somebody who may not is told so.
+    /// </summary>
+    private protected async Task<bool> MayOpenAsync()
+    {
+        if (await IsStillAdminAsync())
+        {
+            return true;
+        }
+
+        await ShowRefusalAsync(AdminError.NotAuthorized);
+        return false;
+    }
+
     private async Task<bool> IsStillAdminAsync() =>
         await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not null;
 

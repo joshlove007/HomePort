@@ -435,6 +435,11 @@ else
 
     private async Task EditAsync(Tab tab, bool pairAgain = false)
     {
+        if (!await MayOpenAsync())
+        {
+            return;
+        }
+
         // A fresh copy, so cancelling the dialog leaves the list as it was.
         var copy = await ReadAsync(db => db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tab.Id));
         if (copy is null)
