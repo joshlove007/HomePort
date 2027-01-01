@@ -499,6 +499,21 @@ h1:focus {
   margin: 0;
 }
 
+/* The app offers no second factor at all: one warning on its own line, in the chips' warning colour. */
+.hp-dock-status-mfa {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid #d97706;
+  border-radius: 4px;
+  background: color-mix(in srgb, #d97706 12%, transparent);
+  font-size: .875rem;
+}
+
+.hp-dock-status-mfa a {
+  text-decoration: underline;
+}
+
 /* A docked app's page after its name (js/dock-ui.js): quieter than the name, cut first when room runs out. */
 .hp-header-crumb {
   font-weight: 400;
