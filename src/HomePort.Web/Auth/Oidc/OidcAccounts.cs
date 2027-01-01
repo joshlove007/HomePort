@@ -8,13 +8,15 @@ namespace HomePort.Web.Auth.Oidc;
 /// <summary>
 /// What a single sign-on saves on the account just before its session starts: the group mapping for the identity
 /// <paramref name="Issuer"/>/<paramref name="Subject"/> and the provider's <paramref name="Attributes"/> (names and
-/// addresses), held back until any second step is done. <paramref name="Started"/> is when the sign-in began (a logout
+/// addresses), held back until any second step is done. <paramref name="Connection"/> is the provider's connection
+/// (<see cref="OidcConnection.IdOf"/>) that answered: once HomePort uses another, this no longer counts, since its
+/// <c>sid</c> would pass for one of the new provider's. <paramref name="Started"/> is when the sign-in began (a logout
 /// naming the person after that ends it). <paramref name="LinkAdminVouched"/> is set when an admin account is to be
 /// linked automatically then, with whether the provider vouches for its names, and <paramref name="PreviewClaims"/> are
 /// that sign-in's claims for the attribute preview.
 /// </summary>
 internal sealed record OidcAccountUpdate(
-    string Issuer, string Subject, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
+    string Issuer, string Subject, string Connection, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
     bool? LinkAdminVouched = null, System.Text.Json.JsonElement? PreviewClaims = null);
 
 /// <summary>
@@ -34,12 +36,13 @@ internal static partial class OidcAccounts
     /// The account an SSO identity signs in to: the one it's linked to, or on its first sign-in a matching account it then
     /// gets linked to. Null when there's none and new accounts are made: a first sign-in makes its account only once it
     /// has passed its second step (<see cref="NewAccountAsync"/>, then <see cref="CreateAsync"/>). Throws when the identity
-    /// can't sign in.
+    /// can't sign in. Here and below, <paramref name="connection"/> is the provider's connection that answered
+    /// (<see cref="OidcConnection.IdOf"/>): with another one by the time of the write, nothing is saved.
     /// </summary>
     public static Task<User?> FindOrLinkAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
+        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
         DateTime now, ILogger logger, CancellationToken cancellationToken, Action<User>? onLinked = null) =>
-        InWriteLockAsync(db, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, linkAdmins, now, logger, onLinked, cancellationToken), cancellationToken);
+        InWriteLockAsync(db, providerId, connection, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, linkAdmins, now, logger, onLinked, cancellationToken), cancellationToken);
 
     /// <summary>
     /// The account a first sign-in would make, not saved: its user name, address and group, for the two-factor rules to be
@@ -92,9 +95,9 @@ internal static partial class OidcAccounts
     /// made once the provider logged this sign-in out (<paramref name="loggedOut"/>).
     /// </summary>
     public static Task<User> CreateAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, User planned, DateTime now,
+        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, OidcIdentity identity, int? mappedGroup, User planned, DateTime now,
         Func<bool> loggedOut, CancellationToken cancellationToken) =>
-        InWriteLockAsync(db, async () =>
+        InWriteLockAsync(db, providerId, connection, async () =>
         {
             // Inside the write lock, as for an existing account (RefreshAsync): a logout that ran first leaves no account.
             if (loggedOut())
@@ -138,9 +141,9 @@ internal static partial class OidcAccounts
     /// must still be there, and the account's security stamp the one they confirmed it was them under.
     /// </summary>
     public static Task LinkToAsync(
-        HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, string sessionId, string expectedStamp, DateTime now,
+        HomePortDb db, string providerId, string connection, string providerName, OidcIdentity identity, int userId, string sessionId, string expectedStamp, DateTime now,
         CancellationToken cancellationToken, Action<User>? onLinked = null) =>
-        InWriteLockAsync(db, async () =>
+        InWriteLockAsync(db, providerId, connection, async () =>
         {
             if (await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp ||
                 !await db.Sessions.AnyAsync(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now, cancellationToken))
@@ -153,6 +156,8 @@ internal static partial class OidcAccounts
         }, cancellationToken);
 
     public const string LinkAction = "oidc.link";
+
+    public const string LinkProviderChanged = "The settings for this sign-in changed before the link was finished, so nothing was linked. Start again under Account > Security.";
 
     public const string LinkEnded = "Your session or your account changed before the link was finished, so nothing was linked. Start again under Account > Security.";
 
@@ -182,9 +187,9 @@ internal static partial class OidcAccounts
     /// <see cref="OidcSignInException"/> otherwise, having changed nothing.
     /// </summary>
     public static Task<(int Group, string Stamp)> RefreshAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
+        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
         string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null, bool? linkAdminVouched = null, Action<User>? onLinked = null) =>
-        InWriteLockAsync(db, async () =>
+        InWriteLockAsync(db, providerId, connection, async () =>
         {
             // Inside the write lock, so a password reset, "sign out everywhere" or logout committed meanwhile can't be undone by the mapping.
             if ((expectedStamp is not null &&
@@ -241,9 +246,10 @@ internal static partial class OidcAccounts
 
     // Serializable makes SQLite start with BEGIN IMMEDIATE, taking the write lock before the first read, so the "not
     // linked yet" checks and the insert that relies on them can't interleave with another sign-in doing the same.
-    private static async Task<T> InWriteLockAsync<T>(HomePortDb db, Func<Task<T>> work, CancellationToken cancellationToken)
+    private static async Task<T> InWriteLockAsync<T>(HomePortDb db, string providerId, string connection, Func<Task<T>> work, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await OidcConnection.CheckAsync(db, providerId, connection, cancellationToken);
         var result = await work();
         await transaction.CommitAsync(cancellationToken);
         return result;

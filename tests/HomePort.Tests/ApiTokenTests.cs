@@ -230,6 +230,37 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task No_token_changes_how_people_sign_in_through_the_config_but_its_words_and_redirect()
+    {
+        string[] sections = ["signin", "signin.selfservice", "ldap", "oidc", "oidc.entra", "oidc.synology"];
+        var (admin, _, _) = await CreateAsync(ApiTokenScopes.Admin);
+        Task<List<string>> StoredAsync() => _factory.QueryAsync(db => db.Settings.Where(s => sections.Contains(s.Name)).OrderBy(s => s.Name).Select(s => s.Name + s.Json).ToListAsync(Cancel));
+        var before = await StoredAsync();
+        foreach (var rule in HomePort.Import.SettingsMap.Settings.Where(rule => sections.Contains(rule.Section) && !Web.Settings.ConfigUpdate.ScopedTokenMay(rule.Key) &&
+            rule.Property is not ("autoRedirect" or "autoRedirectProvider")))
+        {
+            var value = rule.Kind switch
+            {
+                HomePort.Import.ValueKind.Flag => rule.Default is true ? "false" : "true",
+                HomePort.Import.ValueKind.Number => "1",
+                HomePort.Import.ValueKind.JsonObject => """{"Staff":4}""",
+                _ => "changed",
+            };
+            var result = await PutConfigAsync(admin, rule.Key, value);
+            Assert.True(result.Status is HttpStatusCode.Forbidden or HttpStatusCode.UnprocessableEntity or HttpStatusCode.Conflict, $"{rule.Key}: {result.Status}");
+        }
+
+        Assert.Equal(before, await StoredAsync());
+        // What only a person loosens isn't among the keys at all, or is refused.
+        (await PutConfigAsync(admin, "loginLockout", "0")).AssertError(HttpStatusCode.Forbidden,
+            "loginLockout can't be changed with the API key or an API token. An Admin changes it on HomePort's admin pages, or here signed in, with current_password.");
+        foreach (var property in new[] { "twoFactor", "pinnedKeys", "clientAuth", "recheckHours", "trustProviderTwoFactor", "twoFactorAcr", "clientSecretFile", "recoveryForAdmins", "recoveryEnabled" })
+        {
+            Assert.DoesNotContain(HomePort.Import.SettingsMap.Settings, rule => sections.Contains(rule.Section) && rule.Property == property);
+        }
+    }
+
+    [Fact]
     public void Every_key_a_config_write_token_may_change_is_a_real_credential_or_harmless_setting()
     {
         Assert.All(Web.Settings.ConfigUpdate.TokenSecrets, name => Assert.Contains(HomePort.Import.SettingsMap.Secrets, rule => rule.Name == name));

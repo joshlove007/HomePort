@@ -177,6 +177,14 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:api-trust:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Auth.SignInChanges.ByTokenAction:
+                // A key per token: the first one always goes out, and more within minutes follow in one summary.
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An API token changed how people sign in",
+                    $"API token {entry.Via?.Split(':')[^1]} of {Name(entry.Username)} changed the sign-in settings. The audit log says which ones. If this wasn't planned, " +
+                    "revoke the token on the API tokens page and check Admin > Sign-in and Admin > Single sign-on.",
+                    entry.Time, "signin-by-token:" + entry.Via, entry.Username)
+                { Always = true });
+                break;
             case ApiTokens.ApiTokensAdmin.WidenedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An API token's access was widened",
                     $"{By(entry)} gave an API token more permissions or allowed it from more networks. Check its settings on the API tokens page if this wasn't planned.",

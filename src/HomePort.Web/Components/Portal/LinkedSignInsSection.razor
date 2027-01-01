@@ -64,7 +64,7 @@
                 }
                 else if (_offer.SignInAgain)
                 {
-                    <p>Confirm it's you first. @(_offer.Following ? _offer.Missing : $"Your account has no password or code to ask for, so sign out, sign in again, and come back here within {SignInProof.JustNow.TotalMinutes} minutes.")</p>
+                    <p>Confirm it's you first. @(_offer.Following || _offer.NotNow.Count > 0 ? _offer.Missing : $"Your account has no password or code to ask for, so sign out, sign in again, and come back here within {SignInProof.JustNow.TotalMinutes} minutes.")</p>
                 }
                 else
                 {

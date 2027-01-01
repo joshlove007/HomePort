@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
@@ -101,6 +102,58 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
             var setup = new AdminCall(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null), AdminVia.SetupToken);
             Assert.Equal("token.high-needs-page", (await ApiTokensAdmin.CreateAsync(setup, high with { TwoFactorCode = code }, Cancel)).Error?.Code);
         }
+    }
+
+    [Fact]
+    public async Task Changing_how_people_sign_in_is_only_for_a_scripts_token_given_on_the_page_with_a_second_step()
+    {
+        var owner = await _factory.AddUserAsync(Unique("alex"), GroupLevels.Admin);
+        var script = new ApiTokensAdmin.TokenRequest("sign-in script", 30, [AgentScopes.Read, AgentScopes.SigninWrite]);
+
+        // Not an agent's or a service's, and nobody without a second step.
+        Assert.Equal("token.invalid-scopes", (await CreateAsync(owner, Agent(1, AgentScopes.SigninWrite))).Error?.Code);
+        Assert.Equal("token.invalid-scopes", (await CreateAsync(owner,
+            Agent(1, AgentScopes.SigninWrite) with { Kind = ApiToken.KindService, OwnerScope = "rigging" })).Error?.Code);
+        Assert.Equal("token.high-needs-2fa", (await CreateAsync(owner, script)).Error?.Code);
+
+        var secret = Totp.NewSecret();
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(owner.Id), secret, Cancel);
+        }
+
+        var step = Totp.StepAt(DateTimeOffset.UtcNow);
+        // None of the codes around now.
+        var near = Enumerable.Range(-5, 11).Select(away => Totp.Code(secret, step + away)).ToHashSet();
+        var wrong = Enumerable.Range(0, 1_000_000).Select(i => i.ToString("D6", CultureInfo.InvariantCulture)).First(code => !near.Contains(code));
+        Assert.Equal("token.high-code", (await CreateAsync(owner, script with { TwoFactorCode = wrong })).Error?.Code);
+
+        // Never the command line or the setup call.
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var code = Totp.Code(secret, step);
+            Assert.Equal("token.high-needs-page",
+                (await ApiTokensAdmin.CreateAsync(AdminCall.ForCommandLine(scope.ServiceProvider), script with { ForUser = owner.Username, TwoFactorCode = code }, Cancel)).Error?.Code);
+            var setup = new AdminCall(scope.ServiceProvider, new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null), AdminVia.SetupToken);
+            Assert.Equal("token.high-needs-page", (await ApiTokensAdmin.CreateAsync(setup, script with { TwoFactorCode = code }, Cancel)).Error?.Code);
+        }
+
+        // One code gives it and admin:high.
+        var (created, error) = await CreateAsync(owner, script with { Days = 1, Scopes = [AgentScopes.Read, AgentScopes.SigninWrite, AgentScopes.AdminHigh], TwoFactorCode = Totp.Code(secret, step) });
+        Assert.Null(error);
+        Assert.Equal("read signin:write admin:high", (await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.Id == created!.Id, Cancel))).Scopes);
+    }
+
+    [Fact]
+    public void No_kind_of_token_gets_to_change_sign_in_by_default_and_only_a_scripts_works_with_it()
+    {
+        Assert.DoesNotContain(AgentScopes.SigninWrite, AgentScopes.AgentDefaults);
+        Assert.DoesNotContain(AgentScopes.SigninWrite, AdminTokenCommand.ServiceDefaults);
+        Assert.False(ApiTokenTrust.Eligible(ApiToken.KindScript, "rigging", [AgentScopes.SigninWrite]));
+        string? Refusal(string kind) => ApiTokenAuth.SettingsRefusal(kind, AgentScopes.SigninWrite, null, false, DateTime.UtcNow.AddDays(1), null);
+        Assert.Null(Refusal(ApiToken.KindScript));
+        Assert.NotNull(Refusal(ApiToken.KindAgent));
+        Assert.NotNull(Refusal(ApiToken.KindService));
     }
 
     [Fact]

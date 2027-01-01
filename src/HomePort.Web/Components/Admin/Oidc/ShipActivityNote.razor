@@ -1,0 +1,81 @@
+@using System.Data.Common
+@using HomePort.Web.Auth.ShipDirectory
+@implements IDisposable
+@inject IServiceScopeFactory Scopes
+@inject ShipActivity Activity
+
+@* On SHIP's sign-in page: whether using HomePort keeps people signed in to SHIP too (the suite's contract C30), and if
+   not, what to turn on in SHIP. There's nothing to turn on here. It reads the settings again, which another tab may have
+   changed, with the once-a-minute tick of the BrowserZone around it. *@
+@if (_isShip)
+{
+    <MudText Class="mb-4" id="hp-ship-activity">@Text(Activity.State, _missing)</MudText>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string ProviderId { get; set; } = string.Empty;
+
+    [CascadingParameter]
+    private BrowserZone? Clock { get; set; }
+
+    private bool _isShip;
+
+    // Why HomePort can't tell SHIP anything, whatever SHIP allows.
+    private string? _missing;
+
+    protected override void OnInitialized()
+    {
+        if (Clock is not null)
+        {
+            Clock.Ticked += Refresh;
+        }
+    }
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            await ReadAsync();
+        }
+        catch (Exception exception) when (exception is DbException or InvalidOperationException)
+        {
+            // A busy database: the next tick reads again.
+        }
+
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        if (Clock is not null)
+        {
+            Clock.Ticked -= Refresh;
+        }
+    }
+
+    protected override Task OnParametersSetAsync() => ReadAsync();
+
+    private async Task ReadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<SettingsStore>();
+        // Only the one SHIP sign-in goes through, and only once it has a client ID: before that the page has enough to say.
+        var addresses = await ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, CancellationToken.None);
+        var isShip = ShipSignIn.Find(await OidcConfig.LoadAsync(store, CancellationToken.None), addresses)?.Id == ProviderId;
+        (_isShip, _missing) = (isShip, isShip ? (await ShipFeedTarget.FindAsync(services, CancellationToken.None)).Missing : null);
+    }
+
+    internal static string Text(ShipActivityState state, string? missing = null) => missing is not null ? $"Using HomePort doesn't keep people signed in to SHIP. {missing}" : state switch
+    {
+        ShipActivityState.On => "Using HomePort keeps people signed in to SHIP too.",
+        ShipActivityState.NotAllowed =>
+            "Using HomePort doesn't keep people signed in to SHIP, so SHIP can ask them to sign in again. To change that, open Settings, Apps (sign in with SHIP) in SHIP " +
+            $"and turn on \"{ShipActivity.Switch}\" for the HomePort app. If it isn't there, update SHIP first. HomePort notices within an hour.",
+        ShipActivityState.NotUnderstood =>
+            "Using HomePort doesn't keep people signed in to SHIP: SHIP can't read what HomePort sends. Update SHIP and HomePort to their newest versions. HomePort tries again within an hour.",
+        ShipActivityState.Trouble => "Using HomePort keeps people signed in to SHIP too, but SHIP isn't answering right now. HomePort tries again by itself.",
+        _ => "Using HomePort can keep people signed in to SHIP too. This page says whether SHIP allows it about a minute after somebody who signed in with SHIP uses HomePort.",
+    };
+}

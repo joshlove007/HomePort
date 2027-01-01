@@ -37,6 +37,10 @@
                         <MudLink Href="@OidcConfirm.SignInsPage[1..]" Target="_blank">Account › Security</MudLink>@(offer.Password ? "." : ", then enter its code here.")
                     </MudText>
                 }
+                @foreach (var other in offer.NotNow)
+                {
+                    <MudText Typo="Typo.body2">@SignInProof.Words(other)</MudText>
+                }
                 @if (offer.Code)
                 {
                     <MudText Typo="Typo.body2">Enter the code from your authenticator app.</MudText>

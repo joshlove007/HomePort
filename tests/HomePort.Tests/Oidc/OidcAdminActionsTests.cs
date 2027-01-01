@@ -709,21 +709,42 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_save_notes_when_the_connection_changed_also_when_it_goes_back()
+    {
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        await _test.ConfigureAsync();
+        var first = (await StoredProviderAsync()).DiscoveryUrl;
+        var times = new List<DateTime?>();
+        foreach (var (address, name) in new[] { ("https://b.example.test/.well-known/openid-configuration", "B"), ("https://b.example.test/.well-known/openid-configuration", "Renamed"), (first, "A") })
+        {
+            _test.Time.Offset += TimeSpan.FromSeconds(1);
+            var form = await StoredProviderAsync();
+            // A page never decides it.
+            (form.DiscoveryUrl, form.Name, form.ConnectionChanged) = (address, name, DateTime.UnixEpoch);
+            Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct));
+            times.Add((await StoredProviderAsync()).ConnectionChanged);
+        }
+
+        Assert.Equal(times[0], times[1]);
+        Assert.True(times[0] > DateTime.UnixEpoch && times[2] > times[0]);
+    }
+
+    [Fact]
     public void A_first_setup_and_what_the_same_save_turns_on_keep_their_trust()
     {
         var preset = OidcPresets.Find("keycloak")!;
         var stored = new OidcProviderSettings { DiscoveryUrl = "https://a.example.test/.well-known/openid-configuration", LinkAdmins = false };
         var next = new OidcProviderSettings { DiscoveryUrl = "https://b.example.test/.well-known/openid-configuration", ClientId = "home", LinkAdmins = true };
-        Assert.Empty(OidcAdminRights.ForgetTrust(preset, stored, next));
+        Assert.Empty(OidcAdminRights.ForgetTrust(preset, stored, next, DateTime.UtcNow));
         Assert.True(next.TrustProviderTwoFactor);
 
         stored.ClientId = "home";
-        Assert.Equal(["trusting its two-factor"], OidcAdminRights.ForgetTrust(preset, stored, next));
+        Assert.Equal(["trusting its two-factor"], OidcAdminRights.ForgetTrust(preset, stored, next, DateTime.UtcNow));
         Assert.True(next.LinkAdmins);
 
         // User names have a switch only where the provider has no login name of its own.
         (stored.TrustUsernames, next.TrustUsernames) = (true, true);
-        Assert.Equal(["linking people by their user name"], OidcAdminRights.ForgetTrust(OidcPresets.Find("generic")!, stored, next));
+        Assert.Equal(["linking people by their user name"], OidcAdminRights.ForgetTrust(OidcPresets.Find("generic")!, stored, next, DateTime.UtcNow));
         Assert.False(next.TrustUsernames);
     }
 
@@ -740,7 +761,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         var stored = new OidcProviderSettings { DiscoveryUrl = "https://id.example.test/realms/Home?a=B", ClientId = "home" };
         var next = new OidcProviderSettings { DiscoveryUrl = written, ClientId = "home" };
 
-        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("generic")!, stored, next).Count == 0);
+        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("generic")!, stored, next, DateTime.UtcNow).Count == 0);
         Assert.Equal(same, next.TrustProviderTwoFactor);
     }
 
@@ -755,7 +776,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         var stored = new OidcProviderSettings { TenantId = "0a1b2c3d-0000-4000-8000-00000000abcd", DiscoveryUrl = address, ClientId = "home" };
         var next = new OidcProviderSettings { TenantId = written, DiscoveryUrl = address, ClientId = "home" };
 
-        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("entra")!, stored, next).Count == 0);
+        Assert.Equal(same, OidcAdminRights.ForgetTrust(OidcPresets.Find("entra")!, stored, next, DateTime.UtcNow).Count == 0);
         Assert.Equal(same, next.TrustProviderTwoFactor);
     }
 
@@ -777,6 +798,16 @@ public sealed class OidcAdminActionsTests : IDisposable
             change(form);
             Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, string.Empty, Confirmed.Passed, Ct));
         }
+    }
+
+    [Fact]
+    public void The_order_of_two_spellings_of_a_group_is_a_change()
+    {
+        static OidcSettings With(params (string, int)[] rows) => new() { GroupMappings = rows.ToDictionary(row => row.Item1, row => row.Item2) };
+        var stored = With(("owners", GroupLevels.User), ("OWNERS", GroupLevels.Admin), ("staff", GroupLevels.User));
+
+        Assert.True(OidcAdminActions.PrivilegeChanged(stored, With(("OWNERS", GroupLevels.Admin), ("owners", GroupLevels.User), ("staff", GroupLevels.User))));
+        Assert.False(OidcAdminActions.PrivilegeChanged(stored, With(("staff", GroupLevels.User), ("owners", GroupLevels.User), ("OWNERS", GroupLevels.Admin))));
     }
 
     [Fact]

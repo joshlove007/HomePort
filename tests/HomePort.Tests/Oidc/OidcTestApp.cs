@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using HomePort.Data;
 using HomePort.Tests.Dock;
@@ -27,11 +28,13 @@ internal sealed class OidcTestApp : IDisposable
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddHttpClient<OidcSignOutProbe>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
+            services.AddHttpClient(nameof(ShipActivity)).ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(DockApp ?? new NoDockApp())));
             // Tests read SHIP themselves, when they say so.
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
-            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
+            services.Remove(services.Single(s => s.ImplementationType == typeof(ShipActivityWorker)));
+            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves, Reads, Writes));
         }));
         App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
         {
@@ -52,6 +55,12 @@ internal sealed class OidcTestApp : IDisposable
 
     /// <summary>Runs <see cref="SaveHook.Before"/> as any of the app's database contexts starts saving.</summary>
     public SaveHook Saves { get; } = new();
+
+    /// <summary>Runs <see cref="ReadHook.Before"/> as any of them starts reading.</summary>
+    public ReadHook Reads { get; } = new();
+
+    /// <summary>Runs <see cref="WriteLockHook.Before"/> as any of them is about to take the write lock.</summary>
+    public WriteLockHook Writes { get; } = new();
 
     public IServiceScopeFactory Scopes => App.Services.GetRequiredService<IServiceScopeFactory>();
 
@@ -172,6 +181,40 @@ internal sealed class ShiftedTime : TimeProvider
     public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset + ClockSet;
 
     public override long GetTimestamp() => base.GetTimestamp() + (long)(Offset.TotalSeconds * TimestampFrequency);
+}
+
+/// <summary>Lets a test act at the moment the app reads, to race it.</summary>
+internal sealed class ReadHook : DbCommandInterceptor
+{
+    /// <summary>Gets the command's text.</summary>
+    public Func<string, Task>? Before { get; set; }
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (Before is { } before)
+        {
+            await before(command.CommandText);
+        }
+
+        return result;
+    }
+}
+
+/// <summary>Lets a test act right before the app takes the write lock (a serializable transaction), the last moment something else can be saved first.</summary>
+internal sealed class WriteLockHook : DbTransactionInterceptor
+{
+    public Func<Task>? Before { get; set; }
+
+    public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+        DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+    {
+        if (eventData.IsolationLevel == System.Data.IsolationLevel.Serializable && Before is { } before)
+        {
+            await before();
+        }
+
+        return result;
+    }
 }
 
 /// <summary>Lets a test act at the moment the app saves, for example to fail it or to race it.</summary>

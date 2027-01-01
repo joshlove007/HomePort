@@ -228,6 +228,14 @@ unless the provider proved a second step. Turning
 it on raises a security alert, and each such link is in the audit log. Whoever controls a matching account at the
 provider then gets that admin account, so leave it off where people can register themselves.
 
+**Using HomePort counts as using SHIP.** SHIP signs people out after a while without use (30 minutes by default). When
+somebody who signed in with SHIP clicks or types in HomePort, HomePort tells SHIP so, at most once a minute, and that
+wait starts again. There's nothing to turn on in HomePort; an admin turns on **Keep SHIP sign-ins alive while people
+use this app** for the HomePort app in SHIP, under **Settings, Apps (sign in with SHIP)**, and SHIP's page under
+Single sign-on says whether it's on. An open page that nobody touches doesn't count, nor does anything on the lock
+screen. After SHIP's address or the client ID changes, it starts again for each person at their next sign-in. SHIP
+still ends the session at its full length (8 hours by default), and sensitive changes still ask to confirm.
+
 **Already set up by hand?** A provider (usually *Other OpenID Connect*) whose discovery URL is on SHIP's address, or
 that's named SHIP, is recognised: the SHIP card shows it, its button becomes *Sign in with SHIP* (unless you named it
 something else) and comes first, and its links and redirect URI stay as they are. The setup page doesn't make a second
@@ -551,6 +559,7 @@ stays). The page says so before and after saving; a change through `PUT /api/v2/
 import in its report. Turn them on again if you trust the new one too. Pinned keys stay. Another way
 to write the same address isn't a move, and neither is a first setup, from no address or no client ID. When that
 second step is the only thing that lets any Admin in, the move is refused until there's another way, such as the Local account.
+Somebody who is halfway through signing in when it changes signs in again.
 
 When the provider did the second step, **Account › Security** says *Two-step verification: done at {provider}* for
 that session.
@@ -608,10 +617,19 @@ A provider's second step counts only when all of these hold:
 - the session is live and yours, and its second step was done at the provider (at sign-in, or confirmed since);
 - the provider is enabled, has **Trust the provider's two-factor** on, its settings haven't been saved since the session
   began (sign out and back in after changing them), and your identity there was linked before the session began;
+- HomePort knows that your link there is to this provider as it's set up now. It remembers who the provider is, so an outage
+  doesn't matter unless its address, tenant or client was changed just before;
 - the provider says so itself: `mfa` in the ID token's `amr`, or the **acr value** set on the provider's page. For signing in
   HomePort also takes `pwd` with `otp`, `hwk`, `swk`, `fido` or `sms` as a second step, but not here. When a provider only
-  sends that, the box says so and offers your password or a HomePort code (set one up at Account > Security);
+  sends that, the box says so and offers a HomePort code (set one up at Account > Security). While that
+  provider is your only second step, it offers your password too. Setting up the code always works there: for your own account,
+  a sign-in at that provider is enough;
 - you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
+
+While a provider's second step can't be used (it, or whether it counts, was changed or switched off after you signed in, or it can't be reached or doesn't answer as it should), it's still your second
+step: an Admin or Co-Admin isn't offered the password instead. That goes for a linked provider whose second
+step wasn't trusted too, because HomePort can't tell afterwards: after saving one, Admins and Co-Admins linked to it sign in again. HomePort says what helps: signing out and in again, or
+trying again later. A HomePort code, a recovery code and the Local account always work.
 
 **Confirm with {provider}** in the box sends you there with `prompt=login` and `max_age=0` (and the acr value, if one is
 set). Only this session is updated, only when the answer is for an identity already yours and (when the provider reports
@@ -628,8 +646,9 @@ provider didn't say when they signed in. To close that gap, make the provider se
 A time more than 60 seconds in the future counts as none, because then one of the two clocks is wrong.
 While HomePort follows SHIP it is required: SHIP always sends it, so an answer without it confirms nothing.
 
-**Loosening the setting** (off, more hours, a group that asks less, a password where a second step was needed, or accepting
-single sign-on) always asks once, also within the hours. It's recorded as `stepup.weaken` and raises a security alert. Only
+**Loosening the setting** (off, more hours, a group that asks less, a password where a second step was needed) and
+changing whether single sign-on's second step counts, on or off, always ask once, also within the hours. You confirm with what
+counted before the change. It's recorded as `stepup.weaken` and raises a security alert. Only
 an Admin in a session can: tokens and the Organizr-compatible API can't. Restoring a backup keeps the stronger of the
 backup's choices and this install's, and says so. On the server, `admin approve-plan` can't use single sign-on: it takes a
 code, unless the setting is off, plans are set to **Don't ask**, or a password is enough for what can do most.
@@ -737,8 +756,10 @@ The page lists what's in each group. In more detail:
 - **Backup & restore**: downloading a backup, making an export and restoring one.
 - **Import from Organizr**, when it's applied. An import that stops with something to agree to doesn't ask for a password twice.
 - **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
-  `certificates:write`, never expiring and Apply without approval are a group of their own, which asks every time unless you
-  change that.
+  `certificates:write`, `signin:write`, never expiring and Apply without approval are a group of their own, which asks
+  every time unless you change that. `signin:write` needs you to have a second step in any case.
+- **How people sign in through the [admin API](admin-api.md#how-people-sign-in)**: the same changes as on the pages. A session
+  sends its password or code along, a token needs `admin:high`. This setting itself can't be changed there.
   Revoking a token or taking something away never asks.
 - **Setting up a HomePort two-factor code**, for everyone: you confirm it's you first on Account › Security, whatever
   **Confirm it's you** says. With your password (HomePort's or the directory's) or a fresh sign-in at a provider

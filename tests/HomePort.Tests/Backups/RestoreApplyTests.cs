@@ -70,6 +70,29 @@ public sealed class RestoreApplyTests
         Assert.Contains(KeyFile(KeyIdOf(fresh)), ownKeys);
     }
 
+    /// <summary>The archive may have another address for it, so nobody from before is named to that provider (<see cref="OidcConnection"/>).</summary>
+    [Fact]
+    public async Task A_providers_connection_counts_from_the_restore()
+    {
+        using var data = new TempDirectory();
+        using var foreign = new TempDirectory();
+        var start = DateTime.UtcNow;
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "sso-admin");
+            await before.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("oidc.ship", new OidcProviderSettings { ClientId = "homeport", ConnectionChanged = start.AddDays(-9) }, Ct));
+            var (keys, _) = await ForeignRingAsync(foreign.Path, "synthetic-foreign-value", now => (now.AddDays(-3), now.AddYears(1)));
+            await StageAsync(before, admin, await ArchiveAsync(data, foreign.Path, keys, DateTime.UtcNow));
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        var provider = await after.QueryAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>("oidc.ship", Ct));
+
+        Assert.Equal("homeport", provider.ClientId);
+        Assert.InRange(provider.ConnectionChanged!.Value, start, DateTime.UtcNow);
+    }
+
     [Fact]
     public async Task Secrets_the_archive_keys_cannot_read_are_named_and_left_for_re_entry()
     {

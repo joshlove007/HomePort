@@ -21,6 +21,8 @@
     /// <summary>Raised once a minute while the page is live (on a timer thread).</summary>
     public event Action? Ticked;
 
+    internal void Tick() => Ticked?.Invoke();
+
     private sealed record Reply(string? Zone, int Offset);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -30,7 +32,7 @@
             return;
         }
 
-        _timer = Time.CreateTimer(_ => Ticked?.Invoke(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+        _timer = Time.CreateTimer(_ => Tick(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
         try
         {
             var script = new Uri(new Uri(Navigation.BaseUri), Assets["js/admin-time.js"]).ToString();

@@ -19,6 +19,38 @@ public sealed class LastWayInTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task A_secret_file_that_hangs_keeps_one_read_busy_however_many_ask()
+    {
+        var file = "file:/run/secrets/" + Guid.NewGuid().ToString("N");
+        var (reads, answer) = (0, new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+        Task<bool> AskAsync(TimeSpan limit) => SignInMethods.ReadOnceAsync(file, () =>
+        {
+            Interlocked.Increment(ref reads);
+            return answer.Task;
+        }, limit, Ct);
+
+        // Together, and again once its time is up: then without waiting.
+        Assert.All(await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => AskAsync(TimeSpan.FromMilliseconds(50)))), Assert.False);
+        Assert.False(await AskAsync(TimeSpan.FromMilliseconds(50)));
+        Assert.Equal(1, reads);
+
+        // One that gives up takes the read from nobody else, and who waits gets its answer.
+        using var gaveUp = new CancellationTokenSource();
+        var left = SignInMethods.ReadOnceAsync(file, () => answer.Task, TimeSpan.FromMinutes(5), gaveUp.Token);
+        var waiting = AskAsync(TimeSpan.FromMinutes(5));
+        await gaveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left);
+        answer.SetResult(true);
+        Assert.True(await waiting);
+
+        // It's looked at again after that.
+        while (Volatile.Read(ref reads) == 1)
+        {
+            Assert.True(await AskAsync(TimeSpan.FromMinutes(5)));
+        }
+    }
+
     public void Dispose() => _test.Dispose();
 
     // The provider was never asked in most of these, so nothing here depends on it answering.
