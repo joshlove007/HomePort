@@ -85,17 +85,7 @@
     <RowTemplate>
         <MudTd DataLabel="Person">
             <div class="hp-access-person" data-hp-ship-row="@context.Ship?.Id">
-                <MudAvatar Size="Size.Medium" Class="hp-access-avatar">
-                    @* Synced, uploaded and imported pictures are stored as images/avatars/<file>: resolve them like the portal does. *@
-                    @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(context.User.Image, _gravatar) is { } image)
-                    {
-                        <MudImage Src="@image" Alt="" />
-                    }
-                    else
-                    {
-                        @context.User.NameToShow[..1].ToUpperInvariant()
-                    }
-                </MudAvatar>
+                @Picture(context.User)
                 <div class="hp-access-person-text">
                     <div class="hp-access-person-name">
                         <span>@context.User.NameToShow</span>
@@ -107,7 +97,7 @@
                         {
                             <span class="hp-access-pill" title="Emergency Admin account, signs in only at @LocalAccount.SignInPath">Local account</span>
                         }
-                        @if (context.User.Locked || context.Ship is { Locked: true })
+                        @if (IsLocked(context))
                         {
                             <span class="hp-access-pill hp-access-pill-warn">Locked</span>
                         }
@@ -168,7 +158,7 @@
         </MudTd>
         @if (_status is { } rowStatus)
         {
-            <MudTd DataLabel="@StatusTitle(rowStatus)"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)"></span></MudTd>
+            <MudTd DataLabel="@StatusTitle(rowStatus)"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)" data-locked="@(rowStatus.IsFollowed(_ship?.Origin) && IsLocked(context) ? "true" : null)"></span></MudTd>
         }
         <MudTd Class="hp-access-actions">
             @* Clicks here are the buttons' own, not the row's. *@
@@ -273,6 +263,10 @@
         }
     </section>
 }
+@if (_shipAdmin && _ship?.UserCard is { } userCard)
+{
+    <ShipCardWindow @ref="_card" Card="userCard" Back="users" Closed="CardClosedAsync" />
+}
 </ChildContent>
 </AdminPageShell>
 </BrowserZone>
@@ -280,7 +274,59 @@
 @code {
     private const int AllGroups = -1;
 
-    private sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
+    // Synced, uploaded and imported pictures are stored as images/avatars/<file>: resolved like the portal does.
+    private RenderFragment Picture(User user) =>
+        @<MudAvatar Size="Size.Medium" Class="hp-access-avatar">
+            @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(user.Image, _gravatar) is { } image)
+            {
+                <MudImage Src="@image" Alt="" />
+            }
+            else
+            {
+                @user.NameToShow[..1].ToUpperInvariant()
+            }
+        </MudAvatar>;
+
+    // What HomePort knows about somebody, while SHIP's card is on its way and above it afterwards.
+    private RenderFragment Person(UserRow row, List<string> groups) =>
+        @<div class="hp-ship-card-known">
+            @Picture(row.User)
+            <div>
+                <p class="hp-ship-card-who">@row.User.Username · @(string.IsNullOrEmpty(row.User.Email) ? "No email" : row.User.Email)</p>
+                <dl>
+                    <dt>Level</dt>
+                    <dd>@row.Group</dd>
+                    <dt>Groups</dt>
+                    <dd>@(groups.Count == 0 ? "None" : string.Join(", ", groups))</dd>
+                    <dt>Last in HomePort</dt>
+                    <dd>
+                        @if (row.LastActive is { } seen)
+                        {
+                            <LocalTime Value="seen" />
+                        }
+                        else
+                        {
+                            <text>Never</text>
+                        }
+                    </dd>
+                    @* HomePort's own, which SHIP's card knows nothing about. The row's menu takes them away. *@
+                    @if (row.Facts.Blocked || row.Facts.Locked)
+                    {
+                        <dt>In HomePort</dt>
+                        <dd>@(row.Facts.Blocked ? "Disabled" : "Locked")</dd>
+                    }
+                </dl>
+            </div>
+        </div>;
+
+    // What SHIP's card is about to say itself.
+    private string? Standing(UserRow row) =>
+        _enables.GetValueOrDefault(row.User.Id)?.Reason is { } reason ? ShipMode.Shown(reason)
+        : row.Ship is { Enabled: false } ? "Disabled"
+        : row.Ship is { Locked: true } ? "Locked"
+        : null;
+
+    private protected sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
     {
         // The same person after a read is the same row to the table, so it keeps the row, with the focus and an open menu.
         public bool Equals(UserRow? other) => other?.User.Id == User.Id;
@@ -288,7 +334,7 @@
         public override int GetHashCode() => User.Id;
     }
 
-    private List<UserRow> _rows = [];
+    private protected List<UserRow> _rows = [];
     private List<Group> _groups = [];
     private bool _gravatar;
     private string? _search;
@@ -300,6 +346,9 @@
     private bool _following;
     private string? _shipProblem;
     private string? _shipAddress;
+    // Here or in SHIP: what the row says, and what the Locked filter goes by while HomePort follows that SHIP.
+    private static bool IsLocked(UserRow row) => row.User.Locked || row.Ship is { Locked: true };
+
     private Dictionary<int, ShipEnable> _enables = [];
 
     // SHIP's own pages and card, for people SHIP called an admin. SHIP checks them again whatever shows here.
@@ -307,8 +356,12 @@
     private ShipDock? _ship;
     private ShipAccess _access = ShipAccess.None;
     private bool _shipAdmin => _access.SeesButtons;
+
+    // Counts the clicks on a person: only the newest may open the window.
+    private int _opening;
     private List<ShipPersonRow> _withoutAccount = [];
     private ShipChecking? _checking;
+    private protected ShipCardWindow? _card;
 
     // A docked app granted status, and whether HomePort's directory ids are objectGUIDs (Active Directory) it can ask about.
     private DockStatusSource? _status;
@@ -465,20 +518,52 @@
 
     private void ReturnTo((string? Search, int? Group) place) => (_search, _groupFilter) = (place.Search, place.Group ?? AllGroups);
 
-    private async Task OpenShipAsync(UserRow row, DockSurfaceView card)
+    // SHIP's card for a person, in a window that shows what HomePort knows about them right away.
+    private protected async Task OpenShipAsync(UserRow row)
     {
-        var parameters = new DialogParameters<ShipPersonDialog>
+        var id = row.Ship!.Id;
+        var opening = ++_opening;
+        var groups = await ShipGroupsOfAsync(id);
+        // Somebody else was clicked since, or the window was closed.
+        if (opening != _opening)
         {
-            { d => d.Card, card },
-            { d => d.Name, row.User.NameToShow },
-            { d => d.Subject, row.Ship!.Id.ToString("D") },
-            { d => d.Edit, EditInShip(row) },
-        };
-        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>(row.User.NameToShow, parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
-        await dialog.Result;
-        if (_checking is not null)
+            return;
+        }
+
+        if (groups is null)
         {
-            await _checking.FocusAsync(row.Ship.Id.ToString("D"));
+            await ShowRefusalAsync(AdminError.NotAuthorized);
+            await ReloadIfAdminAsync();
+            return;
+        }
+
+        _card?.Open(row.User.NameToShow, id.ToString("D"), EditInShip(row), Person(row, groups), Standing(row));
+    }
+
+    /// <summary>
+    /// Somebody's groups in SHIP, or null for a caller who may no longer see them: as the database says now, since this page
+    /// may have been open for a while.
+    /// </summary>
+    private protected virtual Task<List<string>?> ShipGroupsOfAsync(Guid id) => ReadAsync(async db =>
+        await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null ||
+        !(await Roles.AccessAsync(db, Caller.Id, CancellationToken.None)).SeesButtons
+            ? null
+            : await db.ShipGroups.AsNoTracking()
+                .Where(g => g.RemovedReason == null && !g.Hidden && g.Name != null && db.ShipGroupMembers.Any(m => m.GroupId == g.Id && m.MemberId == id && !m.IsGroup))
+                .OrderBy(g => g.Name).Select(g => g.Name!).Take(MostShown).ToListAsync());
+
+    private protected async Task CardClosedAsync(string about)
+    {
+        _opening++;
+        if (_checking is null)
+        {
+            return;
+        }
+
+        await _checking.FocusAsync(about);
+        // A SHIP that tells what changed has done so already. Asking anyway would only keep it busy for the next click.
+        if (_ship?.TellsChanges != true)
+        {
             await _checking.CheckAsync();
         }
     }
@@ -510,9 +595,9 @@
             return;
         }
 
-        if (EditInShip(row) is not null && _ship?.UserCard is { } card)
+        if (EditInShip(row) is not null && _ship?.UserCard is not null)
         {
-            await OpenShipAsync(row, card);
+            await OpenShipAsync(row);
         }
         else if (row.Facts.CanManage)
         {
@@ -536,9 +621,9 @@
     private async Task PickShipAsync(UserRow row)
     {
         await CloseMenuAsync(row);
-        if (_ship?.UserCard is { } card)
+        if (_ship?.UserCard is not null)
         {
-            await OpenShipAsync(row, card);
+            await OpenShipAsync(row);
         }
     }
 

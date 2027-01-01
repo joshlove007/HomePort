@@ -302,7 +302,10 @@ with the reason, when that isn't clear: SHIP gives them no access, only the user
 linked group is missing. They sign in again, with SHIP's level if it's lower now. A better level and new names come with the
 next read. **An old account that was nobody's in SHIP** may
 have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
-person. Until then nobody gets in with it.
+person. Until then nobody gets in with it. **A disabled account** that only its user name ties to somebody in SHIP is
+listed there too. Ticking it only links the two: it stays disabled, with the level it has, until you enable it. A
+tick stands for the account and the SHIP person shown with it. When somebody on the list changed in SHIP meanwhile, HomePort
+asks you to look again.
 
 ### SHIP's pages and cards in HomePort
 
@@ -415,7 +418,11 @@ reads again, up to three times.
   two-factor** says. When somebody needs one and SHIP didn't confirm it, whoever has a HomePort code is asked for that.
   Somebody who lost their authenticator app can choose **Use SHIP's second step instead** there: SHIP asks them to sign
   in again with it, and only that same person with a second step gets in. Everybody else goes back to SHIP once. HomePort always asks SHIP for `mfa`, its own word, whatever acr value is saved.
-  Somebody who has no second step in SHIP either is told to set one up there.
+  Somebody who has no second step in SHIP either gets a page with two buttons: **Set it up in SHIP** opens their profile
+  on SHIP's saved address in a new tab (by itself, so "Always open SHIP inside HomePort" doesn't send them back), and
+  **Sign in again** goes on to the page they were after.
+- When SHIP can't be reached, can't reach its directory or doesn't accept HomePort, the page says so and links to the
+  Local account.
 - A SHIP that's too old can't be asked for a second step (`mfa` isn't in its `acr_values_supported`). The checklist then
   names everybody who needs one and has no HomePort code. If that leaves no Admin who gets in, it can't be turned on.
 - When single sign-on or the SHIP provider is switched off, only the Local account gets in, and **Users** says so.
@@ -529,7 +536,8 @@ it has passed its second step: one refused or sent back to the provider leaves n
    more with `acr_values` and `prompt=login` (left out when the provider's `prompt_values_supported` lacks `login`).
 2. Otherwise, or if the second answer still proves nothing, HomePort asks for the person's own HomePort two-factor code
    if they set one up (Account › Security).
-3. Otherwise the sign-in is refused with a message saying what to do. No session is created. The audit log records
+3. Otherwise the sign-in is refused with a message saying what to do, with a link to SHIP's security page when it was
+   SHIP. No session is created. The audit log records
    `signin.oidc-refused`.
 
 **Trust the provider's two-factor** (on by default): when the provider proved a second step, HomePort doesn't ask for
@@ -839,7 +847,8 @@ way whether somebody chose it or not, so turn it off once more if you want it of
   signing in (`prompt=select_account`), also when SHIP couldn't be reached while signing out. The same goes after an
   Admin ended the session, after "sign out everywhere" and behind the lock screen, but not after a session that only timed
   out. An older SHIP without that page asks for the password instead. The browser keeps a cookie for this,
-  `homeport_sso_choose`: which session was last here, encrypted, sent only to the sign-in addresses.
+  `homeport_sso_choose`: which session was last here, encrypted, sent only to the sign-in addresses. A session that
+  began any other way than with SHIP has one of its own, `homeport_sso_choose_other`.
 - The Organizr-compatible logout API and a sign-out inside a frame only end HomePort's session.
 
 ### Re-checking sign-ins
@@ -857,7 +866,7 @@ signs in again.
 - the provider answers `login_required`, `interaction_required`, `consent_required` or another error, the account can't
   sign in any more, or a different person comes back: the HomePort session ends, and the sign-in page says *You were
   signed out because your identity provider asked you to sign in again.* The audit log records `signout.oidc-recheck`;
-- the provider can't be reached, or answers `server_error` or `temporarily_unavailable`: the session goes on, and the
+- the provider can't be reached, answers `server_error` or `temporarily_unavailable`, or gives no verdict (an empty answer, say): the session goes on, and the
   check is tried again 15 minutes later.
 
 The trade-off of the last case: while the provider is down, a session it would refuse keeps working. Being locked out

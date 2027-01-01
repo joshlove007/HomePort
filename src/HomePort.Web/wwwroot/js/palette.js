@@ -160,6 +160,11 @@
       input.focus();
       return;
     }
+    // A window on top (a person's card) keeps the keys to itself: the search would open underneath it. It isn't closed
+    // for this either, as it may show something only once.
+    if (document.querySelector('dialog[open]')) {
+      return;
+    }
     opener = returnTarget(document.activeElement);
     window.HomePortHeader?.closeLauncher();
     document.querySelectorAll('details[data-hp-popup][open]').forEach(popup => {

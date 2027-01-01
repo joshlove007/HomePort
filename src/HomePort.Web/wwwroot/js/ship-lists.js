@@ -23,6 +23,9 @@ const CLOSING_MS = 2000;
 
 const scroller = () => document.scrollingElement;
 
+// The one in ShipCardWindow.razor is on the page all the time, closed.
+const OPEN_CARD = 'dialog[open] .hp-dock-surface, .mud-dialog .hp-dock-surface';
+
 /** Starts for the list `name`. `place` is what start left there earlier, or null when no SHIP page was opened from it. */
 export function start(name, page) {
   let filters = { search: null, group: null };
@@ -48,7 +51,7 @@ export function start(name, page) {
   };
   // Not while a card is open: closing it asks anyway, and the focus goes in and out of it all the time.
   const focus = () => {
-    if (!document.querySelector('.hp-dock-surface')) {
+    if (!document.querySelector(OPEN_CARD)) {
       page.invokeMethodAsync('CameBackAsync').catch(() => {});
     }
   };
@@ -100,7 +103,7 @@ export function start(name, page) {
     focus: person => {
       const until = Date.now() + CLOSING_MS;
       const look = () => {
-        if (document.querySelector('.hp-dock-surface') && Date.now() < until) {
+        if (document.querySelector(OPEN_CARD) && Date.now() < until) {
           setTimeout(look, 30);
           return;
         }
