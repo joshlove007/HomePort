@@ -1101,7 +1101,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
 - **`portal.js`**: the hash is `#<encoded tab>/<path>` (a whole hash that is a tab's name wins); a docked pane skips
   the reachability question, stays covered until its first `location` (1.5 s at most), keeps the address in step with
   `replaceState` only, pushes the tab's last page when switching to it, and sets the title and the header's Open in a
-  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect"), which for a
+  new window from the page. `nohello` shows the hint bar (`data-hint="dock"`, "<app> didn't connect", with "Trying again…" while
+  `dock-host.js` does: `data-dock-trying`), which for a
   docked pane sits under the frame, never over it, since an app may refuse clicks on anything covered. After a hello,
   the "Not loading?" bar never comes back for that load, and a late "down" from the server is ignored: apart from the
   loading cover, nothing of HomePort's goes over a frame that has said hello (§12.1).
@@ -1115,6 +1116,13 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   tab editor, a logbook entry's "In the app", and the sign-in, password and account links, in emails too. A new link
   needs it too. The other homepage cards link to apps that don't speak Dock and don't use it, and neither do links written
   inside an announcement or custom HTML: those are the author's text. The frame never gets it, nor does the pairing page.
+- **Trying again.** After `nohello` (or no load at all within 60 s) `dock-host.js` loads the frame
+  again after 5, 10, 20 and 40 s, only while the page is visible, and at once when the window gets the focus or the
+  network back. After the last try the network, and for a card the focus too, still brings one quiet try. A docked tab that has said hello or been clicked
+  into is never loaded again by itself; a card's frame is hidden without a hello, so it always may be. The browser can't
+  say why there was no hello, so neither does the text, and it changes only twice, so screen readers hear it once.
+  A try waits while somebody types in HomePort, and an app that then puts the cursor in its own field gives it back;
+  a card that isn't shown yet never keeps it.
 - **Reported paths are public** (§9). They go into the address bar, the browser's history, the window title and links
   people copy, so the app strips secrets before it reports one; HomePort stores and logs none of them.
 - **Surfaces** (§8.3; `DockSurfaces`, `Components/Portal/DockSurfaceFrame.razor`). `DockGrants.Surfaces` lists the
@@ -1128,9 +1136,13 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   `dock-host.js` (also loaded by `AdminLayout`) handles it like a pane with its own handshake, sends `dock:context`
   after each welcome and when `data-dock-subject` changes, applies `dock:resize` (height only, clamped from `minHeight`
   to 4,000 px, 10 a second), turns `dock:open` into `/tab/<name>?at=<path>` (2 a second per app), and sets the box's
-  `data-state` (`ready`, or `nohello` after 4 s, which shows the link to the tab). Pages with a surface send COOP
-  `same-origin-allow-popups`, as the portal does. So the card doesn't pop in after the page, an account page stays
-  hidden until it says hello (plus 100 ms to draw), at most 0.8 s (`app.css`); past that the card shows a placeholder.
+  `data-state` (`ready`, or `nohello` after 4 s, which shows what's going on, Try again and the link to the tab). Pages with a surface send COOP
+  `same-origin-allow-popups`, as the portal does. Nothing waits for the
+  card: `Meanwhile` stands in its place until the app reports a height worth reading (`data-drawn`), and the account pages
+  keep the room their cards took last time in this browser (`localStorage`, two heights and nothing else). On
+  **Admin › Users** and **Groups**, `ShipCardWindow` loads one frame in advance without a subject; each person or group
+  gets a frame of its own, as nothing in Dock says who a card is showing. If that frame got no answer, opening somebody
+  starts the tries over at once.
   `DockSurfaces.Subject` validates the manifest-declared `container`, `project` and `hostname` kinds; `admin.user`
   always takes `user` and `admin.group` always takes `group`, and no other surface takes those (`DockSurface.OwnSubject`). The frame carries the kind separately and `dock-host.js` rechecks it before `dock:context`.
   New subject kinds on a known surface need pairing again. The Rigging wiring UI itself is not implemented.

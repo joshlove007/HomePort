@@ -3,7 +3,9 @@
 @* A docked app's surface (the Dock spec §8.3) inside a HomePort card: the card and its heading are the page's,
    this is only the body. js/dock-host.js runs its handshake, follows dock:resize within the clamp, sends dock:context
    and sets data-state: the frame stays hidden until the app says hello, and gives way to a link to the app's tab if it
-   never does. Meanwhile is what people see in its place until the app has drawn something, and when it never does. *@
+   never does. Meanwhile the script loads it again a few times by itself, and says so in the status line, which is always
+   there so that screen readers hear what's written into it. Until the app has drawn something, and when it
+   never does, people see Meanwhile in its place. *@
 <div class="hp-dock-surface" data-dock-origin="@View.Origin" data-dock-grants="@View.Grants" data-dock-surface="@View.Name"
      data-dock-min-height="@View.MinHeight" data-dock-subject="@CheckedSubject" data-dock-subject-kind="@(CheckedSubject is null ? null : SubjectKind)" data-dock-subjects="@string.Join(' ', View.Subjects)"
      data-tab="@View.TabName" data-dock-back="@Back" data-state="pending">
@@ -13,9 +15,13 @@
     {
         <div class="hp-dock-meanwhile">@Meanwhile</div>
     }
-    <p class="hp-dock-surface-fallback">
-        @View.TabName didn't connect here. <a href="@TabLink.Href(View.TabName)">Open @View.TabName</a>
-    </p>
+    <div class="hp-dock-surface-fallback">
+        <p role="status" data-dock-said data-trying="@View.TabName isn't answering right now. Trying again…" data-gave-up="@View.TabName didn't answer."></p>
+        <div class="hp-dock-surface-ways">
+            <button type="button" class="hp-dock-surface-try" data-dock-try>Try again</button>
+            <a href="@TabLink.Href(View.TabName)">Open @View.TabName</a>
+        </div>
+    </div>
 </div>
 
 @code {
