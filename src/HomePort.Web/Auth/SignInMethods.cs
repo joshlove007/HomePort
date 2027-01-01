@@ -281,9 +281,11 @@ internal static class SignInMethods
         IServiceProvider services, SecretFiles files, Func<Task<AdminError?>> save, CancellationToken cancellationToken, bool named = true)
     {
         var before = await SignInDependence.LoadAsync(services, files, named, cancellationToken);
-        var could = await AnyAdminCanAsync(services, files, cancellationToken);
+        // Once by the files as they were read, and once as if every file could be read: one that's only away for a moment
+        // mustn't make the last way in look lost already.
+        var (could, couldWithFiles) = (await AnyAdminCanAsync(services, files, cancellationToken), await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken));
         return await save() is { } refused ? refused
-            : could && !await AnyAdminCanAsync(services, files, cancellationToken) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: "signin.no-admin-left")
+            : (could && !await AnyAdminCanAsync(services, files, cancellationToken)) || (couldWithFiles && !await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken)) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: "signin.no-admin-left")
             : SignInDependence.Problem(before, await SignInDependence.LoadAsync(services, files, named, cancellationToken));
     }
 

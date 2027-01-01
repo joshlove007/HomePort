@@ -78,6 +78,24 @@ public sealed class LastWayInTests : IDisposable
         Assert.Null(await ChangeAsync(admin, change));
     }
 
+    /// <summary>The file may be back in a moment, and with it the only way in.</summary>
+    [Fact]
+    public async Task The_only_provider_an_admin_comes_through_stays_while_its_secret_file_cannot_be_read()
+    {
+        var admin = await OnlyByProviderAsync();
+        await ChangeStoredAsync(p => p.ClientSecretFile = SecretStore.FileReferencePrefix + Path.Combine(_test.SecretFilesPath, "away"));
+
+        Assert.Equal(SignInMethods.NoAdminLeft, await ChangeAsync(admin, "single sign-on off"));
+        Assert.Equal(SignInMethods.NoAdminLeft, await ChangeAsync(admin, "provider off"));
+        Assert.True((await SettingsAsync<OidcSettings>(OidcSettings.Section)).Enabled);
+        Assert.True((await SettingsAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider))).Enabled);
+
+        // It blocks nothing else.
+        Assert.Null(await SaveProviderAsync(admin, p => p.RecheckHours = 5));
+        Assert.Null(await SaveGlobalAsync(admin, s => s.AutoCreateUsers = !s.AutoCreateUsers));
+        Assert.Null(await SaveTextAsync(SigninSettings.LayoutSsoFirst, "Hello"));
+    }
+
     [Theory]
     [InlineData("another password", true)]
     [InlineData("locked", false)]
