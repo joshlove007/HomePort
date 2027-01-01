@@ -82,6 +82,10 @@ internal static class ConfigUpdate
             ? ConfirmGroup.Apps
             : ConfirmGroup.SignIn;
 
+    private static bool SendsToProvider(string key) =>
+        (SettingsMap.FindSecret(key)?.Name ?? (SettingsMap.FindSetting(key) is { } rule ? $"{rule.Section}.{rule.Property}" : null)) is { } place &&
+        (place == "signin.layout" || place.StartsWith(OidcSettings.Section + ".", StringComparison.Ordinal));
+
     /// <summary>What confirms it's them in the body; never a config key.</summary>
     private const string PasswordField = "current_password";
     private const string CodeField = "code";
@@ -175,7 +179,9 @@ internal static class ConfigUpdate
             db.ChangeTracker.Clear();
         }
 
-        var saved = await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, SecretFiles.UnknownCount, async () =>
+        // Also before the write, and only for what sends people to a provider: a file can be slow too.
+        var files = values.Any(entry => SendsToProvider(entry.Key)) ? await SignInMethods.PrepareSaveAsync(services, cancellationToken, alsoOff: true) : SecretFiles.UnknownCount;
+        var saved = await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, files, async () =>
         {
             var now = time.GetUtcNow().UtcDateTime;
             if (await plan.ApplyAsync(db, services.GetRequiredService<SecretStore>(), now, cancellationToken) is { } error)
@@ -205,7 +211,7 @@ internal static class ConfigUpdate
             }
 
             return null;
-        }, cancellationToken), cancellationToken);
+        }, cancellationToken, named: !caller.IsScopedToken), cancellationToken);
 
         // The gate hands Jellyfin's session to Jellyfin's host (JellyfinHandoff), so it reads those settings again. The
         // settings are committed: reload even if the caller has gone, and before anything else that can be cancelled,

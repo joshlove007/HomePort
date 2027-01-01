@@ -166,7 +166,7 @@ internal static partial class SettingsApiEndpoints
     {
         const string Area = "single-sign-on";
         MapSignIn<SingleSignOnArea, SingleSignOnChange>(settings, Area, "single sign-on: who may use it and which group they get (High risk to change, except the automatic redirect)",
-            ReadSingleSignOnAsync, SaveSingleSignOnAsync, "changing who may use single sign-on and which group they get");
+            ReadSingleSignOnAsync, SaveSingleSignOnAsync, readsFiles: true, "changing who may use single sign-on and which group they get");
 
         const string What = "one single sign-on provider (High risk to change)";
         var rules = new Rules(AgentScopes.SigninWrite, "changing a single sign-on provider", ["clientSecret"]);
@@ -211,7 +211,7 @@ internal static partial class SettingsApiEndpoints
         };
     }
 
-    private static async Task<AdminError?> SaveSingleSignOnAsync(AdminCall call, SingleSignOnArea before, SingleSignOnArea next, SingleSignOnChange body, CancellationToken cancellationToken)
+    private static async Task<AdminError?> SaveSingleSignOnAsync(SecretFiles files, AdminCall call, SingleSignOnArea before, SingleSignOnArea next, SingleSignOnChange body, CancellationToken cancellationToken)
     {
         var redirectTo = next.AutoRedirectProvider?.Trim() ?? string.Empty;
         if ((next.GroupMappingMode == before.GroupMappingMode ? null
@@ -264,7 +264,7 @@ internal static partial class SettingsApiEndpoints
             }
         }
 
-        return await SaveSsoAsync(call, now => untrusted.Aggregate(now with { Global = saved }, (config, p) => config.With(p.Key.Id, p.Value)), body, SecretFiles.UnknownCount,
+        return await SaveSsoAsync(call, now => untrusted.Aggregate(now with { Global = saved }, (config, p) => config.With(p.Key.Id, p.Value)), body, files,
             async () =>
             {
                 if (await OidcAdminActions.SaveGlobalAsync(call, stored, saved, null, cancellationToken) is { } refused)
@@ -333,7 +333,7 @@ internal static partial class SettingsApiEndpoints
             provider.ClientSecretFile = body.ClientSecretFile?.Trim() ?? string.Empty;
         }
 
-        return await SignInMethods.PrepareSaveAsync(call.Services.GetRequiredService<SecretStore>(), preset.Id, provider, cancellationToken);
+        return await SignInMethods.PrepareSaveAsync(call.Services, cancellationToken, (preset.Id, provider));
     }
 
     private static async Task<AdminError?> SaveProviderAsync(AdminCall call, OidcPreset preset, SingleSignOnProviderArea before, SingleSignOnProviderArea next,
@@ -436,7 +436,7 @@ internal static partial class SettingsApiEndpoints
             return rights;
         }
 
-        return await SignInMethods.KeepAnAdminWayInAsync(call.Services, files, save, cancellationToken);
+        return await SignInMethods.KeepAnAdminWayInAsync(call.Services, files, save, cancellationToken, named: call.Allows(AgentScopes.Read));
     }
 
     /// <summary>The mappings to store, checked as the page checks them: only what's new or different.</summary>

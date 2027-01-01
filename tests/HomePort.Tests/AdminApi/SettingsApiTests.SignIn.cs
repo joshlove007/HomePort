@@ -809,6 +809,58 @@ public sealed partial class SettingsApiTests
         }
     }
 
+    [Theory]
+    [InlineData("sign-in", """{"layout":"sso_only"}""", "signin.only-sso-depends")]
+    [InlineData(Sso, """{"autoRedirect":true}""", "signin.redirect-depends")]
+    public async Task Nobody_is_sent_to_a_provider_whose_secret_file_cannot_be_read(string area, string body, string code)
+    {
+        Directory.CreateDirectory(_factory.SecretFilesPath);
+        var file = Path.Combine(_factory.SecretFilesPath, Guid.NewGuid().ToString("N"));
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"autoRedirectProvider":"generic"}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"),
+            $$"""{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","clientAuth":"secret","clientSecretFile":"file:{{file.Replace('\\', '/')}}"}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        using var refused = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+        await AssertRefusedAsync(refused, HttpStatusCode.Conflict, code);
+
+        await File.WriteAllTextAsync(file, "synthetic-file", Cancel);
+        using var saved = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("sign-in", """{"layout":"sso_only"}""")]
+    [InlineData(Sso, """{"autoRedirect":true}""")]
+    public async Task Only_a_token_that_may_read_hears_what_a_provider_is_called_here(string area, string body)
+    {
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"autoRedirectProvider":"generic"}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"name":"Private name","clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
+        // One that works, so switching it off leaves the other, which HomePort can't tell about.
+        await SaveRawAsync(OidcProviderSettings.SectionFor("keycloak"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","clientAuth":"none"}""");
+        if (area == "sign-in")
+        {
+            await SaveRawAsync(SigninSettings.Section, body);
+            (area, body) = ("single-sign-on/keycloak", """{"enabled":false}""");
+        }
+        else
+        {
+            await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":false,"name":"Private name","clientId":"homeport","discoveryUrl":"https://id.example.com"}""");
+        }
+
+        var (reader, _, _) = await SignInTokenAsync(high: true);
+        var (writer, _, _) = await SignInTokenAsync(high: true, AgentScopes.SigninWrite);
+        var etag = (await GetAsync(area, reader)).ETag;
+        foreach (var (token, name) in new[] { (reader, "Private name"), (writer, "Other OpenID Connect") })
+        {
+            using var refused = await PatchAsync(area, token, body, etag);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            var text = await refused.Content.ReadAsStringAsync(Cancel);
+            Assert.Contains(name, text, StringComparison.Ordinal);
+            Assert.Equal(token == reader, text.Contains("Private name", StringComparison.Ordinal));
+        }
+    }
+
     [Fact]
     public async Task The_SHIP_HomePort_follows_stays_a_way_in()
     {

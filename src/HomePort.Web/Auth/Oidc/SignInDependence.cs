@@ -20,7 +20,8 @@ internal sealed record SignInDependence(SignInDependence.Target? Redirect, SignI
 
     /// <summary>As saved now, also in the middle of a write transaction.</summary>
     /// <param name="files">A secret file nobody read counts as <see cref="SecretFiles.UnknownCounts"/> says.</param>
-    public static async Task<SignInDependence> LoadAsync(IServiceProvider services, SecretFiles files, CancellationToken cancellationToken)
+    /// <param name="named">Whether whoever hears about it may see what the providers are called here. Otherwise it's the default name.</param>
+    public static async Task<SignInDependence> LoadAsync(IServiceProvider services, SecretFiles files, bool named, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
@@ -33,6 +34,8 @@ internal sealed record SignInDependence(SignInDependence.Target? Redirect, SignI
 
         if (await ShipMode.IsOnAsync(db, cancellationToken))
         {
+            // The sign-in page goes on to that SHIP only, whatever else is chosen (SignIn.razor).
+            redirect = redirect is not null && redirect.Id == await ShipMode.ProviderIdAsync(db, cancellationToken) ? redirect : null;
             var works = await ShipMode.AddressProblemAsync(db, cancellationToken) is null;
             var provider = (await ShipMode.ProviderIdsAsync(db, cancellationToken)).FirstOrDefault(config.IsUsable);
             return new(redirect, works && provider is not null ? await TargetAsync(provider) : new(OidcPresets.Ship, "SHIP", false, false), null);
@@ -63,19 +66,19 @@ internal sealed record SignInDependence(SignInDependence.Target? Redirect, SignI
         {
             if (OidcPresets.Find(providerId) is not { } preset)
             {
-                return new(providerId, providerId, false, false);
+                return new(providerId, named ? providerId : "a provider HomePort doesn't know", false, false);
             }
 
             var provider = config.GetProvider(preset.Id);
-            var name = OidcAdmin.AdminName(preset, provider);
-            if (!config.IsUsable(preset.Id) || OidcAdmin.Missing(preset, provider).Count > 0)
+            var name = OidcAdmin.AdminName(preset, named ? provider : new());
+            if (!config.IsUsable(preset.Id) || OidcAdmin.Missing(preset, provider).Count > 0 || !OidcHttp.IsSecureUrl(preset.DiscoveryUrlFor(provider)))
             {
                 return new(preset.Id, name, false, false);
             }
 
-            // Without a secret nobody knows about one that no Admin said anything about: it may be a public client.
+            // Without a secret nobody knows about one that no Admin said anything about: it may be a public client. Naming a file says that it has one.
             var proves = await SignInMethods.ProvesItselfAsync(preset, provider, services.GetService<EntraCertificate>(), services.GetRequiredService<SecretStore>(), files, cancellationToken);
-            return new(preset.Id, name, proves ? true : provider.ClientAuthChosen ? false : null, !proves && !provider.UsesCertificate);
+            return new(preset.Id, name, proves ? true : provider.ClientAuthChosen || !string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? false : null, !proves && !provider.UsesCertificate);
         }
     }
 
