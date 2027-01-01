@@ -297,8 +297,10 @@ The last Admin from SHIP never stops being one without an Admin's yes either. Ea
 **Somebody who was shut out and comes back** gets what SHIP gives them now, not what they had.
 
 **An account you disable by hand** stays disabled, whatever SHIP says. When SHIP disables or deletes them too, their
-sessions end, and it can only be enabled again once SHIP lets them in. Enabling gives them the level SHIP gives them by then, and
-they sign in again. **An old account that was nobody's in SHIP** may
+sessions end, and it can only be enabled again once SHIP lets them in. **Enabling** goes by what SHIP last said, and says no,
+with the reason, when that isn't clear: SHIP gives them no access, only the user name ties them to somebody there, or a
+linked group is missing. They sign in again, with SHIP's level if it's lower now. A better level and new names come with the
+next read. **An old account that was nobody's in SHIP** may
 have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
 person. Until then nobody gets in with it.
 
@@ -311,8 +313,9 @@ do there happens in SHIP:
   card right on the page. The menu has the same. This needs SHIP docked with its **User editor card**.
 - SHIP and HomePort each have a lock of their own. The menu's **Unlock…** takes away SHIP's, and **Unlock in HomePort…** and
   **Enable in HomePort…** take away what an Admin set in HomePort; they show only when there's something to take away.
-  Without SHIP the menu has them too, as **Unlock…** and **Enable…**. Somebody SHIP disabled, deleted or blocked
-  can't be enabled in HomePort, whichever of the two disabled them first, and also not while SHIP is down.
+  Without SHIP the menu has them too, as **Unlock…** and **Enable…**. Somebody SHIP gives no
+  access, or no clear answer about, can't be enabled in HomePort, whichever of the two disabled them first, and also not
+  while SHIP is down. The menu says why.
 - Press a SHIP group's name to see it in SHIP's card. This needs the **Group editor card** (SHIP 1.5.5 or newer).
 - **Edit**, **Add user**, a group's **Edit and members** and **Add a group of people** open SHIP's own page in its tab, with
   a way back to the same place in the list. When SHIP isn't docked they open SHIP's address in a new window.

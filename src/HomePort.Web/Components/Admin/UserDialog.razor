@@ -61,7 +61,7 @@
                 {
                     <ShipLockNote Unlock="ShipUnlock" />
                 }
-                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(BlockedReason is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {Auth.ShipDirectory.ShipMode.Describe(BlockedReason)}")" Color="Color.Error" Disabled="@(IsSelf || (BlockedReason is not null && Form.Disabled))" />
+                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="@(NoEnable is null ? "Block in HomePort only (can't sign in here)" : $"Blocked in HomePort. {NoEnable}")" Color="Color.Error" Disabled="@(IsSelf || (NoEnable is not null && Form.Disabled))" />
             }
             @if (_surface is { } surface && _subject is not null)
             {
@@ -121,9 +121,9 @@
     [Parameter]
     public bool LevelFromShip { get; set; }
 
-    /// <summary>Why SHIP gives this account no access (<c>ShipReasons</c>), or null. It can't be turned on here then.</summary>
+    /// <summary>Why this account can't be enabled here (<c>ShipEnable.Why</c>), or null.</summary>
     [Parameter]
-    public string? BlockedReason { get; set; }
+    public string? NoEnable { get; set; }
 
     /// <summary>SHIP has locked them: that's another lock than the one here.</summary>
     [Parameter]

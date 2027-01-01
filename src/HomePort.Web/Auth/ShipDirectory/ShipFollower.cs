@@ -16,6 +16,16 @@ internal sealed record ShipApproval(IReadOnlyCollection<ShipHeldLoss> Losses, IR
     public bool AllLosses { get; init; }
 }
 
+/// <summary>
+/// What enabling a disabled account comes to while HomePort follows SHIP. <paramref name="Why"/>: why it can't be, in one
+/// line, or null. <paramref name="Level"/>: the level it gets then, never better than the one it has. <paramref name="Reason"/>:
+/// SHIP's own (<see cref="ShipReasons"/>), when it's one of those.
+/// </summary>
+internal sealed record ShipEnable(int Level, string? Why = null, string? Reason = null)
+{
+    public AdminError? Refusal => Why is null ? null : new(StatusCodes.Status409Conflict, $"This account can't be enabled here. {Why}.", Code: ShipMode.Code);
+}
+
 /// <summary>What following SHIP comes to right now. <paramref name="Held"/> and <paramref name="Matches"/> wait for an Admin.</summary>
 internal sealed record ShipFollowing(ShipPlan Plan, IReadOnlyList<ShipPlanRow> Held, IReadOnlyList<ShipPlanRow> Matches)
 {
@@ -76,8 +86,9 @@ internal static class ShipFollower
         }, cancellationToken);
     }
 
-    /// <summary>Works out what would happen and what waits, without changing anything.</summary>
-    public static async Task<ShipFollowing> LookAsync(HomePortDb db, SettingsStore store, DateTime now, ShipApproval approval, CancellationToken cancellationToken)
+    // What HomePort knows of both sides. Throws when a level can't be worked out.
+    private static async Task<(ShipDirectorySettings Settings, ShipDirectoryState State, ShipSnapshot Copy, ShipLocalState Local)> KnownAsync(
+        HomePortDb db, SettingsStore store, DateTime now, CancellationToken cancellationToken)
     {
         var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
         var state = await store.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
@@ -87,8 +98,67 @@ internal static class ShipFollower
             throw new ShipFeedException(ShipFeedFailure.BadAnswer, "A HomePort group that a SHIP group gives was deleted. Check the levels and save them again. Until then nobody's access changes.");
         }
 
-        var copy = await ShipCopy.ReadAsync(db, cancellationToken);
-        var local = await ShipDirectoryAdmin.LocalStateAsync(db, store, state.Issuer ?? settings.Issuer ?? string.Empty, now, cancellationToken);
+        return (settings, state, await ShipCopy.ReadAsync(db, cancellationToken),
+            await ShipDirectoryAdmin.LocalStateAsync(db, store, state.Issuer ?? settings.Issuer ?? string.Empty, now, cancellationToken));
+    }
+
+    /// <summary>
+    /// The one answer to whether an Admin may enable a disabled account while HomePort follows SHIP, and with which level:
+    /// the menu, the dialog and the save itself all ask here. It goes by the saved copy, so also while SHIP is down, and
+    /// says no whenever that gives no clear answer. SHIP's better level, and its names, are left to the next
+    /// <see cref="FollowAsync"/>. Empty while HomePort doesn't follow SHIP; the Local account is never in it.
+    /// </summary>
+    public static async Task<Dictionary<int, ShipEnable>> EnablesAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
+    {
+        if (!await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return [];
+        }
+
+        var disabled = await db.Users.AsNoTracking().Where(u => u.Disabled && !u.IsLocalAccount).ToDictionaryAsync(u => u.Id, u => u.GroupId, cancellationToken);
+        if (disabled.Count == 0)
+        {
+            return [];
+        }
+
+        // BlockedReason stays empty for who an Admin had disabled first, or the Admin's own block would end with SHIP's. For
+        // them, what SHIP last said counts.
+        var reasons = await db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).ToDictionaryAsync(a => a.UserId, a => a.BlockedReason!, cancellationToken);
+        var ties = await ShipTies.LoadAsync(db, cancellationToken);
+        Dictionary<int, ShipPlanRow> rows = [];
+        string? problem = null;
+        try
+        {
+            var (settings, _, copy, local) = await KnownAsync(db, new SettingsStore(db, time), time.GetUtcNow().UtcDateTime, cancellationToken);
+            // As if they were enabled already: what would SHIP make of them?
+            rows = ShipPlanner.Plan(copy, settings.Links, [.. local.Accounts.Select(a => a with { Disabled = false })]).Rows
+                .Where(r => r.AccountId is not null).GroupBy(r => r.AccountId!.Value).ToDictionary(g => g.Key, g => g.First());
+        }
+        catch (ShipFeedException exception)
+        {
+            problem = exception.Message.TrimEnd('.');
+        }
+
+        return disabled.ToDictionary(u => u.Key, u =>
+            (reasons.GetValueOrDefault(u.Key) ?? ties.OutReason(u.Key)) is { } reason ? Out(u.Value, reason)
+            : problem is not null ? new ShipEnable(u.Value, problem)
+            : Enable(u.Value, rows.GetValueOrDefault(u.Key)));
+
+        static ShipEnable Out(int level, string reason) => new(level, ShipMode.Describe(reason), reason);
+
+        static ShipEnable Enable(int level, ShipPlanRow? row) =>
+            row?.ShipId is null ? Out(level, ShipReasons.Unmatched)
+            // A user name alone is no proof, also for somebody who'd be no Admin: nobody is there to say yes to it.
+            : !row.IsMatched || row.ByName || row.NeedsTick ? new(level, "HomePort can't tell for sure who this is in SHIP")
+            : row.Outcome == ShipOutcome.CantTell ? new(level, "A group is missing from SHIP's answer, so their level isn't clear")
+            : row.After is { } given ? new(Math.Max(level, given))
+            : Out(level, ShipReasons.NoGroup);
+    }
+
+    /// <summary>Works out what would happen and what waits, without changing anything.</summary>
+    public static async Task<ShipFollowing> LookAsync(HomePortDb db, SettingsStore store, DateTime now, ShipApproval approval, CancellationToken cancellationToken)
+    {
+        var (settings, state, copy, local) = await KnownAsync(db, store, now, cancellationToken);
         var waiting = state.Held.Select(h => h.UserId).ToHashSet();
         // Shut out by SHIP while the change waits. To the plan they still have what they had, or the wait would end by itself.
         var shut = local.Accounts.Where(a => a.BlockedByShip && waiting.Contains(a.Id)).Select(a => a.Id).ToHashSet();
@@ -225,44 +295,6 @@ internal static class ShipFollower
         return following;
     }
 
-    /// <summary>
-    /// After an Admin enabled account <paramref name="userId"/>, in the same transaction: gives it what SHIP gives its person
-    /// now, by the saved copy, instead of what it had when it was disabled. The refusal when that's no access at all. An
-    /// account HomePort doesn't know the person of is left to the next <see cref="FollowAsync"/>.
-    /// </summary>
-    public static async Task<AdminError?> CatchUpAsync(HomePortDb db, int userId, TimeProvider time, CancellationToken cancellationToken)
-    {
-        if (!await ShipMode.IsOnAsync(db, cancellationToken))
-        {
-            return null;
-        }
-
-        var now = time.GetUtcNow().UtcDateTime;
-        ShipFollowing following;
-        try
-        {
-            following = await LookAsync(db, new SettingsStore(db, time), now, ShipApproval.None, cancellationToken);
-        }
-        catch (ShipFeedException exception)
-        {
-            return new AdminError(StatusCodes.Status409Conflict, exception.Message);
-        }
-
-        if (following.Plan.Rows.FirstOrDefault(r => r.AccountId == userId) is not { IsMatched: true, NeedsTick: false } row)
-        {
-            return null;
-        }
-
-        if (row.After is null)
-        {
-            return ShipMode.BlockedInShip;
-        }
-
-        var person = await db.ShipPeople.AsNoTracking().FirstOrDefaultAsync(p => p.Id == row.ShipId, cancellationToken);
-        await ApplyAsync(db, userId, row, person, counts: false, now, cancellationToken);
-        return null;
-    }
-
     private static bool Applies(ShipPlanRow row, ShipApproval approval) => !row.NeedsTick || approval.Matches.Contains(row.AccountId!.Value);
 
     private static async Task ApplyAsync(HomePortDb db, int userId, ShipPlanRow row, ShipPersonRow? person, bool counts, DateTime now, CancellationToken cancellationToken)
@@ -312,7 +344,7 @@ internal static class ShipFollower
                     followed.BlockedReason = reason;
                 }
 
-                // What an Admin disabled stays theirs (ShipMode.BlockedAsync), but nothing from before comes back with it.
+                // What an Admin disabled stays theirs (EnablesAsync), but nothing from before comes back with it.
                 if (IsOut(row, person?.Enabled, person?.RemovedReason) && await db.Sessions.AnyAsync(s => s.UserId == userId && !s.Revoked, cancellationToken))
                 {
                     Audit(db, user, now, $"sessions ended ({ShipMode.Describe(reason)})");

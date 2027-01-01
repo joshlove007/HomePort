@@ -113,7 +113,7 @@
                         }
                         @if (context.User.Disabled)
                         {
-                            <span class="hp-access-pill hp-access-pill-error">@(_blocked.TryGetValue(context.User.Id, out var reason) ? ShipMode.Shown(reason) : "Disabled")</span>
+                            <span class="hp-access-pill hp-access-pill-error">@(_enables.GetValueOrDefault(context.User.Id)?.Reason is { } reason ? ShipMode.Shown(reason) : "Disabled")</span>
                         }
                         else if (context.Ship is { Enabled: false })
                         {
@@ -204,6 +204,10 @@
                         {
                             <MudMenuItem Icon="@Icons.Material.Outlined.Badge" OnClick="() => PickDetailsAsync(context)">HomePort details…</MudMenuItem>
                         }
+                    }
+                    @if (context.Facts is { CanManage: true, IsSelf: false } && _enables.GetValueOrDefault(context.User.Id)?.Why is { } why)
+                    {
+                        <MudMenuItem Class="hp-menu-why" Disabled="true">Can't be enabled here. @why.</MudMenuItem>
                     }
                     @foreach (var item in context.Menu)
                     {
@@ -296,7 +300,7 @@
     private bool _following;
     private string? _shipProblem;
     private string? _shipAddress;
-    private Dictionary<int, string> _blocked = [];
+    private Dictionary<int, ShipEnable> _enables = [];
 
     // SHIP's own pages and card, for people SHIP called an admin. SHIP checks them again whatever shows here.
     private const int MostShown = 50;
@@ -361,7 +365,7 @@
         var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None)) : null;
         // Nobody gets in with SHIP while the page says why not.
         var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
-        _blocked = await ReadAsync(db => ShipMode.BlockedAsync(db, CancellationToken.None));
+        _enables = await ReadAsync(db => ShipFollower.EnablesAsync(db, Time, CancellationToken.None));
         var people = await LoadShipAsync(scope.ServiceProvider, loaded.Users);
         _groups = loaded.Groups;
         _gravatar = loaded.Gravatar;
@@ -389,8 +393,8 @@
                 FollowsShip: _following && !user.IsLocalAccount,
                 IsAdmin: user.GroupId <= GroupLevels.CoAdmin,
                 Locked: user.Locked,
-                // Not for who SHIP gives no access: that only changes there.
-                Blocked: user.Disabled && !_blocked.ContainsKey(user.Id));
+                // Only where the save would do it too.
+                Blocked: user.Disabled && _enables.GetValueOrDefault(user.Id)?.Why is null);
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
             {
@@ -595,7 +599,7 @@
             { d => d.LevelFromShip, _following && user is { IsLocalAccount: false } },
             { d => d.ShipLocked, user is not null && ShipRow(user) is { Ship.Locked: true } },
             { d => d.ShipUnlock, user is not null && ShipRow(user) is { } inShip ? EditInShip(inShip) : null },
-            { d => d.BlockedReason, user is null ? null : _blocked.GetValueOrDefault(user.Id) },
+            { d => d.NoEnable, user is null ? null : _enables.GetValueOrDefault(user.Id)?.Why },
             { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };
