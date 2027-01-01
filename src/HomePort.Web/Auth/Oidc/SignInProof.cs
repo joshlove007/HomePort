@@ -322,7 +322,8 @@ internal static class SignInProof
         }
 
         if (kind + ":" is WithSecondStep or AtSignIn &&
-            (await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, cancellationToken)).Any(p => p.Id == provider))
+            (await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, cancellationToken, ask: !await HasCodeAsync(services, user, cancellationToken)))
+                .Counting.Any(p => p.Id == provider))
         {
             return true;
         }
@@ -669,7 +670,7 @@ internal static class SignInProof
         }
 
         var settings = await StepUp.SettingsAsync(services, cancellationToken);
-        var code = Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken));
+        var code = await HasCodeAsync(services, user, cancellationToken);
         var links = await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, cancellationToken, ask: !code);
         var asked = settings.Required && GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin);
         // For their own account an unclear one does as well, so there they can always set up a code.
@@ -685,7 +686,7 @@ internal static class SignInProof
             };
         }
 
-        var linked = await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken);
+        var linked = await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken, links.Taken);
         return new(false, password, linked, false,
             Confirmed: justNow && !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken)) { Following = following };
     }
@@ -703,6 +704,9 @@ internal static class SignInProof
             _ => false,
         };
     }
+
+    private static async Task<bool> HasCodeAsync(IServiceProvider services, User user, CancellationToken cancellationToken) =>
+        Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken));
 
     private static async Task<bool> SignedInJustNowAsync(IServiceProvider services, string sessionId, bool following, CancellationToken cancellationToken)
     {

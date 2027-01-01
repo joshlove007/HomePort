@@ -250,10 +250,82 @@ public sealed class SecondStepNotNowTests : IDisposable
         Assert.Equal(0, _test.Idp.DiscoveryRequests);
     }
 
+    /// <summary>Where it takes a second step, what they confirmed at a provider earlier only counts while that's known to be theirs, which is asked for unless they have a code.</summary>
+    [Theory]
+    [InlineData(false, false, false, 1)]
+    [InlineData(false, true, true, 1)]
+    [InlineData(true, false, false, 0)]
+    [InlineData(true, true, false, 0)]
+    public async Task An_earlier_confirmation_at_a_provider_asks_it_only_without_a_code(bool code, bool answers, bool confirmed, int asked)
+    {
+        var user = await EntraAdminAsync("contoso.example");
+        var session = await SessionAsync(user);
+        _test.Idp.DiscoveryHangs = !answers;
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        if (code)
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", Ct);
+        }
+
+        await SignInProof.RecordAsync(scope.ServiceProvider, session, user, SignInProof.WithSecondStep + "entra", null, Ct);
+
+        var refused = await SignInProof.RequireAsync(AdminCall.ForPage(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, session)), ConfirmGroup.Mail, null, "test", Ct, need: ConfirmNeed.SecondStep);
+
+        Assert.Equal(confirmed, refused is null);
+        Assert.Equal(asked, _test.Idp.DiscoveryRequests);
+    }
+
+    /// <summary>Nobody's second step counts, so the box looks for anybody they can sign in with: in the same wait, by the same answers.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task One_box_waits_once_also_for_providers_without_a_second_step(bool acceptSso)
+    {
+        string[] providers = ["keycloak", "generic"];
+        var user = await AtOtherAddressesAsync(providers);
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            await store.SaveAsync(StepUpSettings.Section, new StepUpSettings { Required = false, AcceptSso = acceptSso }, Ct);
+            var generic = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("generic"), Ct);
+            generic.TrustProviderTwoFactor = false;
+            await store.SaveAsync(OidcProviderSettings.SectionFor("generic"), generic, Ct);
+            return true;
+        });
+        await SaveAgeAsync(DateTime.UtcNow.AddHours(-1));
+        var session = await SessionAsync(user);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
+
+        _test.Idp.DiscoveryHangs = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 1.8 * StepUp.AskLimit);
+        Assert.Equal(2, _test.Idp.DiscoveryRequests);
+
+        // Once they answer, the one without a second step still isn't one.
+        _test.Idp.DiscoveryHangs = false;
+        foreach (var provider in providers)
+        {
+            scope.ServiceProvider.GetRequiredService<IMemoryCache>().Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"),
+                JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
+        }
+
+        var links = await StepUp.SecondStepLinksAsync(scope.ServiceProvider, user.Id, session, Ct);
+        Assert.Equal(acceptSso ? ["keycloak"] : [], links.Counting.Select(p => p.Id));
+        Assert.Equal(["generic", "keycloak"], (await StepUp.LinkedProvidersAsync(scope.ServiceProvider, user.Id, session, Ct)).Select(p => p.Id).Order(StringComparer.Ordinal));
+    }
+
     /// <summary>Settings that can't be read don't say that somebody has no second step, and a script hears that they're the reason.</summary>
     [Theory]
     [InlineData("oidc", "null", false)]
+    [InlineData("oidc", " null ", false)]
+    [InlineData("oidc", "\tnull\t", false)]
+    [InlineData("oidc", "\rnull\r", false)]
+    [InlineData("oidc", "\nnull\n", false)]
     [InlineData("oidc.keycloak", "null", false)]
+    [InlineData("oidc.keycloak", " \t\r\nnull \t\r\n", false)]
+    [InlineData("shipDirectory", "\r\nnull\n", false, true)]
     [InlineData("shipDirectory", "null", false, true)]
     [InlineData("shipDirectory", "null", true)]
     [InlineData("oidc.keycloak", """{"enabled":true,"clientId":null,"discoveryUrl":"DISCOVERY"}""", false)]
