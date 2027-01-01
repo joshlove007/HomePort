@@ -351,6 +351,10 @@
 
     private Dictionary<int, ShipEnable> _enables = [];
 
+    // How many API tokens somebody has that haven't ended, and whom SHIP disabled: what disabling and enabling end.
+    private Dictionary<int, int> _tokens = [];
+    private HashSet<int> _disabledByShip = [];
+
     // SHIP's own pages and card, for people SHIP called an admin. SHIP checks them again whatever shows here.
     private const int MostShown = 50;
     private ShipDock? _ship;
@@ -419,6 +423,10 @@
         // Nobody gets in with SHIP while the page says why not.
         var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
         _enables = await ReadAsync(db => ShipFollower.EnablesAsync(db, Time, CancellationToken.None));
+        var now = Time.GetUtcNow().UtcDateTime;
+        _tokens = await ReadAsync(db => db.ApiTokens.AsNoTracking().Where(t => t.Revoked == null && t.Expires > now).GroupBy(t => t.UserId)
+            .Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(t => t.Key, t => t.Count));
+        _disabledByShip = await ReadAsync(db => db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).Select(a => a.UserId).ToHashSetAsync());
         var people = await LoadShipAsync(scope.ServiceProvider, loaded.Users);
         _groups = loaded.Groups;
         _gravatar = loaded.Gravatar;
@@ -447,7 +455,8 @@
                 IsAdmin: user.GroupId <= GroupLevels.CoAdmin,
                 Locked: user.Locked,
                 // Only where the save would do it too.
-                Blocked: user.Disabled && _enables.GetValueOrDefault(user.Id)?.Why is null);
+                Blocked: user.Disabled && _enables.GetValueOrDefault(user.Id)?.Why is null,
+                TokensEnablingRevokes: _disabledByShip.Contains(user.Id) ? 0 : _tokens.GetValueOrDefault(user.Id));
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
             {
@@ -685,6 +694,8 @@
             { d => d.ShipLocked, user is not null && ShipRow(user) is { Ship.Locked: true } },
             { d => d.ShipUnlock, user is not null && ShipRow(user) is { } inShip ? EditInShip(inShip) : null },
             { d => d.NoEnable, user is null ? null : _enables.GetValueOrDefault(user.Id)?.Why },
+            { d => d.Tokens, user is null ? 0 : _tokens.GetValueOrDefault(user.Id) },
+            { d => d.DisabledByShip, user is not null && _disabledByShip.Contains(user.Id) },
             { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };
