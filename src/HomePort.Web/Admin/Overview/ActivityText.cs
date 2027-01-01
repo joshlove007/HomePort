@@ -24,6 +24,7 @@ internal static partial class ActivityText
         ["signin.directory-refused"] = "was refused by the directory",
         ["signin.stale-password-refused"] = "tried an old directory password",
         ["session.revoke"] = "ended a session",
+        [HomePort.Data.ProviderConnection.EndedAction] = "ended sessions from when the clock was ahead",
         ["session.revoke-others"] = "signed out their other sessions",
         ["user.password-reset"] = "reset a password",
         ["user.2fa.on"] = "turned on two-factor sign-in",

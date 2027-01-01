@@ -158,6 +158,74 @@ public sealed class OidcRecheckTests : IDisposable
         Assert.Contains(OidcRecheck.EndedText, signIn, StringComparison.Ordinal);
     }
 
+    /// <summary>Once it's decided, ending the session doesn't depend on the request that found out.</summary>
+    [Theory]
+    [InlineData("before the entry")]
+    [InlineData("right after it")]
+    public async Task The_session_ends_also_when_the_request_is_gone(string when)
+    {
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        using var request = new CancellationTokenSource();
+        async Task GoAsync()
+        {
+            await request.CancelAsync();
+            // Until the server has noticed.
+            await Task.Delay(200, Ct);
+        }
+
+        if (when == "before the entry")
+        {
+            _test.Writes.Before = GoAsync;
+        }
+        else
+        {
+            _test.App.Services.GetRequiredService<SignInHooks>().OnSigningOut((_, _, _) => GoAsync());
+        }
+
+        var state = QueryHelpers.ParseQuery(authorize.Query)["state"];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?error=login_required&state={state}", UriKind.Relative), request.Token));
+
+        // The server goes on by itself.
+        for (var tries = 0; tries < 50 && !await EndedAsync(); tries++)
+        {
+            await Task.Delay(100, Ct);
+        }
+
+        Assert.True(await EndedAsync());
+        Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "signout.oidc-recheck", Ct)));
+
+        Task<bool> EndedAsync() => _test.WithDbAsync(db => db.Sessions.AllAsync(s => s.Revoked, Ct));
+    }
+
+    /// <summary>An answer from before the provider changed says nothing about them: it asks again a little later.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task When_the_connection_changed_meanwhile_it_is_asked_again(bool refused)
+    {
+        using var client = await SignedInAsync(recheckHours: 4);
+        _test.Time.Offset = TimeSpan.FromHours(5);
+        var authorize = await StartRecheckAsync(client, "/account/security");
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, _test.Time);
+            var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("keycloak"), Ct);
+            provider.ConnectionChanged = _test.Time.GetUtcNow().UtcDateTime;
+            await store.SaveAsync(OidcProviderSettings.SectionFor("keycloak"), provider, Ct);
+            return provider;
+        });
+
+        using var back = await CallbackAsync(client, authorize, refused ? "error=login_required" : $"code={_test.Idp.Approve(authorize)}");
+
+        Assert.Equal("/account/security", back.Headers.Location!.OriginalString);
+        Assert.False((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
+        _test.Time.Offset += OidcRecheck.RetryAfter;
+        await StartRecheckAsync(client, "/account/security");
+    }
+
     [Fact]
     public async Task When_a_different_person_comes_back_the_session_ends()
     {

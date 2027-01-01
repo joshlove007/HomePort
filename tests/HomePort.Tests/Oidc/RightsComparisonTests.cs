@@ -268,7 +268,7 @@ public sealed class RightsComparisonTests : IDisposable
         try
         {
             var updates = provider.ShouldUpdateGroups(shared);
-            return await OidcAccounts.FindOrLinkAsync(db, shared, preset.Id, "the provider", identity, mapped, updates, provider.LinkAdmins, DateTime.UtcNow, NullLogger.Instance, Ct) is { } found
+            return await OidcAccounts.FindOrLinkAsync(db, shared, preset.Id, OidcConnection.IdOf(new OidcProviderSettings()), "the provider", identity, mapped, updates, provider.LinkAdmins, DateTime.UtcNow, NullLogger.Instance, Ct) is { } found
                 ? await OidcAccounts.GroupAfterMappingAsync(db, shared, found, mapped, updates, Ct)
                 : (await OidcAccounts.NewAccountAsync(db, shared, "the provider", identity, mapped, DateTime.UtcNow, Ct)).GroupId;
         }

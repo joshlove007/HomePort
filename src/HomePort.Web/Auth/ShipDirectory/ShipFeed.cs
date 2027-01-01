@@ -54,10 +54,16 @@ internal sealed class ShipFeedException(ShipFeedFailure failure, string message,
 /// <summary>Where the feed is and how HomePort signs in to it: the client HomePort already uses for SHIP sign-in.</summary>
 internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Secret)
 {
+    /// <summary>The sign-in provider SHIP is set up as.</summary>
+    public string ProviderId { get; init; } = OidcPresets.Ship;
+
     public override string ToString() => $"ShipFeedTarget {{ {Issuer} }}";
 
-    /// <summary>The target from the saved SHIP sign-in, or what's still missing.</summary>
-    public static async Task<(ShipFeedTarget? Target, string? Missing)> FindAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>The target from the saved SHIP sign-in, or what's still missing. Read together, so a secret never goes with another address.</summary>
+    public static Task<(ShipFeedTarget? Target, string? Missing)> FindAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        Homepage.SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), () => ReadAsync(services, cancellationToken), cancellationToken);
+
+    private static async Task<(ShipFeedTarget? Target, string? Missing)> ReadAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var store = services.GetRequiredService<SettingsStore>();
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
@@ -77,7 +83,7 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
         var secret = provider.IsPublicClient ? null : await services.GetRequiredService<SecretStore>().ResolveAsync(OidcProviderSettings.SecretName(preset.Id), file, cancellationToken);
         return string.IsNullOrEmpty(secret)
             ? (null, "SHIP sign-in has no client secret. Make one for HomePort in SHIP and save it with the SHIP sign-in settings.")
-            : (new ShipFeedTarget(issuer, provider.ClientId.Trim(), secret), null);
+            : (new ShipFeedTarget(issuer, provider.ClientId.Trim(), secret) { ProviderId = preset.Id }, null);
     }
 }
 

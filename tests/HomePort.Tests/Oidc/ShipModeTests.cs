@@ -19,6 +19,9 @@ public sealed partial class ShipModeTests : IDisposable
 {
     private const string Password = "Correct-horse-1";
 
+    // What a provider set up by the tests has.
+    private static readonly string Connection = OidcConnection.IdOf(new OidcProviderSettings());
+
     private readonly OidcTestApp _test = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -126,7 +129,7 @@ public sealed partial class ShipModeTests : IDisposable
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
             var identity = new OidcIdentity(FakeIdp.Issuer, id.ToString(), "alex", null, null, []);
-            var error = await Assert.ThrowsAsync<OidcSignInException>(() => ShipAccountSignIn.FindAsync(scope.ServiceProvider, db, "keycloak", identity, DateTime.UtcNow, Ct));
+            var error = await Assert.ThrowsAsync<OidcSignInException>(() => ShipAccountSignIn.FindAsync(scope.ServiceProvider, db, "keycloak", Connection, identity, DateTime.UtcNow, Ct));
             Assert.Contains("sign in with SHIP", error.Message, StringComparison.Ordinal);
             return true;
         });
@@ -282,7 +285,7 @@ public sealed partial class ShipModeTests : IDisposable
                     var identity = new OidcIdentity(FakeIdp.Issuer, person.Id.ToString(), person.Username, null, null, []);
                     try
                     {
-                        got = (await ShipAccountSignIn.FindAsync(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<HomePortDb>(), OidcPresets.Ship, identity, DateTime.UtcNow, Ct)).Id;
+                        got = (await ShipAccountSignIn.FindAsync(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<HomePortDb>(), OidcPresets.Ship, Connection, identity, DateTime.UtcNow, Ct)).Id;
                     }
                     catch (OidcSignInException)
                     {

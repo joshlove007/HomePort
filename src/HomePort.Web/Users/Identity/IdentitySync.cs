@@ -27,7 +27,7 @@ internal static partial class IdentitySync
 
     /// <summary>Applies <paramref name="values"/> from <paramref name="sourceKey"/>. Null when nothing could be applied (no such link, a failure).</summary>
     public static async Task<IdentitySnapshot?> ApplyAsync(
-        IServiceScopeFactory scopes, int userId, string sourceKey, IdentityLink link, IdentityValues values, ILogger logger, CancellationToken cancellationToken)
+        IServiceScopeFactory scopes, int userId, string sourceKey, IdentityLink link, IdentityValues values, ILogger logger, CancellationToken cancellationToken, string? connection = null)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
@@ -35,6 +35,11 @@ internal static partial class IdentitySync
         try
         {
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            if (connection is not null && !await Auth.Oidc.OidcConnection.IsStillAsync(db, link.Provider, connection, cancellationToken))
+            {
+                return null;
+            }
+
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
             var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).ToListAsync(cancellationToken);
             if (user is null || await Auth.ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) || !links.Any(l => l.Provider == link.Provider && l.Issuer == link.Issuer && l.Subject == link.Subject))

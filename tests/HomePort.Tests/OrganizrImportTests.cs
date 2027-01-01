@@ -530,6 +530,7 @@ public sealed class OrganizrImportTests
 
         var saved = await SectionAsync(factory, "oidc.synology");
         Assert.Equal(client, (string?)saved["clientId"]);
+        Assert.Equal(own != client, saved["connectionChanged"] is not null);
         Assert.Equal((!goesOff, !goesOff, goesOff ? string.Empty : "strong"), ((bool)saved["linkAdmins"]!, (bool)saved["trustUsernames"]!, (string?)saved["twoFactorAcr"]));
         // Never saved, this one is on unless somebody turns it off.
         Assert.Equal(!goesOff, (bool?)saved["trustProviderTwoFactor"] ?? true);

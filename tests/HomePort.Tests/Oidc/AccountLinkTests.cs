@@ -103,6 +103,25 @@ public sealed partial class AccountLinkTests : IDisposable
         Assert.Empty(await LinksAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Another_connection_before_the_link_is_saved_ends_it(bool answered)
+    {
+        await _test.ConfigureAsync();
+        var user = await AddBobAsync();
+        using var client = await _test.SignedInClientAsync(user);
+        var authorize = await StartAsync(client);
+        using var found = answered ? await AnswerAsync(client, authorize) : null;
+
+        await _test.ConfigureAsync(provider: p => p.ConnectionChanged = _test.Time.GetUtcNow().UtcDateTime);
+        using var end = answered ? await SaveAsync(client, found!.Headers.Location!) : await AnswerAsync(client, authorize);
+
+        Assert.Equal(HttpStatusCode.OK, end.StatusCode);
+        Assert.Contains("The settings for this sign-in changed", WebUtility.HtmlDecode(await end.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
+        Assert.Empty(await LinksAsync());
+    }
+
     [Fact]
     public async Task Another_session_of_the_same_account_cant_finish_the_link()
     {
@@ -612,7 +631,7 @@ public sealed partial class AccountLinkTests : IDisposable
         client.GetAsync(new Uri($"/api/v2/oidc/{provider}/callback?{answer}&state={QueryHelpers.ParseQuery(authorize.Query)["state"]}", UriKind.Relative), Ct);
 
     // The form, then the page that goes on by itself, up to the provider's address.
-    private static async Task<Uri> StartAsync(HttpClient client, string? password = Password, string? code = null)
+    internal static async Task<Uri> StartAsync(HttpClient client, string? password = Password, string? code = null)
     {
         using var posted = await PostAsync(client, AccountLinkEndpoints.LinkPath, password: password, code: code);
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);

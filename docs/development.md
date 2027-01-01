@@ -1210,6 +1210,28 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
 
+### Using HomePort counts as using SHIP
+
+`ShipActivity` (`Auth/ShipDirectory`) is HomePort's side of the suite's contract C30. Once a minute it names the SHIP
+sessions (`Session.ProviderSid`) that a person used since the last round; who may be named is read from the database just
+before each call, so a session that ended or is locked is left out. All of it is in memory.
+A session doesn't say which address its `sid` came from, so one from before the provider's address, tenant or client ID
+changed is left out until that person signs in again.
+`OidcAdminRights.ForgetTrust` writes that time (`OidcProviderSettings.ConnectionChanged`) with every change
+(never before the newest session there is, in case the clock was set back; ones from a clock far ahead end, `AheadSessions`), so **save a
+provider's address or client only through it**. A provider from before HomePort kept the time, or from a restored backup, gets
+the time HomePort starts (`OidcConnection`). A sign-in, link, confirmation or re-check that waits for somebody carries
+`OidcConnection.IdOf` from its start and only counts while that is still the same.
+Its answer is handled with one `OidcSnapshot` (settings, client secret and connection read together), and whatever saves
+part of it asks `OidcConnection.CheckAsync` inside its own write transaction, so a change comes before it or after it.
+
+**Never call `ShipActivity.Note` for a request by itself.** Open pages ask for things without anybody there, and on the admin
+pages a click and a timer's redraw come over the same connection. Only two things count: `js/activity.js`, which posts to
+`/api/activity` after a real click or key (`isTrusted`, at most every 15 seconds), and a page load the browser says a person
+started (`Sec-Fetch-User`).
+Nothing done before a session left the lock screen counts, whenever it's reported, so take one off it only inside
+`ShipActivity.UnlockAsync`.
+
 ### SHIP's pages while HomePort follows it
 
 `ShipDock.FindAsync` (`Dock/ShipDock.cs`) is the one place that knows where SHIP's pages are: null while the mode is off,

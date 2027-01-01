@@ -166,6 +166,9 @@ internal sealed class OidcProviderSettings
     /// <summary>HomePort's own: ask the provider again (<c>prompt=none</c>) after this many hours; 0 is off.</summary>
     public int RecheckHours { get; set; }
 
+    /// <summary>HomePort's own: when the address, tenant or client last changed (<see cref="OidcConnection"/>). Nobody chooses it; null when it isn't known.</summary>
+    public DateTime? ConnectionChanged { get; set; }
+
     public const string TwoFactorNone = "none";
     public const string TwoFactorAdmins = "admins";
     public const string TwoFactorEveryone = "everyone";
