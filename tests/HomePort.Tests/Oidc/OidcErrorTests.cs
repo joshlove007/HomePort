@@ -30,6 +30,9 @@ public sealed class OidcErrorTests : IDisposable
         "request_not_supported", "request_uri_not_supported", "registration_not_supported", "unmet_authentication_requirements",
     ];
 
+    // What only the provider having trouble, or no verdict at all, is called.
+    private const string TroubleWords = "can't reach the directory right now|is too busy or down|had a problem on its side";
+
     [Theory]
     [MemberData(nameof(Codes))]
     public void Every_standard_code_says_what_to_do(string code)
@@ -38,14 +41,14 @@ public sealed class OidcErrorTests : IDisposable
         var answers = from place in Enum.GetValues<OidcErrorPlace>()
                       from sender in new[] { Other, Ship, Entra, OidcSender.Unknown }
                       select (place, sender, problem: OidcErrors.Answered(place, sender, code, "Call 555-0100"));
-        var everybody = code is not ("access_denied" or "login_required" or "interaction_required" or "account_selection_required" or "consent_required" or
-            "unmet_authentication_requirements" or "invalid_grant");
+        var kind = code is "server_error" or "temporarily_unavailable" ? OidcErrorKind.Trouble
+            : code is "access_denied" or "login_required" or "interaction_required" or "account_selection_required" or "consent_required" or
+                "unmet_authentication_requirements" or "invalid_grant" ? OidcErrorKind.Refused : OidcErrorKind.SetUp;
 
         Assert.All(answers, answer =>
         {
             var problem = answer.problem;
-            Assert.Equal(everybody, problem.StopsEverybody);
-            Assert.Equal(code is "server_error" or "temporarily_unavailable", problem is OidcProviderUnreachableException);
+            AssertKind(kind, problem);
             Assert.Equal($"{code}: Call 555-0100", problem.ProviderSaid);
             Assert.EndsWith($"(The provider sent: {code}: Call 555-0100)", problem.LogText, StringComparison.Ordinal);
             Assert.Equal(answer.sender.Ship && code == "temporarily_unavailable", problem.Message.Contains("can't reach the directory", StringComparison.Ordinal));
@@ -55,6 +58,45 @@ public sealed class OidcErrorTests : IDisposable
             Assert.DoesNotContain(code, problem.Message + problem.ForAdmins, StringComparison.Ordinal);
             Assert.Matches("(?i)try again|ask an admin|start again|check them", problem.Message);
         });
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" ", false)]
+    // The status or the page around it says the provider is in trouble: what it says inside isn't its verdict.
+    [InlineData(null, true)]
+    [InlineData("invalid_grant", true)]
+    [InlineData("invalid_client", true)]
+    [InlineData("temporarily_unavailable", true)]
+    [InlineData("made_up", true)]
+    public void No_verdict_is_called_trouble_and_treated_as_trouble(string? code, bool trouble)
+    {
+        foreach (var place in Enum.GetValues<OidcErrorPlace>())
+        {
+            foreach (var sender in new[] { Other, Ship, Entra, OidcSender.Unknown })
+            {
+                AssertKind(OidcErrorKind.Trouble, OidcErrors.Answered(place, sender, code, "AADSTS7000222: x", [7000222], trouble: trouble));
+            }
+        }
+    }
+
+    [Fact]
+    public void An_unknown_code_is_a_verdict()
+    {
+        foreach (var place in Enum.GetValues<OidcErrorPlace>())
+        {
+            AssertKind(OidcErrorKind.SetUp, OidcErrors.Answered(place, Ship, "made_up", null));
+        }
+    }
+
+    // The words, the kind and what's thrown say the same.
+    private static void AssertKind(OidcErrorKind kind, OidcSignInException problem)
+    {
+        Assert.Equal(kind, problem.Kind);
+        Assert.Equal(kind == OidcErrorKind.Trouble, problem is OidcProviderUnreachableException);
+        Assert.Equal(kind == OidcErrorKind.Trouble, System.Text.RegularExpressions.Regex.IsMatch(problem.Message, TroubleWords));
+        Assert.Equal(kind != OidcErrorKind.Refused, problem.StopsEverybody);
     }
 
     [Theory]
@@ -194,9 +236,14 @@ public sealed class OidcErrorTests : IDisposable
         Assert.Contains("For Admins: The provider's discovery document is missing jwks_uri.", page, StringComparison.Ordinal);
         Assert.DoesNotContain("can't be reached", page, StringComparison.Ordinal);
 
-        // Fixed at the provider: it works at once.
+        // It isn't read again for every request. Fixed at the provider, it works once HomePort reads it again.
         _test.Idp.JwksUri = FakeIdp.Issuer + "/jwks";
-        await OidcTestApp.StartAsync(_test.Client(), "ship");
+        using var other = _test.Client();
+        using var soon = await other.GetAsync(new Uri("/api/v2/oidc/ship/authorize", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.InternalServerError, soon.StatusCode);
+        var saved = await _test.App.Services.CreateScope().ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("ship"), Ct);
+        _test.App.Services.GetRequiredService<IMemoryCache>().Remove(OidcHttp.DiscoveryKey(OidcPresets.Find("ship")!.DiscoveryUrlFor(saved)!));
+        await OidcTestApp.StartAsync(other, "ship");
     }
 
     [Theory]

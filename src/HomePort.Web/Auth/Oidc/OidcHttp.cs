@@ -116,12 +116,8 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             throw new OidcConfigurationException($"The discovery document's {insecure} must be an https address {HttpsOnly}.");
         }
 
-        // One nobody can sign in with is read again next time, so fixing it at the provider helps right away.
-        if (discovery.MissingField() is null)
-        {
-            cache.Set(key, discovery, CacheFor);
-        }
-
+        // One nobody can sign in with is read again soon, so fixing it at the provider helps, but not for every request.
+        cache.Set(key, discovery, discovery.MissingField() is null ? CacheFor : RetryAfterFailure);
         return discovery;
     }
 
@@ -132,7 +128,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     public static OidcDiscovery? CachedDiscovery(IMemoryCache cache, string url) =>
         cache.TryGetValue(DiscoveryKey(url), out OidcDiscovery? cached) ? cached : null;
 
-    private static (string, string) DiscoveryKey(string url) => ("oidc-discovery", url);
+    internal static (string, string) DiscoveryKey(string url) => ("oidc-discovery", url);
 
     public async Task<IList<SecurityKey>> GetSigningKeysAsync(string jwksUri, bool fresh, CancellationToken cancellationToken)
     {
@@ -238,7 +234,9 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         using (response)
         {
             var body = await ReadJsonAsync(response, cancellationToken);
-            if (!response.IsSuccessStatusCode || body is not { ValueKind: JsonValueKind.Object } json)
+            // Without an error or any token, a 200 says nothing either.
+            if (!response.IsSuccessStatusCode || body is not { ValueKind: JsonValueKind.Object } json ||
+                (string.IsNullOrEmpty(StringOf(json, "id_token")) && string.IsNullOrEmpty(StringOf(json, "access_token"))))
             {
                 var error = body is { ValueKind: JsonValueKind.Object } e ? e : default;
                 var code = StringOf(error, "error");
@@ -253,7 +251,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             var idToken = StringOf(json, "id_token");
             if (string.IsNullOrEmpty(idToken))
             {
-                throw new OidcSignInException($"{(await who()).Name} sent no ID token, so HomePort can't tell who you are. Ask an Admin to check that the scopes in the single sign-on settings include openid.") { StopsEverybody = true };
+                throw new OidcSignInException($"{(await who()).Name} sent no ID token, so HomePort can't tell who you are. Ask an Admin to check that the scopes in the single sign-on settings include openid.") { Kind = OidcErrorKind.SetUp };
             }
 
             return new OidcTokens(idToken, StringOf(json, "access_token"));

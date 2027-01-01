@@ -862,7 +862,7 @@ signs in again.
 - the provider answers `login_required`, `interaction_required`, `consent_required` or another error, the account can't
   sign in any more, or a different person comes back: the HomePort session ends, and the sign-in page says *You were
   signed out because your identity provider asked you to sign in again.* The audit log records `signout.oidc-recheck`;
-- the provider can't be reached, or answers `server_error` or `temporarily_unavailable`: the session goes on, and the
+- the provider can't be reached, answers `server_error` or `temporarily_unavailable`, or gives no verdict (an empty answer, say): the session goes on, and the
   check is tried again 15 minutes later.
 
 The trade-off of the last case: while the provider is down, a session it would refuse keeps working. Being locked out

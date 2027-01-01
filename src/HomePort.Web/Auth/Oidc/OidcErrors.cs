@@ -13,8 +13,15 @@ namespace HomePort.Web.Auth.Oidc;
 /// <summary>A sign-in that can't go on. <see cref="Exception.Message"/> is shown to the person signing in, so it never holds secrets.</summary>
 internal class OidcSignInException(string message) : Exception(message)
 {
-    public OidcSignInException(OidcProblem problem, string? providerSaid) : this(problem.Message) =>
-        (ForAdmins, StopsEverybody, ProviderSaid) = (problem.ForAdmins, problem.StopsEverybody, providerSaid);
+    protected OidcSignInException(OidcProblem problem) : this(problem.Message) => (ForAdmins, Kind) = (problem.ForAdmins, problem.Kind);
+
+    /// <summary><paramref name="problem"/> to throw: what it's called decides what it does, so the two can't disagree.</summary>
+    public static OidcSignInException For(OidcProblem problem, string? providerSaid = null, string? detail = null, string? signInAgain = null) =>
+        problem.Kind == OidcErrorKind.Trouble
+            ? new OidcProviderUnreachableException(problem) { ProviderSaid = providerSaid, Detail = detail, SignInAgain = signInAgain }
+            : new OidcSignInException(problem) { ProviderSaid = providerSaid, Detail = detail, SignInAgain = signInAgain };
+
+    public OidcErrorKind Kind { get; init; }
 
     /// <summary>What an Admin can do about it, under the message.</summary>
     public string? ForAdmins { get; init; }
@@ -32,15 +39,27 @@ internal class OidcSignInException(string message) : Exception(message)
     public string? SignInAgain { get; init; }
 
     /// <summary>Nobody gets in with the provider right now. While HomePort follows SHIP, the page offers the Local account then.</summary>
-    public bool StopsEverybody { get; init; }
+    public bool StopsEverybody => Kind != OidcErrorKind.Refused;
 
     public string LogText => !string.IsNullOrEmpty(ProviderSaid) ? $"{Message} (The provider sent: {ProviderSaid})"
         : Detail is null ? Message : $"{Message} ({Detail})";
 }
 
 /// <summary>A message for the person signing in, and what an Admin can do about it.</summary>
-/// <param name="StopsEverybody">It isn't about this person: nobody gets in with the provider until it's over or fixed.</param>
-internal sealed record OidcProblem(string Message, string? ForAdmins = null, bool StopsEverybody = false);
+internal sealed record OidcProblem(string Message, string? ForAdmins = null, OidcErrorKind Kind = OidcErrorKind.Refused);
+
+/// <summary>What kind of error stops a sign-in, and so what becomes of a session that's only being checked again.</summary>
+internal enum OidcErrorKind
+{
+    /// <summary>The provider's verdict on this person or this try.</summary>
+    Refused,
+
+    /// <summary>Nobody gets in with the provider until somebody fixes how it and HomePort are set up. An error HomePort doesn't know counts as that.</summary>
+    SetUp,
+
+    /// <summary>The provider is having trouble, or gave no verdict: worth trying again later, and a session stays as it is.</summary>
+    Trouble,
+}
 
 /// <summary>The provider an error came from.</summary>
 /// <param name="Name">What it's called, for the start of a sentence too.</param>
@@ -71,9 +90,12 @@ internal sealed record OidcPageLink(string Url, string Text);
 /// <summary>The identity provider (or Microsoft Graph) couldn't be reached or didn't answer usefully: worth trying again later.</summary>
 internal sealed class OidcProviderUnreachableException : OidcSignInException
 {
-    public OidcProviderUnreachableException(string message) : base(message) => StopsEverybody = true;
+    public OidcProviderUnreachableException(string message) : base(message) => Kind = OidcErrorKind.Trouble;
 
-    public OidcProviderUnreachableException(OidcProblem problem, string? providerSaid) : base(problem, providerSaid) => StopsEverybody = true;
+    /// <summary>Through <see cref="OidcSignInException.For"/> only.</summary>
+    internal OidcProviderUnreachableException(OidcProblem problem) : base(problem)
+    {
+    }
 }
 
 /// <summary>Readable messages for what identity providers send back, and the page that shows them.</summary>
@@ -98,23 +120,25 @@ internal static partial class OidcErrors
         OidcErrorPlace place, OidcSender from, string? error, string? description,
         IReadOnlyCollection<long>? codes = null, bool usesCertificate = false, bool trouble = false)
     {
-        var problem = from.Entra && place != OidcErrorPlace.Link ? ForMicrosoft(from.Name, code => codes?.Contains(code) == true || HasCode(description, code)) : null;
-        if (problem is null && place == OidcErrorPlace.Token && (error == "invalid_client" || (from.Entra && (codes?.Contains(7000215) == true || HasCode(description, 7000215)))))
-        {
-            problem = new(usesCertificate
-                ? $"{from.Name} rejected HomePort's client ID or certificate. Check the client ID and that the certificate is uploaded to the app registration."
-                : $"{from.Name} rejected HomePort's client ID or secret. Check them in the single sign-on settings.", StopsEverybody: true);
-        }
-
         // No error code at all is a maintenance or proxy page, not the provider's verdict.
-        problem ??= Explain(string.IsNullOrEmpty(error) ? "server_error" : error, from.Name, from.Ship);
+        var problem = trouble || string.IsNullOrWhiteSpace(error)
+            ? Explain(error == "temporarily_unavailable" ? error : "server_error", from.Name, from.Ship)
+            : (from.Entra && place != OidcErrorPlace.Link ? ForMicrosoft(from.Name, Has) : null)
+              ?? (place == OidcErrorPlace.Token && (error == "invalid_client" || (from.Entra && Has(7000215))) ? Rejected() : Explain(error, from.Name, from.Ship));
         if (from == OidcSender.Unknown)
         {
             problem = problem with { Message = MidSentence(problem.Message), ForAdmins = problem.ForAdmins is null ? null : MidSentence(problem.ForAdmins) };
         }
 
-        var said = ForLog(error, description);
-        return trouble || error is "server_error" or "temporarily_unavailable" ? new OidcProviderUnreachableException(problem, said) : new OidcSignInException(problem, said);
+        return OidcSignInException.For(problem, ForLog(error, description));
+
+        bool Has(long code) => codes?.Contains(code) == true || HasCode(description, code);
+
+        OidcProblem Rejected() => new(
+            usesCertificate
+                ? $"{from.Name} rejected HomePort's client ID or certificate. Check the client ID and that the certificate is uploaded to the app registration."
+                : $"{from.Name} rejected HomePort's client ID or secret. Check them in the single sign-on settings.",
+            Kind: OidcErrorKind.SetUp);
     }
 
     /// <summary>
@@ -123,29 +147,21 @@ internal static partial class OidcErrors
     /// </summary>
     /// <param name="signInAgain">See <see cref="OidcSignInException.SignInAgain"/>.</param>
     public static OidcSignInException NoAnswer(Exception cause, OidcSender from, string? signInAgain = null) =>
-        cause is HttpRequestException or JsonException or OperationCanceledException
-            ? new OidcProviderUnreachableException(
-                new($"{from.Name} can't be reached right now. Try again in a moment.", $"Check that {from.Name} is running and that HomePort's server can reach it."), null)
-            {
-                Detail = cause.Message,
-                SignInAgain = signInAgain,
-            }
-            : new OidcSignInException(
-                new OidcProblem(
+        OidcSignInException.For(
+            cause is HttpRequestException or JsonException or OperationCanceledException
+                ? new($"{from.Name} can't be reached right now. Try again in a moment.", $"Check that {from.Name} is running and that HomePort's server can reach it.", OidcErrorKind.Trouble)
+                : new(
                     $"{from.Name} isn't set up right for HomePort, so signing in with it doesn't work right now. Ask an Admin to fix it.",
                     cause is OidcConfigurationException ? cause.Message : "HomePort's log has the error.",
-                    StopsEverybody: true), null)
-            {
-                Detail = cause.Message,
-                SignInAgain = signInAgain,
-            };
+                    OidcErrorKind.SetUp),
+            detail: cause.Message, signInAgain: signInAgain);
 
     // Microsoft Entra's own codes (AADSTS...), where they say more than the standard one next to them.
     private static OidcProblem? ForMicrosoft(string provider, Func<long, bool> has) =>
         has(65001) ? new("The app registration needs consent before you can sign in. An admin has to grant consent for its permissions in Microsoft Entra ID.")
         : has(50105) ? new("Your account isn't assigned to HomePort's app registration. Ask an admin to assign you to it.")
-        : has(7000222) ? new("The client secret has expired. Create a new one in the app registration and enter it in HomePort's single sign-on settings.", StopsEverybody: true)
-        : has(700027) ? new($"{provider} didn't accept HomePort's certificate. Upload the certificate from HomePort's single sign-on settings to the app registration.", StopsEverybody: true)
+        : has(7000222) ? new("The client secret has expired. Create a new one in the app registration and enter it in HomePort's single sign-on settings.", Kind: OidcErrorKind.SetUp)
+        : has(700027) ? new($"{provider} didn't accept HomePort's certificate. Upload the certificate from HomePort's single sign-on settings to the app registration.", Kind: OidcErrorKind.SetUp)
         : null;
 
     /// <summary>The standard error codes of OAuth 2.0 (RFC 6749) and OpenID Connect (Core 3.1.2.6), in words that say what to do.</summary>
@@ -154,15 +170,15 @@ internal static partial class OidcErrors
         "temporarily_unavailable" when ship => new(
             $"{provider} can't reach the directory right now. Try again in a moment.",
             $"Check that the directory is running and that {provider} can reach it.",
-            StopsEverybody: true),
+            OidcErrorKind.Trouble),
         "temporarily_unavailable" => new(
             $"{provider} is too busy or down for maintenance right now. Try again in a moment.",
             $"If it goes on, check {provider} itself.",
-            StopsEverybody: true),
+            OidcErrorKind.Trouble),
         "server_error" => new(
             $"{provider} had a problem on its side, so you aren't signed in. Try again in a moment.",
             $"If it goes on, look in {provider}'s own log.",
-            StopsEverybody: true),
+            OidcErrorKind.Trouble),
         "access_denied" => new(
             "Sign-in was cancelled or denied. Try again, and if it happens again, ask an Admin whether your account may use HomePort.",
             $"Check in {provider} that this person may use HomePort."),
@@ -184,23 +200,23 @@ internal static partial class OidcErrors
         "invalid_client" or "unauthorized_client" => new(
             $"{provider} doesn't accept HomePort as an app, so signing in with it doesn't work right now. Ask an Admin to fix it.",
             $"Check that the client ID in HomePort's single sign-on settings is the one {provider} has, and that the app is switched on there.",
-            StopsEverybody: true),
+            OidcErrorKind.SetUp),
         "invalid_grant" => new(
             $"{provider} didn't accept this sign-in any more. It took too long or was used already. Please start again.",
             $"If it keeps happening, check HomePort's redirect address in {provider}, and the clock on both servers."),
         "invalid_scope" => new(
             $"{provider} doesn't give HomePort all it asks for, so signing in with it doesn't work right now. Ask an Admin to fix it.",
             $"Check that {provider} allows the scopes in HomePort's single sign-on settings.",
-            StopsEverybody: true),
+            OidcErrorKind.SetUp),
         "invalid_request" or "unsupported_response_type" or "unsupported_grant_type" or "request_not_supported" or "request_uri_not_supported" or
             "invalid_request_uri" or "invalid_request_object" or "registration_not_supported" => new(
             $"{provider} didn't accept the way HomePort asks people to sign in, so it doesn't work right now. Ask an Admin to fix it.",
             $"Check HomePort's redirect address in {provider}, and that the app may use the authorization code flow. HomePort's log has the error.",
-            StopsEverybody: true),
+            OidcErrorKind.SetUp),
         _ => new(
             $"Signing in with {provider} ended with an error HomePort doesn't know. Try again, and if it happens again, ask an Admin.",
             "HomePort's log has the error.",
-            StopsEverybody: true),
+            OidcErrorKind.SetUp),
     };
 
     /// <summary>What a provider sent, for the log: an address can hold anything, so it's one short line without characters that change how it reads.</summary>

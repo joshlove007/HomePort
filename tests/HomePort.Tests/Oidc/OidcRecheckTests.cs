@@ -196,17 +196,35 @@ public sealed class OidcRecheckTests : IDisposable
     [InlineData(HttpStatusCode.InternalServerError, "<html>oops</html>")]
     [InlineData(HttpStatusCode.OK, "<html>Down for maintenance</html>")]
     [InlineData(HttpStatusCode.TooManyRequests, """{"error":"slow_down"}""")]
+    [InlineData(HttpStatusCode.InternalServerError, """{"error":"invalid_grant"}""")]
+    // No verdict in it.
+    [InlineData(HttpStatusCode.BadRequest, "{}")]
+    [InlineData(HttpStatusCode.BadRequest, "")]
+    [InlineData(HttpStatusCode.BadRequest, "null")]
+    [InlineData(HttpStatusCode.BadRequest, "[]")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":400}""")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"code":"invalid_grant"}}""")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":""}""")]
+    [InlineData(HttpStatusCode.NotFound, "<html>No such page</html>")]
+    [InlineData(HttpStatusCode.OK, "{}")]
     public async Task A_token_endpoint_in_trouble_keeps_the_session(HttpStatusCode status, string body)
     {
         using var client = await SignedInAsync(recheckHours: 4);
+        var before = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().SingleAsync(Ct));
         _test.Time.Offset = TimeSpan.FromHours(5);
 
         var authorize = await StartRecheckAsync(client, "/account/security");
         _test.Idp.TokenError = (status, body);
         using var back = await CallbackAsync(client, authorize, $"code={_test.Idp.Approve(authorize)}");
+        _test.Time.Offset += OidcRecheck.RetryAfter;
+        using var later = await NavigateAsync(client, "/account/security");
 
         Assert.Equal("/account/security", back.Headers.Location!.OriginalString);
-        Assert.False((await _test.WithDbAsync(db => db.Sessions.SingleAsync(Ct))).Revoked);
+        // It goes on as when the provider can't be reached: asked again soon, and not a minute longer than it had.
+        var after = await _test.WithDbAsync(db => db.Sessions.AsNoTracking().SingleAsync(Ct));
+        Assert.False(after.Revoked);
+        Assert.Equal((before.ProviderCheckedAt, before.Expires), (after.ProviderCheckedAt, after.Expires));
+        Assert.Equal(HttpStatusCode.Redirect, later.StatusCode);
     }
 
     [Fact]
