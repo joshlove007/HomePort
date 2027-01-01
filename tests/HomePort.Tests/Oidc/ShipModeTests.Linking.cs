@@ -16,6 +16,30 @@ public sealed partial class ShipModeTests
 {
     private const string LinkPage = "/account/security?signin=link&provider=ship";
 
+    /// <summary>Everything in the profile's form is SHIP's or takes a HomePort password, so there's no form, and a name stands there once.</summary>
+    [Fact]
+    public async Task The_profile_has_no_form_for_somebody_from_ship()
+    {
+        var page = new Uri("/account", UriKind.Relative);
+        var user = await _test.AddUserAsync("alex", GroupLevels.User, change: u => (u.DisplayName, u.Email, u.PrincipalName, u.OtherEmails) = ("Alex Baker", "alex@example.com", "alex@corp.example", "alex.home@example.test"));
+        using var client = await _test.SignedInClientAsync(user);
+        await SetAsync(on: false);
+        var before = await client.GetStringAsync(page, Ct);
+        Assert.Contains("id=\"profile-other-emails\"", before, StringComparison.Ordinal);
+
+        await SetAsync(on: true);
+        var html = await client.GetStringAsync(page, Ct);
+        Assert.DoesNotContain("profile-details", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"profile-name\"", html, StringComparison.Ordinal);
+        Assert.Contains("alex@example.com", html, StringComparison.Ordinal);
+
+        // A page that was still open from before changes nothing.
+        using var saved = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, before, "profile-details", ("DisplayName", "Somebody"), ("PrincipalName", ""), ("OtherEmails", ""));
+        Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+        var after = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id, Ct));
+        Assert.Equal(("Alex Baker", "alex@corp.example", "alex.home@example.test"), (after.DisplayName, after.PrincipalName, after.OtherEmails));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -225,6 +249,7 @@ public sealed partial class ShipModeTests
         // Without anybody, SHIP's answer isn't taken.
         Ship.Person("robin");
         await StartAsync(p => p.TrustProviderTwoFactor = false);
+        _test.Idp.Others.Add(OtherShip);
         await _test.ConfigureAsync("keycloak", provider: p => p.DiscoveryUrl = OtherShip + "/.well-known/openid-configuration");
     }
 

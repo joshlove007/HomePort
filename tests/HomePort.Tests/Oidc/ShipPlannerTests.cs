@@ -175,6 +175,21 @@ public sealed class ShipPlannerTests : IDisposable
         Assert.Equal("new299", Assert.Single(ShipPreview.Search(sections[^1].Rows, " NEW299 ")).Name);
     }
 
+    [Fact]
+    public void People_nothing_changes_for_come_last_and_folded_after_whoever_stays()
+    {
+        var root = _ship.Person("zoe", email: "zoe@example.com");
+        var admins = _ship.Group("Admins", [root]);
+        for (var i = 0; i < 55; i++)
+        {
+            _ship.Person($"other{i:00}", email: $"other{i:00}@example.com");
+        }
+
+        var sections = ShipPreview.Sections(Plan([Link(GroupLevels.Admin, admins)], Account(1, "zoe", GroupLevels.Admin, root)));
+
+        Assert.Equal([("Keeps the same level", 1, false), ("Not in a linked group, so no account", 55, true)], sections.Select(s => (s.Title, s.Rows.Count, s.Quiet)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

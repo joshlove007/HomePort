@@ -61,6 +61,12 @@ public sealed class OidcConnectionChangeTests : IDisposable
         }
 
         Assert.False(await CountedAsync(what));
+        if (IsAskedWhoItIs(what, during))
+        {
+            Assert.Equal(CantConfirm, answer.Headers.Location!.OriginalString);
+            return;
+        }
+
         await RefusedAsync(what, answer);
     }
 
@@ -75,8 +81,20 @@ public sealed class OidcConnectionChangeTests : IDisposable
         using var linked = what == Link ? await AccountLinkTests.SaveAsync(_client!, answer.Headers.Location!) : null;
 
         Assert.True(changed());
+        if (IsAskedWhoItIs(what, during))
+        {
+            Assert.Equal(CantConfirm, answer.Headers.Location!.OriginalString);
+            return;
+        }
+
         Assert.True(await CountedAsync(what));
     }
+
+    private const string CantConfirm = "/account/security?confirm=unavailable";
+
+    // Confirming reads the document first to see whether it's still the link's provider (StepUp), and any save since the
+    // session began, of a name too, means it can't confirm anything in this session.
+    private static bool IsAskedWhoItIs(string what, string during) => what == Confirm && during == "/.well-known/openid-configuration";
 
     /// <summary>The old provider turns HomePort away, because it has been taken out there already, say.</summary>
     [Theory]

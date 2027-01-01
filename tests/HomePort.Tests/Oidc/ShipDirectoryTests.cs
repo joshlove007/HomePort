@@ -246,7 +246,7 @@ public sealed class ShipDirectoryTests : IDisposable
         var caller = await CallerAsync(root);
         var before = await AccountsAsync();
 
-        var (snapshot, issuer, problem) = await ShipDirectoryAdmin.ReadShipAsync(_test.Scopes, caller, Ct);
+        var (snapshot, issuer, problem, _) = await ShipDirectoryAdmin.ReadShipAsync(_test.Scopes, caller, Ct);
         Assert.Null(problem);
         var local = await LocalAsync(issuer!);
         var plan = ShipPlanner.Plan(snapshot!, ShipDirectoryAdmin.Draft(new(), [new(GroupLevels.Admin, admins)], snapshot!), local.Accounts);
@@ -408,10 +408,26 @@ public sealed class ShipDirectoryTests : IDisposable
     {
         var caller = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
 
-        var (snapshot, _, problem) = await ShipDirectoryAdmin.ReadShipAsync(_test.Scopes, caller, Ct);
+        var (snapshot, _, problem, failure) = await ShipDirectoryAdmin.ReadShipAsync(_test.Scopes, caller, Ct);
 
         Assert.Null(snapshot);
+        Assert.Null(failure);
         Assert.Contains("Set up SHIP sign-in first", problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>The page calls that the next step, not a problem.</summary>
+    [Fact]
+    public async Task Reading_tells_when_ship_doesnt_share_its_people_yet()
+    {
+        await _test.ConfigureAsync(OidcPresets.Ship);
+        var caller = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        _test.Ship.Instead = request => request.RequestUri!.AbsolutePath == "/oidc/token" ? null : FakeShipFeed.Json(new { error = "forbidden" }, HttpStatusCode.Forbidden);
+
+        var (snapshot, _, problem, failure) = await ShipDirectoryAdmin.ReadShipAsync(_test.Scopes, caller, Ct);
+
+        Assert.Null(snapshot);
+        Assert.Equal(ShipFeedFailure.NotShared, failure);
+        Assert.Contains("Directory feed", problem, StringComparison.Ordinal);
     }
 
     [Fact]

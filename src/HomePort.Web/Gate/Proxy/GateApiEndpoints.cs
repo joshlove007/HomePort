@@ -380,7 +380,7 @@ internal static class GateApiEndpoints
             return new(null, null, headers);
         }
 
-        var opening = await GateAdmin.OpeningAsync(db, app!);
+        var opening = GateAdmin.Opening(db, app!);
         if (await GateAdmin.ConfirmAsync(db, app!, opening, (group, token) => call.ConfirmAsync(group, token), cancellationToken) is { } unconfirmed)
         {
             return new(null, null, unconfirmed);
@@ -389,9 +389,9 @@ internal static class GateApiEndpoints
         await db.SaveChangesAsync(cancellationToken);
         await GateHeaderRules.SaveSecretsAsync(call.Services.GetRequiredService<SecretStore>(), form.NewHeaderSecrets, cancellationToken);
         AdminAudit.Add(call, "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
-        if (opening is not null)
+        foreach (var (action, detail) in opening?.Entries ?? [])
         {
-            AdminAudit.Add(call, opening.Action, opening.Detail(app));
+            AdminAudit.Add(call, action, detail(app));
         }
 
         await db.SaveChangesAsync(cancellationToken);

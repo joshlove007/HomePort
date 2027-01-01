@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(process.env.DOCK_UI_JS, 'utf8');
 
-const setup = ({ sections, icons, live } = {}) => {
+const setup = ({ sections, icons, live, title } = {}) => {
   let now = 100000;
   class Clock extends Date { static now() { return now; } }
   class Element {
@@ -46,7 +46,7 @@ const setup = ({ sections, icons, live } = {}) => {
     nav.querySelectorAll = selector => selector.startsWith('.hp-dock-badge') ? find.call(nav, selector) : nav.all(selector.slice(1));
   }
   document.querySelector = selector => selector === '[data-hp-dock-nav]' ? nav : selector === '[data-hp-shell]' ? {} : selector === '.hp-portal' ? { dataset: {} } : null;
-  document.querySelectorAll = selector => selector === '.hp-pane[data-dock-origin]' ? [pane] : selector === 'a[data-hp-tab]' ? [link] : [];
+  document.querySelectorAll = selector => selector === '.hp-pane[data-dock-origin]' ? [pane] : selector === 'a[data-hp-tab]' ? [link] : selector === '[data-hp-header-title]' && title ? [title] : [];
   document.getElementById = () => null;
   document.createElement = () => new Element();
   const calls = [];
@@ -167,4 +167,22 @@ test("on a phone the app's name opens its sections, and says so to a screen read
   const { nav } = setup({ sections: [home] });
   const narrow = nav.all('hp-dock-summary-narrow')[0];
   assert.equal(narrow.children.map(child => child.textContent).join(''), 'Rigging sections');
+});
+
+test("the header says the page's name without its area, and nothing when the sections say it", () => {
+  const heading = { textContent: 'Rigging', children: [], querySelector() { return this.children[0] ?? null; }, append(crumb) { crumb.remove = () => { this.children = []; }; this.children = [crumb]; } };
+  const h = setup({ sections: [home, people], live: { items: [home, people], current: 'people' }, title: heading });
+  h.pane.dataset.dockGrants = 'navigate sections';
+  h.state.granted = ['navigate', 'sections'];
+  const shown = title => {
+    h.state.location = { path: '/x', title };
+    h.event('location');
+    return heading.children[0]?.textContent ?? null;
+  };
+
+  assert.equal(shown('Ann Lee \u00b7 Directory and people'), ' \u203a Ann Lee');
+  assert.equal(shown('Ann Lee'), ' \u203a Ann Lee');
+  assert.equal(shown('People \u00b7 Directory'), null);
+  assert.equal(shown('Rigging \u00b7 Directory'), null);
+  assert.equal(shown(null), null);
 });

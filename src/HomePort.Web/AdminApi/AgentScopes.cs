@@ -39,6 +39,14 @@ internal static class AgentScopes
     public const string CertificatesWrite = "certificates:write";
 
     /// <summary>
+    /// Changing how people sign in (<c>/settings/sign-in</c>, <c>/directory</c>, <c>/directory-groups</c>,
+    /// <c>/single-sign-on</c>, <c>/recovery</c>). Only on a script's token, put there by the Admin it's for on the API tokens
+    /// pages, confirming it's them, and it only works while that Admin has a second step
+    /// (<see cref="Auth.StepUp.SecondStepAsync"/>). What an Admin confirms on the pages takes <see cref="AdminHigh"/> too.
+    /// </summary>
+    public const string SigninWrite = "signin:write";
+
+    /// <summary>
     /// The interim scope for High-risk changes until plans can be approved: only an Admin confirming with a two-factor
     /// code can put it on a token, for at most <see cref="HighMaxLifetime"/>, and never a token or the setup call.
     /// </summary>
@@ -66,6 +74,7 @@ internal static class AgentScopes
         (Backups, "Make, list and download database backups and exports."),
         (CertificatesRead, "Read HomePort's certificates: names, dates, issuer and state. Never a private key."),
         (CertificatesWrite, "Get certificates for HomePort and remove its own, for Rigging's service token only. HomePort makes the keys and never gives them out; you confirm it's you."),
+        (SigninWrite, "Change how people sign in: the sign-in page, the directory, single sign-on, recovery and sign-up. Nearly all of it needs admin:high too. For a script's token only; you confirm it's you."),
         (LogbookWrite, "Send signed Logbook events, for Rigging's or SHIP's service token only, and on its own."),
         (AdminHigh, "High-risk changes (sign-in, Admins, the gate's doors) without a plan approval. At most 24 hours; you confirm it's you."),
     ];

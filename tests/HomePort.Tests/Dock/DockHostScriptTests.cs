@@ -33,6 +33,10 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task Only_what_a_person_does_is_passed_on() => RunAsync("activity.test.mjs", "ACTIVITY_JS", "activity.js");
 
+    /// <summary>The times on the account pages, in a time zone where the day differs from UTC's.</summary>
+    [Fact]
+    public Task Times_on_the_account_pages_are_the_readers_own() => RunAsync("account.test.mjs", "ACCOUNT_JS", "account.js");
+
     /// <summary>The search (QuickSwitcher.razor) and a window that's open on top of the page.</summary>
     [Fact]
     public Task The_search_passes_its_tests() => RunAsync("palette.test.mjs", "PALETTE_JS", "palette.js");
