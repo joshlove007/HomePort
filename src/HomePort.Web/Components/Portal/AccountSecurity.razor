@@ -38,9 +38,9 @@
            the change happens right here, typed into the app's own page, which HomePort can't read. *@
         <section class="hp-account-card" id="password" aria-labelledby="security-password">
             <div class="hp-account-card-head">
-                <h2 id="security-password">Password and sign-in</h2>
+                <h2 id="security-password">@(_ship is null ? $"Password and sign-in in {surface.TabName}" : "Password and sign-in")</h2>
             </div>
-            <DockSurfaceFrame View="surface" Title="Password and sign-in security">
+            <DockSurfaceFrame View="surface" Title="@(_ship is null ? $"Password and sign-in in {surface.TabName}" : "Password and sign-in security")">
                 <Meanwhile>
                     <DockWaiting Text="Getting your password and sign-in details…" />
                 </Meanwhile>

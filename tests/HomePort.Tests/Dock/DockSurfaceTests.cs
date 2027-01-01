@@ -101,6 +101,8 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
         Assert.Contains("<h1>Profile</h1>", docked, StringComparison.Ordinal);
         Assert.DoesNotContain("class=\"hp-profile-avatar\"", docked, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"profile-name\"", docked, StringComparison.Ordinal);
+        // HomePort doesn't follow this app, so its account is another one, and the page says whose it is.
+        Assert.Matches("<h2 id=\"profile-directory\">Your details in [^<]+</h2>", docked);
 
         await DockAsync(GroupLevels.User, "");
         var local = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Ct);
@@ -118,6 +120,7 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
         Assert.Contains("data-dock-surface=\"account.security\"", docked, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"security-2fa\"", docked, StringComparison.Ordinal);
         Assert.DoesNotContain("Set up two-factor sign-in", docked, StringComparison.Ordinal);
+        Assert.Matches("<h2 id=\"security-password\">Password and sign-in in [^<]+</h2>", docked);
         Assert.Contains("Manage HomePort's separate password sign-in factor", docked, StringComparison.Ordinal);
 
         var manage = await client.GetStringAsync(new Uri("/account/security?homeport-2fa=1", UriKind.Relative), Ct);

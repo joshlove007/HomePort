@@ -78,7 +78,7 @@
         <MudTh>Last active</MudTh>
         @if (_status is { } status)
         {
-            <MudTh>Status</MudTh>
+            <MudTh>@StatusTitle(status)</MudTh>
         }
         <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
     </HeaderContent>
@@ -156,9 +156,9 @@
                 <span class="mud-text-secondary">Never signed in</span>
             }
         </MudTd>
-        @if (_status is not null)
+        @if (_status is { } rowStatus)
         {
-            <MudTd DataLabel="Status"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)"></span></MudTd>
+            <MudTd DataLabel="@StatusTitle(rowStatus)"><span class="hp-dock-status" data-hp-dock-status-id="@(StatusId(context) ?? string.Empty)"></span></MudTd>
         }
         <MudTd Class="hp-access-actions">
             @* Clicks here are the buttons' own, not the row's. *@
@@ -305,14 +305,21 @@
                             <text>Never</text>
                         }
                     </dd>
+                    @* HomePort's own, which SHIP's card knows nothing about. The row's menu takes them away. *@
+                    @if (row.Facts.Blocked || row.Facts.Locked)
+                    {
+                        <dt>In HomePort</dt>
+                        <dd>@(row.Facts.Blocked ? "Disabled" : "Locked")</dd>
+                    }
                 </dl>
             </div>
         </div>;
 
+    // What SHIP's card is about to say itself.
     private string? Standing(UserRow row) =>
-        row.User.Disabled ? _blocked.TryGetValue(row.User.Id, out var reason) ? ShipMode.Shown(reason) : "Disabled"
+        _blocked.TryGetValue(row.User.Id, out var reason) ? ShipMode.Shown(reason)
         : row.Ship is { Enabled: false } ? "Disabled"
-        : row.User.Locked || row.Ship is { Locked: true } ? "Locked"
+        : row.Ship is { Locked: true } ? "Locked"
         : null;
 
     private sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu, ShipPersonRow? Ship)
@@ -349,6 +356,9 @@
     // A docked app granted status, and whether HomePort's directory ids are objectGUIDs (Active Directory) it can ask about.
     private DockStatusSource? _status;
     private bool _objectGuids;
+
+    // An app HomePort doesn't follow has accounts of its own, so its name stays.
+    private string StatusTitle(DockStatusSource status) => _following ? "Status" : $"Status in {status.TabName}";
 
     private string? StatusId(UserRow row) => _access.SeesDirectory ? row.Ship?.Id.ToString("D") : StatusId(row.User);
 
@@ -427,7 +437,10 @@
                 CanMakeLocal: !_following && (user.AuthSource == DirectoryIdentity.Provider || links.Any(l => l.Provider == DirectoryIdentity.Provider)),
                 HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)),
                 FollowsShip: _following && !user.IsLocalAccount,
-                IsAdmin: user.GroupId <= GroupLevels.CoAdmin);
+                IsAdmin: user.GroupId <= GroupLevels.CoAdmin,
+                Locked: user.Locked,
+                // Not for who SHIP gives no access: that only changes there.
+                Blocked: user.Disabled && !_blocked.ContainsKey(user.Id));
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
             {
@@ -481,6 +494,8 @@
     private ShipLink? NewInShip => _shipAdmin ? _ship?.NewUser("users") : null;
 
     private ShipLink? EditInShip(UserRow row) => _shipAdmin ? _ship?.User(row.Ship?.Id, "users") : null;
+
+    private UserRow? ShipRow(User user) => _rows.FirstOrDefault(r => r.User.Id == user.Id && r.Ship is not null);
 
     private static IEnumerable<(string Label, string Icon)> ShipActions(ShipPersonRow person)
     {
@@ -599,6 +614,8 @@
     private Task RunAsync(UserRow row, UserMenuItem item) => UserMenu.RunAsync(item, AskAsync, () => item.Action switch
     {
         UserAction.ResetPassword => ResetPasswordAsync(row.User),
+        UserAction.Unlock => LetInAsync(row.User, form => form.Locked = false, $"Unlocked {row.User.Username}"),
+        UserAction.Unblock => LetInAsync(row.User, form => form.Disabled = false, $"Enabled {row.User.Username}"),
         UserAction.SignOutEverywhere => SignOutEverywhereAsync(row.User),
         UserAction.ResetTwoFactor => ResetTwoFactorAsync(row.User),
         UserAction.LinkDirectory => LinkDirectoryAsync(row.User),
@@ -633,6 +650,8 @@
             { d => d.Groups, _groups },
             { d => d.Managed, managed },
             { d => d.LevelFromShip, _following && user is { IsLocalAccount: false } },
+            { d => d.ShipLocked, user is not null && ShipRow(user) is { Ship.Locked: true } },
+            { d => d.ShipUnlock, user is not null && ShipRow(user) is { } inShip ? EditInShip(inShip) : null },
             { d => d.BlockedReason, user is null ? null : _blocked.GetValueOrDefault(user.Id) },
             { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
@@ -649,6 +668,22 @@
         ChangeInScopeAsync(async (services, caller) =>
             await UserFormSave.GuardAsync(services, caller, id, form, () =>
                 UserFormSave.UpdateAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, id, form, Time, CancellationToken.None), CancellationToken.None), "Saved");
+
+    // Everything else as it is now, not as the list last read it.
+    private Task<AdminError?> LetInAsync(User user, Action<UserForm> change, string done) =>
+        ChangeInScopeAsync(async (services, caller) =>
+        {
+            var db = services.GetRequiredService<HomePortDb>();
+            if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == user.Id) is not { } now)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+            }
+
+            var form = UserForm.From(now);
+            change(form);
+            return await UserFormSave.GuardAsync(services, caller, user.Id, form, () =>
+                UserFormSave.UpdateAsync(db, services.GetRequiredService<HomePort.Web.Mail.MailOutbox>(), caller, user.Id, form, Time, CancellationToken.None), CancellationToken.None);
+        }, done);
 
     private async Task ResetPasswordAsync(User user)
     {

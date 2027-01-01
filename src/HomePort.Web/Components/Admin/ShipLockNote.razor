@@ -1,0 +1,20 @@
+@using HomePort.Web.Dock
+
+@* In HomePort's own dialog for somebody SHIP has locked: the dialog's switch is HomePort's lock, so this says where the other one is. *@
+<MudText Typo="Typo.body2" role="note">
+    Locked in SHIP, so they can't sign in.
+    @if (Unlock is not null)
+    {
+        <a href="@Unlock.Href" target="@Unlock.Target" rel="@Unlock.Rel" data-enhance-nav="false">Unlock them there</a>
+    }
+    else
+    {
+        <text>Somebody with admin rights in SHIP has to unlock them there.</text>
+    }
+</MudText>
+
+@code {
+    /// <summary>SHIP's page for them, for whoever may unlock them there.</summary>
+    [Parameter]
+    public ShipLink? Unlock { get; set; }
+}
