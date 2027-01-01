@@ -30,8 +30,12 @@ public sealed class BackgroundRoundTests
     [Fact]
     public async Task An_exception_out_of_a_background_service_stops_HomePort()
     {
-        var factory = new HomePortFactory { TestServices = services => services.AddHostedService<Broken>() };
+        // It only breaks once the test has what it needs: a host that has stopped may be gone before it's asked for anything.
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory = new HomePortFactory { TestServices = services => services.AddHostedService(_ => new Broken(ready.Task)) };
         var stopping = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        Assert.False(stopping.IsCancellationRequested);
+        ready.SetResult();
         await Task.Delay(Timeout.Infinite, stopping).WaitAsync(TimeSpan.FromSeconds(30), Ct).ContinueWith(_ => { }, TaskScheduler.Default);
         Assert.True(stopping.IsCancellationRequested);
 
@@ -195,11 +199,11 @@ public sealed class BackgroundRoundTests
         await log.StopAsync(Ct);
     }
 
-    private sealed class Broken : BackgroundService
+    private sealed class Broken(Task ready) : BackgroundService
     {
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            await Task.Yield();
+            await ready.WaitAsync(stoppingToken);
             throw new InvalidOperationException("broken");
         }
     }
