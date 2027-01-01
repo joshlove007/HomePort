@@ -468,7 +468,7 @@ internal static partial class ShipSwitch
 
             if (account.BeforeUsername is { } oldName && oldName != user.Username)
             {
-                if (await UserIdentity.TakenByAsync(db, oldName, user.Id, cancellationToken) is not null)
+                if (await AccountLookup.TakenByAsync(db, oldName, user.Id, cancellationToken) is not null)
                 {
                     what.Add($"keeps this user name, because somebody else has \"{oldName}\" now");
                 }
@@ -487,7 +487,7 @@ internal static partial class ShipSwitch
 
             if (account.BeforeEmail != user.Email)
             {
-                if (account.BeforeEmail is { } oldEmail && await UserIdentity.TakenByAsync(db, oldEmail, user.Id, cancellationToken) is not null)
+                if (account.BeforeEmail is { } oldEmail && await AccountLookup.TakenByAsync(db, oldEmail, user.Id, cancellationToken) is not null)
                 {
                     what.Add("keeps this email address, because somebody else has the old one now");
                 }

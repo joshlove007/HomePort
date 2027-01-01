@@ -5,7 +5,7 @@ internal static class HomePortClaims
 {
     public const string UserId = "homeport:uid";
 
-    /// <summary>The <see cref="Data.Session"/> row id; the cookie is only valid while that row is.</summary>
+    /// <summary>The <see cref="Session"/> row id; the cookie is only valid while that row is.</summary>
     public const string SessionId = "homeport:sid";
 
     /// <summary>The user's group level, refreshed from the database on every request.</summary>

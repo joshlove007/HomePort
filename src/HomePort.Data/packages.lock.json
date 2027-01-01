@@ -258,6 +258,12 @@
           "System.Composition.Hosting": "10.0.1",
           "System.Composition.Runtime": "10.0.1"
         }
+      },
+      "ownwaters.identity": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )"
+        }
       }
     }
   }

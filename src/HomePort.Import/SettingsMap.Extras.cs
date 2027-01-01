@@ -59,7 +59,7 @@ public static partial class SettingsMap
         new("monitorr", "homepageMonitorrEnabled", "homepageMonitorrAuth", new OrderKey("homepageOrderMonitorr", 22)),
         // Organizr has no group key for PromPage (its route only checks the switch, so everyone sees it); this one is
         // HomePort's, and a left-out key means everyone, as in Organizr.
-        new("prompage", "homepagePromPageEnabled", "homepagePromPageAuth", new OrderKey("homepageOrderPromPage", 45)) { DefaultGroupId = HomePort.Data.GroupLevels.Guest },
-        new("donate", "homepageDonateEnabled", "homepageDonateAuth", new OrderKey("homepageOrderDonate", 41)) { DefaultGroupId = HomePort.Data.GroupLevels.Guest },
+        new("prompage", "homepagePromPageEnabled", "homepagePromPageAuth", new OrderKey("homepageOrderPromPage", 45)) { DefaultGroupId = OwnWaters.Identity.GroupLevels.Guest },
+        new("donate", "homepageDonateEnabled", "homepageDonateAuth", new OrderKey("homepageOrderDonate", 41)) { DefaultGroupId = OwnWaters.Identity.GroupLevels.Guest },
     ];
 }

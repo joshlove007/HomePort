@@ -508,6 +508,37 @@ public sealed class ConfigTrustTests(HomePortFactory factory) : IClassFixture<Ho
         }, Cancel);
     }
 
+    [Fact]
+    public async Task The_provider_the_sign_in_page_goes_straight_to_keeps_its_secret()
+    {
+        var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
+        {
+            ["oidcEnabled"] = true, ["oidcEntraEnabled"] = true, ["oidcEntraTenantId"] = "contoso.example", ["oidcEntraClientId"] = "homeport", ["oidcEntraClientSecret"] = "synthetic-client",
+            ["oidcAutoRedirect"] = true, ["oidcAutoRedirectProvider"] = "entra",
+        })).AssertSuccess("Config items updated");
+
+        var refused = await PutAsync(admin, "oidcEntraClientSecret", string.Empty);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.Status);
+        Assert.Contains("goes straight to", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("synthetic-client", await SecretAsync("oidc.entra.clientSecret"));
+        (await PutAsync(admin, "oidcAutoRedirect", false)).AssertSuccess("Config items updated");
+        (await PutAsync(admin, "oidcEntraClientSecret", string.Empty)).AssertSuccess("Config items updated");
+
+        // Read from a file that isn't there, also for a provider the same change switches on.
+        await _factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var entra = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("entra"), Cancel);
+            (entra.Enabled, entra.ClientSecretFile) = (false, SecretStore.FileReferencePrefix + Path.Combine(_factory.SecretFilesPath, "not-there-" + Guid.NewGuid().ToString("N")));
+            await store.SaveAsync(OidcProviderSettings.SectionFor("entra"), entra, Cancel);
+        });
+        var unread = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["oidcEntraEnabled"] = true, ["oidcAutoRedirect"] = true });
+        Assert.Equal(HttpStatusCode.Conflict, unread.Status);
+        Assert.Contains("goes straight to", unread.Message, StringComparison.Ordinal);
+    }
+
     private async Task<(bool, bool, bool, string)> TrustAsync(string section)
     {
         await using var scope = _factory.Services.CreateAsyncScope();

@@ -76,7 +76,7 @@ internal static class DirectoryGroupPreview
         // The account and directory name a password sign-in with this name reaches (PasswordSignIn.CheckPasswordAsync): a
         // principal name or address finds its account, and the directory is asked about that account's own user name.
         var typed = PasswordSignIn.NormalizeUsername(name);
-        var local = await UserIdentity.FindForSignInAsync(db, typed, cancellationToken);
+        var local = await AccountLookup.FindForSignInAsync(db, typed, cancellationToken);
         var loginName = local is null ? typed : PasswordSignIn.NormalizeUsername(local.Username);
 
         var settings = draft ?? ldap.Groups;

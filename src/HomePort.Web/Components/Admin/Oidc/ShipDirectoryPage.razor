@@ -11,8 +11,6 @@
 @inject NavigationManager Navigation
 
 <PageTitle>Users and groups from SHIP · Admin · HomePort</PageTitle>
-@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
-<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 <AdminPageShell Parent="/admin/oidc" Title="Users and groups from SHIP" Wide="true"
                 Description="@(_stored.On ? "People and groups are managed in SHIP, and HomePort follows." : "Manage people and groups in SHIP, and HomePort follows. Nothing changes before you turn it on.")"
@@ -143,9 +141,10 @@
                             <MudCardContent>
                                 @if (section.Quiet)
                                 {
-                                    @* A search opens it, or it would seem to have found nobody. *@
-                                    <details class="hp-ship-rest" open="@(!string.IsNullOrWhiteSpace(_search))">
-                                        <summary><MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="d-inline">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText></summary>
+                                    @* A search opens it, or it would seem to have found nobody. The click is handled here (Enter and
+                                       Space click too), because a section the browser folds itself stays folded for the next search. *@
+                                    <details class="hp-ship-rest" open="@_folds.IsOpen(section.Title, rows.Count)">
+                                        <summary @onclick="() => _folds.Toggle(section.Title)" @onclick:preventDefault="true"><MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="d-inline">@section.Title (@(rows.Count == section.Rows.Count ? $"{rows.Count}" : $"{rows.Count} of {section.Rows.Count}"))</MudText></summary>
                                         @SectionRows(section, rows, page, pages)
                                     </details>
                                 }
@@ -206,6 +205,7 @@
     private List<ShipPreviewSection> _sections = [];
     private readonly Dictionary<string, int> _pages = [];
     private string? _search;
+    private readonly SearchFolds _folds = new();
     private Dictionary<int, List<ShipNestedGroup>> _missing = [];
     private string? _problem;
     private ShipFeedFailure? _failure;
@@ -406,6 +406,7 @@
     private void Search(string? text)
     {
         _search = text;
+        _folds.Search(text);
         _pages.Clear();
     }
 

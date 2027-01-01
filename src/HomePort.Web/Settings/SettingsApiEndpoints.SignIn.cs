@@ -219,7 +219,7 @@ internal static partial class SettingsApiEndpoints
     private static void MapSignIn(RouteGroupBuilder settings)
     {
         MapSignIn<SignInArea, SignInChange>(settings, "sign-in", "the sign-in page, sessions and lockouts (High risk to change, except what the page says)",
-            ReadSignInAsync, SaveSignInAsync, "changing how sign-in and sessions work", saved: ReloadGateAsync);
+            ReadSignInAsync, SaveSignInAsync, readsFiles: true, "changing how sign-in and sessions work", saved: ReloadGateAsync);
         MapSignIn<DirectoryArea, DirectoryChange>(settings, "directory", "the directory (LDAP) HomePort checks passwords with (High risk to change)",
             ReadDirectoryAsync, SaveDirectoryAsync, "changing the directory", ["bindPassword"], ReloadGateAsync);
         MapSignIn<DirectoryGroupsArea, DirectoryGroupsChange>(settings, "directory-groups", "which groups people get from the directory (High risk where it gives admin rights or lets more people in)",
@@ -231,13 +231,26 @@ internal static partial class SettingsApiEndpoints
     private static void MapSignIn<T, TBody>(RouteGroupBuilder settings, string area, string what, Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save,
         string confirms, string[]? secrets = null, Func<AdminCall, CancellationToken, Task>? saved = null)
         where T : class
+        where TBody : class, T, IConfirmed =>
+        MapSignIn<T, TBody>(settings, area, what, read, (_, call, before, next, body, cancel) => save(call, before, next, body, cancel), readsFiles: false, confirms, secrets, saved);
+
+    private delegate Task<AdminError?> SaveWithFiles<in T, in TBody>(SecretFiles files, AdminCall call, T before, T next, TBody body, CancellationToken cancellationToken);
+
+    /// <param name="readsFiles">Reads the providers' secret files before the write lock, for a change that may send people to one.</param>
+    private static void MapSignIn<T, TBody>(RouteGroupBuilder settings, string area, string what, Func<AdminCall, CancellationToken, Task<T>> read, SaveWithFiles<T, TBody> save, bool readsFiles,
+        string confirms, string[]? secrets = null, Func<AdminCall, CancellationToken, Task>? saved = null)
+        where T : class
         where TBody : class, T, IConfirmed
     {
         var rules = new Rules(AgentScopes.SigninWrite, confirms, secrets ?? [], saved);
         DescribeGet<T>(settings.MapGet("/" + area, (AdminCall call, CancellationToken cancellationToken) => GetAsync(call, read, cancellationToken)), area, what, GroupLevels.Admin);
         DescribePatch<T, TBody>(settings.MapPatch("/" + area,
             (AdminCall call, HttpRequest request, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken) =>
-                PatchAsync(call, request, ifMatch, area, read, save, rules, cancellationToken)), area, what, rules.Write, GroupLevels.Admin);
+            {
+                var files = SecretFiles.UnknownCount;
+                return PatchAsync<T, TBody>(call, request, ifMatch, area, read, (caller, before, next, body, cancel) => save(files, caller, before, next, body, cancel), rules, cancellationToken,
+                    readsFiles ? async (_, _, cancel) => files = await SignInMethods.PrepareSaveAsync(call.Services, cancel) : null);
+            }), area, what, rules.Write, GroupLevels.Admin);
     }
 
     // Where the Organizr cookie goes decides which gated apps sign in with the handshake.
@@ -291,7 +304,7 @@ internal static partial class SettingsApiEndpoints
         };
     }
 
-    private static async Task<AdminError?> SaveSignInAsync(AdminCall call, SignInArea before, SignInArea next, SignInChange body, CancellationToken cancellationToken)
+    private static async Task<AdminError?> SaveSignInAsync(SecretFiles files, AdminCall call, SignInArea before, SignInArea next, SignInChange body, CancellationToken cancellationToken)
     {
         // Only what's different is checked, so an old value that isn't allowed any more doesn't block a change to something else.
         if ((next.Layout == before.Layout ? null : OneOf("layout", next.Layout, SigninSettings.LayoutClassic, SigninSettings.LayoutSsoFirst, SigninSettings.LayoutSsoOnly))
@@ -348,7 +361,7 @@ internal static partial class SettingsApiEndpoints
         signin.RetireLegacySessionCookie = next.RetireLegacySessionCookie;
         signin.ReturnHosts = hosts;
         var ldap = await store.GetCheckedAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        return await SigninSettingsAdmin.SaveAsync(call, signin, ldap, SecretStore.Masked, null, SigninSettingsPage.ReenterBindPassword, static _ => { }, cancellationToken);
+        return await SigninSettingsAdmin.SaveAsync(call, signin, ldap, SecretStore.Masked, null, SigninSettingsPage.ReenterBindPassword, static _ => { }, cancellationToken, files);
     }
 
     private static async Task<DirectoryArea> ReadDirectoryAsync(AdminCall call, CancellationToken cancellationToken)

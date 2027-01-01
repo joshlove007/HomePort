@@ -9,7 +9,7 @@ namespace HomePort.Web.Tabs;
 internal sealed record TabUrlContext(string Domain, string Username, string Email, string GroupName, int GroupId, string Komga)
 {
     /// <summary>The values for the caller of <paramref name="http"/>, given their user row (null for guests) and group name.</summary>
-    public static TabUrlContext For(HttpContext http, Data.User? user, string? groupName)
+    public static TabUrlContext For(HttpContext http, User? user, string? groupName)
     {
         var caller = Auth.CurrentUser.From(http);
         return new TabUrlContext(

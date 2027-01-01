@@ -69,7 +69,7 @@ internal static class ImportCli
             // still have moved this process's counter.
             if (command.Apply && exitCode == 0)
             {
-                await AccessGeneration.PublishAsync(app.Services, since, CancellationToken.None);
+                await AccessGeneration.PublishAsync(app.Services.GetRequiredService<IAccessGenerationStore>(), since, CancellationToken.None);
             }
 
             return exitCode;

@@ -1509,7 +1509,7 @@ public sealed class ForwardAuthSharedStampTests
         // What the admin command does in its own process: revoke in the database (this process's generation doesn't
         // move), then publish a new shared stamp.
         await factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
-        await factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
+        await factory.UpdateAsync(db => SharedAccessStamp.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
         // No clock moves: the very next decision sees it.
         var next = await CheckAsync();
 
@@ -1555,7 +1555,7 @@ public sealed class ForwardAuthSharedStampTests
         // journal mode and back, which reopens the version connection: its data_version starts counting again, from where
         // the one before started.
         await factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
-        await factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
+        await factory.UpdateAsync(db => SharedAccessStamp.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
@@ -1584,7 +1584,7 @@ public sealed class ForwardAuthSharedStampTests
 
         var first = Read();
         var again = Read();
-        await fixture.Factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
+        await fixture.Factory.UpdateAsync(db => SharedAccessStamp.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
         var afterWrite = Read();
 
         Assert.Equal(first, again);

@@ -133,8 +133,8 @@ internal static class PasswordRecovery
         // repeat an address and any number of accounts may list the same other one, so a few accounts may match; each is
         // handled on its own, and its email goes to its own addresses, whatever was typed. The accounts the text names
         // (user name, principal name, primary address) come first, so ones that only list it can't crowd them out.
-        var ids = await UserIdentity.HoldersAsync(db, identifier, MatchLimit, cancellationToken);
-        ids.AddRange(await UserIdentity.ListingAsync(db, identifier, ids, MatchLimit - ids.Count, cancellationToken));
+        var ids = await AccountLookup.HoldersAsync(db, identifier, MatchLimit, cancellationToken);
+        ids.AddRange(await AccountLookup.ListingAsync(db, identifier, ids, MatchLimit - ids.Count, cancellationToken));
         var found = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && !u.IsLocalAccount).ToListAsync(cancellationToken);
         var users = found.OrderBy(u => ids.IndexOf(u.Id)).ToList();
         if (users.Count == 0)

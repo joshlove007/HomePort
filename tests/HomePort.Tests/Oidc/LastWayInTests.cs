@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
 using Microsoft.EntityFrameworkCore;
@@ -75,6 +76,24 @@ public sealed class LastWayInTests : IDisposable
         // With a password somewhere it's theirs to choose.
         await _test.AddUserAsync("second", GroupLevels.Admin, change: u => u.PasswordHash = "x");
         Assert.Null(await ChangeAsync(admin, change));
+    }
+
+    /// <summary>The file may be back in a moment, and with it the only way in.</summary>
+    [Fact]
+    public async Task The_only_provider_an_admin_comes_through_stays_while_its_secret_file_cannot_be_read()
+    {
+        var admin = await OnlyByProviderAsync();
+        await ChangeStoredAsync(p => p.ClientSecretFile = SecretStore.FileReferencePrefix + Path.Combine(_test.SecretFilesPath, "away"));
+
+        Assert.Equal(SignInMethods.NoAdminLeft, await ChangeAsync(admin, "single sign-on off"));
+        Assert.Equal(SignInMethods.NoAdminLeft, await ChangeAsync(admin, "provider off"));
+        Assert.True((await SettingsAsync<OidcSettings>(OidcSettings.Section)).Enabled);
+        Assert.True((await SettingsAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider))).Enabled);
+
+        // It blocks nothing else.
+        Assert.Null(await SaveProviderAsync(admin, p => p.RecheckHours = 5));
+        Assert.Null(await SaveGlobalAsync(admin, s => s.AutoCreateUsers = !s.AutoCreateUsers));
+        Assert.Null(await SaveTextAsync(SigninSettings.LayoutSsoFirst, "Hello"));
     }
 
     [Theory]
@@ -169,6 +188,201 @@ public sealed class LastWayInTests : IDisposable
         var local = await _test.AddUserAsync("emergency", GroupLevels.Admin, change: u => (u.PasswordHash, u.IsLocalAccount, u.DirectorySignInDisabled) = ("x", true, true));
         await SetSecretAsync(PasswordSignIn.TotpSecretName(local.Id), Code);
         Assert.Null(await SavePageAsync(admin, ldap => ldap.Mode = LdapSettings.External));
+    }
+
+    [Theory]
+    [InlineData("redirect", "the sign-in page goes straight to Keycloak")]
+    [InlineData("SHIP", "HomePort takes its people from SHIP")]
+    [InlineData("only single sign-on", "the sign-in page only offers single sign-on")]
+    public async Task The_provider_people_are_sent_to_keeps_what_it_proves_itself_with(string sent, string why)
+    {
+        var admin = await WithAnotherWayInAsync();
+        await SendToProviderAsync(sent);
+
+        // Whether an Admin said it needs a secret or nobody did, it had one and sign-in used it.
+        foreach (var auth in new[] { OidcProviderSettings.AuthSecret, OidcProviderSettings.AuthNotChosen })
+        {
+            await ChangeStoredAsync(p => p.ClientAuth = auth);
+            Assert.StartsWith("Not saved: " + why, await SaveProviderAsync(admin, _ => { }, string.Empty), StringComparison.Ordinal);
+            Assert.Equal("synthetic-secret", await SecretAsync(OidcProviderSettings.SecretName(Provider)));
+        }
+
+        Assert.StartsWith("Not saved: " + why, await ChangeAsync(admin, "a secret file that isn't there"), StringComparison.Ordinal);
+
+        // Another name or a new secret is nobody's problem, and a public client needs none.
+        Assert.Null(await SaveProviderAsync(admin, p => p.RecheckHours = 5));
+        Assert.Null(await SaveProviderAsync(admin, p => p.ClientAuth = OidcProviderSettings.AuthSecret, "synthetic-other"));
+        Assert.Null(await SaveProviderAsync(admin, p => p.ClientAuth = OidcProviderSettings.AuthNone, string.Empty));
+        Assert.Null(await SecretAsync(OidcProviderSettings.SecretName(Provider)));
+        Assert.Null(await SaveProviderAsync(admin, p => p.RecheckHours = 6));
+    }
+
+    [Fact]
+    public async Task A_provider_nobody_is_sent_to_may_lose_its_secret()
+    {
+        var admin = await WithAnotherWayInAsync();
+        Assert.Null(await SaveProviderAsync(admin, _ => { }, string.Empty));
+
+        // It doesn't work now, and nobody needs it to for another change.
+        await SendToProviderAsync("redirect");
+        Assert.Null(await SaveProviderAsync(admin, p => p.RecheckHours = 5));
+    }
+
+    [Fact]
+    public async Task The_sign_in_page_isnt_sent_to_a_provider_that_doesnt_work()
+    {
+        var admin = await WithAnotherWayInAsync();
+
+        Assert.Contains("goes straight to Google", await SaveGlobalAsync(admin, s => (s.AutoRedirect, s.AutoRedirectProvider) = (true, "google")), StringComparison.Ordinal);
+        Assert.Null(await SaveGlobalAsync(admin, s => (s.AutoRedirect, s.AutoRedirectProvider) = (true, Provider)));
+        Assert.Contains("goes straight to Keycloak", await ChangeAsync(admin, "provider off"), StringComparison.Ordinal);
+
+        // All of single sign-on off shows the form, and without the redirect the provider is free again.
+        Assert.Null(await ChangeAsync(admin, "single sign-on off"));
+        Assert.Null(await SaveGlobalAsync(admin, s => (s.Enabled, s.AutoRedirect) = (true, false)));
+        Assert.Null(await ChangeAsync(admin, "no client secret"));
+    }
+
+    [Fact]
+    public async Task Only_single_sign_on_needs_one_provider_that_works()
+    {
+        var admin = await WithAnotherWayInAsync();
+        await SendToProviderAsync("only single sign-on");
+
+        // Another one does for it, and with none left the page shows its form.
+        await SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings
+        {
+            Enabled = true, ClientId = "homeport", DiscoveryUrl = FakeIdp.DiscoveryUrl, ClientAuth = OidcProviderSettings.AuthNone,
+        });
+        Assert.Null(await SaveProviderAsync(admin, _ => { }, string.Empty));
+        await SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings());
+        Assert.Null(await ChangeAsync(admin, "provider off"));
+        Assert.Contains("only offers single sign-on", await SaveProviderAsync(admin, p => p.Enabled = true), StringComparison.Ordinal);
+
+        // The layout itself, which a Co-Admin may choose too.
+        await SaveAsync(SigninSettings.Section, new SigninSettings { Layout = SigninSettings.LayoutClassic });
+        Assert.Null(await SaveProviderAsync(admin, p => p.Enabled = true));
+        Assert.Equal("signin.only-sso-depends", (await SaveTextAsync(SigninSettings.LayoutSsoOnly))?.Code);
+        Assert.Equal(SigninSettings.LayoutClassic, (await SettingsAsync<SigninSettings>(SigninSettings.Section)).Layout);
+        Assert.Null(await SaveTextAsync(SigninSettings.LayoutSsoFirst));
+        Assert.Equal(SigninSettings.LayoutSsoFirst, (await SettingsAsync<SigninSettings>(SigninSettings.Section)).Layout);
+    }
+
+    // As a Co-Admin saves the sign-in page.
+    private async Task<AdminError?> SaveTextAsync(string layout, string title = "")
+    {
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("helper-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.CoAdmin));
+        await using var scope = _test.Scopes.CreateAsyncScope();
+        var files = await SignInMethods.PrepareSaveAsync(scope.ServiceProvider, Ct);
+        return await AdminPage.RunAsCallerAsync(_test.Scopes, coAdmin, TimeProvider.System, (services, _) =>
+            SigninSettingsAdmin.SavePageTextAsync(services, new SigninSettings { Layout = layout, Title = title }, files, Ct));
+    }
+
+    [Theory]
+    [InlineData("http://id.example.com/.well-known/openid-configuration")]
+    [InlineData("nonsense")]
+    public async Task Nobody_is_sent_to_an_address_sign_in_always_refuses(string address)
+    {
+        var admin = await WithAnotherWayInAsync();
+        await ChangeStoredAsync(p => p.DiscoveryUrl = address);
+
+        Assert.Equal("signin.only-sso-depends", (await SaveTextAsync(SigninSettings.LayoutSsoOnly))?.Code);
+        Assert.Contains("goes straight to Keycloak", await SaveGlobalAsync(admin, s => (s.AutoRedirect, s.AutoRedirectProvider) = (true, Provider)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nobody_is_sent_to_a_provider_whose_secret_file_cannot_be_read()
+    {
+        var admin = await WithAnotherWayInAsync();
+        var file = Path.Combine(_test.SecretFilesPath, "sent-there");
+        await ChangeStoredAsync(p => p.ClientSecretFile = SecretStore.FileReferencePrefix + file);
+
+        Assert.Equal("signin.only-sso-depends", (await SaveTextAsync(SigninSettings.LayoutSsoOnly))?.Code);
+        Assert.Contains("goes straight to Keycloak", await SaveGlobalAsync(admin, s => (s.AutoRedirect, s.AutoRedirectProvider) = (true, Provider)), StringComparison.Ordinal);
+
+        // Like that already, it's in nobody's way: not for the page's words, nor for the provider's own settings.
+        await SendToProviderAsync("redirect");
+        await SendToProviderAsync("only single sign-on");
+        Assert.Null(await SaveTextAsync(SigninSettings.LayoutSsoOnly, "Hello"));
+        Assert.Null(await SaveProviderAsync(admin, p => p.RecheckHours = 5));
+        Assert.Null(await SaveProviderAsync(admin, p => p.ClientSecretFile = SecretStore.FileReferencePrefix + file + "-2"));
+
+        // Once it's there, the page may send people to it, and it stays.
+        await File.WriteAllTextAsync(file + "-2", "synthetic-file", Ct);
+        await SaveAsync(SigninSettings.Section, new SigninSettings());
+        Assert.Null(await SaveTextAsync(SigninSettings.LayoutSsoOnly));
+        Assert.NotNull(await SaveProviderAsync(admin, p => p.ClientSecretFile = SecretStore.FileReferencePrefix + file));
+    }
+
+    [Fact]
+    public async Task While_HomePort_follows_SHIP_a_redirect_to_another_provider_needs_nothing()
+    {
+        var admin = await WithAnotherWayInAsync();
+        await SendToProviderAsync("redirect");
+        await SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), new OidcProviderSettings
+        {
+            Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://ship.example.test/.well-known/openid-configuration", ClientAuth = OidcProviderSettings.AuthNone,
+        });
+        Assert.Contains("goes straight to", await ChangeAsync(admin, "provider off"), StringComparison.Ordinal);
+
+        await SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = true, Issuer = "https://ship.example.test" });
+
+        Assert.Null(await ChangeAsync(admin, "no client secret"));
+        Assert.Null(await ChangeAsync(admin, "provider off"));
+    }
+
+    /// <summary>One is left that nobody said anything about: the message doesn't claim to know, and says what to do for that one.</summary>
+    [Fact]
+    public async Task With_only_single_sign_on_a_provider_HomePort_cannot_tell_about_is_named()
+    {
+        var admin = await WithAnotherWayInAsync();
+        await SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings { Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration" });
+        await SaveAsync(SigninSettings.Section, new SigninSettings { Layout = SigninSettings.LayoutSsoOnly });
+
+        var refused = await SaveProviderAsync(admin, p => p.Enabled = false);
+
+        Assert.Contains("HomePort can't tell whether anybody could sign in with Other OpenID Connect", refused, StringComparison.Ordinal);
+        Assert.EndsWith("If Other OpenID Connect needs no client secret, choose the public client for it on its page.", refused, StringComparison.Ordinal);
+
+        // As it says.
+        await SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings { Enabled = true, ClientId = "homeport", DiscoveryUrl = "https://id.example.com/.well-known/openid-configuration", ClientAuth = OidcProviderSettings.AuthNone });
+        Assert.Null(await SaveProviderAsync(admin, p => p.Enabled = false));
+    }
+
+    /// <summary>An Admin with a password and one who is the Local account: an Admin can sign in whatever happens to the provider.</summary>
+    private async Task<CurrentUser> WithAnotherWayInAsync()
+    {
+        await _test.ConfigureAsync(Provider);
+        await SetSecretAsync(OidcProviderSettings.SecretName(Provider), "synthetic-secret");
+        var local = await _test.AddUserAsync("emergency", GroupLevels.Admin, change: u => (u.PasswordHash, u.IsLocalAccount, u.DirectorySignInDisabled) = ("x", true, true));
+        await SetSecretAsync(PasswordSignIn.TotpSecretName(local.Id), Code);
+        return await CallerAsync(await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "x"));
+    }
+
+    private async Task SendToProviderAsync(string sent)
+    {
+        switch (sent)
+        {
+            case "redirect":
+                var global = await SettingsAsync<OidcSettings>(OidcSettings.Section);
+                (global.AutoRedirect, global.AutoRedirectProvider) = (true, Provider);
+                await SaveAsync(OidcSettings.Section, global);
+                break;
+            case "SHIP":
+                await ChangeStoredAsync(p => p.DiscoveryUrl = "https://ship.example.test/.well-known/openid-configuration");
+                await SaveAsync(ShipDirectorySettings.Section, new ShipDirectorySettings { On = true, Issuer = "https://ship.example.test" });
+                break;
+            default:
+                await SaveAsync(SigninSettings.Section, new SigninSettings { Layout = SigninSettings.LayoutSsoOnly });
+                break;
+        }
+    }
+
+    private async Task ChangeStoredAsync(Action<OidcProviderSettings> change)
+    {
+        var provider = await SettingsAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider));
+        change(provider);
+        await SaveAsync(OidcProviderSettings.SectionFor(Provider), provider);
     }
 
     private async Task<CurrentUser> OnlyByProviderAsync()

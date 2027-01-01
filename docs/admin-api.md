@@ -494,8 +494,10 @@ token needs **`signin:write`** instead of `config:apply`.
 - **Signing out at SHIP:** for a provider that is SHIP, `signOutAtProvider` and `backChannelLogout` read `true` until somebody
   sets them. Sending one sets it, also with the value it has: then it stays like that.
 - **A way in stays:** `409` `signin.no-admin-left` when no Admin could sign in any more, `signin.redirect-depends` when the
-  sign-in page goes straight to a provider nobody could use then (its client secret removed, say), and `signin.ship-depends` when HomePort takes its people
-  from SHIP and they couldn't sign in with it.
+  sign-in page goes straight to a provider nobody could use then (its client secret removed, say; `autoRedirect` in
+  `single-sign-on`), `signin.ship-depends` when HomePort takes its people from SHIP and they couldn't sign in with it, and
+  `signin.only-sso-depends` when `layout` in `sign-in` is `sso_only` and no provider would work any more. The admin pages and
+  `/api/v2/config` refuse the same.
 - **Secrets again:** with other directory servers, or another provider address or tenant, send the password or client secret
   in the same change (or an empty one to remove it).
 - **Only for a person** (`403` `auth.not-for-tokens`), with `admin:high` or without, and whatever flags come with it:
@@ -519,8 +521,9 @@ token needs **`signin:write`** instead of `config:apply`.
 - Not here at all: how HomePort confirms it's you, the Local account, following SHIP, the Organizr API key, uploaded
   certificates and the background picture.
 - Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a
-  [security alert](gate.md#security-alerts) whatever is switched off there. Several within ten minutes come as one summary
-  after the first. That one only says how many there were: the audit log says what each was.
+  [security alert](gate.md#security-alerts) whatever is switched off there. Each change alerts at
+  once and says what it was. Only changes of words and the like (the sign-in page's texts, a provider's name, when its client
+  secret expires) share one alert: more of those within ten minutes come as one summary that names them.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/sign-in

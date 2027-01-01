@@ -414,7 +414,7 @@
     // The secret being set up travels in the form, encrypted, short-lived, and bound to this account, the session that
     // confirmed it's them and the security stamp it did that under.
     private ITimeLimitedDataProtector EnrollProtector =>
-        DataProtection.CreateProtector("HomePort.Totp.Enroll.v2").ToTimeLimitedDataProtector();
+        DataProtection.CreateProtector(IdentityProtectionNames.HomePort.TotpEnrollPurpose).ToTimeLimitedDataProtector();
 
     protected override async Task OnInitializedAsync()
     {

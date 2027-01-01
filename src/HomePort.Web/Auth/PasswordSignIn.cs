@@ -60,7 +60,7 @@ internal sealed partial class PasswordSignIn(
         settingsStore.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
 
     /// <summary>The secret holding a user's TOTP secret (base32), as the importer writes it.</summary>
-    public static string TotpSecretName(int userId) => $"users.{userId.ToString(System.Globalization.CultureInfo.InvariantCulture)}.totpSecret";
+    public static string TotpSecretName(int userId) => IdentityProtectionNames.HomePort.TotpSecret(userId);
 
     /// <summary>
     /// Two-factor sign-in is on when a TOTP secret is stored, even one that can no longer be decrypted: that account
@@ -511,7 +511,7 @@ internal sealed partial class PasswordSignIn(
     }
 
     private async Task<User?> FindUserAsync(string name, CancellationToken cancellationToken, int? signedInAs = null) =>
-        await UserIdentity.FindForSignInAsync(db, name, cancellationToken) is { } user && (!user.IsLocalAccount || user.Id == signedInAs) ? user : null;
+        await AccountLookup.FindForSignInAsync(db, name, cancellationToken) is { } user && (!user.IsLocalAccount || user.Id == signedInAs) ? user : null;
 
     /// <summary>
     /// Copies what the directory says about the person who just signed in to their account (see <see cref="IdentitySync"/>),
@@ -784,8 +784,8 @@ internal sealed partial class PasswordSignIn(
         }
 
         // The name or the address is another account's user name, principal name or address.
-        if (await UserIdentity.TakenByAsync(db, name, 0, cancellationToken) is not null ||
-            (email is not null && await UserIdentity.TakenByAsync(db, email, 0, cancellationToken) is not null))
+        if (await AccountLookup.TakenByAsync(db, name, 0, cancellationToken) is not null ||
+            (email is not null && await AccountLookup.TakenByAsync(db, email, 0, cancellationToken) is not null))
         {
             LogDirectoryCollision(logger);
             Audit(null, "signin.directory-collision", "the directory accepted a new name whose name or email already belongs to another account; not created");

@@ -64,6 +64,14 @@ The look HomePort shares with the other OwnWaters apps lives in
 [design](https://github.com/joshlove007/OwnWaters/blob/main/docs/design-common-library.md)) and comes in as a git
 submodule at `external/OwnWaters`, pinned to the commit of a `lib-v*` tag. HomePort.Web builds it as a project reference.
 
+So do the accounts (`src/OwnWaters.Identity`, used by HomePort.Data): the entities for users, groups, sessions, invites,
+external logins, account tokens, known devices and identifiers with their mapping, `AccountLookup`, `AccessGeneration`,
+`HostNames`, and the names of cookies, secrets and Data Protection purposes (`IdentityProtectionNames.HomePort`). HomePort
+gives it the database, the settings and secret stores, the audit log, the shared stamp and the session cookie's names
+(`AddHomePortData`, `AddHomePortAuth`). Migrations stay in HomePort. So do the rules for the second step
+(`SecondStepRules`), for what confirms a change (`ConfirmRules`), for what a token may change (`TokenFields`) and for
+which secret files may be read (`SecretFileRule`).
+
 - **A missing submodule** stops restore, build, run and test with the command to run (`Directory.Build.targets`), and the
   Docker build in its first step.
 - **After a pull or a branch switch** that moves the pointer, run `git submodule update --init` again: git doesn't move it
@@ -94,6 +102,9 @@ submodule at `external/OwnWaters`, pinned to the commit of a `lib-v*` tag. HomeP
 - **It builds by its own rules** (its `Directory.Build.props`, `Directory.Packages.props` and `.editorconfig`). HomePort may
   use a newer package than the library does, never an older one. App settings such as `InvariantGlobalization` are
   HomePort's own: CI's `--check-text` checks the image.
+- **The Docker image copies the library's build files by name:** when the library gets another one at its root, add it to the
+  `cp --parents` line in `docker/Dockerfile`, next to `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`,
+  `global.json` and `.editorconfig`, or HomePort's own file applies to the library there.
 - **Which commit an image has:** its label `io.github.joshlove007.ownwaters.revision`
   (`docker inspect`); HomePort's own commit is in its version.
 
@@ -299,11 +310,11 @@ attributes section (`Components/Admin/UserAttributesSection.razor`, Admins only)
   its button does, `CanEnter` is what else the button waits for, and `Why` says why it asks when the page doesn't. A new page
   or route that asks also goes in `ConfirmedChanges`, the list Admin › Sign-in shows (`AdminConfirmListTests`).
 - **Sign-in names.** The password sign-in finds the account by user name, else by principal name or primary
-  address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
+  address when exactly one account has it (`AccountLookup.FindForSignInAsync`); several accounts mean none, with the
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
   directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
   and new SSO accounts refuse a user name or address that is another account's user name, principal name or primary
-  address (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
+  address (`AccountLookup.TakenByAsync`). Both compare identifiers with one rule, `AccountLookup.Key` (trimmed, Unicode NFC,
   invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. The keys are in `UserIdentifiers`,
   which every start brings in line with the accounts (`UserIdentifier.FillAsync`). An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
@@ -344,7 +355,7 @@ their editor (`GroupMappingEditor`, with its own labels and "everyone else" text
   (`LdapSignIn.Refused`, not a TLS, certificate, busy or unavailable failure). `DirectoryPasswordCopy.RecordAllAsync`
   runs after migrations so what only the audit log shows is kept past retention.
 - "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`; it
-  finds the account like sign-in does (`UserIdentity.FindForSignInAsync`, then the account's own user name for the
+  finds the account like sign-in does (`AccountLookup.FindForSignInAsync`, then the account's own user name for the
   lookup) and applies the same exemptions as sign-in before it says anything. With the mapping off it still says what
   the mapping would do, but the outcome fields (`groupId`, `denied`, `account`) are what sign-in really does.
 - Saving asks for a confirmation whenever who becomes a Co-Admin or Admin may change (`DirectoryGroupsAdmin.NeedsConfirmation`,
@@ -427,7 +438,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   account only exists once the link is used).
 - **Password reset** (`SelfService/PasswordRecovery.cs`): `/signin/recover` and the compat `POST /api/v2/users/recover`
   call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. That finds accounts with
-  `UserIdentity.HoldersAsync` (user name, principal name, primary address), then `ListingAsync` (other addresses),
+  `AccountLookup.HoldersAsync` (user name, principal name, primary address), then `ListingAsync` (other addresses),
   and mails every address of each.
   `RecoveryKind` decides per
   account (eligible, directory, single sign-on, admin while `recoveryForAdmins` is off, blocked, no usable email),
@@ -437,7 +448,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
 - **Registration** (`SelfService/Registration.cs`, section `signin.selfservice`, secret `signin.registrationPassword`):
   off by default. New accounts get `AuthSource = "register"` (`Registration.AuthSource`), `IdentifiersTrusted =
   false`, and a group from `Registration.GroupAsync` (never Admin, Co-Admin or Guest; null closes registration). Name
-  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` (`UserIdentity.TakenByAsync`: anyone's user
+  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` (`AccountLookup.TakenByAsync`: anyone's user
   name, principal name or primary address) plus directory link subjects. Directory sign-in
   refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
 - **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
@@ -553,8 +564,9 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   and security alerts, plugin schedules, the picture refresh, "last seen" and "last used", confirming and re-checking a
   sign-in. A session that started ahead ends when it is refused, so the person signs in again. Use it for a new one.
 - Admin pages don't use `<HeadContent>`: the live HeadOutlet rebuilds it when it starts, dropping its styles for a
-  moment, so the admin stylesheets and scripts are in `App.razor`'s static head. A page that needs its own stylesheet
-  links it in its body (as the users, single sign-on and audit pages do with `css/admin-access.css`).
+  moment, so the admin stylesheets and scripts are in `App.razor`'s static head. So is a stylesheet that several pages
+  share (`css/admin-access.css`, `css/ship-lists.css`): linked in a page's body it arrives after the first paint, and the
+  page jumps. Only a page with a stylesheet all its own links it in its body (as Gate does with `css/gate-admin.css`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
@@ -654,7 +666,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
 - **Skip to content.** `PortalLayout` starts with a `.hp-skip-link` ("Skip to content", out of sight until focused),
   the first thing Tab reaches; it moves focus to `<main id="hp-main" tabindex="-1">` (`portal.js` does it without a
   `#fragment`, which would read as a tab name). Nothing takes focus on page load.
-- Admin lists (`wwwroot/css/admin-lists.css`, loaded by AdminLayout; Tabs, Categories and Groups use it, and any
+- Admin lists (`wwwroot/css/admin-lists.css`, linked in `App.razor`'s head; Tabs, Categories and Groups use it, and any
   admin list can): `<AdminPageShell Wide="true">` with the add button as its action, a `.hp-list-toolbar` with a search box, then `.hp-list` of
   48px `.hp-list-row`s laid out by a `--hp-list-grid` the page sets (`.hp-tab-list` and friends), sticky
   `.hp-list-group-head`s, a logo on `.hp-list-tile`, the name as a `button.hp-list-title` (row click = edit, the button
@@ -976,7 +988,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   signs it in, with limits of its own. Anything new that disables, demotes, links or matches accounts must leave it
   alone.
 - **Users and groups from SHIP** (`Auth/ShipDirectory`): `ShipFeed` reads a snapshot or the changes, `ShipSnapshotBuilder`
-  refuses anything incomplete, and `ShipSync` keeps the copy (`ShipCopy`) up to date every minute. `ShipPlanner` works out
+  refuses anything incomplete, and `ShipSync` keeps the copy (`ShipCopy`) up to date every minute. A read only counts for
+  the address it was read from: `ShipFeedTarget.IsStillAsync` is asked inside the write. `ShipPlanner` works out
   what that means without a database. Only `ShipFollower` makes the accounts match, with its limits on losses, and only
   `ShipSwitch` turns it on and off or approves what waits. What it must remember about an account is in `ShipAccount`;
   a `BlockedReason` there means that SHIP disabled it, so disabling by hand clears it. A group missing from an answer freezes its level (`ShipLevelState.Frozen`), it

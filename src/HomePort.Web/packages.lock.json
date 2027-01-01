@@ -208,7 +208,8 @@
       "homeport.data": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )"
+          "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )",
+          "OwnWaters.Identity": "[0.2.0, )"
         }
       },
       "homeport.import": {
@@ -219,6 +220,12 @@
       },
       "homeport.integrations": {
         "type": "Project"
+      },
+      "ownwaters.identity": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )"
+        }
       },
       "ownwaters.ui": {
         "type": "Project",

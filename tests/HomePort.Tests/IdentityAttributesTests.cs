@@ -75,7 +75,7 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
             Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync(name, "Ned-pass-1"));
         }
 
-        Assert.Null(await fixture.WithScopeAsync(s => UserIdentity.TakenByAsync(s.GetRequiredService<HomePortDb>(), "mo@example.test", owner.Id, Cancel)));
+        Assert.Null(await fixture.WithScopeAsync(s => AccountLookup.TakenByAsync(s.GetRequiredService<HomePortDb>(), "mo@example.test", owner.Id, Cancel)));
     }
 
     [Fact]
@@ -650,7 +650,7 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
 
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("R\u00c9MI", "Remi-pass-1"));
 
-        var alike = await fixture.WithScopeAsync(s => UserIdentity.WrittenDifferentlyAsync(s.GetRequiredService<HomePortDb>(), Cancel));
+        var alike = await fixture.WithScopeAsync(s => AccountLookup.WrittenDifferentlyAsync(s.GetRequiredService<HomePortDb>(), Cancel));
         var set = Assert.Single(alike, set => set.Exists(user => user.Id == one.Id));
         Assert.Equal([(one.Id, "Re\u0301mi"), (two.Id, "R\u00e9mi")], set);
         Assert.DoesNotContain(alike, other => other.Exists(user => user.Id == single.Id));

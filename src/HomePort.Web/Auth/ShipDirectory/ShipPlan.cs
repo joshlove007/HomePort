@@ -69,7 +69,7 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     /// Matched by name only, and an Admin has to say that it's the same person: an Admin or Co-Admin (before the mode
     /// starts), or an account that was blocked, which may be somebody else's from before.
     /// </summary>
-    public bool NeedsTick => IsOldAccount || IsBlockedNow || (ByName && (Outcome != ShipOutcome.Conflict || NameTaken) && (Before ?? BlockedLevel) <= HomePort.Data.GroupLevels.CoAdmin);
+    public bool NeedsTick => IsOldAccount || IsBlockedNow || (ByName && (Outcome != ShipOutcome.Conflict || NameTaken) && (Before ?? BlockedLevel) <= OwnWaters.Identity.GroupLevels.CoAdmin);
 
     /// <summary>
     /// An account that wasn't anybody's in SHIP before, and somebody there has its user name now. Whatever SHIP says about
@@ -120,7 +120,7 @@ internal sealed record ShipPlanRow(ShipOutcome Outcome, string Name, int? Accoun
     public bool IsWorkingAdmin => IsAdmin && !Locked;
 
     /// <summary>The same, but maybe locked: then they can't sign in right now.</summary>
-    public bool IsAdmin => After == HomePort.Data.GroupLevels.Admin && ShipId is not null && !NeedsSorting;
+    public bool IsAdmin => After == OwnWaters.Identity.GroupLevels.Admin && ShipId is not null && !NeedsSorting;
 
     /// <summary>Locked in SHIP or in HomePort.</summary>
     public bool Locked { get; init; }

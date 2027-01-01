@@ -200,7 +200,7 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
 
     public static string SectionFor(string providerId) => $"{OidcSettings.Section}.{providerId}";
 
-    public static string SecretName(string providerId) => $"{SectionFor(providerId)}.clientSecret";
+    public static string SecretName(string providerId) => IdentityProtectionNames.HomePort.ClientSecret(SectionFor(providerId));
 
     public bool ShouldUpdateGroups(OidcSettings global) => UpdateGroupsOnLogin switch
     {

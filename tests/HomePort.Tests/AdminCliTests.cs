@@ -813,7 +813,7 @@ public sealed class AdminCliHostTests
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT Json FROM Settings WHERE Name = $name";
-        command.Parameters.AddWithValue("$name", AccessGeneration.SharedSection);
+        command.Parameters.AddWithValue("$name", SharedAccessStamp.SharedSection);
         return command.ExecuteScalar() as string;
     }
 }
