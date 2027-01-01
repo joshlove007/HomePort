@@ -258,7 +258,7 @@ internal static partial class OidcConfirm
         }
 
         var settings = await StepUp.SettingsAsync(services, http.RequestAborted);
-        return (await StepUp.SecondStepProvidersAsync(services, userId, sessionId, settings, http.RequestAborted)).Any(p => p.Id == providerId) ? true : null;
+        return (await StepUp.SecondStepProvidersAsync(services, userId, sessionId, http.RequestAborted)).Any(p => p.Id == providerId) ? true : null;
     }
 
     private static IResult Back(string returnUrl, string result) =>

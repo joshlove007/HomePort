@@ -679,8 +679,10 @@ public sealed class StepUpTests : IDisposable
         Assert.True(await AfterRestartAsync());
         await LinkedAtAsync("https://old.example.com");
         Assert.False(await AfterRestartAsync());
-        // Made with the settings as they are now: nobody had another address since.
+        // Made with the settings as they are now: that only tells while nobody knows who the provider last said it is.
         await UpdateAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow), Ct));
+        Assert.False(await AfterRestartAsync());
+        await UpdateAsync(db => db.Settings.Where(s => s.Name.StartsWith("known-issuer.")).ExecuteDeleteAsync(Ct));
         Assert.True(await AfterRestartAsync());
 
         async Task<bool> AfterRestartAsync()

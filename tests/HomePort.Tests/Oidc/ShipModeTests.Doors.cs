@@ -132,7 +132,7 @@ public sealed partial class ShipModeTests
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
             var session = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Sessions.AsNoTracking().SingleAsync(Ct);
-            return (await StepUp.SecondStepProvidersAsync(scope.ServiceProvider, user.Id, session.Id, new StepUpSettings(), Ct)).SingleOrDefault();
+            return (await StepUp.SecondStepProvidersAsync(scope.ServiceProvider, user.Id, session.Id, Ct)).SingleOrDefault();
         }
     }
 

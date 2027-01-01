@@ -616,7 +616,8 @@ A provider's second step counts only when all of these hold:
 - you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
 
 While a provider's second step can't be used (it, or whether it counts, was changed or switched off after you signed in, or it can't be reached or doesn't answer as it should), it's still your second
-step: an Admin or Co-Admin isn't offered the password instead. HomePort says what helps: signing out and in again, or
+step: an Admin or Co-Admin isn't offered the password instead. That goes for a linked provider whose second
+step wasn't trusted too, because HomePort can't tell afterwards: after saving one, Admins and Co-Admins linked to it sign in again. HomePort says what helps: signing out and in again, or
 trying again later. A HomePort code, a recovery code and the Local account always work.
 
 **Confirm with {provider}** in the box sends you there with `prompt=login` and `max_age=0` (and the acr value, if one is

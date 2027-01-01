@@ -322,7 +322,7 @@ internal static class SignInProof
         }
 
         if (kind + ":" is WithSecondStep or AtSignIn &&
-            (await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, settings, cancellationToken)).Any(p => p.Id == provider))
+            (await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, cancellationToken)).Any(p => p.Id == provider))
         {
             return true;
         }
@@ -669,7 +669,7 @@ internal static class SignInProof
         }
 
         var settings = await StepUp.SettingsAsync(services, cancellationToken);
-        var links = await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, settings, cancellationToken);
+        var links = await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, cancellationToken);
         var secondStep = links.Counting;
         if (Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken)))
         {
