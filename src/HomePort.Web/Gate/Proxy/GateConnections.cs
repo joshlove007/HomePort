@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
+using Microsoft.Net.Http.Headers;
 
 namespace HomePort.Web.Gate.Proxy;
 
@@ -54,6 +55,18 @@ internal sealed partial class GateConnections(
         }
 
         return connection;
+    }
+
+    /// <summary>
+    /// HomePort is stopping (<see cref="QuickStop"/>): ends what never ends by itself, WebSockets and event streams. The
+    /// browser opens them again once HomePort is back.
+    /// </summary>
+    public void EndLasting()
+    {
+        foreach (var connection in _open.Keys.Where(connection => connection.IsLasting))
+        {
+            connection.Close(GateEnd.Stopping);
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -226,6 +239,9 @@ internal enum GateEnd
 
     /// <summary>The app was turned off, removed or moved, or is in maintenance.</summary>
     AppUnavailable,
+
+    /// <summary>HomePort itself is stopping, mostly to start again.</summary>
+    Stopping,
 }
 
 /// <summary>
@@ -236,6 +252,9 @@ internal sealed class GateConnection : IDisposable
 {
     /// <summary>How long a WebSocket gets to say goodbye before its connection is cut.</summary>
     private static readonly TimeSpan Goodbye = TimeSpan.FromSeconds(5);
+
+    /// <summary>The same when HomePort is stopping: everybody waits for it.</summary>
+    private static readonly TimeSpan QuickGoodbye = TimeSpan.FromSeconds(1);
 
     private readonly Lock _lock = new();
     private readonly HttpContext _http;
@@ -289,6 +308,21 @@ internal sealed class GateConnection : IDisposable
         }
     }
 
+    /// <summary>It goes on until somebody ends it: a WebSocket, or server-sent events. A long poll or a download doesn't say so.</summary>
+    public bool IsLasting
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _socket is not null || (!_finished && _http.Response.HasStarted && IsEventStream(_http.Response.ContentType));
+            }
+        }
+    }
+
+    private static bool IsEventStream(string? type) =>
+        MediaTypeHeaderValue.TryParse(type, out var parsed) && parsed.MediaType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether what the app was told still is right for <paramref name="now"/>. The display name doesn't count: it's only
     /// for showing, and people change it themselves in the middle of an upload.
@@ -323,13 +357,14 @@ internal sealed class GateConnection : IDisposable
 
     private async Task CloseSocketAsync(GateSocketStream socket, GateEnd why)
     {
-        using var limit = new CancellationTokenSource(Goodbye);
+        using var limit = new CancellationTokenSource(why == GateEnd.Stopping ? QuickGoodbye : Goodbye);
         try
         {
             var (code, reason) = why switch
             {
                 GateEnd.AppUnavailable => (WebSocketCloseStatus.EndpointUnavailable, "The app is off or in maintenance"),
                 GateEnd.AccountChanged => (WebSocketCloseStatus.PolicyViolation, "The account changed; connect again"),
+                GateEnd.Stopping => (WebSocketCloseStatus.EndpointUnavailable, "HomePort is restarting"),
                 _ => (WebSocketCloseStatus.PolicyViolation, "Signed out or no longer allowed"),
             };
             await socket.CloseAsync(code, reason, limit.Token);

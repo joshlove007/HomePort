@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Logging.Console;
 
 namespace HomePort.Web.Hosting;
 
@@ -18,6 +19,10 @@ internal static class HostingSetup
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(HostCommands.Current);
         builder.Services.AddSingleton<IHttpContextFactory, UnreadableHosts>();
+
+        // When nobody reads standard output, .NET's console log would make whoever logs wait once its queue is full: every
+        // request that logs something, and a stop. Lines that don't fit are dropped instead, and it says how many.
+        builder.Services.Configure<ConsoleLoggerOptions>(console => console.QueueFullMode = ConsoleLoggerQueueFullMode.DropWrite);
 
         builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
         {

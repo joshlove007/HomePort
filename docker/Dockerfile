@@ -23,7 +23,9 @@ COPY src/HomePort.Data/HomePort.Data.csproj src/HomePort.Data/packages.lock.json
 COPY src/HomePort.Import/HomePort.Import.csproj src/HomePort.Import/packages.lock.json src/HomePort.Import/
 COPY src/HomePort.Integrations/HomePort.Integrations.csproj src/HomePort.Integrations/packages.lock.json src/HomePort.Integrations/
 COPY src/HomePort.Web/HomePort.Web.csproj src/HomePort.Web/packages.lock.json src/HomePort.Web/
-RUN dotnet restore src/HomePort.Web/HomePort.Web.csproj -a "$TARGETARCH"
+# PublishReadyToRun: compiled for the processor here, not each time HomePort starts, since every app behind the gate waits for
+# a start. The restore needs to know too, it brings the compiler.
+RUN dotnet restore src/HomePort.Web/HomePort.Web.csproj -a "$TARGETARCH" -p:PublishReadyToRun=true
 
 COPY src/ src/
 COPY external/OwnWaters/src/ external/OwnWaters/src/
@@ -31,7 +33,7 @@ COPY docs/vectors/pairing-words.txt docs/vectors/
 # Licenses of the bundled icon fonts, copied next to HomePort.Web.dll.
 COPY THIRD-PARTY-NOTICES.txt ./
 RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETARCH" --no-restore \
-      -o /app -p:UseAppHost=false -p:HomePortRevision="$VCS_REF" \
+      -o /app -p:UseAppHost=false -p:PublishReadyToRun=true -p:HomePortRevision="$VCS_REF" \
  && mkdir -p /config
 
 # The chiseled image lacks two things HomePort needs, and Canonical's chisel tool cuts just those (and what they depend

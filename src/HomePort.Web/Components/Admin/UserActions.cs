@@ -48,7 +48,34 @@ internal sealed record UserMenuFacts(
     bool FollowsShip = false,
     bool IsAdmin = false,
     bool Locked = false,
-    bool Blocked = false);
+    bool Blocked = false,
+    int TokensEnablingRevokes = 0);
+
+/// <summary>What locking, disabling and enabling an account does to its sessions and API tokens, said before it's done.</summary>
+internal static class AccountEffects
+{
+    public static string Lock(int tokens) => "Signs them out everywhere." + tokens switch
+    {
+        0 => string.Empty,
+        1 => " Their API token is paused until they're unlocked.",
+        _ => FormattableString.Invariant($" Their {tokens} API tokens are paused until they're unlocked."),
+    };
+
+    public static string Disable(int tokens) => tokens switch
+    {
+        0 => "Signs them out everywhere.",
+        1 => "Signs them out everywhere and revokes their API token for good, even if you enable them again.",
+        _ => FormattableString.Invariant($"Signs them out everywhere and revokes their {tokens} API tokens for good, even if you enable them again."),
+    };
+
+    /// <summary>For tokens that are still there on a disabled account; null when there are none.</summary>
+    public static string? Enable(int tokens) => tokens switch
+    {
+        0 => null,
+        1 => "Enabling them revokes their API token for good.",
+        _ => FormattableString.Invariant($"Enabling them revokes their {tokens} API tokens for good."),
+    };
+}
 
 /// <summary>
 /// The users table's per-person menu: labelled items instead of a row of icons, and a confirmation for everything that
@@ -92,7 +119,10 @@ internal static class UserMenu
         if (user.CanManage && user.Blocked && !user.IsSelf)
         {
             items.Add(new(UserAction.Unblock, $"Enable{here}…", MudBlazor.Icons.Material.Outlined.CheckCircle,
-                new($"Enable{here}", $"Let {name}'s account work in HomePort again?", "Enable")));
+                new($"Enable{here}", $"Let {name}'s account work in HomePort again?", "Enable")
+                {
+                    Points = AccountEffects.Enable(user.TokensEnablingRevokes) is { } tokens ? [tokens] : [],
+                }));
         }
 
         items.Add(new(UserAction.Sessions, "Sessions", MudBlazor.Icons.Material.Outlined.Devices));
