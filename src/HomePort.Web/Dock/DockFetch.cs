@@ -278,6 +278,12 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     {
         var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
         var lists = FrameCheck.FrameAncestors(policies);
+        if (lists.Count == 0 && (int)response.StatusCode >= 500)
+        {
+            // An error page, often a reverse proxy's while the app is down: it says nothing about the pairing.
+            return new(null, $"{app.HostName()} isn't answering right now (error {(int)response.StatusCode}). Try again in a moment.") { Miss = DockMiss.Unreachable };
+        }
+
         if (lists.Count == 0)
         {
             // No proof for pairing, but only X-Frame-Options can make it a refusal (a bare error page during a restart isn't one).

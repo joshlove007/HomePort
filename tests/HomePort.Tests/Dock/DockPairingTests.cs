@@ -367,6 +367,35 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     }
 
     [Fact]
+    public void An_app_that_is_down_at_Finish_is_not_sent_back_to_pairing()
+    {
+        using var down = new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway);
+        down.Headers.Add("X-Frame-Options", "DENY");
+
+        var answer = DockFetch.Judge(down, new Uri(FakeDockApp.Origin), Host);
+
+        Assert.Equal("ship.example.test isn't answering right now (error 502). Try again in a moment.", answer.Error);
+        Assert.False(answer.Refused);
+    }
+
+    [Fact]
+    public async Task A_gate_that_changed_during_pairing_leads_back_to_the_tab()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        // Paired as gated, and no gate serves it now.
+        var state = _fixture.Host.Services.GetRequiredService<DockPairing>().Start(admin, Host, manifest, Everything(manifest) with { Gated = true, GatedAcknowledged = true }, Draft("Gate gone"));
+
+        var outcome = await InScopeAsync(services => DockConnect.FinishAsync(services, admin, state, "allowed", "theme", null, Ct, gated: "1"));
+
+        Assert.Contains("paired again", outcome.Message, StringComparison.Ordinal);
+        Assert.False(outcome.CanRetry);
+        var pairing = _fixture.Host.Services.GetRequiredService<DockPairing>();
+        Assert.Equal(DockTurn.Over, pairing.Look(state, admin).Turn);
+        Assert.True(pairing.GiveUp(state, admin, keep: true));
+    }
+
+    [Fact]
     public async Task Of_two_clicks_or_tabs_only_one_finishes()
     {
         var admin = await SignInAsync();

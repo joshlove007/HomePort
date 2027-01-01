@@ -222,7 +222,7 @@ internal static class DockConnect
         var outcome = await SaveAsync(services, admin, pending.Host, pending.Manifest, request, CopyOf(pending.Draft), manual: false, cancellationToken);
         if (!outcome.Succeeded)
         {
-            return outcome with { CanRetry = true };
+            return outcome with { CanRetry = !outcome.StartAgain };
         }
 
         var declined = pending.Request.Capabilities.Except(grants).ToList();
@@ -545,7 +545,7 @@ internal static class DockConnect
         }
         if (gate.Gated != request.Gated && !manual)
         {
-            return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing. Start again.");
+            return DockOutcome.Failed("Whether HomePort's gate serves this app changed during pairing, so it has to be paired again.") with { StartAgain = true };
         }
         request = request with { Gated = gate.Gated };
         if (manual && gate.Gated && !services.GetRequiredService<FrameCheckGate>().TryStart(admin.Id!.Value))
@@ -558,7 +558,7 @@ internal static class DockConnect
             {
                 await PauseAsync(services, draft.Id, proof == DockGate.Changed, cancellationToken);
             }
-            return DockOutcome.Failed(proof);
+            return DockOutcome.Failed(proof) with { StartAgain = proof == DockGate.Changed };
         }
         var cookies = await DockSites.ReachingCookiesAsync(services, new Uri(manifest.Origin).HostName(), cancellationToken);
         if (!request.Gated && cookies.Any(c => c.SignIn) && !request.WeakerIsolationAccepted)
@@ -777,6 +777,9 @@ internal static class DockConnect
 internal sealed record DockOutcome(int? TabId, string Message)
 {
     public bool Succeeded => TabId is not null;
+
+    /// <summary>What was paired isn't what's there now: trying the same again can't work.</summary>
+    public bool StartAgain { get; init; }
 
     /// <summary>Finishing a pairing failed, and the same pairing can be tried again.</summary>
     public bool CanRetry { get; init; }

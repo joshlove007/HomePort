@@ -8,6 +8,7 @@
 @inject IDialogService Dialogs
 @inject TimeProvider Time
 @inject HomePort.Web.Gate.Proxy.GateConfig Gate
+@implements IDisposable
 
 @* The tab editor's Dock part (the Dock spec §10): for an app with a Dock manifest, what it asks for in plain
    words, then pairing with it. For a docked tab: what it was granted, Check again, Check for updates and Undock.
@@ -361,6 +362,13 @@
     {
         Looking = false;
         _looked.TrySetResult();
+    }
+
+    // The editor closed: nobody waits for the answer any more.
+    public void Dispose()
+    {
+        _detecting?.Cancel();
+        StopLooking();
     }
 
     private DockLook? CurrentLook()
