@@ -14,6 +14,12 @@ namespace HomePort.Web.Dock;
 public sealed record DockSurfaceView(string Name, string TabName, string Origin, string Src, int MinHeight, string? Sandbox, string? Allow, string? ReferrerPolicy, string Grants)
 {
     public IReadOnlyList<string> Subjects { get; init; } = [];
+
+    /// <summary>The app's tab.</summary>
+    public int TabId { get; init; }
+
+    /// <summary>Whoever looks is an Admin, so they can pair the app again when it no longer knows HomePort.</summary>
+    public bool CanPair { get; init; }
 }
 
 internal static class DockSurfaces
@@ -50,6 +56,8 @@ internal static class DockSurfaces
             return new DockSurfaceView(surface, tab.Name, app.Origin, app.Origin + declared.Path, declared.MinHeight, frame.Sandbox, frame.AllowAttribute, frame.ReferrerPolicy, grants)
             {
                 Subjects = declared.Subjects,
+                TabId = tab.Id,
+                CanPair = group <= GroupLevels.Admin,
             };
         }
 

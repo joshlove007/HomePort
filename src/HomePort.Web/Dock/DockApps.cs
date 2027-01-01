@@ -58,6 +58,9 @@ public sealed class DockApp
     public DateTime? LastCheck { get; set; }
 
     public bool LastCheckAllowed { get; set; }
+
+    /// <summary>At that check the app's own page left HomePort out (<see cref="DockFetch.ForgotAsync"/>): it doesn't know HomePort any more. Any other refusal doesn't say that.</summary>
+    public bool LastCheckLeftOut { get; set; }
 }
 
 /// <summary>

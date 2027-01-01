@@ -1,6 +1,8 @@
+using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Dock;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -828,6 +830,258 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
         Assert.True(await BlockedAsync(tabId));
         Assert.False((await SavedAsync("Check again")).Dock!.LastCheckAllowed);
+    }
+
+    [Fact]
+    public async Task An_app_that_no_longer_knows_HomePort_says_so_to_whoever_sees_its_tab_and_pairing_again_ends_that()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Forgets"), Confirmed.Passed, Ct))).TabId!.Value;
+        using var user = await _fixture.Host.SignedInClientAsync(await _fixture.Host.AddUserAsync("known-user", GroupLevels.User));
+        using var guest = _fixture.Host.AnonymousClient();
+
+        Assert.Equal("known", await KnownAsync(user, tabId));
+        using var hidden = await guest.GetAsync(new Uri($"/api/dock/{tabId}/known", UriKind.Relative), Ct);
+        Assert.False(hidden.IsSuccessStatusCode);
+
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        // A new check by an Admin: what was known before doesn't count any more.
+        await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct));
+        var asked = Framings();
+        Assert.Equal("forgotten", await KnownAsync(user, tabId));
+        Assert.Equal("forgotten", await KnownAsync(user, tabId));
+        Assert.Equal(asked + 1, Framings());
+
+        var (tab, before) = await SavedAsync("Forgets");
+        var (_, query) = await StartAsync(admin, manifest, Everything(manifest), tab!);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        Assert.True((await FinishAsync(admin, query["state"], "allowed", before!.Grants, before.Surfaces)).Succeeded);
+
+        Assert.Equal("known", await KnownAsync(user, tabId));
+        Assert.Equal(tabId, (await SavedAsync("Forgets")).Tab!.Id);
+    }
+
+    [Fact]
+    public async Task What_a_check_kept_about_a_forgotten_app_goes_when_the_app_knows_HomePort_again()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var draft = Draft("Comes back");
+        draft.GroupId = GroupLevels.Guest;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), draft, Confirmed.Passed, Ct))).TabId!.Value;
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct));
+        using var client = _fixture.Host.AnonymousClient();
+        Assert.Contains("data-frame-hint=\"forgotten\"", await PaneAsync(), StringComparison.Ordinal);
+
+        // What was kept counts for this tab, its address as it is, and the address HomePort was opened at. The tab editor asks the same.
+        var (kept, left) = await SavedAsync("Comes back");
+        var hints = await InScopeAsync(services => TabFrameHints.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct));
+        Assert.True(DockKnown.WasForgotten(hints, kept!, left!, Host));
+        Assert.False(DockKnown.WasForgotten(hints, kept!, left!, new Uri("https://other.example.test")));
+        Assert.False(DockKnown.WasForgotten(hints, new Tab { Name = "Comes back", Id = tabId, Url = "https://moved.example.test/" }, left!, Host));
+        Assert.False(DockKnown.WasForgotten(hints, new Tab { Name = "Comes back", Id = tabId + 1000, Url = kept!.Url }, left!, Host));
+
+        // Still forgotten: asking changes nothing.
+        Assert.Equal("forgotten", await KnownAsync(client, tabId));
+        Assert.Contains("data-frame-hint=\"forgotten\"", await PaneAsync(), StringComparison.Ordinal);
+
+        // A check after that, so the answer above isn't the one kept for 30 seconds.
+        await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct));
+
+        // Another address the app allows doesn't undo what was found for this one.
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var (tab, dock) = await SavedAsync("Comes back");
+        await InScopeAsync(async services =>
+        {
+            await DockKnown.ForgiveAsync(services, tab!, dock!, new Uri("https://other.example.test"), Ct);
+            return true;
+        });
+        Assert.Contains("data-frame-hint=\"forgotten\"", await PaneAsync(), StringComparison.Ordinal);
+
+        Assert.Equal("known", await KnownAsync(client, tabId));
+        Assert.DoesNotContain("data-frame-hint", await PaneAsync(), StringComparison.Ordinal);
+        Assert.False((await SavedAsync("Comes back")).Dock!.LastCheckLeftOut);
+        Assert.True((await SavedAsync("Comes back")).Dock!.LastCheckAllowed);
+
+        async Task<string> PaneAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Host, "/tab/Comes%20back"));
+            using var page = await client.SendAsync(request, Ct);
+            var html = await page.Content.ReadAsStringAsync(Ct);
+            var pane = html[html.IndexOf("aria-label=\"Comes back\"", StringComparison.Ordinal)..];
+            return pane[..pane.IndexOf('>', StringComparison.Ordinal)];
+        }
+    }
+
+    [Fact]
+    public async Task Another_address_of_HomePorts_or_many_askers_at_once_dont_ask_the_app_again()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Asked once"), Confirmed.Passed, Ct))).TabId!.Value;
+        var app = (await SavedAsync("Asked once")).Dock!;
+        var known = _fixture.Host.Services.GetRequiredService<DockKnown>();
+        var asked = Framings();
+
+        var together = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => known.CheckAsync(tabId, app, Host, Ct), Ct)));
+        Assert.All(together, standing => Assert.Equal(DockStanding.Known, standing));
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(DockStanding.Unknown, await known.CheckAsync(tabId, app, new Uri($"https://other{i}.example.test"), Ct));
+        }
+
+        Assert.Equal(DockStanding.Known, await known.CheckAsync(tabId, app, Host, Ct));
+        Assert.Equal(asked + 1, Framings());
+
+        // Checked again by an Admin: that clears it, for any address.
+        app.LastCheck = app.LastCheck!.Value.AddSeconds(1);
+        Assert.Equal(DockStanding.Known, await known.CheckAsync(tabId, app, Host, Ct));
+        Assert.Equal(asked + 2, Framings());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task An_app_that_is_down_or_says_nothing_about_frames_isnt_said_to_have_forgotten_HomePort(string? policy)
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Down " + policy?.Length), Confirmed.Passed, Ct))).TabId!.Value;
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        if (policy is null)
+        {
+            _fixture.BeforeFrame = () => throw new HttpRequestException("down");
+        }
+        else
+        {
+            _fixture.App.CspOverride = policy;
+        }
+
+        using var user = await _fixture.Host.SignedInClientAsync(await _fixture.Host.AddUserAsync("down-user-" + policy?.Length, GroupLevels.User));
+        Assert.Equal("unknown", await KnownAsync(user, tabId));
+    }
+
+    [Theory]
+    [InlineData(200, null, null, "forgotten", true)]
+    [InlineData(200, "", "DENY", "blocked", false)]
+    [InlineData(403, null, null, null, false)]
+    [InlineData(403, "", "DENY", null, false)]
+    [InlineData(404, null, null, null, false)]
+    [InlineData(502, null, null, null, false)]
+    [InlineData(502, "", "DENY", null, false)]
+    // A maintenance page in the app's place: no manifest either.
+    [InlineData(200, null, null, "blocked", false, "text/html")]
+    public async Task After_Check_again_only_an_app_that_leaves_HomePort_out_is_said_to_have_forgotten_it(int status, string? policy, string? options, string? hint, bool leftOut, string? manifestType = null)
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var name = $"Hint {status} {options}{manifestType?.Length}".Trim();
+        // For everybody: the sign-in's cookie belongs to the test address, not to the one HomePort pairs with.
+        var draft = Draft(name);
+        draft.GroupId = GroupLevels.Guest;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), draft, Confirmed.Passed, Ct))).TabId!.Value;
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        var json = _fixture.App.ManifestContentType;
+        (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions, _fixture.App.ManifestContentType) = (status, policy, options, manifestType ?? json);
+        try
+        {
+            Assert.False((await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct))).Succeeded);
+            using var client = _fixture.Host.AnonymousClient();
+            Assert.Equal(leftOut ? "forgotten" : "unknown", await KnownAsync(client, tabId));
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Host, $"/tab/{Uri.EscapeDataString(name)}"));
+            using var page = await client.SendAsync(request, Ct);
+            var html = await page.Content.ReadAsStringAsync(Ct);
+
+            var pane = html[html.IndexOf($"aria-label=\"{name}\"", StringComparison.Ordinal)..];
+            pane = pane[..pane.IndexOf('>', StringComparison.Ordinal)];
+            Assert.Contains("data-dock-origin", pane, StringComparison.Ordinal);
+            Assert.Equal(hint is not null, pane.Contains("data-frame-hint", StringComparison.Ordinal));
+            Assert.Contains(hint is null ? string.Empty : $"data-frame-hint=\"{hint}\"", pane, StringComparison.Ordinal);
+            Assert.Equal(leftOut, (await SavedAsync(name)).Dock!.LastCheckLeftOut);
+        }
+        finally
+        {
+            (_fixture.App.PageStatus, _fixture.App.CspOverride, _fixture.App.FrameOptions, _fixture.App.ManifestContentType) = (200, null, null, json);
+        }
+    }
+
+    [Fact]
+    public void Only_the_apps_own_page_counts_as_leaving_HomePort_out()
+    {
+        Assert.True(Leaves(HttpStatusCode.OK, "Content-Security-Policy", "frame-ancestors 'self'"));
+        Assert.True(Leaves(HttpStatusCode.OK, "Content-Security-Policy", "frame-ancestors 'none'"));
+        Assert.False(Leaves(HttpStatusCode.OK, "Content-Security-Policy", "frame-ancestors https://homepage.example.test"));
+        Assert.False(Leaves(HttpStatusCode.Forbidden, "X-Frame-Options", "DENY"));
+        Assert.False(Leaves(HttpStatusCode.NotFound, "Content-Security-Policy", "frame-ancestors 'self'"));
+        Assert.False(Leaves(HttpStatusCode.BadGateway, "Content-Security-Policy", "frame-ancestors 'self'"));
+
+        static bool Leaves(HttpStatusCode status, string header, string value)
+        {
+            using var page = new HttpResponseMessage(status);
+            page.Headers.TryAddWithoutValidation(header, value);
+            return DockFetch.Judge(page, new Uri(FakeDockApp.Origin), Host).LeavesHostOut;
+        }
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, true)]
+    [InlineData(GroupLevels.CoAdmin, false)]
+    [InlineData(GroupLevels.User, false)]
+    public async Task Only_Admins_get_Pair_again_in_the_tab(int group, bool button)
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var name = $"Offer {group}";
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft(name), Confirmed.Passed, Ct))).TabId!.Value;
+        using var client = await _fixture.Host.SignedInClientAsync(await _fixture.Host.AddUserAsync("offer-" + group, group));
+
+        var html = WebUtility.HtmlDecode(await client.GetStringAsync(new Uri($"/tab/{Uri.EscapeDataString(name)}", UriKind.Relative), Ct));
+
+        Assert.Equal(button, html.Contains($"/admin/tabs?edit={tabId}&pair=again", StringComparison.Ordinal));
+        Assert.Equal(!button, html.Contains($"An Admin has to connect {name} to HomePort again.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_question_before_undocking_names_only_what_goes()
+    {
+        var all = DockUndock.Question("SHIP", new DockApp { Grants = "theme sections search changes surfaces", Surfaces = "account.profile admin.user" }, followed: true, isShip: true);
+        Assert.Collection(all.Points,
+            cards => Assert.Equal("SHIP's cards disappear from everybody's Account page and Admin > Users.", cards),
+            bar => Assert.Equal("SHIP loses its sections in the top bar and its results in search.", bar),
+            people => Assert.StartsWith("HomePort still takes its people from SHIP", people, StringComparison.Ordinal));
+        Assert.Contains("Settings, Docking", all.Afterwards, StringComparison.Ordinal);
+
+        var plain = DockUndock.Question("Wiki", new DockApp { Grants = "theme" }, followed: false, isShip: false);
+        Assert.Empty(plain.Points);
+        Assert.DoesNotContain("SHIP", plain.Afterwards, StringComparison.Ordinal);
+    }
+
+    private int Framings() => _fixture.App.Requests.Count(r => r.FetchDest == "iframe");
+
+    private static async Task<string?> KnownAsync(HttpClient client, int tabId)
+    {
+        using var answer = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync(new Uri($"/api/dock/{tabId}/known", UriKind.Relative), Ct));
+        return answer.RootElement.GetProperty("state").GetString();
     }
 
     [Fact]
