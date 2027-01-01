@@ -1722,6 +1722,13 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   gap: 6px;
 }
 
+/* With "Pair again" beside it, opening the app elsewhere is the second choice. */
+.hp-pane-actions .hp-button:not([hidden]) + [data-hp-pane-newwindow] {
+  border: 1px solid var(--hp-border);
+  background: none;
+  color: var(--hp-text);
+}
+
 .hp-button .hp-newwindow {
   color: inherit;
 }
