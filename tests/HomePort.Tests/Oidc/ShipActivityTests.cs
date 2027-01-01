@@ -213,7 +213,7 @@ public sealed partial class ShipActivityTests : IDisposable
         await Activity.RoundAsync(Ct);
         // The same click again, with its own time.
         Assert.Equal(2, _calls.Count);
-        Assert.Equal(_calls[0]["sid-1"], _calls[1]["sid-1"]);
+        Assert.Equal(_calls[0]["sid-1"], _calls[1]["sid-1"], TimeSpan.FromSeconds(1));
 
         _answers.Enqueue(new HttpResponseMessage(status) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(301)) } });
         await ClickAsync(client);
@@ -379,6 +379,49 @@ public sealed partial class ShipActivityTests : IDisposable
         await ClickAsync(again);
         await Activity.RoundAsync(Ct);
         Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
+    }
+
+    /// <summary>How old a click is doesn't depend on the clock, which somebody may set while SHIP asked for time.</summary>
+    [Theory]
+    [InlineData(10, 361, false)]
+    [InlineData(-10, 361, false)]
+    [InlineData(10, 121, true)]
+    [InlineData(-10, 121, true)]
+    public async Task Setting_the_clock_makes_a_click_neither_newer_nor_older(int ahead, int wait, bool sent)
+    {
+        using var client = await SignedInAsync();
+        _test.Time.ClockSet += TimeSpan.FromMinutes(ahead);
+        _answers.Enqueue(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(wait - 1)) } });
+        Activity.Note((await SessionAsync(s => s.ProviderSid == "sid-1")).Id, TimeSpan.FromSeconds(10));
+        _test.Time.ClockSet -= TimeSpan.FromMinutes(ahead);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(_test.Time.GetUtcNow().UtcDateTime.AddSeconds(-10), Assert.Single(_calls)["sid-1"], TimeSpan.FromSeconds(5));
+
+        _test.Time.Offset += TimeSpan.FromSeconds(wait);
+        await Activity.RoundAsync(Ct);
+
+        Assert.Equal(sent ? 2 : 1, _calls.Count);
+        if (sent)
+        {
+            Assert.Equal(_test.Time.GetUtcNow().UtcDateTime.AddSeconds(-10 - wait), _calls[1]["sid-1"], TimeSpan.FromSeconds(5));
+        }
+    }
+
+    /// <summary>An older click that comes in later, from another tab say, doesn't take the place of a newer one.</summary>
+    [Fact]
+    public async Task The_newest_click_counts_whatever_the_clock_says()
+    {
+        using var client = await SignedInAsync();
+        var id = (await SessionAsync(s => s.ProviderSid == "sid-1")).Id;
+        Activity.Note(id, TimeSpan.FromSeconds(100));
+        _test.Time.ClockSet -= TimeSpan.FromMinutes(10);
+        Activity.Note(id, TimeSpan.FromSeconds(20));
+        _test.Time.ClockSet += TimeSpan.FromMinutes(10);
+        Activity.Note(id, TimeSpan.FromSeconds(200));
+
+        await Activity.RoundAsync(Ct);
+
+        Assert.Equal(_test.Time.GetUtcNow().UtcDateTime.AddSeconds(-20), Assert.Single(_calls)["sid-1"], TimeSpan.FromSeconds(5));
     }
 
     /// <summary>A click from before the clock was put right still waits to be sent, before anything refuses its session.</summary>

@@ -56,7 +56,10 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
 
     private const string Client = nameof(ShipActivity);
 
-    private readonly ConcurrentDictionary<string, DateTime> _notes = new(StringComparer.Ordinal);
+    // When a click was noted, measured like the waits below, and how long ago it already was then.
+    private readonly record struct Used(long Noted, TimeSpan Ago);
+
+    private readonly ConcurrentDictionary<string, Used> _notes = new(StringComparer.Ordinal);
 
     // Only one round at a time touches these. Waits are measured, not read off the clock: somebody may set that back.
     private readonly SemaphoreSlim _round = new(1, 1);
@@ -105,9 +108,11 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             return;
         }
 
-        var at = time.GetUtcNow().UtcDateTime - ago;
-        _notes.AddOrUpdate(sessionId, at, (_, noted) => noted > at && !ClockAhead.IsAhead(noted, at) ? noted : at);
+        var used = new Used(time.GetTimestamp(), ago);
+        _notes.AddOrUpdate(sessionId, used, (_, noted) => AgeOf(noted) < AgeOf(used) ? noted : used);
     }
+
+    private TimeSpan AgeOf(Used used) => time.GetElapsedTime(used.Noted) + used.Ago;
 
     /// <summary>One round: tells SHIP about everything noted since the last, or keeps it while SHIP asked for time.</summary>
     internal async Task RoundAsync(CancellationToken cancellationToken)
@@ -115,8 +120,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         await _round.WaitAsync(cancellationToken);
         try
         {
-            var now = time.GetUtcNow().UtcDateTime;
-            foreach (var note in _notes.Where(note => now - note.Value >= MaxAge))
+            foreach (var note in _notes.Where(note => AgeOf(note.Value) >= MaxAge))
             {
                 _notes.TryRemove(note);
             }
@@ -172,7 +176,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
     }
 
     // False once SHIP doesn't want more for now. What wasn't sent stays noted.
-    private async Task<bool> SendAsync(IServiceProvider services, KeyValuePair<string, DateTime>[] notes, CancellationToken cancellationToken)
+    private async Task<bool> SendAsync(IServiceProvider services, KeyValuePair<string, Used>[] notes, CancellationToken cancellationToken)
     {
         // Looked up before asking for a token, which nobody may need, and again right before each call: a token takes time.
         var (sent, answer) = await NameAsync(services, notes, cancellationToken);
@@ -216,8 +220,8 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
 
     // Whom SHIP may hear about now, with the sid each has now: confirming it's you or a re-check at SHIP may have given the
     // session a newer one. Forgets the others. An answer when there's nothing to ask.
-    private async Task<(List<(KeyValuePair<string, DateTime> Note, string Sid)> Named, Answer? Instead)> NameAsync(
-        IServiceProvider services, IReadOnlyCollection<KeyValuePair<string, DateTime>> notes, CancellationToken cancellationToken)
+    private async Task<(List<(KeyValuePair<string, Used> Note, string Sid)> Named, Answer? Instead)> NameAsync(
+        IServiceProvider services, IReadOnlyCollection<KeyValuePair<string, Used>> notes, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow().UtcDateTime;
         var upTo = now + ClockAhead.Slack;
@@ -234,10 +238,10 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
             return ([], Answer.Changed);
         }
 
-        var named = new List<(KeyValuePair<string, DateTime>, string)>();
+        var named = new List<(KeyValuePair<string, Used>, string)>();
         foreach (var note in notes)
         {
-            if (sids.TryGetValue(note.Key, out var sid) && OidcSessionInfo.IsRawSid(sid))
+            if (AgeOf(note.Value) < MaxAge && sids.TryGetValue(note.Key, out var sid) && OidcSessionInfo.IsRawSid(sid))
             {
                 named.Add((note, sid));
             }
@@ -250,18 +254,18 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         return (named, named.Count == 0 ? Answer.Nobody : null);
     }
 
-    private byte[] Body(List<(KeyValuePair<string, DateTime> Note, string Sid)> named)
+    private byte[] Body(List<(KeyValuePair<string, Used> Note, string Sid)> named)
     {
         var now = time.GetUtcNow().UtcDateTime;
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
             version = 1,
-            sessions = named.GroupBy(one => one.Sid, StringComparer.Ordinal).Select(same => new { sid = same.Key, at = same.Max(one => one.Note.Value < now ? one.Note.Value : now) }),
+            sessions = named.GroupBy(one => one.Sid, StringComparer.Ordinal).Select(same => new { sid = same.Key, at = now - same.Min(one => AgeOf(one.Note.Value)) }),
         });
     }
 
-    private async Task<(List<(KeyValuePair<string, DateTime> Note, string Sid)> Named, Answer Answer, TimeSpan? RetryAfter)> TellAsync(
-        IServiceProvider services, List<(KeyValuePair<string, DateTime> Note, string Sid)> named, CancellationToken cancellationToken)
+    private async Task<(List<(KeyValuePair<string, Used> Note, string Sid)> Named, Answer Answer, TimeSpan? RetryAfter)> TellAsync(
+        IServiceProvider services, List<(KeyValuePair<string, Used> Note, string Sid)> named, CancellationToken cancellationToken)
     {
         var target = _connection.Target!;
         var http = clients.CreateClient(Client);
