@@ -146,10 +146,12 @@ internal static class ShipFollower
 
         static ShipEnable Out(int level, string reason) => new(level, ShipMode.Describe(reason), reason);
 
-        static ShipEnable Enable(int level, ShipPlanRow? row) =>
+        ShipEnable Enable(int level, ShipPlanRow? row) =>
             row?.ShipId is null ? Out(level, ShipReasons.Unmatched)
             // A user name alone is no proof, also for somebody who'd be no Admin: nobody is there to say yes to it.
-            : !row.IsMatched || row.ByName || row.NeedsTick ? new(level, "HomePort can't tell for sure who this is in SHIP")
+            : row.IsMatched && (row.ByName || row.NeedsTick) ? new(level, "Only the user name ties them to somebody in SHIP. If that's the same person, tick them under " +
+                "Admin, Sign-in, Users and groups from SHIP, then enable them")
+            : !row.IsMatched ? new(level, row.Detail?.TrimEnd('.') ?? "HomePort can't tell for sure who this is in SHIP")
             : row.Outcome == ShipOutcome.CantTell ? new(level, "A group is missing from SHIP's answer, so their level isn't clear")
             : row.After is { } given ? new(Math.Max(level, given))
             : Out(level, ShipReasons.NoGroup);
@@ -186,7 +188,8 @@ internal static class ShipFollower
         var kept = held.Where(r => !r.IsShutByShip).ToList();
         return new ShipFollowing(plan, held, matches)
         {
-            Work = await WorkAsync(db, plan.Rows.Except(kept).Except(matches).Concat(unclaimed), copy, cancellationToken),
+            // A disabled account somebody ticked is theirs now. It stays disabled: that was an Admin's, and so is enabling it.
+            Work = await WorkAsync(db, plan.Rows.Except(kept).Except(matches).Select(r => r.IsNobodys ? r with { IsNobodys = false } : r).Concat(unclaimed), copy, cancellationToken),
             HeldChanged = !AsNoted(held).SequenceEqual(state.Held) || !Ids(matches).SequenceEqual(state.Matches),
         };
     }
@@ -295,7 +298,7 @@ internal static class ShipFollower
         return following;
     }
 
-    private static bool Applies(ShipPlanRow row, ShipApproval approval) => !row.NeedsTick || approval.Matches.Contains(row.AccountId!.Value);
+    private static bool Applies(ShipPlanRow row, ShipApproval approval) => !(row.NeedsTick || row.IsNobodys) || approval.Matches.Contains(row.AccountId!.Value);
 
     private static async Task ApplyAsync(HomePortDb db, int userId, ShipPlanRow row, ShipPersonRow? person, bool counts, DateTime now, CancellationToken cancellationToken)
     {

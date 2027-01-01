@@ -1382,6 +1382,46 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Equal((old.Id, GroupLevels.User), await SignInAsync(jamie, "jamie"));
     }
 
+    [Theory]
+    [InlineData(GroupLevels.Admin)]
+    [InlineData(GroupLevels.User)]
+    public async Task Ticking_a_disabled_account_only_links_it_and_enabling_is_a_second_step(int had)
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var jamie = Family("jamie", "new.jamie@example.com");
+        var old = await _test.AddUserAsync("jamie", had, "old.jamie@example.com", u => u.Disabled = true);
+        Assert.Null(await TurnOnAsync(boss));
+        // Nobody's in SHIP, so there's nothing to ask.
+        var other = await _test.AddUserAsync("nobody", GroupLevels.User, change: u => u.Disabled = true);
+        await ReadAsync();
+        await ReadAsync();
+
+        Assert.Equal([old.Id], (await StateAsync()).Matches);
+        Assert.Single(await AuditAsync(ShipFollower.MatchAction));
+        Assert.Contains("tick them under", (await SaveDisabledAsync(boss, old.Id, false))!.Message, StringComparison.Ordinal);
+        Assert.Equal(ShipSwitch.LooksDifferent, (await ApproveAsync(boss, [], [other.Id]))?.Message);
+        Assert.NotNull(await ApproveAsync(await _test.AddUserAsync("helper", GroupLevels.CoAdmin), [], [old.Id]));
+        Assert.Null(await _test.WithDbAsync(db => db.ShipAccounts.Where(a => a.UserId == old.Id).Select(a => a.ShipId).SingleOrDefaultAsync(Ct)));
+
+        Assert.Null(await ApproveAsync(boss, [], [old.Id]));
+        for (var read = 0; read < 2; read++)
+        {
+            var linked = await UserAsync(old.Id);
+            Assert.Equal((true, had, "old.jamie@example.com"), (linked.Disabled, linked.GroupId, linked.Email));
+            var tie = await _test.WithDbAsync(db => db.ShipAccounts.AsNoTracking().SingleAsync(a => a.UserId == old.Id, Ct));
+            Assert.Equal((jamie, null, true), (tie.ShipId!.Value, tie.BlockedReason, tie.BeforeDisabled));
+            Assert.Empty((await StateAsync()).Matches);
+            Assert.Null(await SignInAsync(jamie, "jamie"));
+            await ReadAsync();
+        }
+
+        Assert.Equal(ShipSwitch.LooksDifferent, (await ApproveAsync(boss, [], [old.Id]))?.Message);
+        Assert.Null(await SaveDisabledAsync(boss, old.Id, false));
+        var back = await UserAsync(old.Id);
+        Assert.Equal((false, GroupLevels.User), (back.Disabled, back.GroupId));
+        Assert.Equal((old.Id, GroupLevels.User), await SignInAsync(jamie, "jamie"));
+    }
+
     [Fact]
     public async Task Names_homeport_cant_take_arent_tried_again_every_minute()
     {

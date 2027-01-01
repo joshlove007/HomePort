@@ -894,7 +894,7 @@
                         @foreach (var row in following.Matches)
                         {
                             <MudCheckBox T="bool" Value="_approved.Contains(row.AccountId!.Value)" ValueChanged="@(on => Tick(_approved, row.AccountId!.Value, on))" Dense="true"
-                                         Label="@($"{row.Name} is the same person, and {(row.After is null ? "has no access in SHIP now" : $"becomes {LevelName(row.After)}")}")" />
+                                         Label="@($"{row.Name} is the same person, and {(row.IsNobodys ? "stays disabled until you enable the account on Admin, Users" : row.After is null ? "has no access in SHIP now" : $"becomes {LevelName(row.After)}")}")" />
                             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@row.Compare</MudText>
                         }
                     }
