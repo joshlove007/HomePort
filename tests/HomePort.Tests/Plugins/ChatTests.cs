@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Plugins.Chat;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -120,6 +122,31 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
         Assert.False(await _factory.QueryAsync(db => db.ChatMessages.AnyAsync(m => m.Id == id, Cancel)));
         var audit = Assert.Single(await _factory.AuditAsync("chat.delete"), a => a.Detail!.Contains($"message {id} ", StringComparison.Ordinal));
         Assert.DoesNotContain("private remark", audit.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_admin_page_deletes_a_message_within_its_own_change()
+    {
+        var coAdmin = await _factory.AddUserAsync(CompatCalls.Unique("chat"), GroupLevels.CoAdmin);
+        using var client = await _factory.SignedInClientAsync(coAdmin);
+        var message = new ChatMessage { Time = DateTime.UtcNow, UserId = coAdmin.Id, Username = coAdmin.Username, Text = "a private remark" };
+        await _factory.UpdateAsync(db =>
+        {
+            db.ChatMessages.Add(message);
+            return db.SaveChangesAsync(Cancel);
+        });
+        var session = await _factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == coAdmin.Id).Select(s => s.Id).SingleAsync(Cancel));
+        var caller = new CurrentUser(coAdmin.Id, coAdmin.Username, coAdmin.GroupId, session);
+
+        // What ChatAdminPage does through ChangeInScopeAsync.
+        Task<HomePort.Web.Admin.AdminError?> DeleteAsync() => AdminPage.RunAsCallerAsync(
+            _factory.Services.GetRequiredService<IServiceScopeFactory>(), caller, TimeProvider.System,
+            (services, current) => ChatRules.DeleteAsync(services, current, message.Id, Cancel));
+
+        Assert.Null(await DeleteAsync());
+        Assert.False(await _factory.QueryAsync(db => db.ChatMessages.AnyAsync(m => m.Id == message.Id, Cancel)));
+        Assert.Single(await _factory.AuditAsync("chat.delete"), a => a.Detail!.Contains($"message {message.Id} ", StringComparison.Ordinal));
+        Assert.Equal(404, (await DeleteAsync())?.Status);
     }
 
     [Fact]

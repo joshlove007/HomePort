@@ -9,6 +9,7 @@ using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -474,6 +475,37 @@ public sealed class SlowBodyTests
         Assert.False(await factory.QueryAsync(db => db.Categories.AnyAsync(c => c.Name == "Never finished", Cancel)));
     }
 
+    // Its own "couldn't be read" answer is for a body that arrived.
+    [Fact]
+    public async Task A_providers_sign_out_call_that_takes_too_long_is_told_so()
+    {
+        var limits = new ShortTimers();
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton<TimeProvider>(limits) };
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+            await store.SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true }, Cancel);
+            await store.SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings
+            {
+                Enabled = true,
+                ClientId = "homeport",
+                DiscoveryUrl = "https://idp.example.com/.well-known/openid-configuration",
+                BackChannelLogout = true,
+            }, Cancel);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName("keycloak"), "example-secret", Cancel);
+        }
+
+        using var client = factory.AnonymousClient();
+        using var body = new StuckContent("logout_token=never", "application/x-www-form-urlencoded");
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/oidc/keycloak/backchannel-logout", UriKind.Relative)) { Content = body };
+        (limits.Shortest, limits.Longest) = (TimeSpan.FromSeconds(120), TimeSpan.FromSeconds(121));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Cancel);
+        body.Finish();
+
+        Assert.Equal(HttpStatusCode.RequestTimeout, response.StatusCode);
+        Assert.Contains("took too long", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
     private sealed class ShortTimers : TimeProvider
     {
         public TimeSpan Shortest { get; set; } = TimeSpan.MaxValue;
@@ -489,10 +521,10 @@ public sealed class SlowBodyTests
         private readonly byte[] _start;
         private readonly TaskCompletionSource _finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public StuckContent(string start)
+        public StuckContent(string start, string type = "application/json")
         {
             _start = Encoding.UTF8.GetBytes(start);
-            Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            Headers.ContentType = new MediaTypeHeaderValue(type);
         }
 
         public void Finish() => _finish.TrySetResult();

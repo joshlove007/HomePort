@@ -142,7 +142,7 @@ internal static partial class OidcLogout
             var form = await http.Request.ReadFormAsync(new FormOptions { ValueCountLimit = 20, KeyLengthLimit = 100, ValueLengthLimit = (int)MaxBodyBytes }, cancellationToken);
             logoutToken = form["logout_token"].ToString();
         }
-        catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException or IOException)
+        catch (Exception exception) when (exception is InvalidDataException or (IOException and not AdminApi.RequestBody.RefusedException))
         {
             return Error("invalid_request", "The request body couldn't be read.");
         }

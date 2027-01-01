@@ -98,6 +98,7 @@ internal static class ChatRules
         return (message, null);
     }
 
+    /// <summary>Deletes one message, as part of the change that's already running (an admin page's) or as one of its own.</summary>
     public static async Task<AdminError?> DeleteAsync(IServiceProvider services, CurrentUser caller, long id, CancellationToken cancellationToken)
     {
         if (!caller.Meets(GroupLevels.CoAdmin))
@@ -106,7 +107,9 @@ internal static class ChatRules
         }
 
         var db = services.GetRequiredService<HomePortDb>();
-        var error = await AdminWrite.RunAsync(db, async () =>
+        return db.Database.CurrentTransaction is null ? await AdminWrite.RunAsync(db, RemoveAsync, cancellationToken) : await RemoveAsync();
+
+        async Task<AdminError?> RemoveAsync()
         {
             if (await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == id, cancellationToken) is not { } message)
             {
@@ -118,15 +121,10 @@ internal static class ChatRules
             AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "chat.delete",
                 string.Create(CultureInfo.InvariantCulture, $"Chat message {message.Id} by '{message.Username}' from {message.Time:yyyy-MM-dd HH:mm} UTC"));
             await db.SaveChangesAsync(cancellationToken);
+            var hub = services.GetRequiredService<ChatHub>();
+            db.OnCommit(() => hub.Publish(new ChatEvent("delete", new { id })));
             return null;
-        }, cancellationToken);
-        if (error is not null)
-        {
-            return error;
         }
-
-        services.GetRequiredService<ChatHub>().Publish(new ChatEvent("delete", new { id }));
-        return null;
     }
 
     public static async Task<int> ClearAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
