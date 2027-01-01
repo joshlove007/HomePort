@@ -1411,7 +1411,7 @@ What the API refuses, as the editor does:
   who HomePort says is signed in; turning it off is Normal); any change to `headerRules`; and the gate's own
   settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
   the page, and [confirms it's them](sso.md#what-else-asks-for-it) for a new app, another host or address, more passed on to the app, or a change to who
-  opens it without signing in (its mode, public paths, its own LAN networks). Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
+  opens it without signing in (its mode, a path that somebody now reaches without, its own LAN networks). Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
   needs `gate:write`. Maintenance is read-only through the API; change it on Admin > Gate. A preview tells you up front: `highRisk: true`.
 - **Owners.** A token limited to one owner (Rigging's) only changes that owner's apps (`403` `owner.not-yours`), and
   apps it imports belong to that owner.

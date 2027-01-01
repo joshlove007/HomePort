@@ -93,7 +93,7 @@ internal static class ConfirmedChanges
             ]),
         new(ConfirmGroup.AppAccess, "Who opens an app without signing in", ConfirmChoice.Follow,
             [
-                new("Making a gate app or some of its paths public, switching how people sign in to it, and its own LAN networks",
+                new("Letting more people reach a gate app or some of its paths without signing in, switching how people sign in to it, and its own LAN networks",
                     "PAGE /admin/gate", "PAGE /admin/tabs", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import"),
             ]),
         new(ConfirmGroup.Apps, "Tabs and apps", ConfirmChoice.Follow,

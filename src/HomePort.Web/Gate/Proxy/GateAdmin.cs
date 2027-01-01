@@ -289,19 +289,13 @@ internal static class GateAdmin
         }
     }
 
-    // Another mode, other LAN networks of its own or one more path open to the LAN. A new app asks when it lets the LAN in.
+    // Another mode, other LAN networks of its own, or any path somebody now reaches without signing in and didn't before.
     private static bool ChangesWhoSkipsSignIn(HomePortDb db, GatedApp app)
     {
         var entry = db.Entry(app);
-        if (entry.State == EntityState.Added)
-        {
-            return app.Mode is GateMode.Lan or GateMode.LanOnly || LanPaths(app).Any();
-        }
-
-        var before = (GatedApp)entry.OriginalValues.ToObject();
-        return before.Mode != app.Mode || !before.LanCidrs.ToHashSet(StringComparer.Ordinal).SetEquals(app.LanCidrs) || LanPaths(app).Except(LanPaths(before), StringComparer.Ordinal).Any();
-
-        static IEnumerable<string> LanPaths(GatedApp app) => app.PathRules.Where(rule => rule.Access == GatePathAccess.LanOnly).Select(rule => rule.Prefix);
+        var before = entry.State == EntityState.Added ? null : (GatedApp)entry.OriginalValues.ToObject();
+        return (before is not null && (before.Mode != app.Mode || !before.LanCidrs.ToHashSet(StringComparer.Ordinal).SetEquals(app.LanCidrs))) ||
+            GateReach.OpensMore(before, app);
     }
 
     /// <summary>

@@ -78,6 +78,55 @@ public sealed class SessionClockTests : IDisposable
         Assert.NotNull((await _test.WithDbAsync(db => Sessions.ReadAsync(db, "ordinary", now.AddHours(2), Ct))).Active);
     }
 
+    [Theory]
+    [InlineData("one", false)]
+    [InlineData("one", true)]
+    [InlineData("many", false)]
+    [InlineData("many", true)]
+    [InlineData("one while it can't be saved", false)]
+    [InlineData("many while it can't be saved", false)]
+    public async Task Once_refused_it_stays_refused_however_late_the_clean_up_is(string read, bool screenLocked)
+    {
+        var user = await _test.AddUserAsync("alice", GroupLevels.User);
+        var now = Now;
+        var id = Guid.NewGuid().ToString("N");
+        await _test.WithDbAsync(db =>
+        {
+            db.Sessions.AddRange(
+                new Session { Id = id, UserId = user.Id, Created = now.AddMinutes(6), LastSeen = now.AddMinutes(6), Expires = now.AddDays(2), ScreenLocked = screenLocked },
+                new Session { Id = "ordinary", UserId = user.Id, Created = now.AddMinutes(4), LastSeen = now, Expires = now.AddDays(2) });
+            return db.SaveChangesAsync(Ct);
+        });
+        var unsaved = read.Contains("saved", StringComparison.Ordinal);
+
+        await _test.WithDbAsync(async db =>
+        {
+            // What reads it may be refused and rolled back itself.
+            await using var transaction = unsaved ? await db.Database.BeginTransactionAsync(Ct) : null;
+            if (read.StartsWith("one", StringComparison.Ordinal))
+            {
+                Assert.Equal(default, await Sessions.ReadAsync(db, id, now, Ct));
+                Assert.NotNull((await Sessions.ReadAsync(db, "ordinary", now, Ct)).Active);
+            }
+            else
+            {
+                Assert.Equal(["ordinary"], (await Sessions.FindActiveAsync(db, [id, "ordinary"], now, Ct)).Keys);
+            }
+
+            return 0;
+        });
+
+        var saved = await _test.WithDbAsync(db => db.Sessions.Where(s => s.Revoked).Select(s => s.Id).ToListAsync(Ct));
+        Assert.Equal(unsaved ? [] : [id], saved);
+        foreach (var later in new[] { now.AddMinutes(2), now.AddHours(1) })
+        {
+            Assert.Equal(["ordinary"], (await _test.WithDbAsync(db => Sessions.FindActiveAsync(db, [id, "ordinary"], later, Ct))).Keys);
+            Assert.Equal(default, await _test.WithDbAsync(db => Sessions.ReadAsync(db, id, later, Ct)));
+        }
+
+        Assert.Equal([id], await _test.WithDbAsync(db => db.Sessions.Where(s => s.Revoked).Select(s => s.Id).ToListAsync(Ct)));
+    }
+
     private static async Task<HttpStatusCode> OpenAsync(HttpClient client)
     {
         using var page = await client.GetAsync(Page, Ct);

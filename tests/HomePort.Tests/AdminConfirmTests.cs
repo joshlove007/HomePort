@@ -70,6 +70,9 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: LAN without sign-in")]
     [InlineData("gate: LAN list of its own")]
     [InlineData("gate: path for the LAN")]
+    [InlineData("gate: path's sign-in gone")]
+    [InlineData("gate: path's sign-in is the app's")]
+    [InlineData("import: path's sign-in gone")]
     [InlineData("gate: public and another server")]
     [InlineData("import: public")]
     [InlineData("tab: the app signs in")]
@@ -216,6 +219,29 @@ public sealed partial class AdminConfirmTests : IDisposable
         // Now the hours run: they do for another server, and the mode still asks every time.
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "open", upstream = "http://192.168.0.97/" })).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "lan" })).Status);
+    }
+
+    [Fact]
+    public async Task The_api_asks_before_it_takes_a_paths_sign_in_away()
+    {
+        await SetUpAsync();
+        using var client = await _factory.SignedInClientAsync(await UserAsync("alice"));
+        await _factory.UpdateAsync(async db =>
+        {
+            var app = await db.GatedApps.SingleAsync(Ct);
+            (app.Mode, app.PathRules) = (GateMode.Lan, [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }]);
+            await db.SaveChangesAsync(Ct);
+        });
+        var path = $"{GateUrl}/apps/{await _factory.QueryAsync(db => db.GatedApps.Select(a => a.Id).SingleAsync(Ct))}";
+        var import = new { format = "homeport-gate/1.1", apps = new[] { new { host = "app.example.com", paths = Array.Empty<object>() } } };
+        var before = await StateAsync();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { paths = Array.Empty<object>() })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { paths = new[] { new { prefix = "/admin", access = "app" } } })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Post, GateUrl + "/import?preview=false", import)).Status);
+        Assert.Equal(before, await StateAsync());
+        var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { paths = Array.Empty<object>(), currentPassword = Password });
+        Assert.True(status == HttpStatusCode.OK, body);
     }
 
     // Saving a page as it is asks for nothing.
@@ -440,6 +466,14 @@ public sealed partial class AdminConfirmTests : IDisposable
                 return await GateAdmin.SaveAppAsync(call.Db, current, TimeProvider.System, options, form, (group, token) => call.ConfirmAsync(group, token), services.GetRequiredService<SecretStore>());
             }
 
+            async Task PathForSignInAsync(GateMode mode)
+            {
+                var app = await call.Db.GatedApps.SingleAsync(Ct);
+                (app.Mode, app.PathRules) = (mode, [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }]);
+                await call.Db.SaveChangesAsync(Ct);
+                call.Db.ChangeTracker.Clear();
+            }
+
             Task<AdminError?> Lan(string networks, bool on = true) => GateAdmin.SaveSettingsAsync(call.Db, current, TimeProvider.System, options, on, networks, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
 
             async Task<AdminError?> ImportLan(params string[] networks) =>
@@ -531,6 +565,15 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: LAN list of its own": return await Gate(f => f.LanCidrs = "192.168.9.0/24");
                 case "gate: path for the LAN": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.LanOnly }]);
                 case "gate: path with sign-in": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.SignIn }]);
+                case "gate: path's sign-in gone":
+                    await PathForSignInAsync(GateMode.Lan);
+                    return await Gate(f => f.PathRules = []);
+                case "gate: path's sign-in is the app's":
+                    await PathForSignInAsync(GateMode.LanOnly);
+                    return await Gate(f => f.PathRules[0].Access = GatePathAccess.App);
+                case "import: path's sign-in gone":
+                    await PathForSignInAsync(GateMode.Lan);
+                    return await Import("""{ "host": "app.example.com", "paths": [] }""");
                 case "gate: public and another server": return await Gate(f => (f.Mode, f.BackendUrl) = (GateMode.Open, "http://192.168.0.98/"));
                 case "import: public": return await Import("""{ "host": "app.example.com", "mode": "open" }""");
                 case "tab: the app signs in":

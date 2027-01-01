@@ -100,6 +100,40 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
     }
 
     [Fact]
+    public async Task A_step_that_takes_a_paths_sign_in_away_asks_who_approves_it()
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var (approver, _) = await AdminAsync(withTwoFactor: false);
+        var before = await Factory.QueryAsync(db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Id == fixture.GatedAppId, Cancel));
+        await SetAsync(GateMode.Lan, [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }]);
+        try
+        {
+            Assert.Equal([ConfirmGroup.AppAccess], await AsksAsync(new { paths = Array.Empty<object>() }));
+            Assert.Equal([ConfirmGroup.AppAccess], await AsksAsync(new { paths = new[] { new { prefix = "/admin", access = "app" } } }));
+            Assert.Empty(await AsksAsync(new { paths = new[] { new { prefix = "/admin", access = "sign-in", group = "Admin" } } }));
+        }
+        finally
+        {
+            await SetAsync(before.Mode, before.PathRules);
+        }
+
+        async Task<IEnumerable<ConfirmGroup>> AsksAsync(object body)
+        {
+            using var created = await PostAsync(token, Steps(new { op = "gate.app.update", id = fixture.GatedAppId, body }));
+            var text = await created.Content.ReadAsStringAsync(Cancel);
+            Assert.True(created.StatusCode == HttpStatusCode.Created, text);
+            return Assert.Single(await PreviewAsync(approver, JsonElement.Parse(text).GetProperty("id").GetString()!)).Asks;
+        }
+
+        Task SetAsync(GateMode mode, List<GatePathRule> rules) => Factory.UpdateAsync(async db =>
+        {
+            var app = await db.GatedApps.SingleAsync(a => a.Id == fixture.GatedAppId, Cancel);
+            (app.Mode, app.PathRules) = (mode, rules);
+            await db.SaveChangesAsync(Cancel);
+        });
+    }
+
+    [Fact]
     public async Task Approving_a_step_that_asks_on_its_own_page_asks_also_without_the_second_factor()
     {
         var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);

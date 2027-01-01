@@ -567,7 +567,8 @@ window, and what you were doing goes on by itself. Nothing you typed is lost, an
 window is blocked or scripts are off, HomePort's own page (`/account/confirm`) does the same.
 
 **The hours belong to one session** and are kept on the server. They end when you sign out or are signed out, when your
-password or second factor changes, and when your level changes. Another browser asks for itself. API tokens and the Organizr
+password or second factor changes, when your level changes, and when you're locked or disabled: let back in, you confirm
+again. Another browser asks for itself. API tokens and the Organizr
 API key never have them.
 
 **Signing in with a second step counts as confirming**, from the moment of that sign-in: a HomePort code you entered, or a
@@ -666,7 +667,8 @@ The page lists what's in each group. In more detail:
   taken away or moved). Its name, icon, order and which
   people or groups get in don't ask, nor does turning something off.
 - **Who opens a gate app without signing in**: making it or some of its paths public, any switch of how people sign in to
-  it, its own LAN networks, and a path opened to the LAN; on Admin › Gate, in the tab editor, in the API, in an import and
+  it, its own LAN networks, and any change to its path rules after which somebody at home or away reaches a path without
+  signing in who couldn't before (a *Sign in* rule taken away too); on Admin › Gate, in the tab editor, in the API, in an import and
   in a plan. It's a group of its own, *Who opens an app without signing in*.
 - **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
   listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead
