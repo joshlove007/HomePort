@@ -269,7 +269,11 @@
             }
             <form method="post" @formname="totp-start" @onsubmit="StartAsync" class="hp-account-form">
                 <AntiforgeryToken />
-                @if (_proof.SignInAgain)
+                @if (_proof.NotNow.Count > 0)
+                {
+                    <p>Confirm it's you first. @_proof.Missing</p>
+                }
+                else if (_proof.SignInAgain)
                 {
                     <p>Confirm it's you first. Your account has no password to ask for, so sign out, sign in again, and come back here within @(SignInProof.JustNow.TotalMinutes) minutes.</p>
                 }

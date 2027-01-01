@@ -688,7 +688,7 @@ public sealed class StepUpTests : IDisposable
             ((MemoryCache)_test.App.Services.GetRequiredService<IMemoryCache>()).Clear();
             await using var scope = _test.App.Services.CreateAsyncScope();
             await using var transaction = inTransaction ? await scope.ServiceProvider.GetRequiredService<HomePortDb>().Database.BeginTransactionAsync(Ct) : null;
-            return await StepUp.HasSecondStepAsync(scope.ServiceProvider, user.Id, Ct).WaitAsync(TimeSpan.FromSeconds(4), Ct);
+            return await StepUp.SecondStepAsync(scope.ServiceProvider, user.Id, Ct).WaitAsync(TimeSpan.FromSeconds(4), Ct) == SecondStep.Has;
         }
     }
 
@@ -697,7 +697,7 @@ public sealed class StepUpTests : IDisposable
     private async Task<bool> HasSecondStepAsync(User user)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
-        return await StepUp.HasSecondStepAsync(scope.ServiceProvider, user.Id, Ct);
+        return await StepUp.SecondStepAsync(scope.ServiceProvider, user.Id, Ct) == SecondStep.Has;
     }
 
     private async Task<string[]> CanConfirmAsync(User user, string session)

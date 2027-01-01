@@ -42,7 +42,7 @@ internal static class AgentScopes
     /// Changing how people sign in (<c>/settings/sign-in</c>, <c>/directory</c>, <c>/directory-groups</c>,
     /// <c>/single-sign-on</c>, <c>/recovery</c>). Only on a script's token, put there by the Admin it's for on the API tokens
     /// pages, confirming it's them, and it only works while that Admin has a second step
-    /// (<see cref="Auth.StepUp.HasSecondStepAsync"/>). What an Admin confirms on the pages takes <see cref="AdminHigh"/> too.
+    /// (<see cref="Auth.StepUp.SecondStepAsync"/>). What an Admin confirms on the pages takes <see cref="AdminHigh"/> too.
     /// </summary>
     public const string SigninWrite = "signin:write";
 

@@ -92,7 +92,28 @@ internal sealed record StepUpProvider(string Id, string Name);
 
 /// <summary>What the signed-in person can confirm the strongest changes with; only for showing it, <see cref="SignInProof"/> decides.</summary>
 /// <param name="CanConfirm">The providers whose second step counts for them.</param>
-internal sealed record StepUpStatus(bool Required, bool HasCode, IReadOnlyList<StepUpProvider> CanConfirm);
+/// <param name="NotNow">Those whose second step is theirs too, and can't be used right now.</param>
+internal sealed record StepUpStatus(bool Required, bool HasCode, IReadOnlyList<StepUpProvider> CanConfirm, IReadOnlyList<StepUpNotNow> NotNow);
+
+/// <summary>A linked provider that can't be used right now.</summary>
+/// <param name="Changed">Its settings were saved after this session began, or it was switched off, so a new one is needed. Otherwise HomePort can't reach it, and can't tell whether the link is to it.</param>
+internal sealed record StepUpNotNow(string Id, string Name, bool Changed);
+
+/// <param name="Counting">What can be used.</param>
+internal sealed record StepUpLinks(IReadOnlyList<StepUpProvider> Counting, IReadOnlyList<StepUpNotNow> NotNow)
+{
+    public static StepUpLinks None { get; } = new([], []);
+}
+
+/// <summary>Whether somebody has a second step. Only <see cref="None"/> is like never having had one.</summary>
+internal enum SecondStep
+{
+    None,
+
+    /// <summary>They have one, or HomePort can't tell right now.</summary>
+    NotNow,
+    Has,
+}
 
 internal static class StepUp
 {
@@ -103,21 +124,30 @@ internal static class StepUp
     /// Whether account <paramref name="userId"/> has a second step at all: a HomePort code, or a linked provider whose own
     /// one counts here. For what goes by the account and not by a session.
     /// </summary>
-    public static async Task<bool> HasSecondStepAsync(IServiceProvider services, int userId, CancellationToken cancellationToken) =>
-        Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken)) ||
-        ((await SettingsAsync(services, cancellationToken)).AcceptSso &&
-            (await LinkedSinceAsync(services, userId, DateTime.MaxValue, secondStep: true, cancellationToken)).Count > 0);
+    public static async Task<SecondStep> SecondStepAsync(IServiceProvider services, int userId, CancellationToken cancellationToken)
+    {
+        if (Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken)))
+        {
+            return SecondStep.Has;
+        }
+
+        var links = (await SettingsAsync(services, cancellationToken)).AcceptSso
+            ? await LinkedSinceAsync(services, userId, DateTime.MaxValue, secondStep: true, cancellationToken)
+            : StepUpLinks.None;
+        return links.Counting.Count > 0 ? SecondStep.Has : links.NotNow.Count > 0 ? SecondStep.NotNow : SecondStep.None;
+    }
 
     public static async Task<StepUpStatus> StatusAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
     {
         var settings = await SettingsAsync(services, cancellationToken);
         if (caller is not { Id: { } userId, SessionId: { } sessionId })
         {
-            return new StepUpStatus(settings.Required, false, []);
+            return new StepUpStatus(settings.Required, false, [], []);
         }
 
         var secret = await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(userId), cancellationToken);
-        return new StepUpStatus(settings.Required, Totp.IsUsableSecret(secret), await SecondStepProvidersAsync(services, userId, sessionId, settings, cancellationToken));
+        var links = await SecondStepLinksAsync(services, userId, sessionId, settings, cancellationToken);
+        return new StepUpStatus(settings.Required, Totp.IsUsableSecret(secret), links.Counting, links.NotNow);
     }
 
     /// <summary>
@@ -128,23 +158,31 @@ internal static class StepUp
     /// </summary>
     public static async Task<IReadOnlyList<StepUpProvider>> SecondStepProvidersAsync(
         IServiceProvider services, int userId, string sessionId, StepUpSettings settings, CancellationToken cancellationToken) =>
-        settings.AcceptSso ? await LinkedProvidersAsync(services, userId, sessionId, cancellationToken, secondStep: true) : [];
+        (await SecondStepLinksAsync(services, userId, sessionId, settings, cancellationToken)).Counting;
+
+    /// <summary>As <see cref="SecondStepProvidersAsync"/>, with those that can't be used right now: they're a second step all the same.</summary>
+    public static async Task<StepUpLinks> SecondStepLinksAsync(
+        IServiceProvider services, int userId, string sessionId, StepUpSettings settings, CancellationToken cancellationToken) =>
+        settings.AcceptSso ? await LinkedAsync(services, userId, sessionId, secondStep: true, cancellationToken) : StepUpLinks.None;
 
     /// <summary>
     /// The providers a fresh sign-in at shows who holds this session, a second step or not: as for <see cref="SecondStepProvidersAsync"/>,
     /// linked before the session began and not changed since.
     /// </summary>
     public static async Task<IReadOnlyList<StepUpProvider>> LinkedProvidersAsync(
-        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken, bool secondStep = false)
+        IServiceProvider services, int userId, string sessionId, CancellationToken cancellationToken) =>
+        (await LinkedAsync(services, userId, sessionId, secondStep: false, cancellationToken)).Counting;
+
+    private static async Task<StepUpLinks> LinkedAsync(IServiceProvider services, int userId, string sessionId, bool secondStep, CancellationToken cancellationToken)
     {
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var created = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && !s.ScreenLocked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
             .Select(s => (DateTime?)s.Created).FirstOrDefaultAsync(cancellationToken);
-        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep, cancellationToken) : [];
+        return created is { } since ? await LinkedSinceAsync(services, userId, since, secondStep, cancellationToken) : StepUpLinks.None;
     }
 
-    private static async Task<List<StepUpProvider>> LinkedSinceAsync(
+    private static async Task<StepUpLinks> LinkedSinceAsync(
         IServiceProvider services, int userId, DateTime sessionCreated, bool secondStep, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
@@ -158,12 +196,25 @@ internal static class StepUp
         // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
         // at a server of their own.
         var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => s.Updated, cancellationToken);
-        var counting = new List<StepUpProvider>();
-        foreach (var preset in OidcPresets.All.Where(p => config.IsUsable(p.Id)))
+        var (counting, notNow) = (new List<StepUpProvider>(), new List<StepUpNotNow>());
+        foreach (var preset in OidcPresets.All)
         {
             var changed = saved.GetValueOrDefault(OidcProviderSettings.SectionFor(preset.Id));
             var provider = config.GetProvider(preset.Id);
-            if (linked.FirstOrDefault(l => l.Provider == preset.Id) is not { } link || changed > sessionCreated ||
+            if (linked.FirstOrDefault(l => l.Provider == preset.Id) is not { } link)
+            {
+                continue;
+            }
+
+            // Whatever was saved, also when that switched it off or stopped trusting its second step: in this session it isn't
+            // as if they never had one.
+            if (changed > sessionCreated || (!config.Global.Enabled && saved.GetValueOrDefault(OidcSettings.Section) > sessionCreated))
+            {
+                notNow.Add(new StepUpNotNow(preset.Id, preset.NameFor(provider), Changed: true));
+                continue;
+            }
+
+            if (!config.IsUsable(preset.Id) ||
                 !(secondStep
                     ? await ShipDirectory.ShipMode.SecondStepCountsAsync(db, preset.Id, address, provider, cancellationToken)
                     : !following || (address is not null && await ShipDirectory.ShipMode.IsShipAsync(db, preset.Id, address, cancellationToken))))
@@ -172,13 +223,17 @@ internal static class StepUp
             }
 
             // Following SHIP, it's SHIP's exactly already.
-            if (following || await IsIssuerNowAsync(services, db, preset, provider, link.Issuer, link.Linked >= changed, cancellationToken))
+            if (following || await IsIssuerNowAsync(services, db, preset, provider, link.Issuer, link.Linked >= changed, cancellationToken) is var its && its == true)
             {
                 counting.Add(new StepUpProvider(preset.Id, preset.NameFor(provider)));
             }
+            else if (its is null)
+            {
+                notNow.Add(new StepUpNotNow(preset.Id, preset.NameFor(provider), Changed: false));
+            }
         }
 
-        return counting;
+        return new StepUpLinks(counting, notNow);
     }
 
     /// <summary>A provider that answers does so well within this; the page isn't kept waiting for one that doesn't.</summary>
@@ -186,10 +241,11 @@ internal static class StepUp
 
     /// <summary>
     /// Whether <paramref name="issuer"/>, a link's, is who <paramref name="provider"/> is now. Sign-in takes no other, so a link
-    /// from an address it had before is no way to confirm anything: its account is like one without.
+    /// from an address it had before is no way to confirm anything: its account is like one without. Null when HomePort can't
+    /// tell right now, which is never the same as no.
     /// </summary>
     /// <param name="linkedSince">The link was made with the settings as they are now.</param>
-    private static async Task<bool> IsIssuerNowAsync(
+    private static async Task<bool?> IsIssuerNowAsync(
         IServiceProvider services, HomePortDb db, OidcPreset preset, OidcProviderSettings provider, string issuer, bool linkedSince, CancellationToken cancellationToken)
     {
         if (preset.DiscoveryUrlFor(provider) is not { } url)
@@ -199,6 +255,7 @@ internal static class StepUp
 
         if (services.GetService<IMemoryCache>() is { } cache && OidcHttp.CachedDiscovery(cache, url) is { } known)
         {
+            await KnownIssuers.RememberAsync(services, db, preset, provider, known.Issuer, cancellationToken);
             return known.Issuer == issuer;
         }
 
@@ -207,7 +264,9 @@ internal static class StepUp
         {
             try
             {
-                return (await oidc.GetDiscoveryAsync(url, fresh: false, CancellationToken.None).WaitAsync(AskLimit, cancellationToken)).Issuer == issuer;
+                var read = await oidc.GetDiscoveryAsync(url, fresh: false, CancellationToken.None).WaitAsync(AskLimit, cancellationToken);
+                await KnownIssuers.RememberAsync(services, db, preset, provider, read.Issuer, cancellationToken);
+                return read.Issuer == issuer;
             }
             catch (Exception exception) when (exception is OidcConfigurationException or HttpRequestException or System.Text.Json.JsonException or NotSupportedException or TimeoutException ||
                                               (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
@@ -217,8 +276,10 @@ internal static class StepUp
         }
 
         // An outage takes nobody's second step: what HomePort knows itself decides. The address is the issuer's own by the
-        // standard (OpenID Connect Discovery §4).
-        return linkedSince || (Address(url) is { } address && address == Address(issuer.TrimEnd('/') + "/.well-known/openid-configuration"));
+        // standard (OpenID Connect Discovery §4). Entra set up by a domain names its tenant's id instead, so that's remembered.
+        return linkedSince || (Address(url) is { } address && address == Address(issuer.TrimEnd('/') + "/.well-known/openid-configuration")) ? true
+            : await KnownIssuers.FindAsync(services, preset, provider, cancellationToken) is { } before ? before == issuer
+            : null;
 
         static string? Address(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Path) : null;
     }

@@ -464,7 +464,8 @@ token needs **`signin:write`** instead of `config:apply`.
 - **The scope** is only for a script's token. Its Admin ticks it on the API tokens page and confirms with a second step.
   An agent's or a service's token never has it, and neither the `admin` command, the setup call nor another token can give
   it. Each request checks that the token's Admin is still an active Admin; each change, that they still have a second step
-  (`403` `auth.owner-second-step`).
+  (`403` `auth.owner-second-step`). When that's their single sign-on and HomePort can't reach it to check, it's `503`
+  `auth.owner-second-step-unknown`: nothing changed, try again later.
 - **High risk:** everything the page confirms with you needs `admin:high` from a token, so it lasts 24 hours at most.
   That's how HomePort's owner chose it for now, instead of a plan that waits for approval. `signin:write` alone is enough
   for what the sign-in page says, the automatic redirect, a directory group mapping that makes nobody an Admin, lets

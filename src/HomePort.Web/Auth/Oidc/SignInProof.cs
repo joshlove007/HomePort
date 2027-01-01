@@ -32,8 +32,11 @@ internal sealed record SignInProofOffer(bool Code, bool Password, IReadOnlyList<
     /// </summary>
     public string? Unclear { get; init; }
 
+    /// <summary>Their single sign-on, while it can't be used. It's their second step all the same, so their password alone doesn't do.</summary>
+    public IReadOnlyList<StepUpNotNow> NotNow { get; init; } = [];
+
     /// <summary>What to do when there's nothing to ask for.</summary>
-    public string Missing => SecondStep ? FreshCode.NothingToConfirmWith : Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
+    public string Missing => NotNow.Count > 0 ? string.Join(" ", NotNow.Select(SignInProof.Words)) + " " + SignInProof.OtherWays : SecondStep ? FreshCode.NothingToConfirmWith : Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
 
     /// <summary>There's nothing to ask for, so only a sign-in just now counts.</summary>
     public bool SignInAgain => !Code && !Password && Providers.Count == 0 && !Confirmed;
@@ -95,6 +98,9 @@ internal static class SignInProof
 
     /// <summary>As <see cref="NothingYet"/>, while HomePort follows SHIP: a password or a new code doesn't help then.</summary>
     public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here. When SHIP is down, use the Local account at " + LocalAccount.SignInPath + ".";
+
+    /// <summary>After why single sign-on can't confirm it now.</summary>
+    public const string OtherWays = "If you can't wait for that, use the Local account at " + LocalAccount.SignInPath + " or the admin command on the server.";
 
     // How somebody confirmed: with one of these, or at a provider, with a second step or without.
     private const string ByCode = "code";
@@ -525,10 +531,15 @@ internal static class SignInProof
 
         return new AdminError(StatusCodes.Status403Forbidden,
             ways.Count > 0 ? $"Confirm it's you before {what}: {string.Join(", or ", ways)}."
-            : justNow ? $"Confirm it's you before {what}: sign out and in again, then send this again within {Minutes(JustNow)} minutes."
+            : justNow && offer.NotNow.Count == 0 ? $"Confirm it's you before {what}: sign out and in again, then send this again within {Minutes(JustNow)} minutes."
             : offer.Missing,
             Code: "stepup.confirm");
     }
+
+    /// <summary>Why a linked provider can't confirm it now, and what helps.</summary>
+    public static string Words(StepUpNotNow provider) => provider.Changed
+        ? $"{provider.Name} was changed or switched off after you signed in, so it can't confirm it's you in this session. Sign out, sign in again and come back here."
+        : $"HomePort can't reach {provider.Name} right now, so it can't confirm it's you. Try again in a few minutes.";
 
     /// <summary>What to tell the person who typed it.</summary>
     public static string Words(SignInProofProblem problem) => problem switch
@@ -656,7 +667,8 @@ internal static class SignInProof
         }
 
         var settings = await StepUp.SettingsAsync(services, cancellationToken);
-        var secondStep = await StepUp.SecondStepProvidersAsync(services, user.Id, sessionId, settings, cancellationToken);
+        var links = await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, settings, cancellationToken);
+        var secondStep = links.Counting;
         if (Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken)))
         {
             return new(true, false, secondStep, true, false);
@@ -667,6 +679,12 @@ internal static class SignInProof
         {
             var unclear = own ? null : await UnclearAsync(services, sessionId, secondStep, cancellationToken);
             return new(false, unclear is not null && !following && await HasPasswordAsync(services, user, cancellationToken), secondStep, true, false) { Unclear = unclear };
+        }
+
+        // One that can't be used right now is still theirs: it isn't like having none.
+        if (links.NotNow.Count > 0 && settings.Required && GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin))
+        {
+            return new(false, false, [], true, false) { NotNow = links.NotNow };
         }
 
         var password = !following && await HasPasswordAsync(services, user, cancellationToken);

@@ -429,9 +429,14 @@ internal static class ApiTokensAdmin
 
     // Also while sensitive actions aren't confirmed: without one the token wouldn't work anyway.
     private static async Task<AdminError?> NeedsOwnSecondStepAsync(AdminCall call, User owner, CancellationToken cancellationToken) =>
-        await StepUp.HasSecondStepAsync(call.Services, owner.Id, cancellationToken) ? null
-            : new AdminError(StatusCodes.Status409Conflict,
-                "signin:write only works while you have a second step. Set up two-factor sign-in under Account > Security first.", Code: "token.signin-needs-2fa");
+        await StepUp.SecondStepAsync(call.Services, owner.Id, cancellationToken) switch
+        {
+            SecondStep.Has => null,
+            SecondStep.NotNow => new AdminError(StatusCodes.Status503ServiceUnavailable,
+                "HomePort can't check your second step right now: your single sign-on can't be reached. Try again later, or set up two-factor sign-in under Account > Security.", Code: "token.signin-not-now"),
+            _ => new AdminError(StatusCodes.Status409Conflict,
+                "signin:write only works while you have a second step. Set up two-factor sign-in under Account > Security first.", Code: "token.signin-needs-2fa"),
+        };
 
     /// <summary>Whether a newly allowed network includes anything outside the old restriction.</summary>
     public static bool NetworksWidened(string? oldNetworks, string? newNetworks)

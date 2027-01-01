@@ -364,7 +364,9 @@ internal static class OidcAdminActions
     private static async Task<bool> IsLastWayToConfirmAsync(IServiceProvider services, CurrentUser caller, string providerId, CancellationToken cancellationToken)
     {
         var status = await StepUp.StatusAsync(services, caller, cancellationToken);
-        return status is { Required: true, HasCode: false, CanConfirm.Count: > 0 } && status.CanConfirm.All(p => p.Id == providerId);
+        // One that can't be used right now is still one.
+        var ways = status.CanConfirm.Select(p => p.Id).Concat(status.NotNow.Select(p => p.Id)).ToList();
+        return status is { Required: true, HasCode: false } && ways.Count > 0 && ways.All(id => id == providerId);
     }
 
     private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>

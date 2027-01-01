@@ -24,9 +24,15 @@ internal static class SignInChanges
     /// still an active Admin is checked with every request already (<see cref="ApiTokens.ApiTokenAuth"/>).
     /// </summary>
     public static async Task<AdminError?> CheckOwnerAsync(AdminCall call, CancellationToken cancellationToken) =>
-        !call.IsToken || (call.Caller.Id is { } owner && await StepUp.HasSecondStepAsync(call.Services, owner, cancellationToken)) ? null
-            : new AdminError(StatusCodes.Status403Forbidden,
-                "This token's Admin has no second step any more, so it can't change how people sign in. They set up two-factor sign-in under Account > Security.", Code: "auth.owner-second-step");
+        !call.IsToken ? null : (call.Caller.Id is { } owner ? await StepUp.SecondStepAsync(call.Services, owner, cancellationToken) : SecondStep.None) switch
+        {
+            SecondStep.Has => null,
+            SecondStep.NotNow => new AdminError(StatusCodes.Status503ServiceUnavailable,
+                "HomePort can't check right now that this token's Admin has a second step: their single sign-on can't be reached. Nothing was changed. Try again later.",
+                Code: "auth.owner-second-step-unknown"),
+            _ => new AdminError(StatusCodes.Status403Forbidden,
+                "This token's Admin has no second step any more, so it can't change how people sign in. They set up two-factor sign-in under Account > Security.", Code: "auth.owner-second-step"),
+        };
 
     /// <summary>Records what a token changed. <paramref name="fields"/> are the API's own names for the settings.</summary>
     public static void AuditToken(AdminCall call, string area, IEnumerable<string> fields)

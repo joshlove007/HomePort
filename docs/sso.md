@@ -600,10 +600,16 @@ A provider's second step counts only when all of these hold:
 - the session is live and yours, and its second step was done at the provider (at sign-in, or confirmed since);
 - the provider is enabled, has **Trust the provider's two-factor** on, its settings haven't been saved since the session
   began (sign out and back in after changing them), and your identity there was linked before the session began;
+- HomePort knows that your link there is to this provider as it's set up now. It remembers who the provider is, so an outage
+  doesn't matter unless its address, tenant or client was changed just before;
 - the provider says so itself: `mfa` in the ID token's `amr`, or the **acr value** set on the provider's page. For signing in
   HomePort also takes `pwd` with `otp`, `hwk`, `swk`, `fido` or `sms` as a second step, but not here. When a provider only
   sends that, the box says so and offers your password or a HomePort code (set one up at Account > Security);
 - you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
+
+While a provider's second step can't be used (it was changed or switched off after you signed in, or can't be reached), it's still your second
+step: an Admin or Co-Admin isn't offered the password instead. HomePort says what helps: signing out and in again, or
+trying again later. A HomePort code, a recovery code and the Local account always work.
 
 **Confirm with {provider}** in the box sends you there with `prompt=login` and `max_age=0` (and the acr value, if one is
 set). Only this session is updated, only when the answer is for an identity already yours and (when the provider reports
