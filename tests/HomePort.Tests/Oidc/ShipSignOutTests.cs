@@ -294,6 +294,12 @@ public sealed partial class ShipSignOutTests : IDisposable
             {
                 await test.WithDbAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
             }
+            else
+            {
+                test.Time.Offset = TimeSpan.FromDays(30);
+                var now = test.Time.GetUtcNow().UtcDateTime;
+                Assert.True(await test.WithDbAsync(db => db.Sessions.AllAsync(s => s.Expires < now, Ct)));
+            }
 
             Remove(cookies, AuthSetup.CookieName);
             await test.ConfigureAsync("ship");
@@ -344,14 +350,16 @@ public sealed partial class ShipSignOutTests : IDisposable
     }
 
     [Theory]
-    [InlineData("SHIP")]
+    [InlineData("SHIP", OidcChooser.Cookie)]
+    [InlineData("SHIP", OidcChooser.OtherCookie)]
     // Finished on the sign-in page, which isn't sent the cookie.
-    [InlineData("SHIP and code")]
-    public async Task A_note_left_from_an_address_on_trial_goes_with_the_next_sign_in_with_ship(string way)
+    [InlineData("SHIP and code", OidcChooser.Cookie)]
+    [InlineData("SHIP and code", OidcChooser.OtherCookie)]
+    public async Task A_note_left_from_an_address_on_trial_goes_with_the_next_sign_in_with_ship(string way, string name)
     {
         var cookies = new CookieContainer();
         using var client = _test.Client(cookies);
-        cookies.Add(new Cookie(OidcChooser.OtherCookie + "_trial", "1", "/api/v2/oidc", "localhost"));
+        cookies.Add(new Cookie(name + "_trial", "1", "/api/v2/oidc", "localhost"));
         await _test.ConfigureAsync("ship");
         Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
 
@@ -362,9 +370,35 @@ public sealed partial class ShipSignOutTests : IDisposable
     }
 
     [Theory]
+    [InlineData("SHIP", OidcChooser.Cookie, false)]
+    [InlineData("SHIP", OidcChooser.Cookie, true)]
+    [InlineData("Local account", OidcChooser.OtherCookie, false)]
+    [InlineData("Local account", OidcChooser.OtherCookie, true)]
+    public async Task With_a_note_from_a_trial_next_to_another_one_either_can_say_to_ask(string way, string name, bool trialSaysSo)
+    {
+        var cookies = new CookieContainer();
+        using var client = _test.Client(cookies);
+        await SignInAsync(_test, client, way);
+        await _test.ConfigureAsync("ship");
+        var note = Assert.Single(cookies.GetAllCookies(), c => c.Name == name && !c.Expired);
+        var (path, domain, live) = (note.Path, note.Domain, note.Value);
+        cookies.Add(new Cookie(name + "_trial", live, path, domain));
+        Assert.Null(Prompt(await OidcTestApp.StartAsync(client, "ship")));
+
+        cookies.Add(new Cookie(trialSaysSo ? name + "_trial" : name, "1", path, domain));
+        Assert.Equal("select_account", Prompt(await OidcTestApp.StartAsync(client, "ship")));
+
+        // Signing in with SHIP settles both.
+        using var again = await _test.SignInAsync(client, "ship");
+        Assert.Equal("http://localhost/", again.Headers.Location?.ToString());
+        _test.Time.Offset = TimeSpan.FromDays(30);
+        Assert.Null(Prompt(await OidcTestApp.StartAsync(client, "ship")));
+    }
+
+    [Theory]
     [InlineData("local", 1)]
     [InlineData("oidc:keycloak", 1)]
-    [InlineData("oidc:ship", 3)]
+    [InlineData("oidc:ship", 4)]
     public async Task The_notes_are_set_and_cleared_under_homeports_own_path(string method, int headers)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();

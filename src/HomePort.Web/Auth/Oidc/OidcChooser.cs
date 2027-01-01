@@ -40,7 +40,9 @@ internal static class OidcChooser
         Set(http, ship ? Cookie : OtherCookie, Protector(http).Protect(session.Id));
         if (ship)
         {
-            // After a second step this runs on the sign-in page, which isn't sent the cookie.
+            // All the others go, or SHIP would be asked every time. After a second step this runs on the sign-in page,
+            // which isn't sent any of them.
+            FlowCookies.DeleteFromTrial(http, Cookie, Options(http, null));
             FlowCookies.Delete(http, OtherCookie, Options(http, null), unseen: true);
         }
     }
@@ -89,16 +91,20 @@ internal static class OidcChooser
             return true;
         }
 
-        return await SaysEndedAsync(http, Cookie) || await SaysEndedAsync(http, OtherCookie);
-    }
-
-    private static async Task<bool> SaysEndedAsync(HttpContext http, string cookie)
-    {
-        if (FlowCookies.Read(http, cookie) is not { Length: > 0 } value)
+        // Any one of them is enough: asking once too often does no harm.
+        foreach (var value in FlowCookies.ReadAll(http, Cookie).Concat(FlowCookies.ReadAll(http, OtherCookie)))
         {
-            return false;
+            if (await SaysEndedAsync(http, value))
+            {
+                return true;
+            }
         }
 
+        return false;
+    }
+
+    private static async Task<bool> SaysEndedAsync(HttpContext http, string value)
+    {
         if (value == Ask)
         {
             return true;
