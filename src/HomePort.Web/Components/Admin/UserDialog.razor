@@ -192,7 +192,7 @@
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _skipped = await SkippedValues.ForAsync(db, Form.Id, CancellationToken.None);
-        // Following SHIP, its card has a dialog of its own (ShipPersonDialog), and a local account is nobody in SHIP.
+        // Following SHIP, its card has a dialog of its own (ShipCardWindow), and a local account is nobody in SHIP.
         if (AuthenticationState is null || LevelFromShip || await Auth.ShipDirectory.ShipMode.AddressAsync(db, CancellationToken.None) is not null)
         {
             return;

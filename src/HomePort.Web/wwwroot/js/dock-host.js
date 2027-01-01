@@ -34,6 +34,12 @@
   const TONES = ['info', 'warning', 'danger'];
   const MAX_BYTES = 16 * 1024;
   const NO_HELLO_MS = 4000;
+  // A card says hello before it has anything to show, and then reports how tall it is. From DRAWN_PX on that's something to
+  // read; a smaller one, such as a line that says no, is shown after DRAWN_MS.
+  const DRAWN_PX = 120;
+  const DRAWN_MS = 2500;
+  // Apps draw in steps (a placeholder, then the real thing): shown once the height has stood still this long.
+  const SETTLED_MS = 80;
   const encoder = new TextEncoder();
 
   // --- Values (§6, §9) -------------------------------------------------------------------------------------------
@@ -146,6 +152,8 @@
         name: null,
         search: null,
         noHello: 0,
+        drawing: 0,
+        height: 0,
       };
       states.set(pane, s);
     }
@@ -250,9 +258,49 @@
     post(pane, welcome);
     if (isSurface(pane)) {
       pane.dataset.state = 'ready';
+      expectDrawing(pane);
       sendContext(pane);
     }
     emit(pane, 'ready', { granted: [...s.granted] });
+  };
+
+  // Until then the page shows what HomePort knows in the card's place (DockSurfaceFrame's Meanwhile).
+  const drawn = pane => {
+    clearTimeout(state(pane).drawing);
+    pane.dataset.drawn = '';
+    remember(pane);
+  };
+  // How tall the cards on the account pages were in this browser: next time the page keeps that much room from the start,
+  // so what's below doesn't move. (dock-host.js runs before the page is drawn.) Only the height, for these two names.
+  const REMEMBERED = ['account.profile', 'account.security'];
+  const heightKey = surface => `hp-dock-height:${surface}`;
+  const remember = pane => {
+    const surface = pane.dataset.dockSurface;
+    const { height } = state(pane);
+    if (REMEMBERED.includes(surface) && height >= DRAWN_PX) {
+      try {
+        localStorage.setItem(heightKey(surface), String(Math.min(height, SURFACE_MAX_HEIGHT)));
+      } catch {
+        // Without storage the page keeps its usual room.
+      }
+    }
+  };
+  REMEMBERED.forEach(surface => {
+    try {
+      const height = Number(localStorage.getItem(heightKey(surface)));
+      if (Number.isInteger(height) && height >= DRAWN_PX && height <= SURFACE_MAX_HEIGHT) {
+        document.documentElement.style.setProperty(`--hp-${surface.replace('.', '-')}-height`, `${height}px`);
+      }
+    } catch {
+      // As above.
+    }
+  });
+  const expectDrawing = pane => {
+    const s = state(pane);
+    clearTimeout(s.drawing);
+    delete pane.dataset.drawn;
+    s.height = 0;
+    s.drawing = setTimeout(() => drawn(pane), DRAWN_MS);
   };
 
   // The kinds only one surface takes (§8.3).
@@ -278,12 +326,18 @@
     post(pane, context);
   };
   if (typeof MutationObserver === 'function') {
-    new MutationObserver(changes => changes.forEach(change => {
-      const pane = change.target instanceof Element && change.target.closest('.hp-dock-surface[data-dock-origin]');
-      if (pane && states.has(pane)) {
-        sendContext(pane);
-      }
-    })).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject', 'data-dock-subject-kind'] });
+    new MutationObserver(changes => {
+      // The subject and its kind often change together: the app is told once.
+      const changed = new Set(changes.map(change => change.target instanceof Element && change.target.closest('.hp-dock-surface[data-dock-origin]')));
+      changed.forEach(pane => {
+        if (pane && states.has(pane)) {
+          if (grantedTo(pane, 'surfaces')) {
+            expectDrawing(pane);
+          }
+          sendContext(pane);
+        }
+      });
+    }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject', 'data-dock-subject-kind'] });
   }
 
   // dock:open (§8.2): the app's docked tab, at that page. Two a second for each app.
@@ -367,6 +421,11 @@
       const frame = frameOf(pane);
       if (frame) {
         frame.style.height = `${Math.min(Math.max(data.height, min), SURFACE_MAX_HEIGHT)}px`;
+      }
+      s.height = data.height;
+      if (data.height >= DRAWN_PX && pane.dataset.drawn === undefined) {
+        clearTimeout(s.drawing);
+        s.drawing = setTimeout(() => drawn(pane), SETTLED_MS);
       }
     },
     'dock:open': (pane, data, s) => {

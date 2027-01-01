@@ -68,7 +68,7 @@ class FakeSurface extends FakePane {
 const page = (...panes) => pageWith({}, ...panes);
 
 /** The same, with options: `accent` is what the page's --hp-blue holds. */
-const pageWith = ({ accent = '' }, ...panes) => {
+const pageWith = ({ accent = '', stored = new Map() }, ...panes) => {
   const window = new EventTarget();
   const document = new EventTarget();
   const events = [];
@@ -83,7 +83,8 @@ const pageWith = ({ accent = '' }, ...panes) => {
     return Promise.resolve();
   };
   window.location = { assign: url => assigned.push(url) };
-  document.documentElement = { dataset: {} };
+  const kept = new Map();
+  document.documentElement = { dataset: {}, style: { setProperty: (name, value) => kept.set(name, value) } };
   document.activeElement = null;
   window.matchMedia = () => ({ matches: false });
   // Timers run only when a test says so.
@@ -93,8 +94,9 @@ const pageWith = ({ accent = '' }, ...panes) => {
     timers[id - 1] = null;
   };
   const getComputedStyle = () => ({ getPropertyValue: name => (name === '--hp-blue' ? accent : '') });
+  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
   const context = vm.createContext({
-    window, document, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch,
+    window, document, localStorage, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch,
     setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, HTMLIFrameElement: FakeFrame,
   });
   context.window.HomePortDock = undefined;
@@ -113,7 +115,7 @@ const pageWith = ({ accent = '' }, ...panes) => {
     document.dispatchEvent(event);
   };
   const runTimers = () => timers.splice(0).forEach(callback => callback?.());
-  return { window, document, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
+  return { window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -748,5 +750,54 @@ test('an address opened outside the tab says so once, as DockRules.Standalone do
     ['https://ship.example.test/?q=dock_standalone=1', 'https://ship.example.test/?q=dock_standalone=1&dock_standalone=1'],
   ]) {
     assert.equal(dock.standalone(url), expected);
+  }
+});
+
+const resize = height => ({ dock: 1, type: 'dock:resize', height });
+
+test('a card is shown once it has something to read, and a new document starts over', () => {
+  const surface = new FakeSurface('admin.user');
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.receive(surfaceHello(), from);
+  host.receive(resize(5), from);
+  assert.equal(surface.dataset.drawn, undefined);
+
+  host.receive(resize(236), from);
+  assert.equal(surface.dataset.drawn, undefined);
+  host.runTimers();
+  assert.equal(surface.dataset.drawn, '');
+
+  host.receive(surfaceHello(), from);
+  assert.equal(surface.dataset.drawn, undefined);
+});
+
+test('a card that stays small is shown after a while', () => {
+  const surface = new FakeSurface('admin.user');
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runTimers();
+
+  assert.equal(surface.dataset.drawn, '');
+});
+
+test('the account cards keep the room they took last time, and nothing else is remembered', () => {
+  const stored = new Map();
+  const security = new FakeSurface('account.security');
+  const person = new FakeSurface('admin.user');
+  const host = pageWith({ stored }, security, person);
+  for (const surface of [security, person]) {
+    const from = { source: surface.frame.contentWindow };
+    host.receive(surfaceHello(), from);
+    host.receive(resize(783), from);
+  }
+  host.runTimers();
+  assert.deepEqual([...stored], [['hp-dock-height:account.security', '783']]);
+
+  assert.deepEqual([...pageWith({ stored }).kept], [['--hp-account-security-height', '783px']]);
+  for (const odd of ['-1', '12', '999999', '1px;x', '']) {
+    assert.equal(pageWith({ stored: new Map([['hp-dock-height:account.security', odd]]) }).kept.size, 0);
   }
 });

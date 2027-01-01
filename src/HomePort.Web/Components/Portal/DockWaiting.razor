@@ -1,0 +1,11 @@
+@* What a card's place shows while the app is on its way there (DockSurfaceFrame's Meanwhile): grey bars, and after a second
+   also what they're waiting for. *@
+<div class="hp-dock-waiting">
+    <span></span><span></span>
+    <p>@Text</p>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = string.Empty;
+}

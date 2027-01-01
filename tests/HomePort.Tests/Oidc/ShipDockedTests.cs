@@ -86,7 +86,11 @@ public sealed class ShipDockedTests : IAsyncLifetime
         Assert.DoesNotContain("Show Family", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
 
         await DockAsync(AllPages, surfaces: "admin.user admin.group");
-        Assert.Contains("Show Family", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        var page = await GetAsync(client, "/admin/groups");
+        Assert.Contains("Show Family", page, StringComparison.Ordinal);
+        // The window is there, closed; its frame only loads once the page has settled, and never one for each row.
+        Assert.Contains("<dialog class=\"hp-ship-card\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dock-surface=\"admin.group\"", page, StringComparison.Ordinal);
 
         using var helpdesk = await SignInAsync(["helpdesk"]);
         Assert.DoesNotContain("Show Family", await GetAsync(helpdesk, "/admin/groups"), StringComparison.Ordinal);
@@ -266,6 +270,10 @@ public sealed class ShipDockedTests : IAsyncLifetime
             Assert.DoesNotContain("From SHIP", await GetAsync(client, page), StringComparison.Ordinal);
             Assert.DoesNotContain("SHIP's own page", System.Net.WebUtility.HtmlDecode(await GetAsync(client, page)), StringComparison.Ordinal);
         }
+
+        // While SHIP's cards are on their way, the pages already say what HomePort knows.
+        Assert.Contains("Getting the rest of your profile", await GetAsync(client, "/account"), StringComparison.Ordinal);
+        Assert.Contains("Getting your password and sign-in details", await GetAsync(client, "/account/security"), StringComparison.Ordinal);
 
         // Whatever the cards can do there, SHIP's own pages stay one click away.
         Assert.Contains("/tab/SHIP?at=%2Fme", await GetAsync(client, "/account"), StringComparison.Ordinal);

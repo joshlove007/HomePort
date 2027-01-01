@@ -142,9 +142,9 @@ else
                 @foreach (var group in _shipGroups)
                 {
                     <li data-hp-ship-row="@group.Id">
-                        @if (_access.SeesButtons && _ship?.GroupCard is { } card)
+                        @if (_access.SeesButtons && _ship?.GroupCard is not null)
                         {
-                            <button type="button" class="hp-ship-name hp-ship-open" aria-haspopup="dialog" aria-label="@($"Show {group.Name}")" @onclick="() => OpenShipAsync(group, card)">@group.Name</button>
+                            <button type="button" class="hp-ship-name hp-ship-open" aria-haspopup="dialog" aria-label="@($"Show {group.Name}")" @onclick="() => OpenShip(group)">@group.Name</button>
                         }
                         else
                         {
@@ -173,10 +173,27 @@ else
         }
     </section>
 }
+@if (_access.SeesButtons && _ship?.GroupCard is { } groupCard)
+{
+    <ShipCardWindow @ref="_card" Card="groupCard" Kind="group" Back="groups" Closed="CardClosedAsync" />
+}
 </ChildContent>
 </AdminPageShell>
 
 @code {
+    private const int MostNamed = 12;
+
+    // What HomePort knows about a group, while SHIP's card is on its way and above it afterwards.
+    private static RenderFragment Known(ShipGroupView group) =>
+        @<div class="hp-ship-card-known">
+            <dl>
+                <dt>Gives</dt>
+                <dd>@(group.Levels.Count == 0 ? "No level" : string.Join(", ", group.Levels))</dd>
+                <dt>Members</dt>
+                <dd>@(group.Members.Count == 0 ? "No one" : string.Join(", ", group.Members.Take(MostNamed)))@(group.Members.Count > MostNamed ? $" and {group.Members.Count - MostNamed} more" : null)</dd>
+            </dl>
+        </div>;
+
     private List<Group>? _groups;
     private Dictionary<int, int> _userCounts = [];
     private List<Tab> _tabs = [];
@@ -192,6 +209,7 @@ else
     private ShipAccess _access = ShipAccess.None;
     private List<ShipGroupView> _shipGroups = [];
     private ShipChecking? _checking;
+    private ShipCardWindow? _card;
 
     private protected override async Task LoadAsync()
     {
@@ -235,22 +253,19 @@ else
     private ShipLink? NewInShip => _access.SeesButtons ? _ship?.NewGroup("groups") : null;
 
     // SHIP's card for a group, as Users has one for a person.
-    private async Task OpenShipAsync(ShipGroupView group, DockSurfaceView card)
+    private void OpenShip(ShipGroupView group) => _card?.Open(group.Name, group.Id.ToString("D"), _ship?.Group(group.Id, "groups"), Known(group));
+
+    private async Task CardClosedAsync(string about)
     {
-        var id = group.Id.ToString("D");
-        var parameters = new DialogParameters<ShipPersonDialog>
+        if (_checking is null)
         {
-            { d => d.Card, card },
-            { d => d.Name, group.Name },
-            { d => d.Kind, "group" },
-            { d => d.Subject, id },
-            { d => d.Edit, _ship?.Group(group.Id, "groups") },
-        };
-        var dialog = await Dialogs.ShowAsync<ShipPersonDialog>(group.Name, parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
-        await dialog.Result;
-        if (_checking is not null)
+            return;
+        }
+
+        await _checking.FocusAsync(about);
+        // A SHIP that tells what changed has done so already. Asking anyway would only keep it busy for the next click.
+        if (_ship?.TellsChanges != true)
         {
-            await _checking.FocusAsync(id);
             await _checking.CheckAsync();
         }
     }

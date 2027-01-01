@@ -5,7 +5,7 @@
 // (the person's objectGUID) it asks for ids=self and shows the answer only when it's that person's. Otherwise it asks
 // for the objectGUIDs of the page's [data-hp-dock-status-id] elements, at most 100 a request, draws each one's facts
 // there, and offers filters on the rows. A 401 shows "Sign in to <app> to see status", and the page reads again when
-// it gets focus back. Plain JavaScript, no build step.
+// it gets focus back, or when a card on it loads again, as it does after a sign-in there. Plain JavaScript, no build step.
 (() => {
   'use strict';
 
@@ -302,6 +302,12 @@
       refresh();
     }
   };
+  // Or in a card on this page: the card loads again once it's done, and that proves nothing yet, so it's only asked.
+  document.addEventListener('hp:dock', event => {
+    if (event.detail?.kind === 'ready' && event.detail.pane?.dataset.dockSurface) {
+      again();
+    }
+  });
   window.addEventListener('focus', again);
   document.addEventListener('visibilitychange', again);
 

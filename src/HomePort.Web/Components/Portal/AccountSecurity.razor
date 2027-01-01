@@ -40,7 +40,11 @@
             <div class="hp-account-card-head">
                 <h2 id="security-password">Password and sign-in</h2>
             </div>
-            <DockSurfaceFrame View="surface" Title="Password and sign-in security" />
+            <DockSurfaceFrame View="surface" Title="Password and sign-in security">
+                <Meanwhile>
+                    <DockWaiting Text="Getting your password and sign-in details…" />
+                </Meanwhile>
+            </DockSurfaceFrame>
             @* What the card can do depends on settings in SHIP that HomePort can't see, so its own page is always there too. *@
             @if (_ship is not null)
             {

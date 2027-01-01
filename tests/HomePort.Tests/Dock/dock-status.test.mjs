@@ -108,7 +108,12 @@ const pageWith = ({ self, ids = [], answers }) => {
     shown = pathname === '/admin/users';
     elsewhere();
   };
-  return { sourceElement, cells, requests, elsewhere, addCell, goTo, reloads: () => reloads };
+  const card = kind => {
+    const event = new Event('hp:dock');
+    event.detail = { kind, pane: { dataset: { dockSurface: 'admin.user' } } };
+    document.dispatchEvent(event);
+  };
+  return { card, sourceElement, cells, requests, elsewhere, addCell, goTo, reloads: () => reloads };
 };
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -235,4 +240,20 @@ test('a later 401 forgets what the earlier session could see', async () => {
   assert.equal(page.cells[0].text, '');
   assert.equal(page.cells[0].title, undefined);
   assert.match(page.sourceElement.text, /Sign in to SHIP/);
+});
+test('signing in inside a card on the page fills in the list too', async () => {
+  const page = pageWith({ ids: [ME], answers: [{ status: 401 }, { body: { users: [{ id: ME, locked: true }] } }] });
+  await settle();
+  page.card('badge');
+  await settle();
+  assert.equal(page.requests.length, 1);
+
+  page.card('ready');
+  await settle();
+  assert.equal(page.requests.length, 2);
+  assert.match(page.cells[0].text, /Locked/);
+
+  page.card('ready');
+  await settle();
+  assert.equal(page.requests.length, 2);
 });

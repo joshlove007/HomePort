@@ -3,12 +3,16 @@
 @* A docked app's surface (the Dock spec §8.3) inside a HomePort card: the card and its heading are the page's,
    this is only the body. js/dock-host.js runs its handshake, follows dock:resize within the clamp, sends dock:context
    and sets data-state: the frame stays hidden until the app says hello, and gives way to a link to the app's tab if it
-   never does. *@
+   never does. Meanwhile is what people see in its place until the app has drawn something, and when it never does. *@
 <div class="hp-dock-surface" data-dock-origin="@View.Origin" data-dock-grants="@View.Grants" data-dock-surface="@View.Name"
      data-dock-min-height="@View.MinHeight" data-dock-subject="@CheckedSubject" data-dock-subject-kind="@(CheckedSubject is null ? null : SubjectKind)" data-dock-subjects="@string.Join(' ', View.Subjects)"
      data-tab="@View.TabName" data-dock-back="@Back" data-state="pending">
     <iframe class="hp-dock-surface-frame" title="@Title" src="@View.Src" name="dock-v1" sandbox="@View.Sandbox" allow="@View.Allow"
             referrerpolicy="@View.ReferrerPolicy" style="height: @(View.MinHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))px"></iframe>
+    @if (Meanwhile is not null)
+    {
+        <div class="hp-dock-meanwhile">@Meanwhile</div>
+    }
     <p class="hp-dock-surface-fallback">
         @View.TabName didn't connect here. <a href="@TabLink.Href(View.TabName)">Open @View.TabName</a>
     </p>
@@ -32,6 +36,10 @@
     /// <summary>The list a page the card opens in the app's tab leads back to (<see cref="ShipDock.Lists"/>).</summary>
     [Parameter]
     public string? Back { get; set; }
+
+    /// <summary>What HomePort can show already. Without it the place is grey bars.</summary>
+    [Parameter]
+    public RenderFragment? Meanwhile { get; set; }
 
     private string? CheckedSubject => DockSurfaces.Subject(View, SubjectKind, Subject);
 }
