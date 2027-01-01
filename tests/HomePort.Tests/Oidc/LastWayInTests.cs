@@ -77,7 +77,21 @@ public sealed class LastWayInTests : IDisposable
         var admin = await OnlyByProviderAsync();
 
         Assert.Null(await SaveProviderAsync(admin, p => p.DiscoveryUrl = "https://moved.example.test/.well-known/openid-configuration", "synthetic-moved"));
+        // Moving it switched off trusting its second step, so a person turns that on again.
+        Assert.Null(await SaveProviderAsync(admin, p => (p.TwoFactor, p.TrustProviderTwoFactor) = (OidcProviderSettings.TwoFactorAdmins, true)));
+    }
+
+    [Fact]
+    public async Task A_provider_whose_second_step_is_the_only_way_in_doesnt_move()
+    {
+        var admin = await OnlyByProviderAsync();
         Assert.Null(await SaveProviderAsync(admin, p => p.TwoFactor = OidcProviderSettings.TwoFactorAdmins));
+
+        Assert.Equal(SignInMethods.NoAdminLeft, await SaveProviderAsync(admin, p => p.DiscoveryUrl = "https://moved.example.test/.well-known/openid-configuration", "synthetic-moved", _ => Assert.Fail("Nothing was saved.")));
+
+        // A code of HomePort's own does for that second step.
+        await SetSecretAsync(PasswordSignIn.TotpSecretName(admin.Id!.Value), Code);
+        Assert.Null(await SaveProviderAsync(admin, p => p.DiscoveryUrl = "https://moved.example.test/.well-known/openid-configuration", "synthetic-moved"));
     }
 
     [Fact]
@@ -173,11 +187,11 @@ public sealed class LastWayInTests : IDisposable
         return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, settings, Confirmed.Passed, Ct);
     }
 
-    private async Task<string?> SaveProviderAsync(CurrentUser caller, Action<OidcProviderSettings> change, string? secret = SecretStore.Masked)
+    private async Task<string?> SaveProviderAsync(CurrentUser caller, Action<OidcProviderSettings> change, string? secret = SecretStore.Masked, Action<IReadOnlyList<string>>? forgotten = null)
     {
         var settings = await SettingsAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider));
         change(settings);
-        return await OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, Provider, settings, secret, Confirmed.Passed, Ct);
+        return await OidcAdminActions.SaveProviderAsync(_test.Scopes, caller, Provider, settings, secret, Confirmed.Passed, Ct, forgotten);
     }
 
     private async Task<AdminError?> SavePageAsync(CurrentUser caller, Action<LdapSettings> change)

@@ -82,6 +82,12 @@ else if (_provider is not null)
                           HelperText="@DiscoveryHelp" />
             <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
             <CopyField Id="oidc-redirect-uri" Value="@RedirectUri" Label="Redirect URI to register at the provider" What="the redirect URI" Class="mt-4" />
+            @if (WouldForget is { Count: > 0 } off)
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-4" id="hp-provider-will-forget">
+                    This is another address, tenant or client than the one you trusted. Saving switches off @OidcAdminRights.Listed(off). You can turn that on again afterwards.
+                </MudAlert>
+            }
 
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
                 @if (_preset.IsEntra)
@@ -158,6 +164,13 @@ else if (_provider is not null)
             <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test discovery</MudButton>
         </MudCardActions>
     </MudCard>
+
+    @if (_forgotten.Count > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-6" id="hp-provider-forgotten">
+            Saved, and switched off @OidcAdminRights.Listed(_forgotten). You trusted that at the old address, tenant or client. Turn it on again here if you trust the new one too.
+        </MudAlert>
+    }
 
     @if (_brokenSave is { } broken)
     {
@@ -277,8 +290,11 @@ else if (_provider is not null)
     private OidcTimeFault? _timeFault;
     private (int Status, string Message)? _testResult;
     private string? _brokenSave;
+    private IReadOnlyList<string> _forgotten = [];
     private bool _busy;
     private OidcProviderSettings? _stored;
+    // What the form started from; _stored is read again after a refused save.
+    private OidcProviderSettings? _loaded;
     private bool _hasStoredSecret;
 
     private bool UsesSecret => _provider is not null && !(_preset!.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient;
@@ -295,6 +311,8 @@ else if (_provider is not null)
     private bool FileMoved =>
         _stored is { ClientSecretFile.Length: > 0 } && _provider is not null &&
         HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(OidcProviderSettings.SectionFor(_preset!.Id), _stored, _provider);
+
+    private IReadOnlyList<string> WouldForget => _isAdmin && _stored is not null ? OidcAdminRights.WouldForget(_preset!, _stored, _provider!, _loaded) : [];
 
     private string? FileProblem => HomePort.Web.Settings.CredentialBindings.FileProblem(OidcProviderSettings.SectionFor(_preset!.Id), _stored!, _provider!);
 
@@ -319,6 +337,11 @@ else if (_provider is not null)
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_preset?.Id != OidcPresets.Find(Provider)?.Id)
+        {
+            _forgotten = [];
+        }
+
         _preset = OidcPresets.Find(Provider);
         if (_preset is null)
         {
@@ -337,7 +360,7 @@ else if (_provider is not null)
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
         _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
-        _stored = FormSnapshot.Copy(_provider);
+        _stored = _loaded = FormSnapshot.Copy(_provider);
         _isShip = await ShipSignIn.IsShipAsync(scope.ServiceProvider, _preset, CancellationToken.None);
         if (!_preset.IsEntra && _provider.UsesCertificate)
         {
@@ -384,7 +407,7 @@ else if (_provider is not null)
         }
 
         _busy = true;
-        (_brokenSave, _testResult) = (null, null);
+        (_brokenSave, _testResult, _forgotten) = (null, null, []);
         try
         {
             _provider.GroupMappings = mappings;
@@ -394,13 +417,13 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, _provider), CancellationToken.None) is { } question &&
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, now.GetProvider(_preset.Id), _provider)), CancellationToken.None) is { } question &&
                 !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
             {
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off, _loaded)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused != OidcAdminActions.AdminOnly)
