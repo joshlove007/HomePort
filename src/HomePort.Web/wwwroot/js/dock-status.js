@@ -5,8 +5,9 @@
 // (the person's objectGUID) it asks for ids=self and shows the answer only when it's that person's. Otherwise it asks
 // for the objectGUIDs of the page's [data-hp-dock-status-id] elements, at most 100 a request, draws each one's facts
 // there, and offers filters on the rows. A 401 shows "Sign in to <app> to see status", and the page reads again when
-// it gets focus back. An app that says it offers no second factor (C12: mfaAvailable false) gets one warning, with a
-// link to data-mfa-fix when there is one, instead of "No MFA" on every person. Plain JavaScript, no build step.
+// it gets focus back, or when a card on it loads again, as it does after a sign-in there. An app that says it offers no
+// second factor (C12: mfaAvailable false) gets one warning, with a link to data-mfa-fix when there is one, instead of
+// "No MFA" on every person. Plain JavaScript, no build step.
 (() => {
   'use strict';
 
@@ -19,6 +20,7 @@
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
   const BATCH = 100;
   const SOON_DAYS = 14;
+  const MOST_CHIPS = 2;
 
   // What the app said, by objectGUID, for this page only, and for the one source it came from: another source (a
   // different app now docked, after in-app navigation) starts afresh, and late answers to the old one are dropped.
@@ -133,6 +135,8 @@
     span.className = 'hp-dock-status-chip';
     span.dataset.tone = tone;
     span.textContent = text;
+    // The column has a set width, so a long one may be cut.
+    span.title = text;
     return span;
   };
 
@@ -142,8 +146,19 @@
     if (!fact) {
       return;
     }
+    // Two lines at most, which the row keeps free from the start: a row that grew would move the others under a click.
     const list = notes(fact);
-    cell.append(...(list.length ? list.map(([text, tone]) => chip(text, tone)) : [chip('All set', 'ok')]));
+    const shown = list.length > MOST_CHIPS ? list.slice(0, MOST_CHIPS) : list;
+    cell.append(...(list.length ? shown.map(([text, tone]) => chip(text, tone)) : [chip('All set', 'ok')]));
+    if (list.length > shown.length) {
+      const rest = list.slice(MOST_CHIPS).map(([text]) => text).join(', ');
+      const more = chip(`+${list.length - shown.length}`, 'info');
+      more.className += ' hp-dock-status-more';
+      more.title = rest;
+      more.setAttribute('role', 'img');
+      more.setAttribute('aria-label', `Also: ${rest}`);
+      cell.append(more);
+    }
     if (fact.lastSignIn) {
       cell.title = `Last sign-in about ${fact.lastSignIn}`;
     }
@@ -217,7 +232,9 @@
       const row = cell.closest('tr');
       if (row) {
         const fact = facts.get(cell.dataset.hpDockStatusId);
-        row.hidden = Boolean(test) && !(fact && test(fact));
+        // A row HomePort itself calls locked is locked too (only set while HomePort follows this app).
+        const here = filter === 'locked' && cell.dataset.locked === 'true';
+        row.hidden = Boolean(test) && !here && !(fact && test(fact));
       }
     });
   };
@@ -265,23 +282,39 @@
       const tab = source.dataset.tab || 'The app';
       const p = document.createElement('p');
       p.className = 'hp-dock-status-mfa';
-      p.textContent = `${tab} doesn't offer a second factor, so it can't check people's second steps.`;
+      // One line, where the line about signing in would be: that room is free already, so the list doesn't move.
+      p.textContent = `${tab} doesn't offer a second factor.`;
+      p.title = `${tab} can't check people's second steps. Turn it on in ${tab}'s Authenticator app settings.`;
       if (source.dataset.mfaFix) {
         const a = document.createElement('a');
         a.href = source.dataset.mfaFix;
         a.target = '_blank';
         a.rel = 'noopener';
-        a.textContent = `Turn it on in ${tab}'s Authenticator app settings`;
+        a.textContent = 'Turn it on';
+        a.setAttribute('aria-label', `Turn it on in ${tab}'s Authenticator app settings`);
         p.append(' ', a);
-      } else {
-        p.append(` Turn it on in ${tab}'s own settings.`);
       }
       source.append(p);
     }
   });
 
   // --- Running ---------------------------------------------------------------------------------------------------
+  // A card that came back while a read was out may have signed the person in after that read was refused.
+  let reading = 0;
+  let cardCame = false;
   const refresh = async () => {
+    reading += 1;
+    try {
+      await readAll();
+    } finally {
+      reading -= 1;
+      if (reading === 0 && cardCame) {
+        cardCame = false;
+        again();
+      }
+    }
+  };
+  const readAll = async () => {
     for (const source of sources()) {
       const url = source.dataset.url;
       if (!url) {
@@ -355,6 +388,16 @@
       refresh();
     }
   };
+  // Or in a card on this page: the card loads again once it's done, and that proves nothing yet, so it's only asked.
+  document.addEventListener('hp:dock', event => {
+    if (event.detail?.kind === 'ready' && event.detail.pane?.dataset.dockSurface) {
+      if (reading > 0) {
+        cardCame = true;
+      } else {
+        again();
+      }
+    }
+  });
   window.addEventListener('focus', again);
   document.addEventListener('visibilitychange', again);
 
@@ -383,6 +426,9 @@
       signedOut = false;
       filter = 'all';
     }
+    // At once, or the list would move down under somebody's click when they come.
+    sources().filter(source => !source.dataset.self).forEach(drawFilters);
+    drawMfa();
     clearTimeout(pending);
     pending = setTimeout(() => {
       if (sources().length > 0) {
