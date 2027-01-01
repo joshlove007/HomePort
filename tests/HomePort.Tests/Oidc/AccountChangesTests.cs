@@ -645,6 +645,34 @@ public sealed partial class AccountChangesTests : IDisposable
         Assert.Equal((2, (false, false)), (asked, await StandingAsync()));
     }
 
+    [Theory]
+    [InlineData("menu")]
+    [InlineData("dialog")]
+    [InlineData("api")]
+    public async Task Enabling_an_account_ends_the_sessions_it_still_had(string by)
+    {
+        var (_, caller, client) = await SignedInAsync(Password);
+        using var _1 = client;
+        var bob = await _test.AddUserAsync("bob", GroupLevels.User);
+        using var old = await _test.SignedInClientAsync(bob);
+        // Disabled long ago, when that left the sessions there.
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == bob.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Disabled, true), Ct));
+
+        if (by == "api")
+        {
+            Assert.Equal(HttpStatusCode.OK, (await AdminApiAsync(client, HttpMethod.Patch, $"/users/{bob.Id}", new { disabled = false })).Status);
+        }
+        else
+        {
+            Assert.Null(by == "dialog" ? await EditAsync(caller, bob.Id, f => f.Disabled = false)
+                : await AdminPage.RunAsCallerAsync(_test.Scopes, caller, TimeProvider.System, (services, current) => UserFormSave.LetInAsync(services, current, bob.Id, unlock: false, TimeProvider.System, Ct)));
+        }
+
+        Assert.Equal((false, 0), await _test.WithDbAsync(async db => (await db.Users.Where(u => u.Id == bob.Id).Select(u => u.Disabled).SingleAsync(Ct), await db.Sessions.CountAsync(s => s.UserId == bob.Id && !s.Revoked, Ct))));
+        using var page = await old.GetAsync(new Uri("/account", UriKind.Relative), Ct);
+        Assert.NotEqual(HttpStatusCode.OK, page.StatusCode);
+    }
+
     // Asks also when nothing else does.
     private Task<AdminError?> LoosenAsync(CurrentUser caller) =>
         OnPageAsync(caller, call => StepUpAdmin.SaveAsync(call, new StepUpSettings { Ask = false, Required = false }, null, Ct));

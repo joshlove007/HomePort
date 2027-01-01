@@ -246,11 +246,16 @@ internal static class UserFormSave
             changed.Add("locked");
         }
 
+        var enabled = false;
         if (form.Disabled != user.Disabled)
         {
             user.Disabled = form.Disabled;
             changed.Add("disabled");
             await ForgetShipReasonAsync(db, user, cancellationToken);
+            if (enabled = !form.Disabled)
+            {
+                await EndOldSessionsAsync(db, user, time, changed, cancellationToken);
+            }
         }
 
         AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
@@ -260,7 +265,7 @@ internal static class UserFormSave
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        return null;
+        return enabled ? await Auth.ShipDirectory.ShipFollower.CatchUpAsync(db, user.Id, time, cancellationToken) : null;
     }
 
     /// <summary>
@@ -289,6 +294,7 @@ internal static class UserFormSave
             return null;
         }
 
+        List<string> changed = [unlock ? "locked" : "disabled"];
         if (unlock)
         {
             user.Locked = false;
@@ -302,11 +308,21 @@ internal static class UserFormSave
 
             user.Disabled = false;
             await ForgetShipReasonAsync(db, user, cancellationToken);
+            await EndOldSessionsAsync(db, user, time, changed, cancellationToken);
         }
 
-        AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, [unlock ? "locked" : "disabled"]));
+        AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
         await db.SaveChangesAsync(cancellationToken);
-        return null;
+        return unlock ? null : await Auth.ShipDirectory.ShipFollower.CatchUpAsync(db, user.Id, time, cancellationToken);
+    }
+
+    // Enabled again, they sign in again: what they had open may be from another level, or from long ago.
+    private static async Task EndOldSessionsAsync(HomePortDb db, User user, TimeProvider time, List<string> changed, CancellationToken cancellationToken)
+    {
+        if (await UserRules.RevokeSessionsAsync(db, user.Id, time.GetUtcNow().UtcDateTime, cancellationToken) is > 0 and var ended)
+        {
+            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ended} session(s) ended"));
+        }
     }
 
     // From now on it's an Admin's choice, so following SHIP never undoes it for an old reason of its own.

@@ -297,7 +297,8 @@ The last Admin from SHIP never stops being one without an Admin's yes either. Ea
 **Somebody who was shut out and comes back** gets what SHIP gives them now, not what they had.
 
 **An account you disable by hand** stays disabled, whatever SHIP says. When SHIP disables or deletes them too, their
-sessions end, and it can only be enabled again once SHIP lets them in. **An old account that was nobody's in SHIP** may
+sessions end, and it can only be enabled again once SHIP lets them in. Enabling gives them the level SHIP gives them by then, and
+they sign in again. **An old account that was nobody's in SHIP** may
 have been somebody else's, so when somebody with the same user name appears there, an Admin has to say that it's the same
 person. Until then nobody gets in with it.
 

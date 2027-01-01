@@ -225,6 +225,44 @@ internal static class ShipFollower
         return following;
     }
 
+    /// <summary>
+    /// After an Admin enabled account <paramref name="userId"/>, in the same transaction: gives it what SHIP gives its person
+    /// now, by the saved copy, instead of what it had when it was disabled. The refusal when that's no access at all. An
+    /// account HomePort doesn't know the person of is left to the next <see cref="FollowAsync"/>.
+    /// </summary>
+    public static async Task<AdminError?> CatchUpAsync(HomePortDb db, int userId, TimeProvider time, CancellationToken cancellationToken)
+    {
+        if (!await ShipMode.IsOnAsync(db, cancellationToken))
+        {
+            return null;
+        }
+
+        var now = time.GetUtcNow().UtcDateTime;
+        ShipFollowing following;
+        try
+        {
+            following = await LookAsync(db, new SettingsStore(db, time), now, ShipApproval.None, cancellationToken);
+        }
+        catch (ShipFeedException exception)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, exception.Message);
+        }
+
+        if (following.Plan.Rows.FirstOrDefault(r => r.AccountId == userId) is not { IsMatched: true, NeedsTick: false } row)
+        {
+            return null;
+        }
+
+        if (row.After is null)
+        {
+            return ShipMode.BlockedInShip;
+        }
+
+        var person = await db.ShipPeople.AsNoTracking().FirstOrDefaultAsync(p => p.Id == row.ShipId, cancellationToken);
+        await ApplyAsync(db, userId, row, person, counts: false, now, cancellationToken);
+        return null;
+    }
+
     private static bool Applies(ShipPlanRow row, ShipApproval approval) => !row.NeedsTick || approval.Matches.Contains(row.AccountId!.Value);
 
     private static async Task ApplyAsync(HomePortDb db, int userId, ShipPlanRow row, ShipPersonRow? person, bool counts, DateTime now, CancellationToken cancellationToken)

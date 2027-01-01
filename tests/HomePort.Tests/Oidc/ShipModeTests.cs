@@ -177,7 +177,8 @@ public sealed partial class ShipModeTests : IDisposable
     [Fact]
     public async Task Letting_somebody_in_changes_only_that()
     {
-        var id = Ship.Person("alex");
+        var id = Ship.Person("alex", email: "alex@example.com");
+        var family = Ship.Group("Family", [id]);
         var root = await _test.AddUserAsync("root", GroupLevels.Admin);
         // The second address became the primary one in SHIP, and is still kept as another one too.
         const string others = "alex@example.com\nhome@example.com";
@@ -185,6 +186,12 @@ public sealed partial class ShipModeTests : IDisposable
         var blocked = await _test.AddUserAsync("robin", GroupLevels.User, change: u => (u.Disabled, u.Locked) = (true, true));
         var admin = await _test.AddUserAsync("sam", GroupLevels.Admin, change: u => u.Locked = true);
         await StartAsync();
+        await _test.WithDbAsync(async db =>
+        {
+            await new SettingsStore(db, _test.Time).SaveAsync(ShipDirectorySettings.Section,
+                new ShipDirectorySettings { On = true, Issuer = FakeIdp.Issuer, Links = [new ShipLevelLink { GroupId = GroupLevels.User, ShipGroupId = family }] }, Ct);
+            return true;
+        });
         var caller = new CurrentUser(root.Id, root.Username, root.GroupId, null);
         await using var scope = _test.App.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();

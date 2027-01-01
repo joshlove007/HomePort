@@ -626,12 +626,93 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.False((await UserAsync(stranger.Id)).Disabled);
     }
 
+    [Theory]
+    [InlineData("lowered", true)]
+    [InlineData("lowered", false)]
+    [InlineData("missing and back", true)]
+    [InlineData("missing and back", false)]
+    [InlineData("in no group", true)]
+    [InlineData("in no group", false)]
+    public async Task Enabling_gives_what_ship_gives_now_and_no_old_session(string what, bool menu)
+    {
+        var alex = Family("alex");
+        _admins.Add(alex);
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.Admin, alex);
+        Assert.Null(await TurnOnAsync(boss));
+        using var client = await _test.SignedInClientAsync(user);
+        var token = HomePort.Web.ApiTokens.ApiTokenRules.Generate();
+        await _test.WithDbAsync(async db =>
+        {
+            db.ApiTokens.Add(new ApiToken { Name = "script", TokenHash = ApiToken.HashOf(token), Scopes = HomePort.Web.ApiTokens.ApiTokenScopes.Format(["read", "users"]), UserId = user.Id, Created = Now, Expires = Now.AddDays(1) });
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, await CallAsync());
+        await DisableByHandAsync(boss, user.Id, true);
+        await ReadAsync();
+
+        var item = Item(alex);
+        if (what == "missing and back")
+        {
+            Ship.Items.Remove(item);
+            Members(_adminGroup, [_bossId]);
+            Members(_familyGroup, _family.Where(f => f != alex));
+            await _test.WithDbAsync(async db =>
+            {
+                // Two full answers without them, and SHIP never said why.
+                await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, Ship.Snapshot(), Now, Ct), Ct);
+                db.ChangeTracker.Clear();
+                await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, Ship.Snapshot(), Now.AddMinutes(2), Ct), Ct);
+                return await db.ShipPeople.Where(p => p.Id == alex).Select(p => p.RemovedReason).SingleAsync(Ct);
+            });
+            Assert.Equal(ShipMode.BlockedInShip, await LetInAsync(boss, user.Id));
+            Ship.Items.Add(item);
+            Members(_familyGroup, _family);
+            Ship.ForgetCursors();
+        }
+        else
+        {
+            Members(_adminGroup, [_bossId]);
+            Members(_familyGroup, what == "lowered" ? _family : _family.Where(f => f != alex));
+        }
+
+        await ReadAsync();
+        Assert.Equal((GroupLevels.Admin, 1), ((await UserAsync(user.Id)).GroupId, await OpenSessionsAsync(user.Id)));
+        // With SHIP down, so no later read puts it right.
+        Ship.Instead = _ => new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+
+        var refused = menu ? await LetInAsync(boss, user.Id) : await SaveDisabledAsync(boss, user.Id, false);
+
+        var after = await UserAsync(user.Id);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, await CallAsync());
+        if (what == "in no group")
+        {
+            Assert.Equal(ShipMode.BlockedInShip, refused);
+            Assert.True(after.Disabled);
+            return;
+        }
+
+        Assert.Null(refused);
+        Assert.Equal((GroupLevels.User, false), (after.GroupId, after.Disabled));
+        Assert.Equal(0, await OpenSessionsAsync(user.Id));
+
+        async Task<System.Net.HttpStatusCode> CallAsync()
+        {
+            using var caller = _test.App.CreateClient();
+            caller.DefaultRequestHeaders.Authorization = new("Bearer", token);
+            using var response = await caller.GetAsync(new Uri("/api/admin/v1/users", UriKind.Relative), Ct);
+            return response.StatusCode;
+        }
+    }
+
     private Task<int> OpenSessionsAsync(int id) => _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == id && !s.Revoked, Ct));
 
     private async Task<AdminError?> LetInAsync(User admin, int id)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
-        return await UserFormSave.LetInAsync(scope.ServiceProvider, new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, unlock: false, _test.Time, Ct);
+        var caller = await CallerAsync(admin);
+        return await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => UserFormSave.LetInAsync(scope.ServiceProvider, caller, id, unlock: false, _test.Time, Ct), Ct);
     }
 
     public static TheoryData<string> Orders => ShipRuleCases.OrderNames;
