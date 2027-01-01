@@ -319,6 +319,8 @@ internal static partial class OidcRecheck
     // OidcConnectionChangedException when the provider has another by now: then nothing ends.
     private static async Task<string> EndSessionAsync(HttpContext http, string providerId, string sessionId, int userId, string reason, string returnUrl, string? connection = null)
     {
+        // It's decided: neither the ending nor what follows it depends on the request that found out any more.
+        http.RequestAborted = CancellationToken.None;
         var services = http.RequestServices;
         var db = services.GetRequiredService<HomePortDb>();
         await using (var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, http.RequestAborted))
@@ -338,6 +340,8 @@ internal static partial class OidcRecheck
                 SessionId = sessionId,
             });
             await db.SaveChangesAsync(http.RequestAborted);
+            await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), http.RequestAborted);
+            db.AccessChanged();
             await transaction.CommitAsync(http.RequestAborted);
         }
 
