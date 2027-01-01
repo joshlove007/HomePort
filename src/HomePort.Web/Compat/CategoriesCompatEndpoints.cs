@@ -97,16 +97,19 @@ internal static class CategoriesCompatEndpoints
         }
 
         // The valid elements before a malformed one still apply (the spec), together with their audit entry.
-        await ApplyOrderAsync(db, order.Items, CompatCaller.From(http), time, cancellationToken);
+        if (await ApplyOrderAsync(db, order.Items, CompatCaller.From(http), time, cancellationToken) is { } error)
+        {
+            return error.ToCompatResult();
+        }
+
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Category Order updated");
     }
 
-    /// <summary>Tabs in the deleted category are left alone; the portal shows them as Unsorted.</summary>
     /// <summary>Sets the orders and records the change in one transaction: all of it is saved, or none.</summary>
-    internal static async Task ApplyOrderAsync(HomePortDb db, IReadOnlyList<(int Id, int Order)> items, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
-        await AdminWrite.RunAsync(db, async () =>
+    internal static Task<AdminError?> ApplyOrderAsync(HomePortDb db, IReadOnlyList<(int Id, int Order)> items, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
+        AdminWrite.RunAsync(db, async () =>
         {
             foreach (var (id, position) in items)
             {
@@ -117,19 +120,24 @@ internal static class CategoriesCompatEndpoints
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
+
+    /// <summary>Tabs in the deleted category are left alone; the portal shows them as Unsorted.</summary>
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var category = await db.Categories.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
-        if (category is null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return OrganizrResponse.Error("id not found", StatusCodes.Status404NotFound);
-        }
+            if (await db.Categories.FirstOrDefaultAsync(c => c.Id == id, cancellationToken) is not { } category)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "id not found");
+            }
 
-        db.Categories.Remove(category);
-        AdminAudit.Add(db, CompatCaller.From(http), time, "category.delete", AdminAudit.Describe("Category", category.Id, category.Name));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Category deleted", statusCode: StatusCodes.Status204NoContent);
+            db.Categories.Remove(category);
+            AdminAudit.Add(db, CompatCaller.From(http), time, "category.delete", AdminAudit.Describe("Category", category.Id, category.Name));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Category deleted", statusCode: StatusCodes.Status204NoContent);
     }
 
     /// <summary>

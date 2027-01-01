@@ -99,6 +99,11 @@ internal static class ImagesCompatEndpoints
             return OrganizrResponse.Error("Image not found", StatusCodes.Status404NotFound);
         }
 
+        if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         File.Delete(path);
         AdminAudit.Add(db, CompatCaller.From(http), time, "tab.image.delete", $"Image {image}");
         await db.SaveChangesAsync(http.RequestAborted);

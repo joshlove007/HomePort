@@ -139,7 +139,7 @@ internal static class BookmarksCompatEndpoints
     {
         var cancellationToken = http.RequestAborted;
         var created = false;
-        await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
             created = await BookmarkRules.EnsureCategoryAsync(db, cancellationToken);
             if (created)
@@ -150,6 +150,11 @@ internal static class BookmarksCompatEndpoints
 
             return null;
         }, cancellationToken);
+        if (error is not null)
+        {
+            return error.ToCompatResult();
+        }
+
         var categories = await db.BookmarkCategories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(cancellationToken);
         return OrganizrResponse.Success(categories.Select(CategoryRow), created ? "Category created" : "Categories already exists");
     }
@@ -260,13 +265,18 @@ internal static class BookmarksCompatEndpoints
         }
 
         // The valid elements before a malformed one still apply, as for tabs.
-        await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
             await BookmarkRules.SetBookmarkOrdersAsync(db, order.Items, cancellationToken);
             AdminAudit.Add(db, CompatCaller.From(http), time, "bookmark.reorder", $"{order.Items.Count} bookmark(s)");
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
+        if (error is not null)
+        {
+            return error.ToCompatResult();
+        }
+
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Tab Order updated");
@@ -275,16 +285,19 @@ internal static class BookmarksCompatEndpoints
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var bookmark = await db.Bookmarks.FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
-        if (bookmark is null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return OrganizrResponse.Error("id not found", StatusCodes.Status404NotFound);
-        }
+            if (await db.Bookmarks.FirstOrDefaultAsync(b => b.Id == id, cancellationToken) is not { } bookmark)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "id not found");
+            }
 
-        db.Bookmarks.Remove(bookmark);
-        AdminAudit.Add(db, CompatCaller.From(http), time, "bookmark.delete", AdminAudit.Describe("Bookmark", bookmark.Id, bookmark.Name));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Tab deleted", statusCode: StatusCodes.Status204NoContent);
+            db.Bookmarks.Remove(bookmark);
+            AdminAudit.Add(db, CompatCaller.From(http), time, "bookmark.delete", AdminAudit.Describe("Bookmark", bookmark.Id, bookmark.Name));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Tab deleted", statusCode: StatusCodes.Status204NoContent);
     }
 
     /// <summary>Copies the bookmark fields that were sent; unknown keys are ignored. Fails only on a bad number.</summary>
@@ -377,13 +390,18 @@ internal static class BookmarksCompatEndpoints
             return OrganizrResponse.Error("data is empty or not in array", StatusCodes.Status422UnprocessableEntity);
         }
 
-        await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
             await BookmarkRules.SetCategoryOrdersAsync(db, order.Items, cancellationToken);
             AdminAudit.Add(db, CompatCaller.From(http), time, "bookmark-category.reorder", $"{order.Items.Count} bookmark category(ies)");
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
+        if (error is not null)
+        {
+            return error.ToCompatResult();
+        }
+
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Category Order updated");

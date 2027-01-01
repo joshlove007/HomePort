@@ -586,7 +586,8 @@ window, and what you were doing goes on by itself. Nothing you typed is lost, an
 window is blocked or scripts are off, HomePort's own page (`/account/confirm`) does the same.
 
 **The hours belong to one session** and are kept on the server. They end when you sign out or are signed out, when your
-password or second factor changes, and when your level changes. Another browser asks for itself. API tokens and the Organizr
+password or second factor changes, when your level changes, and when you're locked or disabled: let back in, you confirm
+again. Another browser asks for itself. API tokens and the Organizr
 API key never have them.
 
 **Signing in with a second step counts as confirming**, from the moment of that sign-in: a HomePort code you entered, or a
@@ -682,7 +683,14 @@ The page lists what's in each group. In more detail:
 - **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
   address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending
   it the identity headers, accepting any certificate from it, or any change to its header rules (a new one, one changed,
-  taken away or moved). Its name, icon, order and who gets in don't ask, nor does turning something off.
+  taken away or moved). Its name, icon, order and which
+  people or groups get in don't ask, nor does turning something off.
+- **Who opens a gate app without signing in**: making it or some of its paths public, any switch of how people sign in to
+  it, its own LAN networks, and any change to its path rules after which somebody at home or away reaches a path without
+  signing in who couldn't before (taking a *Sign in* rule away counts, and so does turning on an app that somebody
+  opens without signing in). Where paths are written with different capitals (`/app/a` and `/App/b`) or have letters
+  outside a to z, any change to the rules asks. That goes for Admin › Gate, the tab editor, the API, an import and a
+  plan. It's a group of its own, *Who opens an app without signing in*.
 - **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
   listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead
   of `https`. HomePort's own address, a gated app's and what another tab already leads to don't ask, whatever the path. A
@@ -751,12 +759,12 @@ their own identity or make a second admin to get past it.
 
 ### Signing out together with the provider
 
-All three are off by default.
+All three are off by default, except with SHIP ([below](#signing-out-with-ship)), where the first two are on.
 
 **Sign out at the provider too.** When someone whose session came from this provider signs out of HomePort, HomePort
 ends its own session first, then sends the browser to the provider's `end_session_endpoint` (from its discovery
 document) with `id_token_hint`, `client_id` and `post_logout_redirect_uri`. The ID token for the hint is kept on the
-session only while this or re-checking is on, encrypted with HomePort's data protection keys. Register the **post-logout redirect
+session only while this (also by default, with SHIP) or re-checking is on, encrypted with HomePort's data protection keys. Register the **post-logout redirect
 URI** the card shows (`https://<homeport>/signed-out`) at the provider; it leads to HomePort's sign-in page. The audit
 log records `signout.oidc-provider`. The Organizr-compatible logout API (`/api/v2/logout`) only ends the HomePort
 session.
@@ -808,12 +816,38 @@ Provider notes:
 - **Keycloak** and **Authentik** document RP-initiated and back-channel logout; register the addresses in the client's
   logout settings.
 
+#### Signing out with SHIP
+
+Signing out covers both apps. When sign-in goes through SHIP, **Sign out at the provider too** and **back-channel
+logout** are on until an Admin uses the switch, on installs from before this too. (An older HomePort saved "off" the same
+way whether somebody chose it or not, so turn it off once more if you want it off.)
+
+- Signing out of HomePort ends HomePort's session first, whatever SHIP does. Then HomePort's server asks SHIP's sign-out
+  address whether it would send the browser back to `https://<homeport>/signed-out`, and only then sends the browser
+  there. If SHIP is down, takes longer than a few seconds or doesn't know that address, the sign-in page says that you may
+  still be signed in to SHIP, with a link to it, and the log names the address to register. A SHIP that's paired with
+  HomePort and up to date registers both addresses by itself.
+- Signing out from behind the lock screen asks once, then ends the locked session and SHIP's the same way.
+- HomePort's server can't see who is signed in to SHIP in the browser. If that's somebody else than the person who signed
+  in to HomePort, an older SHIP answers with one line of text and no way back: open HomePort again, which is signed out.
+  SHIP versions that send back-channel logouts ask "Sign out of SHIP?" there instead.
+- A session from before this has no ID token to send. An up-to-date SHIP then asks "Sign out of SHIP?"; with an older one
+  the sign-in page shows the note above. Signing in once more fixes it.
+- Somebody who signed in to HomePort with a password or the Local account may have SHIP open too. HomePort has nothing to
+  end that with, so after signing out the sign-in page shows the same note.
+- After a sign-out, however they had signed in, the next **Sign in with SHIP** in that browser asks SHIP to show who's
+  signing in (`prompt=select_account`), also when SHIP couldn't be reached while signing out. The same goes after an
+  Admin ended the session, after "sign out everywhere" and behind the lock screen, but not after a session that only timed
+  out. An older SHIP without that page asks for the password instead. The browser keeps a cookie for this,
+  `homeport_sso_choose`: which session was last here, encrypted, sent only to the sign-in addresses.
+- The Organizr-compatible logout API and a sign-out inside a frame only end HomePort's session.
+
 ### Re-checking sign-ins
 
 **Re-check sign-in every N hours** (0, the default, is off; 4 is a good start). On the first top-level page load of a
 HomePort page after N hours, HomePort sends the browser to the provider with `prompt=none` (and, as `id_token_hint`,
-the ID token of the sign-in, which SHIP requires) and straight back. A session started before re-checks were on has no
-ID token kept: with SHIP, which refuses `prompt=none` without one, that session ends at its first re-check and the person
+the ID token of the sign-in, which SHIP requires) and straight back. A session started before re-checks (or signing
+out at the provider too) were on has no ID token kept: with SHIP, which refuses `prompt=none` without one, that session ends at its first re-check and the person
 signs in again.
 
 - the provider still knows the person: the session goes on, with a fresh `auth_time`, and the group mapping is applied

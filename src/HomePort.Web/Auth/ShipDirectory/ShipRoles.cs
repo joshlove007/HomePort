@@ -70,7 +70,7 @@ internal sealed partial class ShipRoles(IServiceScopeFactory scopes, ILogger<Shi
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             if (!IsSaved(await LoadAsync(db, cancellationToken), userId, issuer, admin))
             {
-                await AdminWrite.RunAsync(db, async () =>
+                await AdminWrite.RunUpkeepAsync(db, async () =>
                 {
                     var roles = await LoadAsync(db, cancellationToken);
                     if (roles.Issuer != issuer)

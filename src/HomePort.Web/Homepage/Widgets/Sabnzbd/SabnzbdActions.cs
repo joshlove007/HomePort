@@ -36,6 +36,11 @@ internal static partial class SabnzbdActions
             return failure.ToCompatResult();
         }
 
+        if (await SaveCheck.RefusalAsync(http.RequestServices.GetRequiredService<HomePortDb>(), http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         return await DownloaderCompat.CallAsync(http, SabnzbdWidget.App, loggers, async () =>
         {
             var outcome = await SetPausedAsync(http, CompatCaller.From(http), pause);
@@ -69,6 +74,11 @@ internal static partial class SabnzbdActions
         if (!caller.Meets(GroupLevels.CoAdmin))
         {
             return Error(StatusCodes.Status403Forbidden, "Only admins and co-admins can pause and resume the queue.");
+        }
+
+        if (await SaveCheck.RefusalAsync(http.RequestServices.GetRequiredService<HomePortDb>(), http.RequestAborted) is { } gone)
+        {
+            return Error(gone.Status, SaveCheck.PageMessage);
         }
 
         var pause = action == "pause";

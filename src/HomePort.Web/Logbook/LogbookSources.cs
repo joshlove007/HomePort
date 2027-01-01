@@ -136,6 +136,11 @@ internal static partial class LogbookSources
         var now = call.Now;
         var tokenId = call.Via.TokenId!.Value;
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        if (await SaveCheck.RefusalAsync(db, cancellationToken) is not null)
+        {
+            return Refused(StatusCodes.Status401Unauthorized, "auth.token-refused", "The token was refused.");
+        }
+
         if (await db.LogbookSources.FirstOrDefaultAsync(s => s.TokenId == tokenId, cancellationToken) is { } own)
         {
             if (own.State == LogbookSourceState.Revoked)

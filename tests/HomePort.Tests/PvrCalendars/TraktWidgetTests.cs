@@ -443,6 +443,19 @@ public sealed class TraktWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_rotated_refresh_token_is_stored_even_when_the_viewer_is_signed_out_meanwhile()
+    {
+        await SetUpAsync(access: "synthetic-access-old");
+        using var user = await _app.UserAsync();
+        _onRenewal = () => _app.Factory.UpdateAsync(db => db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel)).GetAwaiter().GetResult();
+
+        await CompatCalls.GetAsync(user, CompatPath);
+
+        Assert.Equal("synthetic-refresh-2", await _app.SecretAsync(TraktSettings.RefreshTokenSecret));
+        Assert.Equal("synthetic-access-2", await _app.SecretAsync(TraktSettings.AccessTokenSecret));
+    }
+
+    [Fact]
     public async Task Linking_starts_on_the_public_host_so_the_state_cookie_comes_back()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "http://portal.example.test")] };
