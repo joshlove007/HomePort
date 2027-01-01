@@ -485,6 +485,13 @@
                 return;
             }
 
+            if (await SigninSettingsAdmin.QuestionAsync(Scopes, form.Ldap, form.BindPassword, CancellationToken.None) is { } question &&
+                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?",
+                    question + " Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.", "Confirm")))
+            {
+                return;
+            }
+
             var moved = 0;
             // One transaction: the settings and the directory links they describe change together.
             if (await ConfirmBox.RunAsync(Dialogs, () => AdminPage.RunAsCallerAsync(Scopes, _caller, Time, (services, caller) => SigninSettingsAdmin.SaveAsync(

@@ -60,10 +60,11 @@ internal static class ConfirmedChanges
         new(ConfirmGroup.SignIn, "Sign-in settings", ConfirmChoice.Follow,
             [
                 new("Loosening how passwords are checked, the directory, how long sessions last, where the sign-in page's links lead, and a new Organizr API key",
-                    "PAGE /admin/signin", "PUT /api/v2/config"),
-                new("Directory groups that make people Admins or Co-Admins", "PAGE /admin/signin/directory-groups"),
-                new("Single sign-on: its providers, who it lets in, and following SHIP", "PAGE /admin/oidc", "PAGE /admin/oidc/{Provider}", "PAGE /admin/oidc/ship/setup", "PAGE /admin/oidc/ship/people"),
-                new("Recovery and sign-up that let more people do something", "PAGE /admin/recovery"),
+                    "PAGE /admin/signin", "PUT /api/v2/config", "PATCH /api/admin/v1/settings/sign-in", "PATCH /api/admin/v1/settings/directory"),
+                new("Directory groups that make people Admins or Co-Admins, or let more people sign in", "PAGE /admin/signin/directory-groups", "PATCH /api/admin/v1/settings/directory-groups"),
+                new("Single sign-on: its providers, who it lets in, and following SHIP", "PAGE /admin/oidc", "PAGE /admin/oidc/{Provider}", "PAGE /admin/oidc/ship/setup", "PAGE /admin/oidc/ship/people",
+                    "PATCH /api/admin/v1/settings/single-sign-on", "PATCH /api/admin/v1/settings/single-sign-on/{provider}"),
+                new("Recovery and sign-up that let more people do something", "PAGE /admin/recovery", "PATCH /api/admin/v1/settings/recovery"),
             ]),
         new(ConfirmGroup.People, "People and Admin accounts", ConfirmChoice.Follow,
             [
@@ -83,7 +84,7 @@ internal static class ConfirmedChanges
             ]),
         new(ConfirmGroup.StrongTokens, "API tokens that may do a lot", ConfirmChoice.EveryTime,
             [
-                new("admin:high, certificates:write, never expiring, and Apply without approval", "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}"),
+                new("admin:high, certificates:write, signin:write, never expiring, and Apply without approval", "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}"),
             ]),
         new(ConfirmGroup.Addresses, "Addresses, certificates and the gate", ConfirmChoice.Follow,
             [

@@ -577,6 +577,7 @@ internal static partial class OidcFlow
 
         var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
+        await KnownIssuers.RememberAsync(http.RequestServices, http.RequestServices.GetRequiredService<HomePortDb>(), preset, provider, discovery.Issuer, cancellationToken);
         var claims = idClaims;
         // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone. So does a provider with
         // pinned keys: userinfo isn't signed, and a taken-over website could answer it with any groups or email it likes.
@@ -638,7 +639,7 @@ internal static partial class OidcFlow
     }
 
     /// <summary>Userinfo wins (§6.2 step 3), except for the claims that say who issued the token to whom.</summary>
-    private static JsonElement Merge(JsonElement idToken, JsonElement userInfo)
+    internal static JsonElement Merge(JsonElement idToken, JsonElement userInfo)
     {
         if (OidcHttp.StringOf(userInfo, "sub") != OidcHttp.StringOf(idToken, "sub"))
         {

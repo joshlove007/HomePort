@@ -2,6 +2,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Components.Admin.Oidc;
+using HomePort.Web.Settings;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.DirectoryGroups;
@@ -25,14 +26,23 @@ internal static class DirectoryGroupsAdmin
     /// </summary>
     public static async Task<AdminError?> SaveAsync(
         IServiceProvider services, CurrentUser caller, TimeProvider time, DirectoryGroupSettings submitted, bool adminConfirmed, string? code,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        caller.IsScopedToken ? OnlyAdmins
+            : await SaveAsync(AdminCall.ForPage(services, caller), submitted, adminConfirmed, new Confirmation(code), cancellationToken);
+
+    /// <summary>
+    /// The save itself, which the admin API shares. A save that only lets more people sign in (<see cref="LetsMoreIn"/>) is
+    /// confirmed too, without the question about admin rights.
+    /// </summary>
+    public static async Task<AdminError?> SaveAsync(
+        AdminCall call, DirectoryGroupSettings submitted, bool adminConfirmed, Confirmation? confirmation, CancellationToken cancellationToken)
     {
-        if (caller.GroupId != GroupLevels.Admin || caller.IsScopedToken)
+        if (call.Caller.GroupId != GroupLevels.Admin)
         {
             return OnlyAdmins;
         }
 
-        var db = services.GetRequiredService<HomePortDb>();
+        var (db, services) = (call.Db, call.Services);
         if (await ProblemAsync(db, submitted, cancellationToken) is { } problem)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
@@ -41,17 +51,15 @@ internal static class DirectoryGroupsAdmin
         var store = services.GetRequiredService<SettingsStore>();
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var before = ldap.Groups;
-        if (NeedsConfirmation(before, submitted))
+        var admins = NeedsConfirmation(before, submitted);
+        if (admins && !adminConfirmed)
         {
-            if (!adminConfirmed)
-            {
-                return ConfirmAdmin;
-            }
+            return ConfirmAdmin;
+        }
 
-            if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), ConfirmGroup.SignIn, "directory-groups-code", cancellationToken) is { } refused)
-            {
-                return refused;
-            }
+        if ((admins || LetsMoreIn(before, submitted) || (call.IsToken && await TakesRightsAsync(db, before, submitted, cancellationToken))) && await SignInChanges.ConfirmAsync(call, confirmation, "directory-groups-code", cancellationToken) is { } refused)
+        {
+            return refused;
         }
 
         ldap.Groups = new DirectoryGroupSettings
@@ -63,7 +71,7 @@ internal static class DirectoryGroupsAdmin
             DenyWhenNoMatch = submitted.DenyWhenNoMatch,
         };
         await store.SaveAsync(LdapSettings.Section, ldap, cancellationToken);
-        AdminAudit.Add(db, caller, time, "ldap.groups", Describe(ldap.Groups));
+        AdminAudit.Add(db, call.Caller, call.Time, "ldap.groups", Describe(ldap.Groups));
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }
@@ -109,6 +117,97 @@ internal static class DirectoryGroupsAdmin
     internal static bool NeedsConfirmation(DirectoryGroupSettings before, DirectoryGroupSettings after) =>
         PrivilegeFingerprint(after) is { } fingerprint && fingerprint != PrivilegeFingerprint(before);
 
+    /// <summary>
+    /// Whether <paramref name="after"/> lets people sign in whom <paramref name="before"/> refused because no mapping matches
+    /// them: it stops refusing, or a mapping or the nested groups switch may match somebody new.
+    /// </summary>
+    internal static bool LetsMoreIn(DirectoryGroupSettings before, DirectoryGroupSettings after) =>
+        before is { Enabled: true, DenyWhenNoMatch: true } &&
+        (after is not { Enabled: true, DenyWhenNoMatch: true } || (after.NestedGroups && !before.NestedGroups) ||
+            after.Mappings.Keys.Select(key => key.Trim()).Except(before.Mappings.Keys.Select(key => key.Trim()), StringComparer.OrdinalIgnoreCase).Any());
+
+    /// <summary>
+    /// Whether <paramref name="after"/> can take admin rights or the sign-in from somebody <paramref name="before"/> left them:
+    /// for a token that's as much as changing an Admin's account. Compared for people in none, one or two of the mapped
+    /// groups: whoever one mapping made an Admin may be left with the other. Without a mapping people keep their group, which
+    /// only matters when a directory account is an Admin or Co-Admin.
+    /// </summary>
+    internal static async Task<bool> TakesRightsAsync(HomePortDb db, DirectoryGroupSettings before, DirectoryGroupSettings after, CancellationToken cancellationToken)
+    {
+        const int Keeps = -1;
+        const int Refused = int.MaxValue;
+        if (!after.Enabled)
+        {
+            return false;
+        }
+
+        var ids = (await db.Groups.AsNoTracking().Select(g => g.Id).ToListAsync(cancellationToken)).ToHashSet();
+        var (old, next) = (Table(before), Table(after));
+        // Two groups are enough to show any loss: the one that decided before, and the one that decides now. Somebody in only one is in there as a pair with none.
+        var groups = old.Keys.Concat(next.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Select(key => (Was: Of(old, key), Is: Of(next, key))).Append((Was: null, Is: null)).Distinct().ToList();
+        // Through other groups a mapping can start or stop to match.
+        var (starts, stops) = (after.NestedGroups && !before.NestedGroups, before.NestedGroups && !after.NestedGroups);
+        var people = (from one in groups
+                      from other in groups
+                      select (Was: Gives(before, starts ? one.Was : Least(one.Was, other.Was)), Is: Gives(after, stops ? other.Is : Least(one.Is, other.Is)))).ToList();
+
+        if (people.Exists(p => p.Is == Refused ? p.Was != Refused : p.Was != Keeps && Privileged(p.Was) && p.Is > p.Was))
+        {
+            return true;
+        }
+
+        return people.Exists(p => p.Was == Keeps && p.Is > GroupLevels.Admin) &&
+            await db.Users.AnyAsync(u => u.GroupId <= GroupLevels.CoAdmin && u.AuthSource == DirectoryIdentity.Provider && !u.IsLocalAccount, cancellationToken);
+
+        static int? Of(Dictionary<string, int> table, string key) => table.TryGetValue(key, out var id) ? id : null;
+
+        static int? Least(int? one, int? other) => one is null || other < one ? other ?? one : one;
+
+        static ILookup<string, int> Lookup(DirectoryGroupSettings settings) => settings.Mappings.ToLookup(m => NameOf(m.Key), m => m.Value, StringComparer.OrdinalIgnoreCase);
+
+        static Dictionary<string, int> Table(DirectoryGroupSettings settings) => Lookup(settings).ToDictionary(same => same.Key, same => same.Min(), StringComparer.OrdinalIgnoreCase);
+
+        // As DirectoryGroupMapper.Matches compares them.
+        static string NameOf(string key) => LdapNames.IsDn(key.Trim()) ? LdapNames.NormalizeDn(key.Trim()) : key[(key.LastIndexOf('\\') + 1)..].Trim();
+
+        // As DirectoryGroupMapper.Decide and DirectoryGroupSync.TargetAsync do.
+        int Gives(DirectoryGroupSettings settings, int? mapped)
+        {
+            if (!settings.Enabled)
+            {
+                return Keeps;
+            }
+
+            return mapped is null && settings.DenyWhenNoMatch ? Refused
+                : mapped is { } group && ids.Contains(group) ? group
+                : settings.DefaultGroupId is { } fallback && ids.Contains(fallback) ? fallback
+                : Keeps;
+        }
+    }
+
+    /// <summary>
+    /// Who can have admin rights through the directory once it's changed from <paramref name="before"/> to
+    /// <paramref name="after"/>, in words, or null when nobody can. Any change to it can mean other people or other groups, so
+    /// it isn't asked which one this is: a list of the settings that matter would miss the next one.
+    /// </summary>
+    internal static async Task<string?> GivesAdminRightsAsync(HomePortDb db, LdapSettings before, LdapSettings after, CancellationToken cancellationToken)
+    {
+        // Off, or without a server, nobody is looked up there. The mapping also counts when the accounts are read again without a sign-in.
+        if (!after.Enabled || !after.IsConfigured)
+        {
+            return null;
+        }
+
+        var admins = after.UsedForSignIn && (before.UsedForSignIn ||
+            await db.Users.AnyAsync(u => u.GroupId <= GroupLevels.CoAdmin && u.AuthSource == DirectoryIdentity.Provider && !u.IsLocalAccount, cancellationToken));
+        var parts = new[]
+        {
+            admins ? "whoever runs the directory decides whose password counts, for Admins and Co-Admins who sign in with it too" : null,
+            PrivilegeFingerprint(after.Groups) is null ? null : PrivilegedPopulations(after.Groups) + " at their next sign-in",
+        }.OfType<string>().ToList();
+        return parts.Count == 0 ? null : $"With this directory, {string.Join("; ", parts)}.";
+    }
+
     // Everything that decides who the mapping makes a Co-Admin or Admin, or null when it makes nobody one.
     private static string? PrivilegeFingerprint(DirectoryGroupSettings settings)
     {
@@ -118,8 +217,11 @@ internal static class DirectoryGroupsAdmin
             return null;
         }
 
-        var mappings = settings.Mappings.Where(m => privilegedDefault || Privileged(m.Value)).Select(m => new KeyValuePair<string, int>(m.Key.Trim(), m.Value));
-        return JsonSerializer.Serialize(new { settings.NestedGroups, settings.DenyWhenNoMatch, settings.DefaultGroupId, Mappings = mappings.ToList() });
+        // All of it but the mappings that don't matter, so a new setting counts by itself.
+        var deciding = JsonSerializer.SerializeToNode(settings)!.AsObject();
+        deciding[nameof(settings.Mappings)] = JsonSerializer.SerializeToNode(
+            settings.Mappings.Where(m => privilegedDefault || Privileged(m.Value)).Select(m => new KeyValuePair<string, int>(m.Key.Trim(), m.Value)));
+        return deciding.ToJsonString();
     }
 
     private static bool Privileged(int groupId) => groupId <= GroupLevels.CoAdmin;

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
@@ -202,10 +204,53 @@ internal static class SignInMethods
             ? new(new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal) { [providerId] = read }, unknownCounts: true)
             : SecretFiles.UnknownCount;
 
-    private static async Task<SecretFiles.Read?> ReadFileAsync(SecretStore secrets, string providerId, OidcProviderSettings provider, CancellationToken cancellationToken) =>
-        SecretFileReference(provider) is { } reference
-            ? new(reference, await secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, cancellationToken) is { Length: > 0 })
-            : null;
+    /// <summary>For the whole look at a secret file: its links, opening it and reading it. A network folder can hang at each.</summary>
+    private static readonly TimeSpan FileLimit = TimeSpan.FromSeconds(10);
+
+    private static async Task<SecretFiles.Read?> ReadFileAsync(SecretStore secrets, string providerId, OidcProviderSettings provider, CancellationToken cancellationToken)
+    {
+        if (SecretFileReference(provider) is not { } reference)
+        {
+            return null;
+        }
+
+        // A file reference never goes to the database, so the read may outlive this request.
+        return new(reference, await ReadOnceAsync(
+            reference, async () => await secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, CancellationToken.None) is { Length: > 0 }, FileLimit, cancellationToken));
+    }
+
+    private sealed record FileRead(long Started, Lazy<Task<bool>> Readable);
+
+    private static readonly ConcurrentDictionary<string, FileRead> Reading = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether <paramref name="file"/> can be read within <paramref name="limit"/>. One read per file at a time, on a thread of its
+    /// own, since following links can't be cancelled: whoever asks meanwhile gets the same answer. One that hangs keeps one
+    /// thread, and once its time is up everybody else hears so at once.
+    /// </summary>
+    internal static async Task<bool> ReadOnceAsync(string file, Func<Task<bool>> read, TimeSpan limit, CancellationToken cancellationToken)
+    {
+        var running = Reading.GetOrAdd(file, _ => new(Stopwatch.GetTimestamp(), new(() => Task.Run(async () =>
+        {
+            try
+            {
+                return await read();
+            }
+            finally
+            {
+                Reading.TryRemove(file, out FileRead? _);
+            }
+        }))));
+        var left = limit - Stopwatch.GetElapsedTime(running.Started);
+        try
+        {
+            return await running.Readable.Value.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Runs <paramref name="save"/>, a change to how people sign in, and refuses it when no active Admin could sign in after
@@ -289,11 +334,14 @@ internal static class SignInMethods
                          (OidcHttp.CachedDiscovery(cache, discoveryUrl) is { } discovery
                              ? discovery.MissingField() is null && discovery.Issuer == link.Issuer
                              : files.UnknownCounts);
-        if (!configured)
-        {
-            return false;
-        }
+        // A provider whose mode no Admin chose yet only counts with a secret too.
+        return configured && await ProvesItselfAsync(preset, provider, certificates, secrets, files, cancellationToken);
+    }
 
+    /// <summary>Whether HomePort has what it proves itself with to <paramref name="provider"/> as its settings are now.</summary>
+    public static async Task<bool> ProvesItselfAsync(
+        OidcPreset preset, OidcProviderSettings provider, EntraCertificate? certificates, SecretStore secrets, SecretFiles files, CancellationToken cancellationToken)
+    {
         if (preset.IsEntra && provider.UsesCertificate)
         {
             return certificates?.Current is not null;

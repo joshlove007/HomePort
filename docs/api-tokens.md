@@ -44,7 +44,9 @@ token in use already has the name you type.
 On a token's page, only the Admin it acts for can edit it. **Permissions** uses the same scopes and rules as making
 it: agent and service tokens get only admin API scopes; service tokens never get `admin:high`; `logbook:write` goes
 alone on Rigging's or SHIP's service token; `certificates:write` only goes on Rigging's, and only on these pages.
-`admin:high` can't be added here: make a new token. Any added permission
+`signin:write` ([how people sign in](admin-api.md#how-people-sign-in)) only goes on a script's token, only here, and takes a
+second step: your HomePort code or single sign-on with one. You need to have one, also while HomePort doesn't ask for a second
+factor elsewhere. `admin:high` can't be added here: make a new token. Any added permission
 asks you to [confirm it's you](sso.md#confirming-sensitive-actions); removing permissions doesn't. **Allowed
 networks** accepts up to 10 CIDRs, or single addresses; removing or widening the restriction also asks you to confirm.
 Narrowing to fewer addresses doesn't.

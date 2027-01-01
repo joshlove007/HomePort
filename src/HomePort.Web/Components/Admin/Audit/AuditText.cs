@@ -192,6 +192,7 @@ internal static partial class AuditText
         ["alerts.test.failed"] = "Test security alert failed",
         ["alerts.delivery-failed"] = "Security alert not delivered",
         ["ldap.ca"] = "Changed directory certificate",
+        [Auth.SignInChanges.ByTokenAction] = "Changed how people sign in, with an API token",
         ["ldap.groups"] = "Changed directory group mapping",
         ["ldap.groups-preview"] = "Tested directory groups",
         ["ldap.lastAdminKept"] = "Kept the last admin",
