@@ -69,6 +69,33 @@ test('one click is one report, by mouse, touch or keyboard, also when held', asy
   }
 });
 
+test('one press of Enter or the space bar is one report with its own time, held down as well', async () => {
+  // How long it's held, and when the computer starts repeating the key: many never do, for people who ask for that.
+  for (const held of [0, 0.5, 1.5, 20, 200]) {
+    for (const repeats of [0.5, 2, Infinity]) {
+      for (const key of ['Enter', ' ']) {
+        const page = open();
+        const click = () => page.fire('click');
+        await page.fire('keydown', { key });
+        if (key === 'Enter') await click();
+        for (let after = 0.5; after <= held; after += 0.5) {
+          await page.pass(0.5);
+          if (after >= repeats) {
+            await page.fire('keydown', { key, repeat: true });
+            if (key === 'Enter') await click();
+          }
+        }
+        await page.fire('keyup', { key });
+        if (key === ' ') await click();
+        await page.pass(3600);
+        assert.deepEqual(page.sent.map(s => [s.at, s.ago]), [[0, 0]], `${key === ' ' ? 'space' : key}, held ${held}, repeats after ${repeats}`);
+        await page.fire('keydown', { key });
+        assert.equal(page.sent.length, 2, 'the next press counts');
+      }
+    }
+  }
+});
+
 test('a click without a press, as a screen reader makes one, counts', async () => {
   const page = open();
   await page.fire('click');

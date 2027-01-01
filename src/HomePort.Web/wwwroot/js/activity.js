@@ -56,6 +56,11 @@
       return;
     }
     var now = performance.now();
+    if (event.type === 'keyup') {
+      // The space bar makes its click only when it comes up, however long it was held.
+      pressedAt = now;
+      return;
+    }
     if (event.type === 'click') {
       // The press or key that made this click has counted. One without either comes from a screen reader, say.
       if (event.detail > 0 || now - pressedAt < 1000) {
@@ -78,14 +83,14 @@
 
   function stop() {
     stopped = true;
-    ['pointerdown', 'click', 'keydown'].forEach(function (type) {
+    ['pointerdown', 'click', 'keydown', 'keyup'].forEach(function (type) {
       window.removeEventListener(type, used, true);
     });
     window.removeEventListener('pagehide', send);
   }
 
   // On the window and before anything else, so a page that handles a click itself doesn't hide it.
-  ['pointerdown', 'click', 'keydown'].forEach(function (type) {
+  ['pointerdown', 'click', 'keydown', 'keyup'].forEach(function (type) {
     window.addEventListener(type, used, { capture: true, passive: true });
   });
   window.addEventListener('pagehide', send);
