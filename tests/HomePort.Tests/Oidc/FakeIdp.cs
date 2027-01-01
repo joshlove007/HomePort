@@ -97,6 +97,9 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The discovery document answers 503 (the provider is down).</summary>
     public bool DiscoveryDown { get; set; }
 
+    /// <summary>Other providers by their address: the discovery document there names that one as the issuer.</summary>
+    public HashSet<string> Others { get; } = [];
+
     /// <summary>The discovery document never answers.</summary>
     public bool DiscoveryHangs { get; set; }
 
@@ -168,7 +171,7 @@ internal sealed class FakeIdp : HttpMessageHandler
             // Any path ending like this, so providers whose issuer has a path (Entra's tenant, Authentik's application) work too.
             var path when path.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal) => Json(new Dictionary<string, object>(Discovery)
             {
-                ["issuer"] = TokenIssuer,
+                ["issuer"] = Others.FirstOrDefault(other => url.AbsoluteUri.StartsWith(other + "/", StringComparison.Ordinal)) ?? TokenIssuer,
                 ["authorization_endpoint"] = Issuer + "/authorize",
                 ["token_endpoint"] = PlainHttpTokenEndpoint ? "http://idp.test/token" : TokenEndpoint,
                 ["userinfo_endpoint"] = Issuer + "/userinfo",

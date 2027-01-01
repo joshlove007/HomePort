@@ -245,6 +245,12 @@ internal static partial class SettingsApiEndpoints
             }
         }
 
+        // Also before the transaction, where nobody waits for a provider: this hears from it who it is now.
+        if (rules.SignIn && await SignInChanges.CheckOwnerAsync(call, cancellationToken) is { } withoutStep)
+        {
+            return withoutStep.ToProblem();
+        }
+
         T view = null!;
         async Task<AdminError?> TryAsync(AdminCall caller)
         {

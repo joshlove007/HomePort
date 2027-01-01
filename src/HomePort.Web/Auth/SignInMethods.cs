@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
@@ -212,15 +214,41 @@ internal static class SignInMethods
             return null;
         }
 
+        // A file reference never goes to the database, so the read may outlive this request.
+        return new(reference, await ReadOnceAsync(
+            reference, async () => await secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, CancellationToken.None) is { Length: > 0 }, FileLimit, cancellationToken));
+    }
+
+    private sealed record FileRead(long Started, Lazy<Task<bool>> Readable);
+
+    private static readonly ConcurrentDictionary<string, FileRead> Reading = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether <paramref name="file"/> can be read within <paramref name="limit"/>. One read per file at a time, on a thread of its
+    /// own, since following links can't be cancelled: whoever asks meanwhile gets the same answer. One that hangs keeps one
+    /// thread, and once its time is up everybody else hears so at once.
+    /// </summary>
+    internal static async Task<bool> ReadOnceAsync(string file, Func<Task<bool>> read, TimeSpan limit, CancellationToken cancellationToken)
+    {
+        var running = Reading.GetOrAdd(file, _ => new(Stopwatch.GetTimestamp(), new(() => Task.Run(async () =>
+        {
+            try
+            {
+                return await read();
+            }
+            finally
+            {
+                Reading.TryRemove(file, out FileRead? _);
+            }
+        }))));
+        var left = limit - Stopwatch.GetElapsedTime(running.Started);
         try
         {
-            // On a thread of its own, since following links can't be cancelled. A file reference never goes to the database.
-            var read = Task.Run(() => secrets.ResolveAsync(OidcProviderSettings.SecretName(providerId), reference, cancellationToken), cancellationToken);
-            return new(reference, await read.WaitAsync(FileLimit, cancellationToken) is { Length: > 0 });
+            return await running.Readable.Value.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken);
         }
         catch (TimeoutException)
         {
-            return new(reference, false);
+            return false;
         }
     }
 

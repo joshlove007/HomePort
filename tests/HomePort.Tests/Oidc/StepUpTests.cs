@@ -6,6 +6,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Oidc;
@@ -625,6 +626,84 @@ public sealed class StepUpTests : IDisposable
 
         Assert.Equal("/admin/plans/pl_1", back.Headers.Location!.OriginalString);
         Assert.DoesNotContain(await _test.WithDbAsync(db => db.Sessions.ToListAsync(Ct)), s => s.ConfirmedAt is not null);
+    }
+
+    [Fact]
+    public async Task A_link_to_the_address_a_provider_had_before_is_no_second_step()
+    {
+        var (user, session) = await SignedInAsync("pwd", "mfa");
+        Assert.True(await HasSecondStepAsync(user));
+        Assert.Equal(["keycloak"], await CanConfirmAsync(user, session));
+
+        // The provider moved, and trusting its second step was switched on again there.
+        await LinkedAtAsync("https://old.example.com");
+
+        Assert.False(await HasSecondStepAsync(user));
+        Assert.Empty(await CanConfirmAsync(user, session));
+        Assert.False(await CountsAsync(user));
+
+        // They go on like somebody who never had one, and aren't sent to a provider that can't confirm it.
+        foreach (var need in Enum.GetValues<ConfirmNeed>())
+        {
+            var (page, own) = await OffersAsync(need);
+            Assert.Empty(page.Providers);
+            Assert.Empty(own.Providers);
+            await UpdateAsync(db => db.ExternalLogins.ExecuteDeleteAsync(Ct));
+            Assert.Equal((page.Missing, page.Password, page.Confirmed, own.Missing, own.Password, own.Confirmed), await OffersAsync(need) is var (bare, bareOwn)
+                ? (bare.Missing, bare.Password, bare.Confirmed, bareOwn.Missing, bareOwn.Password, bareOwn.Confirmed) : default);
+            await UpdateAsync(async db =>
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = "https://old.example.com", Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow.AddDays(-1) });
+                return await db.SaveChangesAsync(Ct);
+            });
+        }
+
+        async Task<(SignInProofOffer Page, SignInProofOffer Own)> OffersAsync(ConfirmNeed need)
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return ((await SignInProof.OfferForPageAsync(scope.ServiceProvider, Caller(user, session), need, Ct))!, await SignInProof.OfferAsync(scope.ServiceProvider, Caller(user, session), Ct));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task While_the_provider_doesnt_answer_its_own_link_still_counts_and_an_old_one_doesnt(bool inTransaction)
+    {
+        var (user, _) = await SignedInAsync("pwd", "mfa");
+        // Saved after the link was made, so that doesn't tell either.
+        await UpdateAsync(db => db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddHours(-1)), Ct));
+        // Nobody waits for it inside a transaction, not even for one that never answers.
+        (_test.Idp.DiscoveryDown, _test.Idp.DiscoveryHangs) = (!inTransaction, inTransaction);
+
+        Assert.True(await AfterRestartAsync());
+        await LinkedAtAsync("https://old.example.com");
+        Assert.False(await AfterRestartAsync());
+        // Made with the settings as they are now: nobody had another address since.
+        await UpdateAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow), Ct));
+        Assert.True(await AfterRestartAsync());
+
+        async Task<bool> AfterRestartAsync()
+        {
+            ((MemoryCache)_test.App.Services.GetRequiredService<IMemoryCache>()).Clear();
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await using var transaction = inTransaction ? await scope.ServiceProvider.GetRequiredService<HomePortDb>().Database.BeginTransactionAsync(Ct) : null;
+            return await StepUp.HasSecondStepAsync(scope.ServiceProvider, user.Id, Ct).WaitAsync(TimeSpan.FromSeconds(4), Ct);
+        }
+    }
+
+    private Task<int> LinkedAtAsync(string issuer) => UpdateAsync(db => db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Issuer, issuer), Ct));
+
+    private async Task<bool> HasSecondStepAsync(User user)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await StepUp.HasSecondStepAsync(scope.ServiceProvider, user.Id, Ct);
+    }
+
+    private async Task<string[]> CanConfirmAsync(User user, string session)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return [.. (await StepUp.StatusAsync(scope.ServiceProvider, Caller(user, session), Ct)).CanConfirm.Select(p => p.Id)];
     }
 
     private HttpClient? _client;

@@ -225,6 +225,7 @@ public sealed partial class ShipModeTests
         // Without anybody, SHIP's answer isn't taken.
         Ship.Person("robin");
         await StartAsync(p => p.TrustProviderTwoFactor = false);
+        _test.Idp.Others.Add(OtherShip);
         await _test.ConfigureAsync("keycloak", provider: p => p.DiscoveryUrl = OtherShip + "/.well-known/openid-configuration");
     }
 

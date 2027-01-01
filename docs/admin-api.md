@@ -473,8 +473,11 @@ token needs **`signin:write`** instead of `config:apply`.
   **Sign-in settings**. That setting changes nothing for a token, and what a token sends there doesn't count.
 - **Admin rights:** a change that may give people admin rights is `409` `signin.gives-admin-rights` and says who gets them,
   where the page asks "Give admin rights?". Send `"giveAdminRights": true` if it's meant. A token needs `admin:high` for it
-  too. Another client counts as other people, and so does anything that can bring in more groups: another scope, or a provider's
-  keys pinned or not any more.
+  too. For single sign-on that's every change to the mappings, to which one counts, to the claim, address, client, scopes or
+  pinned keys, or to how accounts are found, made and updated, while a mapping, the default group or `linkAdmins` gives admin
+  rights. It doesn't ask for the few that can't raise anyone: a lower group for a mapping or the default, one more mapping to an
+  ordinary group, one to Admin less, a pinned key less, `linkAdmins` off, or no more new accounts or group updates. While
+  `linkAdmins` stays on, a change to the mappings, the default group, new accounts or group updates always asks.
 - **One spelling:** a single sign-on group is mapped once, whatever its capitals. Two from an import may stay, in the order they
   were: the first one counts.
 - **Who signs in:** a new provider, turning one on, or another address, tenant or client for it is `409`

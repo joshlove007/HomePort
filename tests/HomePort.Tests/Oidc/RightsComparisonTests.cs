@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace HomePort.Tests.Oidc;
 
 /// <summary>
-/// What a save is said to give or take, against what sign-in's own code then does with the same people: made-up settings,
+/// What a save gives or takes without the question, against what sign-in's own code then does with the same people: made-up settings,
 /// one or two of them changed, and somebody in every kind of group and account.
 /// Every setting of single sign-on that decides who somebody is or which group they get is changed here. Not in it: names,
 /// redirects, the secret and how HomePort proves itself, signing out, rechecks and the attribute mapping (none of them gives a
@@ -60,8 +60,10 @@ public sealed class RightsComparisonTests : IDisposable
         var preset = OidcPresets.Find(providerId)!;
         await _test.AddUserAsync("keeper", GroupLevels.Admin);
         var groups = await _test.WithDbAsync(db => db.Groups.AsNoTracking().ToListAsync(Ct));
-        var (gave, silent) = (0, 0);
-        for (var round = 0; round < 100; round++)
+        // Only "raised without asking" is wrong: the question may come once too often. "Kept" counts the silent changes after which
+        // somebody still gets admin rights, or this would only look at settings that give nobody any.
+        var (gave, silent, kept) = (0, 0, 0);
+        for (var round = 0; round < 250; round++)
         {
             var before = Settings(random, preset);
             var after = Settings(random, preset, before);
@@ -72,6 +74,7 @@ public sealed class RightsComparisonTests : IDisposable
             }
 
             silent++;
+            var still = false;
             foreach (var person in People(random))
             {
                 var now = await SignInAsync(preset, after, person);
@@ -80,6 +83,7 @@ public sealed class RightsComparisonTests : IDisposable
                     continue;
                 }
 
+                still = true;
                 var was = await SignInAsync(preset, before, person);
                 if (person.Account == "linked" && level >= person.Level)
                 {
@@ -90,9 +94,11 @@ public sealed class RightsComparisonTests : IDisposable
                 Assert.False(was is null || (level < was && (person.Account == "none" || level < person.Level)),
                     $"Round {round}: {person} gets {level}, had {(was is null ? "no way in" : $"{was}")}.\n{Text(before)}\n{Text(after)}");
             }
+
+            kept += still && Text(before) != Text(after) ? 1 : 0;
         }
 
-        Assert.True(gave > 10 && silent > 10, $"{gave} asked, {silent} not.");
+        Assert.True(gave > 10 && silent > 10 && kept > 5, $"{gave} asked, {silent} not, and {kept} of those still give somebody admin rights.");
 
         static string Text((OidcSettings Shared, OidcProviderSettings Provider) s) => JsonSerializer.Serialize(s.Shared) + JsonSerializer.Serialize(s.Provider);
 
@@ -150,7 +156,7 @@ public sealed class RightsComparisonTests : IDisposable
             switch (random.Next(rows.Count == 0 ? 1 : 3))
             {
                 case 0:
-                    var key = Pick(random, "owners", "OWNERS", "/guests/owners", "D\\owners", "owners@example.com", "staff", "friends");
+                    var key = Pick(random, "owners", "OWNERS", "/guests/owners", "D\\owners", "owners@example.com", "/owners", "staff", "friends");
                     rows.RemoveAll(row => row.Key == key);
                     rows.Insert(random.Next(rows.Count + 1), new(key, Levels[random.Next(4)]));
                     break;
@@ -183,7 +189,7 @@ public sealed class RightsComparisonTests : IDisposable
             random.Next(4) == 0 ? null : In(random, most), random.Next(4) == 0 ? null : In(random, most), Pick(random, "pat", "pat", "sam", null), Pick(random, "pat@example.com", "pat@example.com", "sam@example.com", null),
             random.Next(3) is var said && said == 0 ? null : said == 1);
 
-        static string[] In(Random random, int most) => [.. Enumerable.Range(0, most).Select(_ => Pick(random, "owners", "/guests/owners", "D\\owners", "D\\owners@example.com", "staff", "friends")).Distinct()];
+        static string[] In(Random random, int most) => [.. Enumerable.Range(0, most).Select(_ => Pick(random, "owners", "/guests/owners", "D\\owners", "D\\owners@example.com", "/owners@example.com/staff", "staff", "friends")).Distinct()];
     }
 
     /// <summary>The level somebody's next sign-in leaves them at, or null when it's refused. Nothing stays behind.</summary>

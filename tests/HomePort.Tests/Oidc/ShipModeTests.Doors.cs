@@ -499,6 +499,7 @@ public sealed partial class ShipModeTests
         var id = Ship.Person("alex");
         var user = await _test.AddUserAsync("alex", GroupLevels.User, change: u => u.PasswordHash = UserRules.HashPassword(u, Password));
         await StartAsync();
+        _test.Idp.Others.Add(OtherShip);
         await _test.ConfigureAsync("keycloak", provider: p => p.DiscoveryUrl = OtherShip + "/.well-known/openid-configuration");
         await LinkAsync(user.Id, id);
         await LinkAsync(user.Id, id, "keycloak", OtherShip);

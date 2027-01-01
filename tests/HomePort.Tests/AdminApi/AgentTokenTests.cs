@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
@@ -122,7 +123,10 @@ public sealed class AgentTokenTests : IClassFixture<HomePortFactory>
         }
 
         var step = Totp.StepAt(DateTimeOffset.UtcNow);
-        Assert.Equal("token.high-code", (await CreateAsync(owner, script with { TwoFactorCode = "000000" })).Error?.Code);
+        // None of the codes around now.
+        var near = Enumerable.Range(-5, 11).Select(away => Totp.Code(secret, step + away)).ToHashSet();
+        var wrong = Enumerable.Range(0, 1_000_000).Select(i => i.ToString("D6", CultureInfo.InvariantCulture)).First(code => !near.Contains(code));
+        Assert.Equal("token.high-code", (await CreateAsync(owner, script with { TwoFactorCode = wrong })).Error?.Code);
 
         // Never the command line or the setup call.
         await using (var scope = _factory.Services.CreateAsyncScope())

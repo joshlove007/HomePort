@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace HomePort.Web.Auth;
 
@@ -122,7 +123,8 @@ internal static class StepUp
     /// <summary>
     /// The providers whose second step stands in for a HomePort code in this session of <paramref name="userId"/>. One
     /// qualifies while it's enabled, trusts its own two-factor, hasn't had its settings saved since this session began, and
-    /// the person had linked it before then (a link made since proves nothing about who holds the session).
+    /// the person had linked it before then (a link made since proves nothing about who holds the session), as the provider is now
+    /// (<see cref="IsIssuerNowAsync"/>).
     /// </summary>
     public static async Task<IReadOnlyList<StepUpProvider>> SecondStepProvidersAsync(
         IServiceProvider services, int userId, string sessionId, StepUpSettings settings, CancellationToken cancellationToken) =>
@@ -152,24 +154,72 @@ internal static class StepUp
         var address = await ShipDirectory.ShipMode.AddressAsync(db, cancellationToken);
         var linked = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == userId && l.Linked <= sessionCreated && (!following || l.Issuer == address))
-            .Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
+            .Select(l => new { l.Provider, l.Issuer, l.Linked }).ToListAsync(cancellationToken);
         // A provider changed since the session began doesn't count for it: whoever holds the session could have pointed it
         // at a server of their own.
-        var changed = await db.Settings.AsNoTracking().Where(s => s.Updated > sessionCreated).Select(s => s.Name).ToListAsync(cancellationToken);
-        var counting = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var id in linked)
+        var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => s.Updated, cancellationToken);
+        var counting = new List<StepUpProvider>();
+        foreach (var preset in OidcPresets.All.Where(p => config.IsUsable(p.Id)))
         {
-            if (secondStep
-                ? await ShipDirectory.ShipMode.SecondStepCountsAsync(db, id, address, config.GetProvider(id), cancellationToken)
-                : !following || (address is not null && await ShipDirectory.ShipMode.IsShipAsync(db, id, address, cancellationToken)))
+            var changed = saved.GetValueOrDefault(OidcProviderSettings.SectionFor(preset.Id));
+            var provider = config.GetProvider(preset.Id);
+            if (linked.FirstOrDefault(l => l.Provider == preset.Id) is not { } link || changed > sessionCreated ||
+                !(secondStep
+                    ? await ShipDirectory.ShipMode.SecondStepCountsAsync(db, preset.Id, address, provider, cancellationToken)
+                    : !following || (address is not null && await ShipDirectory.ShipMode.IsShipAsync(db, preset.Id, address, cancellationToken))))
             {
-                counting.Add(id);
+                continue;
+            }
+
+            // Following SHIP, it's SHIP's exactly already.
+            if (following || await IsIssuerNowAsync(services, db, preset, provider, link.Issuer, link.Linked >= changed, cancellationToken))
+            {
+                counting.Add(new StepUpProvider(preset.Id, preset.NameFor(provider)));
             }
         }
 
-        return [.. OidcPresets.All
-            .Where(p => counting.Contains(p.Id) && config.IsUsable(p.Id) &&
-                !changed.Contains(OidcProviderSettings.SectionFor(p.Id)))
-            .Select(p => new StepUpProvider(p.Id, p.NameFor(config.GetProvider(p.Id))))];
+        return counting;
+    }
+
+    /// <summary>A provider that answers does so well within this; the page isn't kept waiting for one that doesn't.</summary>
+    private static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Whether <paramref name="issuer"/>, a link's, is who <paramref name="provider"/> is now. Sign-in takes no other, so a link
+    /// from an address it had before is no way to confirm anything: its account is like one without.
+    /// </summary>
+    /// <param name="linkedSince">The link was made with the settings as they are now.</param>
+    private static async Task<bool> IsIssuerNowAsync(
+        IServiceProvider services, HomePortDb db, OidcPreset preset, OidcProviderSettings provider, string issuer, bool linkedSince, CancellationToken cancellationToken)
+    {
+        if (preset.DiscoveryUrlFor(provider) is not { } url)
+        {
+            return false;
+        }
+
+        if (services.GetService<IMemoryCache>() is { } cache && OidcHttp.CachedDiscovery(cache, url) is { } known)
+        {
+            return known.Issuer == issuer;
+        }
+
+        // Nobody waits for a provider inside a write transaction. Pages and the API look before theirs, which fills the cache.
+        if (db.Database.CurrentTransaction is null && services.GetService<OidcHttp>() is { } oidc)
+        {
+            try
+            {
+                return (await oidc.GetDiscoveryAsync(url, fresh: false, CancellationToken.None).WaitAsync(AskLimit, cancellationToken)).Issuer == issuer;
+            }
+            catch (Exception exception) when (exception is OidcConfigurationException or HttpRequestException or System.Text.Json.JsonException or NotSupportedException or TimeoutException ||
+                                              (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                // It doesn't answer now.
+            }
+        }
+
+        // An outage takes nobody's second step: what HomePort knows itself decides. The address is the issuer's own by the
+        // standard (OpenID Connect Discovery §4).
+        return linkedSince || (Address(url) is { } address && address == Address(issuer.TrimEnd('/') + "/.well-known/openid-configuration"));
+
+        static string? Address(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Path) : null;
     }
 }
