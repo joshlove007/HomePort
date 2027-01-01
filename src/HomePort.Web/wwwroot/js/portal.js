@@ -442,6 +442,27 @@
       .catch(() => { });
   };
 
+  // A docked app that no longer knew HomePort (Dock/DockKnown.cs) may have been paired again, or be allowed again, since:
+  // everybody's page asks once, when the pane is first opened. The server drops the hint for everyone when it's so.
+  const askKnown = pane => fetch(`/api/dock/${encodeURIComponent(pane.dataset.tabId)}/known`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    .then(response => (response.ok ? response.json() : null))
+    .catch(() => null);
+  const recheckForgotten = pane => {
+    if (rechecked.has(pane)) {
+      return;
+    }
+    rechecked.add(pane);
+    askKnown(pane).then(body => {
+      if (body?.state !== 'known') {
+        return;
+      }
+      delete pane.dataset.frameHint;
+      if (pane.dataset.state === 'failed' && pane.dataset.reason === 'forgotten') {
+        navigate(pane, false);
+      }
+    });
+  };
+
   // Only a page from this site can be looked into; one left blank didn't load.
   const leftBlank = frame => {
     try {
@@ -786,7 +807,9 @@
     pane.hidden = false;
     load(pane);
     // Only when a pane is shown, not when it's preloaded out of sight.
-    if (pane.dataset.frameHint) {
+    if (pane.dataset.frameHint === 'forgotten') {
+      recheckForgotten(pane);
+    } else if (pane.dataset.frameHint) {
       recheckHint(pane);
     }
     current = pane;
@@ -893,8 +916,13 @@
       reportLocation(pane, event.detail);
     } else if (kind === 'ready') {
       forgetAsked(pane);
-      // Its hello proves it works: neither "Not loading?" nor the no-hello bar applies.
+      // Its hello proves it works: neither "Not loading?" nor the no-hello bar applies, nor what an earlier check found,
+      // or the next reload would cover it again. The server asks the app itself before it drops that too.
       clearHint(pane);
+      if (pane.dataset.frameHint) {
+        delete pane.dataset.frameHint;
+        askKnown(pane);
+      }
       // Said hello before its frame's load (a slow image, say): no need to wait for that load.
       const navigation = navigations.get(pane);
       if (navigation) {

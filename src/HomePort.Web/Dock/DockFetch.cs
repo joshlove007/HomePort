@@ -288,10 +288,12 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     {
         var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
         var lists = FrameCheck.FrameAncestors(policies);
-        if ((int)response.StatusCode >= 500 && (lists.Count == 0 || !lists.All(sources => FrameCheck.SourcesAllow(sources, app, host))))
+        if (!response.IsSuccessStatusCode && (lists.Count == 0 || !lists.All(sources => FrameCheck.SourcesAllow(sources, app, host))))
         {
             // An error page, often a reverse proxy's (with its own headers) while the app is down: it says nothing about the pairing.
-            return new(null, $"{app.HostName()} isn't answering right now (error {(int)response.StatusCode}). Try again in a moment.") { Miss = DockMiss.Unreachable };
+            return new(null, (int)response.StatusCode >= 500
+                ? $"{app.HostName()} isn't answering right now (error {(int)response.StatusCode}). Try again in a moment."
+                : $"{app.HostName()} answered with error {(int)response.StatusCode} instead of its page, so HomePort can't tell whether it may show it. Check that the app is running, then try again.") { Miss = DockMiss.Unreachable };
         }
 
         if (lists.Count == 0)
@@ -308,8 +310,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
             return new(null, $"The app doesn't allow {DockRules.Origin(host)} to show it (Content-Security-Policy frame-ancestors). Pair it on the app's side, then check again.")
             {
                 Refused = true,
-                // Any other status is an error page, often a reverse proxy's with a policy of its own.
-                LeavesHostOut = response.IsSuccessStatusCode,
+                LeavesHostOut = true,
             };
         }
 

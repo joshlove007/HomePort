@@ -866,6 +866,55 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     }
 
     [Fact]
+    public async Task What_a_check_kept_about_a_forgotten_app_goes_when_the_app_knows_HomePort_again()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var draft = Draft("Comes back");
+        draft.GroupId = GroupLevels.Guest;
+        var tabId = (await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), draft, Confirmed.Passed, Ct))).TabId!.Value;
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct));
+        using var client = _fixture.Host.AnonymousClient();
+        Assert.Contains("data-frame-hint=\"forgotten\"", await PaneAsync(), StringComparison.Ordinal);
+
+        // Still forgotten: asking changes nothing.
+        Assert.Equal("forgotten", await KnownAsync(client, tabId));
+        Assert.Contains("data-frame-hint=\"forgotten\"", await PaneAsync(), StringComparison.Ordinal);
+
+        // A check after that, so the answer above isn't the one kept for 30 seconds.
+        await InScopeAsync(services => DockConnect.CheckAgainAsync(services, admin, tabId, Host, Ct));
+
+        // Another address the app allows doesn't undo what was found for this one.
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var (tab, dock) = await SavedAsync("Comes back");
+        await InScopeAsync(async services =>
+        {
+            await DockKnown.ForgiveAsync(services, tab!, dock!, new Uri("https://other.example.test"), Ct);
+            return true;
+        });
+        Assert.Contains("data-frame-hint=\"forgotten\"", await PaneAsync(), StringComparison.Ordinal);
+
+        Assert.Equal("known", await KnownAsync(client, tabId));
+        Assert.DoesNotContain("data-frame-hint", await PaneAsync(), StringComparison.Ordinal);
+        Assert.False((await SavedAsync("Comes back")).Dock!.LastCheckLeftOut);
+        Assert.True((await SavedAsync("Comes back")).Dock!.LastCheckAllowed);
+
+        async Task<string> PaneAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Host, "/tab/Comes%20back"));
+            using var page = await client.SendAsync(request, Ct);
+            var html = await page.Content.ReadAsStringAsync(Ct);
+            var pane = html[html.IndexOf("aria-label=\"Comes back\"", StringComparison.Ordinal)..];
+            return pane[..pane.IndexOf('>', StringComparison.Ordinal)];
+        }
+    }
+
+    [Fact]
     public async Task Another_address_of_HomePorts_or_many_askers_at_once_dont_ask_the_app_again()
     {
         var admin = await SignInAsync();
@@ -921,8 +970,9 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
     [Theory]
     [InlineData(200, null, null, "forgotten", true)]
     [InlineData(200, "", "DENY", "blocked", false)]
-    [InlineData(403, null, null, "blocked", false)]
-    [InlineData(404, null, null, "blocked", false)]
+    [InlineData(403, null, null, null, false)]
+    [InlineData(403, "", "DENY", null, false)]
+    [InlineData(404, null, null, null, false)]
     [InlineData(502, null, null, null, false)]
     [InlineData(502, "", "DENY", null, false)]
     // A maintenance page in the app's place: no manifest either.

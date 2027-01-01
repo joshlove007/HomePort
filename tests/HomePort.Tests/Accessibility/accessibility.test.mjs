@@ -229,22 +229,64 @@ test('a tab without the dot shows one only while its app is off, also when a che
   assert.deepEqual([asked.said(), offOnly.said()], [['unknown', 'not known'], [undefined, '']]);
 });
 
-test('an app that no longer knows HomePort says so over "down", never over paused or insecure', () => {
+const settle = () => new Promise(resolve => { setImmediate(resolve); });
+
+// portal.js with one docked tab, its app's frame and a clock that only runs by hand.
+const dockedTab = (dataset = {}, known = 'unknown') => {
   const document = new Element();
   document.documentElement = Object.assign(new Element(), { classList: { contains: () => false } });
   const frame = new Element();
   const pane = new Element();
   const shell = new Element();
-  pane.dataset = { tab: 'SHIP', dockOrigin: 'https://ship.example.test' };
+  pane.dataset = { tab: 'SHIP', tabId: '7', dockOrigin: 'https://ship.example.test', ...dataset };
+  Object.assign(frame, { getAttribute: () => frame.src, dataset: { src: 'https://ship.example.test/' } });
+  shell.dataset = { hpInitial: 'SHIP' };
+  const asked = [];
+  let reload = () => {};
   pane.querySelector = selector => selector === 'iframe.hp-frame' ? frame : null;
   shell.querySelectorAll = selector => selector === '.hp-pane[data-tab]' ? [pane] : [];
   document.getElementById = () => null;
-  document.querySelector = selector => selector === '.hp-portal' ? new Element() : selector === '[data-hp-shell]' ? shell : null;
+  const portal = Object.assign(new Element(), { classList: { toggle() {}, contains: () => false } });
+  document.querySelector = selector => selector === '.hp-portal' ? portal : selector === '[data-hp-shell]' ? shell : null;
   vm.runInContext(source('portal.js'), vm.createContext({ document, location: { pathname: '/', hash: '', href: 'https://home.example.test/', protocol: 'https:' }, URL,
     history: { replaceState() {}, pushState() {} }, localStorage: { getItem: () => null, setItem() {} }, HTMLElement: Element, Element, HTMLIFrameElement: Element,
-    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } }, setTimeout: () => 0, clearTimeout() {}, setInterval: callback => { reload = callback; return 1; },
+    fetch: async url => { asked.push(url); return { ok: true, json: async () => ({ state: known }) }; },
     window: { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} } }));
+  return { document, pane, frame, asked, reload: () => reload(), dock: kind => document.dispatch('hp:dock', { detail: { pane, kind } }) };
+};
 
+test('an app that no longer knew HomePort and says hello keeps working after the next scheduled reload', async () => {
+  const { pane, frame, asked, reload, dock } = dockedTab({ frameHint: 'forgotten', timeout: 'reload', timeoutMs: '1000' });
+  await settle();
+  // Still unknown to the page's own question: the card stays, and nothing was loaded.
+  assert.deepEqual([pane.dataset.state, pane.dataset.reason, frame.src], ['failed', 'forgotten', undefined]);
+
+  // Try again loaded it, and it says hello.
+  Object.assign(pane.dataset, { state: 'loading' });
+  delete pane.dataset.reason;
+  dock('ready');
+  assert.equal(pane.dataset.frameHint, undefined);
+  assert.deepEqual(asked, ['/api/dock/7/known', '/api/dock/7/known']);
+
+  reload();
+  assert.equal(pane.dataset.state, 'pending');
+  assert.equal(frame.src, 'https://ship.example.test/');
+});
+
+test('a fresh page asks whether the app knows HomePort again, and loads it when it does', async () => {
+  const back = dockedTab({ frameHint: 'forgotten' }, 'known');
+  assert.equal(back.pane.dataset.reason, 'forgotten');
+  await settle();
+  assert.deepEqual([back.pane.dataset.state, back.pane.dataset.frameHint, back.frame.src], ['pending', undefined, 'https://ship.example.test/']);
+
+  const gone = dockedTab({ frameHint: 'forgotten' }, 'forgotten');
+  await settle();
+  assert.deepEqual([gone.pane.dataset.state, gone.pane.dataset.reason, gone.frame.src], ['failed', 'forgotten', undefined]);
+});
+
+test('an app that no longer knows HomePort says so over "down", never over paused or insecure', () => {
+  const { document, pane } = dockedTab();
   const told = reason => {
     Object.assign(pane.dataset, { state: reason ? 'failed' : 'loaded', reason });
     document.dispatch('hp:dock', { detail: { pane, kind: 'forgotten' } });

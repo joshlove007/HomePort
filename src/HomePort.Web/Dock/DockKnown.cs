@@ -62,6 +62,34 @@ internal sealed class DockKnown(DockFetch fetch, TimeProvider time)
         return check.Value is not null ? DockStanding.Known : await fetch.ForgotAsync(check, app, manifest, host, CancellationToken.None) ? DockStanding.Forgotten : DockStanding.Unknown;
     }
 
+    /// <summary>
+    /// The app said it knows HomePort on <paramref name="host"/>: a check kept from before that says otherwise goes, so the
+    /// tab doesn't open with "isn't paired any more" on the next page or another device. Only a check for that same address,
+    /// and only while it's still the last one.
+    /// </summary>
+    public static async Task ForgiveAsync(IServiceProvider services, Tab tab, DockApp app, Uri host, CancellationToken cancellationToken)
+    {
+        var settings = services.GetRequiredService<SettingsStore>();
+        if (!(await TabFrameHints.LoadAsync(settings, cancellationToken)).IsBlocked(tab, host))
+        {
+            return;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        await DockApps.UpdateAsync(db, settings, async apps =>
+        {
+            if (apps.Apps.GetValueOrDefault(tab.Id) is not { } current || current.LastCheck != app.LastCheck || current.Paired != app.Paired)
+            {
+                return false;
+            }
+
+            (current.LastCheck, current.LastCheckAllowed, current.LastCheckLeftOut) = (now, true, false);
+            await TabFrameHints.RecordAsync(db, settings, tab.Id, tab.Url, host, FrameVerdict.Allowed, cancellationToken);
+            return true;
+        }, cancellationToken);
+    }
+
     /// <summary><c>GET</c>: <c>{"state": "known"|"forgotten"|"unknown"}</c> for a docked tab the caller sees, 404 for any other.</summary>
     public static void Map(IEndpointRouteBuilder app) =>
         app.MapGet("/api/dock/{id:int}/known", async (int id, HttpContext http, DockKnown known, HomePortOptions options) =>
@@ -75,6 +103,11 @@ internal sealed class DockKnown(DockFetch fetch, TimeProvider time)
             http.Response.Headers.CacheControl = "no-store";
             var host = DockConnect.HostFor(options, new Uri($"{http.Request.Scheme}://{http.Request.Host}"));
             var state = dock.Pause is null ? await known.CheckAsync(id, dock.App, host, http.RequestAborted) : DockStanding.Unknown;
+            if (state == DockStanding.Known)
+            {
+                await ForgiveAsync(http.RequestServices, tab.Tab, dock.App, host, http.RequestAborted);
+            }
+
             return Results.Ok(new { state = state.ToString().ToLowerInvariant() });
         });
 }
