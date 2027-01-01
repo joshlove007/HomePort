@@ -430,7 +430,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         // Only counted: none of its paths could be written.
         await AuditAsync(GateAdmin.PublicPathsAction, "Gated app 6 'hooks.example.com': 1 path made public, open without signing in to HomePort", admin);
         // A path that doesn't read as a plain one isn't repeated.
-        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 4, Host = "nas.example.com", BackendUrl = "http://192.168.1.4" }, ["/<b>hp_secret</b>", "/x"], GateAdmin.MadePublic), admin);
         // Nor one holding the list's own separators, which the detail quotes: the alert counts instead of naming a wrong path.
         await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/status and 2 more"], GateAdmin.MadePublic), admin);
         await AuditAsync(GateAdmin.PublicPathsAction, GateAdmin.PathsDetail(new GatedApp { Id = 8, Host = "odd.example.com", BackendUrl = "http://192.168.1.8" }, ["/api, /share"], GateAdmin.MadePublic), admin);
@@ -446,6 +446,15 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             alerts.Select(a => a.Title));
         Assert.StartsWith("alerts-paths-admin made /api on tv.example.com public: HomePort no longer asks people to sign in before they reach it.", alerts[0].Text, StringComparison.Ordinal);
         Assert.StartsWith("alerts-paths-admin made 2 paths on nas.example.com public", alerts[4].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Title + a.Text)), StringComparison.Ordinal);
+
+        // One that can't be read, as it isn't HomePort's own words or was cut short: there may be more.
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 2 paths {Open}/<b>hp_secret</b>, /x", admin);
+        await AuditAsync(GateAdmin.PublicPathsAction, $"Gated app 4 'nas.example.com': 1 path {Open}/x; 1 path may now open with", admin);
+        await AuditAsync(GateAdmin.MaybePublicPathsAction, $"Gated app 4 'nas.example.com': 1 path may now open without signing in to HomePort: /x and", admin);
+        alerts = await ScanAsync();
+        Assert.Equal(["Paths on nas.example.com were made public; more may be open now", "A path on nas.example.com was made public; more may be open now", "A path on nas.example.com may now open without signing in"], alerts.Select(a => a.Title));
+        Assert.All(alerts, alert => Assert.Contains("there may be more", alert.Text, StringComparison.Ordinal));
         Assert.DoesNotContain("hp_secret", string.Concat(alerts.Select(a => a.Title + a.Text)), StringComparison.Ordinal);
 
         await UseSettingsAsync(s => (s.NewAdmin, s.AppPublic) = (false, false));
@@ -488,9 +497,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Contains("can't tell whether", alert.Text, StringComparison.Ordinal);
 
         // Both in one save: one alert, which keeps them apart.
-        await SaveAsync("both.example.com", GateMode.Gate, ("/A", GatePathAccess.Public), ("/a/b", GatePathAccess.SignIn), ("/z", GatePathAccess.SignIn));
-        Assert.Equal(["A path on both.example.com was made public: /z; more may be open now"],
-            await SaveAsync("both.example.com", GateMode.Gate, ("/A", GatePathAccess.Public), ("/A/b", GatePathAccess.SignIn), ("/z", GatePathAccess.Public)));
+        await SaveAsync("both.example.com", GateMode.Open, ("/A", GatePathAccess.SignIn), ("/a/b", GatePathAccess.SignIn), ("/A/b/c", GatePathAccess.Public));
+        Assert.Equal(["A path on both.example.com was made public: /a/b/c; more may be open now"],
+            await SaveAsync("both.example.com", GateMode.Open, ("/A", GatePathAccess.SignIn), ("/A/b/c", GatePathAccess.Public)));
     }
 
     [Theory]
@@ -499,6 +508,11 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     // Quoted in the log, so only counted here.
     [InlineData("/two words", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
     [InlineData("/z", "/two words,/a", "A path on two.example.com was made public: /z", "made /z on", "too: 2 paths. ")]
+    // Quotes inside a path, odd and even, in either half.
+    [InlineData("/two\"words", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/two\"wo\"rds", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
+    [InlineData("/z", "/two\"words", "A path on two.example.com was made public: /z", "made /z on", "too: a path. ")]
+    [InlineData("/z", "/two\"wo\"rds", "A path on two.example.com was made public: /z", "made /z on", "too: a path. ")]
     // A secret in one list only.
     [InlineData("/token=hunter2", "/a", "A path on two.example.com was made public", "made a path on", "too: /a. ")]
     [InlineData("/z", "/token=hunter2", "A path on two.example.com was made public: /z", "made /z on", "too: a path. ")]

@@ -1596,7 +1596,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   paths open that weren't: `GateReach` asks `GatePathRules.Access` about every path a rule or the paths mode names,
   before and after; all of them in one entry and one alert, naming the host, the count and up to three paths that don't
   look like secrets; same switch as an app made public, and so for paths that may have opened, `gate.app.maybe-public-paths`; what opens on
-  the LAN only is audited as `gate.app.lan-paths`, without an alert); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database); confirming sensitive actions loosened (`stepup.weaken`, [sso.md](sso.md#confirming-sensitive-actions)). A feature whose change should alert writes an audit entry with one of these keys.
+  the LAN only is audited as `gate.app.lan-paths`, without an alert; `GateAdmin.ReadPaths` reads the entry back, and when
+  it can't, the alert says there may be more); a backup restore staged (`database.restore.staged`) and applied (`database.restore`, written at the start that applied it, right after the watcher took its fresh baseline from the restored database); confirming sensitive actions loosened (`stepup.weaken`, [sso.md](sso.md#confirming-sensitive-actions)). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the

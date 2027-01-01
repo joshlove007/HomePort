@@ -61,9 +61,10 @@ internal static class GateReach
             [.. lan.Except(anyone, StringComparer.OrdinalIgnoreCase)],
             sure,
             Everything: Free(now, everything).Away && (then is null || !Free(then, everything).Away),
-            MayOpen: !sure && MayOpen(then, now, lan: false),
-            MayOpenOnLan: !sure && MayOpen(then, now, lan: true),
-            Changed: sure ? [] : Changed(before, after, named, orNone: anyone.Count > 0));
+            MayOpen: sure ? [] : MayOpen(then, now, lan: false, all),
+            MayOpenOnLan: sure ? [] : MayOpen(then, now, lan: true, all));
+
+        List<string> all() => Changed(before, after, named, orNone: anyone.Count > 0);
 
         static GateRoute? Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0);
     }
@@ -201,18 +202,18 @@ internal static class GateReach
         string.Concat(segment.Select(letter => char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter)));
 
     /// <summary>
-    /// False when the rules themselves show that no path opens, whatever its capitals. A path's answer is the stricter of
-    /// the two rules it matches, so it's enough that neither gets looser: the app's mode and every rule that stays let in
-    /// nobody new, a new rule that's open only takes paths from open ones, and a rule that's gone either was open or leaves
-    /// its paths to rules that aren't. Only a rule above another one, ignoring case, can take its paths.
+    /// The paths under which something may open, whatever its capitals: none when the rules themselves show that nothing
+    /// does. A path's answer is the stricter of two: of the longest rule that starts it as written (without one, the app's
+    /// mode), and of the longest one that starts it in any capitals. So something only opens where one of these was closed
+    /// and both let it in now. When the app's mode itself may let in more, it's <paramref name="all"/> that changed.
     /// </summary>
-    private static bool MayOpen(GateRoute? then, GateRoute now, bool lan)
+    private static List<string> MayOpen(GateRoute? then, GateRoute now, bool lan, Func<List<string>> all)
     {
         // Where only some paths need sign-in, the mode's own answer depends on the path: taken as open now, closed before.
         var modeNow = ModeFree(now, lan, somePaths: true);
         if (then is null)
         {
-            return modeNow || now.PathRules.Any(rule => RuleFree(now, rule, lan, modeNow));
+            return modeNow || now.PathRules.Any(rule => RuleFree(now, rule, lan, modeNow)) ? all() : [];
         }
 
         var modeThen = ModeFree(then, lan, somePaths: false);
@@ -221,24 +222,47 @@ internal static class GateReach
         // Two whole rules that differ only in capitals can't be saved today; the first one would count.
         if (!modeKeeps || Twice(then) || Twice(now))
         {
-            return true;
+            return all();
         }
 
         var was = then.PathRules.ToDictionary(rule => rule.Prefix, StringComparer.Ordinal);
         var still = now.PathRules.Select(rule => rule.Prefix).ToHashSet(StringComparer.Ordinal);
-        return now.PathRules.Where(rule => RuleFree(now, rule, lan, modeNow)).Any(rule => was.TryGetValue(rule.Prefix, out var old)
-                ? !RuleFree(then, old, lan, modeThen) && (old.Access, rule.Access) != (GatePathAccess.App, GatePathAccess.App)
-                : (!modeThen && !IsMode(rule)) || Above(then, rule).Any(above => !(IsMode(rule) && IsMode(above)) && !RuleFree(then, above, lan, modeThen))) ||
-            then.PathRules.Where(rule => !still.Contains(rule.Prefix) && !RuleFree(then, rule, lan, modeThen))
-                .Any(rule => (modeNow && !IsMode(rule)) || Above(now, rule).Any(above => !(IsMode(rule) && IsMode(above)) && RuleFree(now, above, lan, modeNow)));
+        return [.. now.PathRules.Where(rule => RuleFree(now, rule, lan, modeNow) && (was.TryGetValue(rule.Prefix, out var old) ? MayLoosen(old, rule) : MayOpenNew(rule)))
+            .Concat(then.PathRules.Where(rule => !still.Contains(rule.Prefix) && !RuleFree(then, rule, lan, modeThen) && MayOpenWithout(rule)))
+            .Select(rule => rule.Prefix).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+        bool MayLoosen(GateRouteRule old, GateRouteRule rule) => !RuleFree(then, old, lan, modeThen) && !(IsMode(old) && IsMode(rule));
+
+        // The paths it takes had the answers of the rules above it. Without one as written, the mode's; without any, no second one.
+        bool MayOpenNew(GateRouteRule rule)
+        {
+            return WasClosed(Above(then, rule, StringComparison.Ordinal)) || (Above(then, rule, StringComparison.OrdinalIgnoreCase) is { } any && WasClosed(any));
+
+            bool WasClosed(GateRouteRule? above) => above is null ? !modeThen && !IsMode(rule) : !(IsMode(above) && IsMode(rule)) && !RuleFree(then, above, lan, modeThen);
+        }
+
+        // Its paths go to the rules above it. The ones that matched it only as written keep their other answer, from a rule
+        // below it in other capitals: for those a closed rule above it has to be written the same.
+        bool MayOpenWithout(GateRouteRule rule)
+        {
+            return IsOpen(Above(now, rule, StringComparison.OrdinalIgnoreCase)) ||
+                (IsOpen(Above(now, rule, StringComparison.Ordinal)) && now.PathRules.Any(below =>
+                    below.Segments.Length > rule.Segments.Length && IsAbove(rule, below, StringComparison.OrdinalIgnoreCase) && RuleFree(now, below, lan, modeNow)));
+
+            bool IsOpen(GateRouteRule? above) => above is null ? modeNow && !IsMode(rule) : !(IsMode(above) && IsMode(rule)) && RuleFree(now, above, lan, modeNow);
+        }
 
         // It answers as the mode does, which opened nothing (modeKeeps), so to or from the mode or another one of these is no change.
         static bool IsMode(GateRouteRule rule) => rule.Access == GatePathAccess.App;
 
         static bool Twice(GateRoute route) => route.PathRules.DistinctBy(rule => rule.Prefix, StringComparer.OrdinalIgnoreCase).Count() < route.PathRules.Count;
 
-        static IEnumerable<GateRouteRule> Above(GateRoute route, GateRouteRule rule) => route.PathRules.Where(above =>
-            above.Segments.Length <= rule.Segments.Length && above.Segments.SequenceEqual(rule.Segments.Take(above.Segments.Length), StringComparer.OrdinalIgnoreCase));
+        static bool IsAbove(GateRouteRule above, GateRouteRule rule, StringComparison comparison) => above.Segments.Length <= rule.Segments.Length &&
+            above.Segments.SequenceEqual(rule.Segments.Take(above.Segments.Length), StringComparer.FromComparison(comparison));
+
+        // The longest one.
+        static GateRouteRule? Above(GateRoute route, GateRouteRule rule, StringComparison comparison) =>
+            route.PathRules.Where(above => IsAbove(above, rule, comparison)).MaxBy(above => above.Segments.Length);
     }
 
     // Whether everything under this path needs sign-in, as the gate matches it. Without empty parts: the gate skips those in
@@ -268,13 +292,12 @@ internal static class GateReach
 /// <param name="Lan">Paths that open on the LAN only.</param>
 /// <param name="Sure">Whether these are all of them; with names that differ only in capitals there may be more.</param>
 /// <param name="Everything">A page no rule names opens to anyone.</param>
-/// <param name="MayOpen">Not <paramref name="Sure"/>, and the rules don't rule out that something opens to anyone.</param>
+/// <param name="MayOpen">Not <paramref name="Sure"/>: the paths under which the rules don't rule out that something opens to anyone.</param>
 /// <param name="MayOpenOnLan">The same on the LAN.</param>
-/// <param name="Changed">When not <paramref name="Sure"/>: the paths whose rules changed.</param>
 internal sealed record GateReached(
-    IReadOnlyList<string> Anyone, IReadOnlyList<string> Lan, bool Sure, bool Everything, bool MayOpen, bool MayOpenOnLan, IReadOnlyList<string> Changed)
+    IReadOnlyList<string> Anyone, IReadOnlyList<string> Lan, bool Sure, bool Everything, IReadOnlyList<string> MayOpen, IReadOnlyList<string> MayOpenOnLan)
 {
-    public static GateReached Nothing { get; } = new([], [], true, false, false, false, []);
+    public static GateReached Nothing { get; } = new([], [], true, false, [], []);
 
     /// <summary>Whether to ask first: something opens, or it can't be told.</summary>
     public bool Asks => !Sure || Anyone.Count > 0 || Lan.Count > 0;

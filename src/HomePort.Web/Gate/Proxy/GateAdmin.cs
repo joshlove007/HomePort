@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
@@ -127,7 +129,7 @@ public enum GateBarChoice
 /// caller re-read) and only for full Admins: the gate decides who reaches other apps. Callers reload
 /// <see cref="GateConfig"/> after a successful change.
 /// </summary>
-internal static class GateAdmin
+internal static partial class GateAdmin
 {
     public const int MaxFrameAncestors = 20;
 
@@ -372,21 +374,21 @@ internal static class GateAdmin
 
         var entries = new List<(string Action, Func<GatedApp, string> Detail)>();
         // What's sure and what isn't go in one entry, and so in one alert.
-        string[] may = reached.MayOpen ? [.. reached.Changed.Except(reached.Anyone, StringComparer.OrdinalIgnoreCase)] : [];
+        string[] may = [.. reached.MayOpen.Except(reached.Anyone, StringComparer.OrdinalIgnoreCase)];
         if (reached.Anyone.Count > 0)
         {
             entries.Add((PublicPathsAction, saved => PathsDetail(saved, reached.Anyone, MadePublic) + AndMaybe(may, MayOpen)));
         }
-        else if (reached.MayOpen)
+        else if (may.Length > 0)
         {
-            entries.Add((MaybePublicPathsAction, saved => PathsDetail(saved, reached.Changed, MayOpen)));
+            entries.Add((MaybePublicPathsAction, saved => PathsDetail(saved, may, MayOpen)));
         }
 
         // A new app, one that's turned on or another mode says so in the save's own entry.
         if (before is not null && before.Mode == app.Mode && (before.Enabled || !app.Enabled))
         {
             // What may have opened to anyone is named above already.
-            string[] mayOnLan = reached.MayOpenOnLan && !reached.MayOpen ? [.. reached.Changed.Except(reached.Lan, StringComparer.OrdinalIgnoreCase)] : [];
+            string[] mayOnLan = [.. reached.MayOpenOnLan.Except([.. reached.Anyone, .. reached.MayOpen, .. reached.Lan], StringComparer.OrdinalIgnoreCase)];
             if (reached.Lan.Count > 0)
             {
                 entries.Add((LanPathsAction, saved => PathsDetail(saved, reached.Lan, OpenOnLan) + AndMaybe(mayOnLan, MayOpenOnLan)));
@@ -407,7 +409,7 @@ internal static class GateAdmin
     internal static string PublicDetail(GatedApp app) =>
         AdminAudit.Describe("Gated app", app.Id, app.Host + app.PathPrefix) + ": anyone who finds it can reach it without signing in to HomePort";
 
-    // What PathsDetail says about the paths; the security alerts read the first two (AuditAlerts.PublicPaths).
+    // What PathsDetail says about the paths, and ReadPaths reads.
     internal const string MadePublic = "made public, open without signing in to HomePort";
     internal const string MayOpen = "may now open without signing in to HomePort";
     private const string OpenOnLan = "now open on the LAN without signing in to HomePort";
@@ -433,10 +435,53 @@ internal static class GateAdmin
         return string.Create(CultureInfo.InvariantCulture, $"{paths.Count} {(paths.Count == 1 ? "path" : "paths")} {happened}{list}");
     }
 
-    // A path with anything but letters, digits and ._~-/ in it (a space, a comma) is quoted, so ", " or " and 2 more"
-    // inside it never reads as the list's own separators: the alert then gives the count instead of a wrong path.
-    private static string Quoted(string path) =>
-        path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '~' or '-') ? path : "\"" + path + "\"";
+    // A path with anything but letters, digits and ._~-/ in it (a space, a comma) is quoted, with a backslash before a quote
+    // or a backslash inside it, so nothing in it reads as the list's own words (ReadPaths).
+    private static string Quoted(string path)
+    {
+        if (path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '~' or '-'))
+        {
+            return path;
+        }
+
+        var quoted = new StringBuilder("\"");
+        foreach (var c in path)
+        {
+            _ = c is '"' or '\\' ? quoted.Append('\\').Append(c)
+                : char.IsControl(c) ? quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}")
+                : quoted.Append(c);
+        }
+
+        return quoted.Append('"').ToString();
+    }
+
+    /// <summary>
+    /// Reads what <see cref="PathsDetail"/> and <see cref="AndMaybe"/> wrote, for the security alerts. Null when it can't
+    /// read all of it, as with an entry that was cut short: then there may be more in it.
+    /// </summary>
+    internal static (GateListed First, GateListed? Maybe)? ReadPaths(string? detail)
+    {
+        if (detail is null || WrittenPaths().Match(detail) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        return (Read("n", "path"), match.Groups["n2"].Success ? Read("n2", "path2") : null);
+
+        GateListed Read(string count, string path) => new(int.Parse(match.Groups[count].Value, CultureInfo.InvariantCulture), [.. match.Groups[path].Captures.Select(capture => Unquoted(capture.Value))]);
+
+        static string Unquoted(string path) => path[0] != '"' ? path
+            : Escaped().Replace(path[1..^1], m => m.Groups[1].Success ? ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString() : m.Value[1..]);
+    }
+
+    private const string WrittenPath = @"/[A-Za-z0-9._~/-]*|""(?:[^""\\]|\\.)*""";
+
+    [GeneratedRegex(@"\A[^']*'[^']*': (?<n>[0-9]{1,6}) paths? (?:" + MadePublic + "|" + MayOpen + "|" + OpenOnLan + "|" + MayOpenOnLan + @")(?:: (?<path>" + WrittenPath + @")(?:, (?<path>" + WrittenPath + @")){0,2}(?: and [0-9]{1,6} more)?)?" +
+        @"(?:; (?<n2>[0-9]{1,6}) paths? (?:" + MayOpen + "|" + MayOpenOnLan + @")(?:: (?<path2>" + WrittenPath + @")(?:, (?<path2>" + WrittenPath + @")){0,2}(?: and [0-9]{1,6} more)?)?)?(?:; asked for by token '.*)?\z", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex WrittenPaths();
+
+    [GeneratedRegex(@"\\(?:u([0-9a-f]{4})|.)", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex Escaped();
 
     /// <summary>
     /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and
@@ -851,6 +896,9 @@ internal static class GateAdmin
 
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 }
+
+/// <summary>How many paths an audit entry speaks of, and the ones it names (<see cref="GateAdmin.ReadPaths"/>).</summary>
+internal sealed record GateListed(int Count, IReadOnlyList<string> Paths);
 
 /// <summary>
 /// What one save opens without HomePort's sign-in (<see cref="GateAdmin.Opening"/>): the audit entries to write after it,

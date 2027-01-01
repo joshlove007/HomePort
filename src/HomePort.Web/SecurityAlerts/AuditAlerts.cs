@@ -530,37 +530,40 @@ internal static partial class AuditAlerts
     private static SecurityAlert PathsMadePublic(AuditEntry entry)
     {
         var app = PublicAddress(entry.Detail) ?? "an app";
-        var (count, named) = Listed(PublicPaths().Match(entry.Detail ?? string.Empty));
+        var read = Gate.Proxy.GateAdmin.ReadPaths(entry.Detail);
+        // An entry it can't read still says how many at its start, and there may be more in it: never less than it says.
+        var (count, named) = read is { } whole ? Listed(whole.First)
+            : (PathCount().Match(entry.Detail ?? string.Empty) is { Success: true } start ? int.Parse(start.Groups[1].Value, CultureInfo.InvariantCulture) : 1, null);
+        var unread = read is null ? "HomePort couldn't read all of its audit log entry, so there may be more: look it up on Admin > Audit log. " : null;
         var one = count <= 1;
         const string unsure = "Some of the app's rules differ only in capitals, or have letters whose capitals HomePort can't compare";
         if (entry.Action == Gate.Proxy.GateAdmin.MaybePublicPathsAction)
         {
             return new SecurityAlert(SecurityEvent.AppPublic, $"{(one ? "A path" : "Paths")} on {app} may now open without signing in{(named is null ? null : ": " + named)}",
                 $"{By(entry)} changed the rules for {named ?? Counted(count)} on {app}. {unsure}, " +
-                "so it can't tell whether anyone can now reach something there without signing in. Check the app's path rules on " +
+                $"so it can't tell whether anyone can now reach something there without signing in. {unread}Check the app's path rules on " +
                 "Admin > Gate. Writing each path the same way everywhere, in plain letters where you can, avoids this.",
                 entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
         }
 
         var title = one ? $"A path on {app} was made public" : $"Paths on {app} were made public";
-        var also = MaybePublicPaths().Match(entry.Detail ?? string.Empty) is { Success: true } maybe ? Listed(maybe) : default;
-        return new SecurityAlert(SecurityEvent.AppPublic, (named is null ? title : $"{title}: {named}") + (also.Count > 0 ? "; more may be open now" : null),
+        var also = read?.Maybe is { } maybe ? Listed(maybe) : default;
+        return new SecurityAlert(SecurityEvent.AppPublic, (named is null ? title : $"{title}: {named}") + (also.Count > 0 || unread is not null ? "; more may be open now" : null),
             $"{By(entry)} made {named ?? Counted(count)} on {app} public: HomePort " +
             $"no longer asks people to sign in before they reach {(one ? "it" : "them")}. Anyone who finds the address, from anywhere on the internet, " +
             $"can open {(one ? "it" : "them")}. " +
-            (also.Count > 0 ? $"This may be open now too: {also.Named ?? Counted(also.Count)}. {unsure}, so it can't tell. " : null) +
+            (also.Count > 0 ? $"This may be open now too: {also.Named ?? Counted(also.Count)}. {unsure}, so it can't tell. " : null) + unread +
             "If this wasn't planned, change the app's path rules on Admin > Gate.",
             entry.Time, "app-public:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username);
 
         static string Counted(int count) => count <= 1 ? "a path" : string.Create(CultureInfo.InvariantCulture, $"{count} paths");
 
-        // How many, and the ones that can be named.
-        static (int Count, string? Named) Listed(Match match)
+        // How many, and the ones that can be named: none when one of them doesn't read as a plain path.
+        static (int Count, string? Named) Listed(Gate.Proxy.GateListed listed)
         {
-            var count = match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
-            List<string> paths = match.Groups[2].Success ? [.. match.Groups[2].Value.Split(", ").Where(path => !AuditRedaction.LooksSecret(path)).Take(3)] : [];
-            var rest = count - paths.Count;
-            return (count, paths.Count == 0 ? null : string.Join(", ", paths) + (rest > 0 ? string.Create(CultureInfo.InvariantCulture, $" and {rest} more") : string.Empty));
+            List<string> paths = listed.Paths.All(path => PlainPath().IsMatch(path)) ? [.. listed.Paths.Where(path => !AuditRedaction.LooksSecret(path))] : [];
+            var rest = listed.Count - paths.Count;
+            return (listed.Count, paths.Count == 0 ? null : string.Join(", ", paths) + (rest > 0 ? string.Create(CultureInfo.InvariantCulture, $" and {rest} more") : string.Empty));
         }
     }
 
@@ -724,15 +727,12 @@ internal static partial class AuditAlerts
     [GeneratedRegex(@"^Gated app [0-9]+ '([a-z0-9.-]{1,253}(?:/[a-z0-9-]{1,40}){0,2})'")]
     private static partial Regex PublicApp();
 
-    // How many paths, then (when each reads as a plain path) the up to three GateAdmin.PathsDetail names, up to the
-    // end, its " and N more" or a "; asked for by …" note.
-    [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': ([0-9]{1,3}) paths? (?:made public, open|may now open) without signing in to HomePort(?:: ((?:/[A-Za-z0-9._~-]{1,60}){1,10}(?:, (?:/[A-Za-z0-9._~-]{1,60}){1,10}){0,2})(?=$|; | and [0-9]{1,3} more))?")]
-    private static partial Regex PublicPaths();
+    [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': ([0-9]{1,6}) paths? ")]
+    private static partial Regex PathCount();
 
-    // The second half of such an entry (GateAdmin.AndMaybe). The first half is skipped with its quoted paths whole, so
-    // nothing inside one reads as this.
-    [GeneratedRegex(@"^Gated app [0-9]+ '[^']*': [0-9]{1,3} paths? made public, open without signing in to HomePort(?:: (?:""[^""]*""|[^"";])*)?; ([0-9]{1,3}) paths? may now open without signing in to HomePort(?:: ((?:/[A-Za-z0-9._~-]{1,60}){1,10}(?:, (?:/[A-Za-z0-9._~-]{1,60}){1,10}){0,2})(?=$|; | and [0-9]{1,3} more))?")]
-    private static partial Regex MaybePublicPaths();
+    // The root, or up to ten parts of plain letters.
+    [GeneratedRegex(@"\A(?:/|(?:/[A-Za-z0-9._~-]{1,60}){1,10})\z")]
+    private static partial Regex PlainPath();
 
     /// <summary>
     /// "User 5 'bob': group 4 to 0", "User 5 'bob': username; in group 1", "User 5 'bob': Admin" (the command line),
