@@ -35,7 +35,7 @@ public sealed class SharedIdentityTests : IClassFixture<HomePortFactory>
         Assert.Equal("HomePort.Totp.Enroll.v2", names.TotpEnrollPurpose);
         Assert.Equal("sso-settings-code", names.SsoSettingsCodePurpose);
         Assert.Equal("link-code", names.LinkCodePurpose);
-        Assert.Equal(names.LdapBindPasswordSecret, LdapSettings.BindPasswordSecret);
+        Assert.Equal(LdapSettings.BindPasswordSecret, names.LdapBindPasswordSecret);
         Assert.Equal("HomePort.Secrets", SecretStore.Purpose);
         Assert.Equal("***Secure***", SecretStore.Masked);
         Assert.Equal("file:", SecretStore.FileReferencePrefix);
@@ -81,8 +81,8 @@ public sealed class SharedIdentityTests : IClassFixture<HomePortFactory>
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        IIdentitySettingsStore ahead = new SettingsStore(db, new At(new(2031, 5, 1, 12, 0, 0, TimeSpan.Zero)));
-        IIdentitySettingsStore back = new SettingsStore(db, new At(new(2031, 5, 1, 11, 0, 0, TimeSpan.Zero)));
+        var ahead = new SettingsStore(db, new At(new(2031, 5, 1, 12, 0, 0, TimeSpan.Zero)));
+        var back = new SettingsStore(db, new At(new(2031, 5, 1, 11, 0, 0, TimeSpan.Zero)));
 
         Assert.True(await ahead.WriteAsync("clock", "{}", null, Cancel));
         var first = (await ahead.ReadAsync("clock", Cancel))!.Version;
