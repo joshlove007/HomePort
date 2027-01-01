@@ -165,12 +165,12 @@ internal static partial class TraktOAuth
             return "expired";
         }
 
-        await services.GetRequiredService<TraktTokenKeeper>().StoreAsync(tokens, null, link.Value.RedirectUri, http.RequestAborted, async db =>
+        var refused = await services.GetRequiredService<TraktTokenKeeper>().StoreAsync(tokens, null, link.Value.RedirectUri, http.RequestAborted, async db =>
         {
             AdminAudit.Add(db, current, time, "homepage.update", "Trakt account linked");
             await db.SaveChangesAsync(http.RequestAborted);
         });
-        return "linked";
+        return refused is null ? "linked" : "expired";
     }
 
     /// <summary>

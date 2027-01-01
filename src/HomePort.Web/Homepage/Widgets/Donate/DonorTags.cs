@@ -59,7 +59,7 @@ internal static class DonorTags
         }
 
         // In one write transaction, so two first donations at once can't each save an id of their own.
-        await AdminWrite.RunAsync(db, async () =>
+        await AdminWrite.RunUpkeepAsync(db, async () =>
         {
             if ((await settings.GetAsync<DonateInstall>(InstallSection, cancellationToken)).Id.Length == 0)
             {

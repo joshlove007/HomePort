@@ -525,10 +525,10 @@ public sealed partial class AdminApiTests : IClassFixture<HomePortFactory>
     [Theory]
     [InlineData(false, false, -1, HttpStatusCode.Unauthorized, "auth.required")]
     [InlineData(true, false, -1, HttpStatusCode.Unauthorized, "auth.required")]
-    [InlineData(false, true, GroupLevels.CoAdmin, HttpStatusCode.Forbidden, "token.revoke-forbidden")]
-    [InlineData(true, true, GroupLevels.CoAdmin, HttpStatusCode.Forbidden, "token.clear-forbidden")]
-    [InlineData(false, true, GroupLevels.User, HttpStatusCode.Unauthorized, "auth.required")]
-    [InlineData(true, true, GroupLevels.User, HttpStatusCode.Unauthorized, "auth.required")]
+    [InlineData(false, true, GroupLevels.CoAdmin, HttpStatusCode.Forbidden, "auth.level")]
+    [InlineData(true, true, GroupLevels.CoAdmin, HttpStatusCode.Forbidden, "auth.level")]
+    [InlineData(false, true, GroupLevels.User, HttpStatusCode.Forbidden, "auth.level")]
+    [InlineData(true, true, GroupLevels.User, HttpStatusCode.Forbidden, "auth.level")]
     public async Task A_session_recheck_refuses_changes_after_authentication_and_before_the_write_lock(
         bool clear, bool demote, int group, HttpStatusCode status, string code)
     {

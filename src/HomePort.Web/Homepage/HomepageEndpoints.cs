@@ -98,10 +98,11 @@ internal static partial class HomepageEndpoints
     /// <summary>
     /// Whether an exception from a widget hook is the widget's failure (answered like an unreachable app) rather than
     /// the caller going away. Widgets parse whatever their app sends, so anything can come out of them: a refused
-    /// connection, a timeout, bad JSON, a duplicate key, a corrupt gzip body, an overflow.
+    /// connection, a timeout, bad JSON, a duplicate key, a corrupt gzip body, an overflow. Nor is it when HomePort itself
+    /// stopped reading the request (<see cref="AdminApi.RequestBody"/>), which answers for itself.
     /// </summary>
     internal static bool IsWidgetFailure(Exception exception, HttpContext http) =>
-        exception is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested;
+        exception is not AdminApi.RequestBody.RefusedException && (exception is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested);
 
     /// <summary>
     /// For every route a widget maps itself (<see cref="HomepageWidgetComponent.MapEndpoints"/> and

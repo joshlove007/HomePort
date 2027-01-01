@@ -304,13 +304,13 @@ internal static class AdminApiAccessExtensions
             }
 
             var result = await next(context);
-            // A token refused by the change itself (someone else's item, another token to revoke) is audited like a
-            // refused scope, after the change was rolled back. An idempotency key has sent the answer already (and
+            // A token refused by the change itself (someone else's item, another token to revoke, its own end) is audited like
+            // a refused scope, after the change was rolled back. An idempotency key has sent the answer already (and
             // hands back an empty result), so its status says.
             var refused = result switch
             {
-                Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult { StatusCode: StatusCodes.Status403Forbidden } problem => problem.ProblemDetails.Title ?? "refused",
-                Microsoft.AspNetCore.Http.HttpResults.EmptyHttpResult when http.Response.StatusCode == StatusCodes.Status403Forbidden => "refused",
+                Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult { StatusCode: StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden } problem => problem.ProblemDetails.Title ?? "refused",
+                Microsoft.AspNetCore.Http.HttpResults.EmptyHttpResult when http.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden => "refused",
                 _ => null,
             };
             if (refused is not null && AgentAuth.CallerFrom(http.User) is { IsToken: true } token)

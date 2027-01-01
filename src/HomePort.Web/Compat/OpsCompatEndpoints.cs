@@ -108,6 +108,11 @@ internal static class OpsCompatEndpoints
             }
         }
 
+        if (await SaveCheck.RefusalAsync(db, http.RequestAborted) is { } gone)
+        {
+            return gone.ToCompatResult();
+        }
+
         if (await HomepageRules.SaveCustomCaAsync(options, buffer.ToArray(), http.RequestAborted) is { } error)
         {
             return error.ToCompatResult();
