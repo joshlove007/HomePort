@@ -15,6 +15,10 @@ public sealed class DockHostScriptTests
     [Fact]
     public Task The_status_script_passes_its_tests() => RunAsync("dock-status.test.mjs", "DOCK_STATUS_JS", "dock-status.js");
 
+    /// <summary>What closes the window with SHIP's card.</summary>
+    [Fact]
+    public Task The_ship_card_window_passes_its_tests() => RunAsync("ship-card.test.mjs", "SHIP_CARD_JS", "ship-card.js");
+
     [Fact]
     public Task Browser_badge_reads_pass_their_tests() => RunAsync("dock-ui.test.mjs", "DOCK_UI_JS", "dock-ui.js");
 
@@ -28,6 +32,10 @@ public sealed class DockHostScriptTests
     /// <summary>What counts as a person using HomePort (ShipActivityEndpoints).</summary>
     [Fact]
     public Task Only_what_a_person_does_is_passed_on() => RunAsync("activity.test.mjs", "ACTIVITY_JS", "activity.js");
+
+    /// <summary>The search (QuickSwitcher.razor) and a window that's open on top of the page.</summary>
+    [Fact]
+    public Task The_search_passes_its_tests() => RunAsync("palette.test.mjs", "PALETTE_JS", "palette.js");
 
     private static async Task RunAsync(string tests, string variable, string script, string folder = "Dock")
     {

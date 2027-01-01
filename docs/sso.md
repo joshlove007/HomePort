@@ -853,7 +853,8 @@ way whether somebody chose it or not, so turn it off once more if you want it of
   signing in (`prompt=select_account`), also when SHIP couldn't be reached while signing out. The same goes after an
   Admin ended the session, after "sign out everywhere" and behind the lock screen, but not after a session that only timed
   out. An older SHIP without that page asks for the password instead. The browser keeps a cookie for this,
-  `homeport_sso_choose`: which session was last here, encrypted, sent only to the sign-in addresses.
+  `homeport_sso_choose`: which session was last here, encrypted, sent only to the sign-in addresses. A session that
+  began any other way than with SHIP has one of its own, `homeport_sso_choose_other`.
 - The Organizr-compatible logout API and a sign-out inside a frame only end HomePort's session.
 
 ### Re-checking sign-ins

@@ -533,7 +533,6 @@ internal static partial class OidcFlow
             IdentitySync.Refresh(db, user, snapshot);
         }
         FlowCookies.Delete(http, OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
-        OidcChooser.Started(http, session.Id);
         // A newly linked admin's claims weren't kept at the callback, before the second step (User attributes preview).
         if (account.PreviewClaims is { } previewClaims && group == GroupLevels.Admin)
         {
