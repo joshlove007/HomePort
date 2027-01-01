@@ -25,10 +25,12 @@ internal static class OidcAdminRights
     }
 
     /// <summary>As above, inside the caller's own transaction or snapshot: the admin API refuses with it.</summary>
-    public static async Task<string?> QuestionAsync(HomePortDb db, SettingsStore store, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken)
+    /// <param name="whileFollowing">Also asks while HomePort follows SHIP: for a token, which isn't there when that stops.</param>
+    public static async Task<string?> QuestionAsync(
+        HomePortDb db, SettingsStore store, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken, bool whileFollowing = false)
     {
-        // While HomePort follows SHIP, SHIP's groups decide and none of this counts.
-        if (await ShipMode.IsOnAsync(db, cancellationToken))
+        // While HomePort follows SHIP, SHIP's groups decide and none of this counts until that stops.
+        if (!whileFollowing && await ShipMode.IsOnAsync(db, cancellationToken))
         {
             return null;
         }

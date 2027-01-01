@@ -246,9 +246,16 @@ internal static partial class SettingsApiEndpoints
         }
 
         // Also before the transaction, where nobody waits for a provider: this hears from it who it is now.
-        if (rules.SignIn && await SignInChanges.CheckOwnerAsync(call, cancellationToken) is { } withoutStep)
+        try
         {
-            return withoutStep.ToProblem();
+            if (rules.SignIn && await SignInChanges.CheckOwnerAsync(call, cancellationToken) is { } withoutStep)
+            {
+                return withoutStep.ToProblem();
+            }
+        }
+        catch (JsonException)
+        {
+            return Unreadable.ToProblem();
         }
 
         T view = null!;
@@ -266,7 +273,7 @@ internal static partial class SettingsApiEndpoints
                 var lastAudit = await AdminAudit.LastIdAsync(caller.Db, cancellationToken);
                 (view, var next, var refused) = await NextAsync(caller, ifMatch, body, sent, read, cancellationToken);
                 var (before, etag) = (view, ETagOf(view));
-                if ((refused ?? await save(caller, view, next, body, cancellationToken)) is { } error)
+                if ((refused ?? (rules.SignIn && caller.IsToken ? TokenFields.Refusal(view, next) : null) ?? await save(caller, view, next, body, cancellationToken)) is { } error)
                 {
                     return error;
                 }

@@ -197,6 +197,81 @@ public sealed class SecondStepNotNowTests : IDisposable
     }
 
     [Fact]
+    public async Task With_several_providers_a_password_does_only_when_the_unclear_one_is_all_they_have()
+    {
+        string[] states = ["none", "clear", "unclear", "not now"], providers = ["keycloak", "authentik", "generic"];
+        var user = await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "made-up");
+        foreach (var provider in providers)
+        {
+            await SaveAsync(provider);
+        }
+
+        foreach (var (one, two, three) in from one in states from two in states from three in states select (one, two, three))
+        {
+            var (session, of) = (await SessionAsync(user), new Dictionary<string, string> { [providers[0]] = one, [providers[1]] = two, [providers[2]] = three });
+            await _test.WithDbAsync(db => db.ExternalLogins.ExecuteDeleteAsync(Ct));
+            await SaveAgeAsync(DateTime.UtcNow.AddHours(-1));
+            foreach (var (provider, state) in of.Where(p => p.Value != "none"))
+            {
+                await _test.WithDbAsync(async db =>
+                {
+                    db.ExternalLogins.Add(new ExternalLogin { Provider = provider, Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow.AddDays(-2) });
+                    return await db.SaveChangesAsync(Ct);
+                });
+                if (state == "not now")
+                {
+                    await _test.WithDbAsync(db => db.Settings.Where(s => s.Name == OidcProviderSettings.SectionFor(provider)).ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddMinutes(1)), Ct));
+                }
+                else if (state == "unclear")
+                {
+                    await using var scope = _test.App.Services.CreateAsyncScope();
+                    await SignInProof.RememberUnclearAsync(scope.ServiceProvider, new CurrentUser(user.Id, user.Username, user.GroupId, session), provider, FakeIdp.Issuer, forOwn: false, Ct);
+                }
+            }
+
+            var offer = (await OffersAsync(user, session))[1];
+
+            var counting = of.Where(p => p.Value is "clear" or "unclear").Select(p => p.Key).ToList();
+            Assert.True(offer.Password == (of.Values.Where(state => state != "none").ToList() is [] or ["unclear"]), $"{one}, {two}, {three}: {offer}");
+            // A second step at one that can show it goes on working, whatever the others are, and those that can't be used are named.
+            Assert.Equal(counting.Order(), offer.Providers.Select(p => p.Id).Order());
+            Assert.Equal(of.Where(p => p.Value == "not now").Select(p => p.Key).Order(), offer.NotNow.Select(p => p.Id).Order());
+            Assert.Equal(of.ContainsValue("not now") || counting.Count > 0, offer.SecondStep);
+        }
+    }
+
+    [Fact]
+    public async Task An_unclear_provider_still_lets_them_set_up_a_code_while_the_other_one_is_gone()
+    {
+        var user = await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "made-up");
+        foreach (var provider in new[] { "keycloak", "authentik" })
+        {
+            await SaveAsync(provider);
+            await _test.WithDbAsync(async db =>
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = provider, Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow.AddDays(-2) });
+                return await db.SaveChangesAsync(Ct);
+            });
+        }
+
+        await _test.WithDbAsync(db => db.Settings.Where(s => s.Name == OidcProviderSettings.SectionFor("authentik")).ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddMinutes(1)), Ct));
+        var caller = new CurrentUser(user.Id, user.Username, user.GroupId, await SessionAsync(user));
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        await SignInProof.RememberUnclearAsync(scope.ServiceProvider, caller, "keycloak", FakeIdp.Issuer, forOwn: false, Ct);
+
+        // The box doesn't take the password, and names the one to sign in at and the one that's gone.
+        var box = await SignInProof.OfferForPageAsync(scope.ServiceProvider, caller, ConfirmNeed.Any, Ct);
+        Assert.True(box is { Password: false, Code: false, Unclear: not null, Providers: [{ Id: "keycloak" }], NotNow: [{ Id: "authentik" }] }, $"{box}");
+
+        // On their account page that sign-in does, and with the code the box goes on.
+        Assert.Equal(["keycloak"], (await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct)).Providers.Select(p => p.Id));
+        await SignInProof.RememberUnclearAsync(scope.ServiceProvider, caller, "keycloak", FakeIdp.Issuer, forOwn: true, Ct);
+        Assert.True((await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct)).Confirmed);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", Ct);
+        Assert.True((await SignInProof.OfferForPageAsync(scope.ServiceProvider, caller, ConfirmNeed.SecondStep, Ct))!.Code);
+    }
+
+    [Fact]
     public async Task The_last_link_that_can_confirm_stays_while_it_cant_be_used()
     {
         var user = await EntraAdminAsync("contoso.example");

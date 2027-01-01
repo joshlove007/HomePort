@@ -339,11 +339,6 @@ internal static partial class SettingsApiEndpoints
     private static async Task<AdminError?> SaveProviderAsync(AdminCall call, OidcPreset preset, SingleSignOnProviderArea before, SingleSignOnProviderArea next,
         SingleSignOnProviderChange body, HashSet<string> sent, SecretFiles files, CancellationToken cancellationToken)
     {
-        if (call.IsToken && (next.ClientSecretFile != before.ClientSecretFile || next.TrustProviderTwoFactor != before.TrustProviderTwoFactor || next.TwoFactorAcr != before.TwoFactorAcr))
-        {
-            return SignInChanges.PersonOnly("Which file a client secret is read from, and whether a provider's second step counts, are set by a person, on the provider's page.");
-        }
-
         if (((next.UpdateGroupsOnLogin == before.UpdateGroupsOnLogin ? null
                 : OneOf("updateGroupsOnLogin", next.UpdateGroupsOnLogin, OidcProviderSettings.UpdateGlobal, OidcProviderSettings.UpdateOn, OidcProviderSettings.UpdateOff))
             ?? (next.TwoFactor == before.TwoFactor ? null
@@ -436,7 +431,7 @@ internal static partial class SettingsApiEndpoints
             return unasked;
         }
 
-        if (AdminRights(call, await OidcAdminRights.QuestionAsync(call.Db, Store(call), change, cancellationToken), body) is { } rights)
+        if (AdminRights(call, await OidcAdminRights.QuestionAsync(call.Db, Store(call), change, cancellationToken, whileFollowing: call.IsToken), body) is { } rights)
         {
             return rights;
         }

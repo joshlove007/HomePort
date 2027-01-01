@@ -612,7 +612,9 @@ A provider's second step counts only when all of these hold:
   doesn't matter unless its address, tenant or client was changed just before;
 - the provider says so itself: `mfa` in the ID token's `amr`, or the **acr value** set on the provider's page. For signing in
   HomePort also takes `pwd` with `otp`, `hwk`, `swk`, `fido` or `sms` as a second step, but not here. When a provider only
-  sends that, the box says so and offers your password or a HomePort code (set one up at Account > Security);
+  sends that, the box says so and offers a HomePort code (set one up at Account > Security). While that
+  provider is your only second step, it offers your password too. Setting up the code always works there: for your own account,
+  a sign-in at that provider is enough;
 - you signed in there within the hours, by the ID token's `auth_time`. A sign-in without a time doesn't start them.
 
 While a provider's second step can't be used (it, or whether it counts, was changed or switched off after you signed in, or it can't be reached or doesn't answer as it should), it's still your second

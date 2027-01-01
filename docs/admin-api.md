@@ -478,7 +478,8 @@ token needs **`signin:write`** instead of `config:apply`.
   pinned keys, or to how accounts are found, made and updated, while a mapping, the default group or `linkAdmins` gives admin
   rights. It doesn't ask for the few that can't raise anyone: a lower group for a mapping or the default, one more mapping to an
   ordinary group, one to Admin less, a pinned key less, `linkAdmins` off, or no more new accounts or group updates. While
-  `linkAdmins` stays on, a change to the mappings, the default group, new accounts or group updates always asks.
+  `linkAdmins` stays on, a change to the mappings, the default group, new accounts or group updates always asks. A token is asked
+  the same while HomePort follows SHIP, although the mappings don't count until that stops.
 - **One spelling:** a single sign-on group is mapped once, whatever its capitals. Two from an import may stay, in the order they
   were: the first one counts.
 - **Who signs in:** a new provider, turning one on, or another address, tenant or client for it is `409`
@@ -497,8 +498,24 @@ token needs **`signin:write`** instead of `config:apply`.
   from SHIP and they couldn't sign in with it.
 - **Secrets again:** with other directory servers, or another provider address or tenant, send the password or client secret
   in the same change (or an empty one to remove it).
-- **Only for a person** (`403` `auth.not-for-tokens`), with `admin:high` or without: less safe TLS for the directory,
-  `clientSecretFile` (or another address for a provider that uses one), `trustProviderTwoFactor` and `twoFactorAcr`.
+- **Only for a person** (`403` `auth.not-for-tokens`), with `admin:high` or without, and whatever flags come with it:
+  - `clientSecretFile` (or another address for a provider that uses one), `trustProviderTwoFactor` and `twoFactorAcr`;
+  - a weaker `twoFactor`: `everyone`, then `admins`, then `none`;
+  - `pinnedKeys`, except taking some away while at least one stays;
+  - `clientAuth` to `none`;
+  - `recheckHours` to 0, which is never;
+  - a shorter `lockoutMs` than it is when that's under a minute (60000), 0 included;
+  - `recoveryForAdmins` on, or `recoveryEnabled` on while it is;
+  - less safe TLS for the directory.
+
+  Stricter is fine from a token.
+- **Enough with `admin:high`**, and in the audit log like the rest: any other number of hours for `recheckHours`,
+  `signOutAtProvider`, `backChannelLogout` and `frontChannelLogout` off, `updateGroupsOnLogin` off, fewer group mappings,
+  `maxLoginAttempts` and `rememberMeDays` up to their highest, `matchUserAgent` and `matchUserIp` off, `returnHosts` (only where
+  people go on to: nothing about their sign-in goes along), the three cookie switches, open `registration` and
+  `registrationVerifyEmail` off.
+- **Other ways:** `PUT /api/v2/config` refuses all sign-in settings from the API key and from tokens, except the sign-in page's layout and
+  words, the automatic redirect, a new client secret for Microsoft Entra or Synology and when Entra's expires. No token imports settings or restores a backup.
 - Not here at all: how HomePort confirms it's you, the Local account, following SHIP, the Organizr API key, uploaded
   certificates and the background picture.
 - Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a

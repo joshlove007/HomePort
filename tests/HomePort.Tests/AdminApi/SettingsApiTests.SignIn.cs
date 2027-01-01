@@ -94,7 +94,7 @@ public sealed partial class SettingsApiTests
 
     [Theory]
     [InlineData("sign-in", """{"maxLoginAttempts":50}""")]
-    [InlineData("sign-in", """{"lockoutMs":1}""")]
+    [InlineData("sign-in", """{"lockoutMs":120000}""")]
     [InlineData("sign-in", """{"rememberMeDays":300}""")]
     [InlineData("sign-in", """{"returnHosts":["*.example.com"]}""")]
     [InlineData("sign-in", """{"resetUrl":"https://reset.example.com"}""")]
@@ -105,7 +105,7 @@ public sealed partial class SettingsApiTests
     [InlineData(Generic, """{"name":"Id"}""")]
     [InlineData(Generic, """{"clientId":"other"}""")]
     [InlineData("recovery", """{"registration":"open"}""")]
-    [InlineData("recovery", """{"recoveryForAdmins":true}""")]
+    [InlineData("recovery", """{"registrationVerifyEmail":false}""")]
     public async Task What_decides_who_gets_in_needs_admin_high(string area, string body)
     {
         var (token, _, _) = await SignInTokenAsync(high: false);
@@ -583,7 +583,7 @@ public sealed partial class SettingsApiTests
     }
 
     [Fact]
-    public async Task An_empty_pinned_key_is_no_pinned_key()
+    public async Task An_empty_pinned_key_is_no_pinned_key_and_takes_a_person()
     {
         await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """
             {"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","groupMappings":{"owners":1},"pinnedKeys":["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]}
@@ -591,10 +591,12 @@ public sealed partial class SettingsApiTests
         await SaveRawAsync(OidcSettings.Section, """{"enabled":true}""");
         var (token, _, _) = await SignInTokenAsync(high: true);
 
+        using var person = await PersonAsync();
         foreach (var none in new[] { "[]", """[""]""", """[" "]""" })
         {
-            using var asked = await PatchAsync(Generic, token, $$"""{"pinnedKeys":{{none}}}""", (await GetAsync(Generic, token)).ETag);
-            await AssertRefusedAsync(asked, HttpStatusCode.Conflict, "signin.gives-admin-rights");
+            using var refused = await PatchAsync(Generic, token, $$"""{"pinnedKeys":{{none}}}""", (await GetAsync(Generic, token)).ETag);
+            await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, "auth.not-for-tokens");
+            Assert.Equal("signin.gives-admin-rights", (await SendAsPersonAsync(person, Generic, $$"""{"pinnedKeys":{{none}}}""")).Code);
         }
     }
 

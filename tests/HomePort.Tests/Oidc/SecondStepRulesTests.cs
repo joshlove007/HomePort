@@ -54,6 +54,21 @@ public sealed class SecondStepRulesTests : IDisposable
     }
 
     [Fact]
+    public void A_password_does_only_without_a_second_step_or_when_the_only_one_is_unclear()
+    {
+        var all = (from code in YesNo from asked in YesNo from counting in Enumerable.Range(0, 4) from unclear in YesNo from notNow in YesNo
+                   where counting > 0 || !unclear select new ConfirmFacts(code, asked, counting, unclear, notNow)).ToList();
+        Assert.All(all, f => Assert.Equal(
+            f.Code ? ConfirmsWith.Code
+            : !f.Asked ? ConfirmsWith.Password
+            : f is { Counting: 1, Unclear: true, NotNow: false } ? ConfirmsWith.ProviderOrPassword
+            : f.Counting > 0 ? ConfirmsWith.Provider
+            : f.NotNow ? ConfirmsWith.NotNow
+            : ConfirmsWith.Password, ConfirmRules.Answer(f)));
+        Assert.Equal(ConfirmRules.Table, ConfirmRules.Table.Where(rule => all.Any(f => ConfirmRules.Table.First(r => r.Matches(f)) == rule)));
+    }
+
+    [Fact]
     public async Task HomePort_answers_every_combination_by_the_table()
     {
         var user = await _test.AddUserAsync("alice", GroupLevels.Admin, change: u => u.PasswordHash = "made-up");

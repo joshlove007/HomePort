@@ -32,7 +32,7 @@ internal sealed record SignInProofOffer(bool Code, bool Password, IReadOnlyList<
     /// </summary>
     public string? Unclear { get; init; }
 
-    /// <summary>Their single sign-on, while it can't be used. It's their second step all the same, so their password alone doesn't do.</summary>
+    /// <summary>Their single sign-on, or the part of it, that can't be used now. It's their second step all the same, so their password alone doesn't do.</summary>
     public IReadOnlyList<StepUpNotNow> NotNow { get; init; } = [];
 
     /// <summary>What to do when there's nothing to ask for.</summary>
@@ -670,26 +670,21 @@ internal static class SignInProof
 
         var settings = await StepUp.SettingsAsync(services, cancellationToken);
         var links = await StepUp.SecondStepLinksAsync(services, user.Id, sessionId, cancellationToken);
-        var secondStep = links.Counting;
-        if (Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken)))
+        var code = Totp.IsUsableSecret(await services.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken));
+        var asked = settings.Required && GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin);
+        // For their own account an unclear one does as well, so there they can always set up a code.
+        var unclear = code || !asked || own ? null : await UnclearAsync(services, sessionId, links.Counting, cancellationToken);
+        var answer = ConfirmRules.Answer(new ConfirmFacts(code, asked, links.Counting.Count, Unclear: unclear is not null, NotNow: links.NotNow.Count > 0));
+        var password = answer is ConfirmsWith.Password or ConfirmsWith.ProviderOrPassword && !following && await HasPasswordAsync(services, user, cancellationToken);
+        if (answer != ConfirmsWith.Password)
         {
-            return new(true, false, secondStep, true, false);
+            return new(answer == ConfirmsWith.Code, password, links.Counting, SecondStep: true, Confirmed: false)
+            {
+                Unclear = unclear,
+                NotNow = answer == ConfirmsWith.Code ? [] : links.NotNow,
+            };
         }
 
-        // Their single sign-on confirms sensitive actions, and so would the new link: a password alone doesn't get there.
-        if (secondStep.Count > 0 && settings.Required && GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin))
-        {
-            var unclear = own ? null : await UnclearAsync(services, sessionId, secondStep, cancellationToken);
-            return new(false, unclear is not null && !following && await HasPasswordAsync(services, user, cancellationToken), secondStep, true, false) { Unclear = unclear };
-        }
-
-        // One that can't be used right now is still theirs: it isn't like having none.
-        if (links.NotNow.Count > 0 && settings.Required && GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin))
-        {
-            return new(false, false, [], true, false) { NotNow = links.NotNow };
-        }
-
-        var password = !following && await HasPasswordAsync(services, user, cancellationToken);
         var linked = await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken);
         return new(false, password, linked, false,
             Confirmed: justNow && !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken)) { Following = following };
