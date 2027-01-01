@@ -685,7 +685,7 @@ public sealed partial class AccountChangesTests : IDisposable
 
         Assert.Equal((false, 0), await _test.WithDbAsync(async db => (await db.Users.Where(u => u.Id == bob.Id).Select(u => u.Disabled).SingleAsync(Ct), await db.Sessions.CountAsync(s => s.UserId == bob.Id && !s.Revoked, Ct))));
         // When SHIP had disabled them, their tokens were only paused.
-        Assert.Equal(byShip ? [] : ["script"], await _test.WithDbAsync(db => db.ApiTokens.Where(t => t.UserId == bob.Id && t.Revoked != null).Select(t => t.Name).ToListAsync(Ct)));
+        Assert.Equal(byShip ? [] : ["ended", "script"], await _test.WithDbAsync(db => db.ApiTokens.Where(t => t.UserId == bob.Id && t.Revoked != null).OrderBy(t => t.Name).Select(t => t.Name).ToListAsync(Ct)));
         Assert.EndsWith(byShip ? "disabled, 1 session(s) ended" : "disabled, 1 session(s) ended, 1 API token(s) revoked",
             await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == "user.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Ct)), StringComparison.Ordinal);
         using var page = await old.GetAsync(new Uri("/account", UriKind.Relative), Ct);
@@ -711,6 +711,11 @@ public sealed partial class AccountChangesTests : IDisposable
             db.ApiTokens.Add(new ApiToken { Name = "script", TokenHash = ApiToken.HashOf(token), Scopes = ApiTokenScopes.Format([AgentScopes.Read, AgentScopes.Users]), UserId = bob.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             return await db.SaveChangesAsync(Ct);
         });
+        // One that has ended: it's revoked as well, but not counted.
+        using var late = _test.App.CreateClient();
+        var lateToken = ApiTokenRules.Generate();
+        late.DefaultRequestHeaders.Authorization = new("Bearer", lateToken);
+        await EndsAsync(DateTime.UtcNow.AddDays(-1));
         HttpClient[] theirs = [first, second, script];
         foreach (var one in theirs)
         {
@@ -730,7 +735,22 @@ public sealed partial class AccountChangesTests : IDisposable
             Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(one));
         }
 
+        // Also when its end is later after all.
+        await EndsAsync(DateTime.UtcNow.AddDays(1));
+        Assert.Equal(HttpStatusCode.Unauthorized, await OpenAsync(late));
         Assert.Equal(HttpStatusCode.OK, await OpenAsync(client));
+
+        Task EndsAsync(DateTime ends) => _test.WithDbAsync(async db =>
+        {
+            var hash = ApiToken.HashOf(lateToken);
+            if (await db.ApiTokens.SingleOrDefaultAsync(t => t.TokenHash == hash, Ct) is not { } row)
+            {
+                db.ApiTokens.Add(row = new ApiToken { Name = "late", TokenHash = hash, Scopes = ApiTokenScopes.Format([AgentScopes.Read, AgentScopes.Users]), UserId = bob.Id, Created = DateTime.UtcNow.AddDays(-2) });
+            }
+
+            row.Expires = ends;
+            return await db.SaveChangesAsync(Ct);
+        });
 
         async Task SetAsync(bool disabled)
         {

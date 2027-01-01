@@ -350,12 +350,15 @@ internal static class UserFormSave
         }
     }
 
-    // For good: a token would otherwise work again once the account is enabled.
+    // For good: a token would otherwise work again once the account is enabled. Also the ones that have ended, since an end
+    // can be moved or the clock can be wrong. Only those that still worked are counted, as for the sessions.
     private static async Task RevokeTokensAsync(HomePortDb db, User user, TimeProvider time, List<string> changed, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow().UtcDateTime;
-        if (await db.ApiTokens.Where(t => t.UserId == user.Id && t.Revoked == null && t.Expires > now)
-                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Revoked, now), cancellationToken) is > 0 and var revoked)
+        var tokens = db.ApiTokens.Where(t => t.UserId == user.Id && t.Revoked == null);
+        var revoked = await tokens.CountAsync(t => t.Expires > now, cancellationToken);
+        await tokens.ExecuteUpdateAsync(s => s.SetProperty(t => t.Revoked, now), cancellationToken);
+        if (revoked > 0)
         {
             changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{revoked} API token(s) revoked"));
         }
