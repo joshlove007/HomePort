@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -398,6 +399,123 @@ public sealed class ShipSyncTests : IDisposable
         Assert.False((await CopyAsync()).People[robin].Enabled);
     }
 
+    [Theory]
+    [InlineData("changes")]
+    [InlineData("changes, right before they're saved")]
+    [InlineData("nothing new")]
+    [InlineData("the first page of everybody")]
+    [InlineData("the last page of everybody")]
+    [InlineData("trouble")]
+    public async Task What_was_read_only_counts_for_the_address_it_was_read_from(string read)
+    {
+        var alex = Ship.Person("alex");
+        var robin = Ship.Person("robin");
+        var staff = Ship.Group("Staff", [alex, robin]);
+        await StartAsync((GroupLevels.User, staff));
+        var before = await SavedAsync();
+        Assert.Contains("robin 4 False", before, StringComparison.Ordinal);
+
+        // The same directory behind another SHIP, which has one more person. The old one says by now that Robin is gone.
+        var other = new FakeShipFeed();
+        other.Person("alex", id: alex);
+        other.Person("robin", id: robin);
+        var kim = other.Person("kim");
+        other.Group("Staff", [alex, robin, kim], id: staff);
+        if (read is not "nothing new")
+        {
+            Remove(robin);
+        }
+
+        if (read.EndsWith("everybody", StringComparison.Ordinal))
+        {
+            Ship.PageSize = 1;
+            Ship.ForgetCursors();
+        }
+
+        using var elsewhere = new HttpMessageInvoker(other);
+        using var asked = new SemaphoreSlim(0);
+        using var answer = new ManualResetEventSlim();
+        var held = false;
+        void Hold()
+        {
+            held = true;
+            asked.Release();
+            Assert.True(answer.Wait(TimeSpan.FromSeconds(30), CancellationToken.None));
+        }
+
+        var hosts = new List<string>();
+        Ship.Instead = request =>
+        {
+            var url = request.RequestUri!;
+            hosts.Add(url.Host);
+            if (url.Host == "new.example.com")
+            {
+                return elsewhere.SendAsync(request, CancellationToken.None).GetAwaiter().GetResult();
+            }
+
+            if (!held && read switch
+            {
+                "changes" or "nothing new" => url.AbsolutePath.EndsWith("/changes", StringComparison.Ordinal),
+                "the first page of everybody" => url.AbsolutePath.EndsWith("/snapshot", StringComparison.Ordinal),
+                "the last page of everybody" => url.Query.Contains("page=", StringComparison.Ordinal),
+                "trouble" => true,
+                _ => false,
+            })
+            {
+                Hold();
+            }
+
+            return read == "trouble" ? FakeShipFeed.Json(new { error = "invalid_client" }, HttpStatusCode.Unauthorized) : null;
+        };
+        if (read.StartsWith("changes, ", StringComparison.Ordinal))
+        {
+            _test.Writes.Before = () =>
+            {
+                _test.Writes.Before = null;
+                Hold();
+                return Task.CompletedTask;
+            };
+        }
+
+        var reading = Sync.ReadAsync(TimeSpan.Zero, Ct);
+        Assert.True(await asked.WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        await PointElsewhereAsync();
+        answer.Set();
+
+        Assert.False(await reading);
+        Assert.All(hosts, host => Assert.Equal("idp.test", host));
+        Assert.Equal(before, await SavedAsync());
+        Assert.Null(Sync.Status.Problem);
+        // The next look reads, not the next regular minute, and everybody: the old cursor means nothing there.
+        Assert.True(Sync.IsDue);
+        hosts.Clear();
+        other.Requests.Clear();
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.All(hosts, host => Assert.Equal("new.example.com", host));
+        Assert.DoesNotContain(other.Requests, r => r.AbsolutePath.EndsWith("/changes", StringComparison.Ordinal));
+        Assert.Equal(["alex", "kim", "robin"], (await CopyAsync()).People.Values.Where(p => p.Enabled).Select(p => p.Username).Order());
+        var after = await SavedAsync();
+        Assert.Contains("robin 4 False", after, StringComparison.Ordinal);
+        Assert.Contains("kim 4 False", after, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Another_client_at_the_same_address_reads_everybody_first()
+    {
+        Ship.Person("alex");
+        await StartAsync();
+        await SaveProviderAsync(p => p.ClientId = "homeport-2");
+        Ship.Requests.Clear();
+
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+
+        Assert.DoesNotContain(Ship.Requests, r => r.AbsolutePath == "/api/directory/v1/changes");
+        Ship.Requests.Clear();
+        Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
+        Assert.Contains(Ship.Requests, r => r.AbsolutePath == "/api/directory/v1/changes");
+    }
+
     [Fact]
     public async Task What_cant_be_saved_counts_as_a_failure_and_the_alert_isnt_lost()
     {
@@ -616,6 +734,31 @@ public sealed class ShipSyncTests : IDisposable
         });
         Assert.True(await Sync.ReadAsync(TimeSpan.Zero, Ct));
     }
+
+    private Task<bool> PointElsewhereAsync() => SaveProviderAsync(p => p.DiscoveryUrl = "https://new.example.com/.well-known/openid-configuration");
+
+    // As an Admin's save does: the settings and the time of the change in one write.
+    private Task<bool> SaveProviderAsync(Action<OidcProviderSettings> change) => _test.WithDbAsync(async db =>
+    {
+        var store = new SettingsStore(db, _test.Time);
+        var section = OidcProviderSettings.SectionFor(OidcPresets.Ship);
+        var before = await store.GetAsync<OidcProviderSettings>(section, Ct);
+        var after = FormSnapshot.Copy(before);
+        change(after);
+        OidcAdminRights.ForgetTrust(OidcPresets.Find(OidcPresets.Ship)!, before, after, _test.Time.GetUtcNow().UtcDateTime);
+        await store.SaveAsync(section, after, Ct);
+        return true;
+    });
+
+    // The accounts, the copy and what HomePort knows about it.
+    private Task<string> SavedAsync() => _test.WithDbAsync(async db => string.Join('\n',
+    [
+        .. await db.Users.OrderBy(u => u.Id).Select(u => $"{u.Username} {u.GroupId} {u.Disabled}").ToListAsync(Ct),
+        .. await db.ShipPeople.OrderBy(p => p.Id).Select(p => $"{p.Username} {p.Enabled} {p.MissingSince} {p.RemovedReason}").ToListAsync(Ct),
+        .. await db.ShipGroupMembers.OrderBy(m => m.GroupId).ThenBy(m => m.MemberId).Select(m => $"{m.GroupId} {m.MemberId}").ToListAsync(Ct),
+        .. await db.Settings.Where(s => s.Name == ShipDirectoryState.Section).Select(s => s.Json).ToListAsync(Ct),
+        .. await db.AuditLog.OrderBy(e => e.Id).Select(e => $"{e.Action} {e.Detail}").ToListAsync(Ct),
+    ]));
 
     private void Remove(Guid person)
     {

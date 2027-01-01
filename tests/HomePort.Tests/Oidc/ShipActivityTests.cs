@@ -154,6 +154,71 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Empty(_calls);
     }
 
+    /// <summary>A tab from before can report its click late, with the cookie of whoever signed in since.</summary>
+    [Theory]
+    [InlineData("over the lock screen")]
+    [InlineData("after signing out")]
+    [InlineData("the next person")]
+    public async Task Only_what_is_done_after_signing_in_counts(string signIn)
+    {
+        using var client = await SignedInAsync();
+        _test.Time.Offset += TimeSpan.FromMinutes(1);
+        if (signIn == "over the lock screen")
+        {
+            await PostAsync(client, "/api/v2/users/lock", new { });
+        }
+        else
+        {
+            using var signedOut = await client.GetAsync(new Uri("/api/v2/logout", UriKind.Relative), Ct);
+            Assert.True((await SessionAsync(s => s.ProviderSid == "sid-1")).Revoked);
+        }
+
+        _test.Time.Offset += TimeSpan.FromSeconds(30);
+        if (signIn == "the next person")
+        {
+            await _test.AddUserAsync("robin", GroupLevels.User, "robin@example.test");
+            _test.Idp.Claims = new(FakeIdp.Person("sub-robin", "robin", "robin@example.test")) { ["email_verified"] = true };
+        }
+
+        _test.Idp.Claims["sid"] = "sid-2";
+        using (await _test.SignInAsync(client, OidcPresets.Ship))
+        {
+            Assert.False((await SessionAsync(s => s.ProviderSid == "sid-2")).Revoked);
+        }
+
+        _test.Time.Offset += TimeSpan.FromSeconds(30);
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 50));
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 10));
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
+    }
+
+    /// <summary>The browser rounds to seconds, so a click from just before the sign-in can say it's from now. HomePort times an opened page itself.</summary>
+    [Fact]
+    public async Task What_a_browser_reports_counts_from_a_second_after_signing_in()
+    {
+        using var client = await SignedInAsync();
+        async Task SignedInJustNowAsync() => await ChangeAsync(_ => true, s => s.Created = _test.Time.GetUtcNow().UtcDateTime.AddMilliseconds(-200));
+
+        await SignedInJustNowAsync();
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 0));
+        await Activity.RoundAsync(Ct);
+        Assert.Empty(_calls);
+
+        _test.Time.Offset += TimeSpan.FromSeconds(3);
+        Assert.Equal(HttpStatusCode.NoContent, await ClickAsync(client, ago: 1));
+        await Activity.RoundAsync(Ct);
+        Assert.Single(_calls);
+
+        await SignedInJustNowAsync();
+        using var page = await OpenAsync(client);
+        await Activity.RoundAsync(Ct);
+        Assert.Equal(2, _calls.Count);
+    }
+
     /// <summary>C30 §4: nothing done on the lock screen counts, whenever it's reported, and neither does unlocking.</summary>
     [Theory]
     [InlineData("on the lock screen")]
@@ -364,6 +429,7 @@ public sealed partial class ShipActivityTests : IDisposable
         _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
         using var again = _test.Client();
         using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        _test.Time.Offset += TimeSpan.FromSeconds(2);
         await ProviderAsync(p => p.Name = "Example");
         await ClickAsync(client);
         await ClickAsync(again);
@@ -427,6 +493,7 @@ public sealed partial class ShipActivityTests : IDisposable
         _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
         using var again = _test.Client();
         using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        _test.Time.Offset += TimeSpan.FromSeconds(2);
         await ClickAsync(client);
         await ClickAsync(again);
         await Activity.RoundAsync(Ct);
@@ -448,6 +515,7 @@ public sealed partial class ShipActivityTests : IDisposable
         _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
         using var again = _test.Client();
         using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        _test.Time.Offset += TimeSpan.FromSeconds(2);
         await ClickAsync(client);
         await ClickAsync(again);
         await Activity.RoundAsync(Ct);
@@ -561,6 +629,7 @@ public sealed partial class ShipActivityTests : IDisposable
         _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
         using var again = _test.Client();
         using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        _test.Time.Offset += TimeSpan.FromSeconds(2);
         await ClickAsync(again);
         await Activity.RoundAsync(Ct);
 
@@ -612,6 +681,7 @@ public sealed partial class ShipActivityTests : IDisposable
         _test.Idp.Claims = new(_test.Idp.Claims!) { ["sid"] = "sid-2" };
         using var again = _test.Client();
         using var signedIn = await _test.SignInAsync(again, OidcPresets.Ship);
+        _test.Time.Offset += TimeSpan.FromSeconds(2);
         // The next start leaves the time as it is.
         await OidcConnection.StartAsync(_test.App.Services, Ct);
         await ClickAsync(client);
@@ -886,7 +956,7 @@ public sealed partial class ShipActivityTests : IDisposable
         {
             db.Sessions.AddRange(Enumerable.Range(0, 250).Select(i => new Session
             {
-                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
+                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow.AddSeconds(-30), LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
             }));
             return await db.SaveChangesAsync(Ct);
         });
@@ -918,7 +988,7 @@ public sealed partial class ShipActivityTests : IDisposable
         {
             db.Sessions.AddRange(Enumerable.Range(0, 150).Select(i => new Session
             {
-                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
+                Id = $"session-{i}", UserId = user, Created = DateTime.UtcNow.AddSeconds(-30), LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1), Method = "oidc:ship", ProviderSid = $"many-{i}",
             }));
             return await db.SaveChangesAsync(Ct);
         });
@@ -1036,6 +1106,8 @@ public sealed partial class ShipActivityTests : IDisposable
         var client = _test.Client();
         using var signedIn = await _test.SignInAsync(client, OidcPresets.Ship);
         Assert.Equal("sid-1", (await SessionAsync(s => s.Method == "oidc:ship")).ProviderSid);
+        // What a browser reports from the first second could be from before.
+        _test.Time.Offset += TimeSpan.FromSeconds(2);
         return client;
     }
 

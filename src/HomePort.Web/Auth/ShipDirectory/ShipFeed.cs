@@ -57,6 +57,18 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
     /// <summary>The sign-in provider SHIP is set up as.</summary>
     public string ProviderId { get; init; } = OidcPresets.Ship;
 
+    /// <summary>Which connection of that provider this is (<see cref="OidcConnection.IdOf"/>). What was read from it only counts while it has that one.</summary>
+    public string Connection { get; init; } = OidcConnection.IdOf(new());
+
+    /// <summary>Whether SHIP is still read from here, as saved now. Asked inside the write that saves what was read.</summary>
+    public async Task<bool> IsStillAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var store = new SettingsStore(db, TimeProvider.System);
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        return ShipSignIn.Find(config, await ShipSignIn.AddressesAsync(db, store, cancellationToken))?.Id == ProviderId &&
+            OidcConnection.IdOf(config.GetProvider(ProviderId)) == Connection;
+    }
+
     public override string ToString() => $"ShipFeedTarget {{ {Issuer} }}";
 
     /// <summary>The target from the saved SHIP sign-in, or what's still missing. Read together, so a secret never goes with another address.</summary>
@@ -83,7 +95,7 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
         var secret = provider.IsPublicClient ? null : await services.GetRequiredService<SecretStore>().ResolveAsync(OidcProviderSettings.SecretName(preset.Id), file, cancellationToken);
         return string.IsNullOrEmpty(secret)
             ? (null, "SHIP sign-in has no client secret. Make one for HomePort in SHIP and save it with the SHIP sign-in settings.")
-            : (new ShipFeedTarget(issuer, provider.ClientId.Trim(), secret) { ProviderId = preset.Id }, null);
+            : (new ShipFeedTarget(issuer, provider.ClientId.Trim(), secret) { ProviderId = preset.Id, Connection = OidcConnection.IdOf(provider) }, null);
     }
 }
 

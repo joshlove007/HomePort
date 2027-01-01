@@ -28,7 +28,7 @@ internal static class ShipActivityEndpoints
     {
         if (http.Request.Headers["Sec-Fetch-User"] == "?1" && OidcRecheck.IsPageNavigation(http) && CurrentUser.From(http).SessionId is { } sessionId)
         {
-            http.RequestServices.GetRequiredService<ShipActivity>().Note(sessionId, TimeSpan.Zero);
+            http.RequestServices.GetRequiredService<ShipActivity>().NoteNow(sessionId);
         }
 
         return next(http);
