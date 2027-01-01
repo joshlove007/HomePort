@@ -59,8 +59,8 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
     // The browser says how old a click is in whole seconds, and its report takes a moment to arrive.
     private static readonly TimeSpan Inexact = TimeSpan.FromSeconds(1);
 
-    // When a click was noted, measured like the waits below, and how long ago it already was then.
-    private readonly record struct Used(long Noted, TimeSpan Ago);
+    // When a click was noted, measured like the waits below, how long ago it already was then, and how much longer it may have been.
+    private readonly record struct Used(long Noted, TimeSpan Ago, TimeSpan Inexact);
 
     private readonly ConcurrentDictionary<string, Used> _notes = new(StringComparer.Ordinal);
 
@@ -108,15 +108,20 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         services.AddHostedService<ShipActivityWorker>();
     }
 
-    /// <summary>Notes that a person used this HomePort session <paramref name="ago"/>. Never waits.</summary>
-    public void Note(string sessionId, TimeSpan ago)
+    /// <summary>Notes that a person used this HomePort session <paramref name="ago"/>, as their browser says. Never waits.</summary>
+    public void Note(string sessionId, TimeSpan ago) => Note(sessionId, ago, Inexact);
+
+    /// <summary>The same for a page somebody opens right now: HomePort sees that itself.</summary>
+    public void NoteNow(string sessionId) => Note(sessionId, TimeSpan.Zero, TimeSpan.Zero);
+
+    private void Note(string sessionId, TimeSpan ago, TimeSpan inexact)
     {
         if (ago < TimeSpan.Zero || ago >= MaxAge || (_notes.Count >= MaxNotes && !_notes.ContainsKey(sessionId)))
         {
             return;
         }
 
-        var used = new Used(time.GetTimestamp(), ago);
+        var used = new Used(time.GetTimestamp(), ago, inexact);
         _notes.AddOrUpdate(sessionId, used, (_, noted) => AgeOf(noted) < AgeOf(used) ? noted : used);
     }
 
@@ -138,8 +143,10 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
     }
 
     private bool IsFromBeforeUnlock(string sessionId, Used used) =>
-        !_unlocked.TryGetValue(sessionId, out var at) ? AgeOf(used) > time.GetElapsedTime(_started)
-        : at is not { } unlocked || AgeOf(used) + Inexact > time.GetElapsedTime(unlocked);
+        (_unlocked.TryGetValue(sessionId, out var at) && at is null) || IsFromBefore(used, time.GetElapsedTime(at ?? _started));
+
+    // Whether it may be from before something that was this long ago: the unlock, or the start of the session.
+    private bool IsFromBefore(Used used, TimeSpan ago) => AgeOf(used) + used.Inexact > ago;
 
     private TimeSpan AgeOf(Used used) => time.GetElapsedTime(used.Noted) + used.Ago;
 
@@ -278,7 +285,7 @@ internal sealed partial class ShipActivity(IServiceScopeFactory scopes, IHttpCli
         foreach (var note in notes)
         {
             if (AgeOf(note.Value) < MaxAge && !IsFromBeforeUnlock(note.Key, note.Value) && sids.TryGetValue(note.Key, out var session) &&
-                time.GetUtcNow().UtcDateTime - AgeOf(note.Value) >= session.Created && OidcSessionInfo.IsRawSid(session.Sid))
+                !IsFromBefore(note.Value, time.GetUtcNow().UtcDateTime - session.Created) && OidcSessionInfo.IsRawSid(session.Sid))
             {
                 named.Add((note, session.Sid));
             }
