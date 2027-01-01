@@ -557,6 +557,327 @@ public sealed class ShipFollowerTests : IDisposable
         Assert.Equal((true, true), ((await UserAsync(kimId)).Disabled, (await UserAsync(robinUser.Id)).Disabled));
     }
 
+    [Theory]
+    [InlineData("disabled", true)]
+    [InlineData("disabled", false)]
+    [InlineData("deleted", true)]
+    [InlineData("deleted", false)]
+    public async Task Whoever_ship_shuts_out_cant_be_enabled_here_whichever_came_first(string what, bool hereFirst)
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        Assert.Null(await TurnOnAsync(boss));
+        using var client = await _test.SignedInClientAsync(user);
+        if (hereFirst)
+        {
+            await DisableByHandAsync(boss, user.Id, true);
+        }
+
+        await ReadAsync();
+        Assert.Equal(1, await OpenSessionsAsync(user.Id));
+
+        if (what == "disabled")
+        {
+            Item(alex)["enabled"] = false;
+        }
+        else
+        {
+            Ship.Items.Remove(Item(alex));
+            Members(_familyGroup, _family.Where(f => f != alex));
+        }
+
+        await ReadAsync();
+        Ship.Instead = _ => new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+
+        // Only the saved copy is left to ask now, and both ways on the page ask it.
+        Assert.Equal(hereFirst ? [null] : [what], await ReasonsAsync(user.Id));
+        Assert.Equal(0, await OpenSessionsAsync(user.Id));
+        Assert.Equal(ShipMode.Code, (await LetInAsync(boss, user.Id))?.Code);
+        Assert.Equal(ShipMode.Code, (await SaveDisabledAsync(boss, user.Id, false))?.Code);
+        Assert.Equal(what, (await _test.WithDbAsync(db => ShipFollower.EnablesAsync(db, _test.Time, Ct)))[user.Id].Reason);
+        Assert.True((await UserAsync(user.Id)).Disabled);
+
+        // Nothing is left to do for them, so it isn't tried again every minute.
+        Assert.Empty((await _test.WithDbAsync(db => ShipFollower.LookAsync(db, new SettingsStore(db, _test.Time), Now, ShipApproval.None, Ct))).Work);
+    }
+
+    [Fact]
+    public async Task An_admins_own_block_is_theirs_to_end_once_ship_lets_them_in()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        // Also with the id of somebody from another directory.
+        var stranger = await _test.AddUserAsync("stranger", GroupLevels.User, change: u => (u.Disabled, u.DirectoryObjectId) = (true, Guid.NewGuid()));
+        Assert.Null(await TurnOnAsync(boss));
+        await DisableByHandAsync(boss, user.Id, true);
+        Item(alex)["enabled"] = false;
+        await ReadAsync();
+        Assert.Equal(ShipMode.Code, (await LetInAsync(boss, user.Id))?.Code);
+
+        Item(alex)["enabled"] = true;
+        await ReadAsync();
+        Assert.True((await UserAsync(user.Id)).Disabled);
+        Assert.Null(await LetInAsync(boss, user.Id));
+        Assert.False((await UserAsync(user.Id)).Disabled);
+
+        // Somebody SHIP never knew would only be disabled again by the next read.
+        Assert.Equal(ShipMode.Code, (await LetInAsync(boss, stranger.Id))?.Code);
+        Assert.True((await UserAsync(stranger.Id)).Disabled);
+    }
+
+    // What SHIP says about them, and the level that is when it's a clear answer.
+    private static readonly (string State, int? Level)[] _enableStates =
+    [
+        ("Admin", GroupLevels.Admin), ("Co-Admin", GroupLevels.CoAdmin), ("User", GroupLevels.User), ("locked", GroupLevels.User),
+        ("no group", null), ("disabled", null), ("deleted", null), ("missing", null), ("never listed", null),
+        ("only the name", null), ("two accounts", null), ("group missing", null), ("HomePort group gone", null), ("blocked by SHIP", null),
+    ];
+
+    public static TheoryData<string, string> EnableCases()
+    {
+        var cases = new TheoryData<string, string>();
+        foreach (var (state, _) in _enableStates)
+        {
+            foreach (var way in new[] { "menu", "dialog", "api" })
+            {
+                cases.Add(state, way);
+            }
+        }
+
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(EnableCases))]
+    public async Task Enabling_never_gives_more_than_ship_gives_now(string state, string way)
+    {
+        var gives = _enableStates.Single(s => s.State == state).Level;
+        int[] levels = [GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.User];
+        var ids = levels.ToDictionary(l => l, l => Family($"person{l}"));
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        await ReadyAsync(boss);
+        var helpers = Ship.Group("Helpers", []);
+        await _test.WithDbAsync(async db =>
+        {
+            var store = new SettingsStore(db, _test.Time);
+            var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct);
+            settings.Links.Add(new ShipLevelLink { GroupId = GroupLevels.CoAdmin, ShipGroupId = helpers });
+            await store.SaveAsync(ShipDirectorySettings.Section, settings, Ct);
+            return true;
+        });
+        Assert.Null(await TurnOnAsync(boss, ready: true));
+        await ReadAsync();
+
+        // Following made the accounts. Then an Admin disabled them long ago, with a session and a token left over.
+        var users = await _test.WithDbAsync(db => db.Users.AsNoTracking().Where(u => u.Username.StartsWith("person")).ToDictionaryAsync(u => u.Username, Ct));
+        var tokens = new Dictionary<int, string>();
+        foreach (var level in levels)
+        {
+            var user = users[$"person{level}"];
+            var token = tokens[level] = HomePort.Web.ApiTokens.ApiTokenRules.Generate();
+            await _test.WithDbAsync(async db =>
+            {
+                db.ApiTokens.Add(new ApiToken { Name = "script", TokenHash = ApiToken.HashOf(token), Scopes = HomePort.Web.ApiTokens.ApiTokenScopes.Format(["read", "users"]), UserId = user.Id, Created = Now, Expires = Now.AddDays(1) });
+                db.Sessions.Add(new Session { Id = $"old-{level}", UserId = user.Id, Created = Now, LastSeen = Now, Expires = Now.AddDays(1) });
+                await db.SaveChangesAsync(Ct);
+                return await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, level), Ct);
+            });
+            Assert.Equal(level == GroupLevels.Admin, await CallAsync(token) == System.Net.HttpStatusCode.OK);
+            await _test.WithDbAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Disabled, true), Ct));
+        }
+
+        var all = ids.Values.ToList();
+        var accounts = users.Values.Select(u => u.Id).ToList();
+        void Put(Guid? group)
+        {
+            Members(_familyGroup, group == _familyGroup ? _family : _family.Except(all));
+            Members(_adminGroup, group == _adminGroup ? [_bossId, .. all] : [_bossId]);
+            Members(helpers, group == helpers ? all : []);
+        }
+
+        switch (state)
+        {
+            case "Admin":
+                Put(_adminGroup);
+                break;
+            case "Co-Admin":
+                Put(helpers);
+                break;
+            case "User":
+                all.ForEach(id => (Item(id)["username"], Item(id)["displayName"], Item(id)["email"]) = ($"new.{Item(id)["username"]}", "New Name", $"{id:N}@example.com"));
+                break;
+            case "locked":
+                all.ForEach(id => Item(id)["locked"] = true);
+                break;
+            case "no group":
+                Put(null);
+                break;
+            case "disabled":
+                all.ForEach(id => Item(id)["enabled"] = false);
+                break;
+            case "deleted":
+                all.ForEach(id => Ship.Items.Remove(Item(id)));
+                Put(null);
+                break;
+            case "missing":
+                all.ForEach(id => Ship.Items.Remove(Item(id)));
+                Put(null);
+                await _test.WithDbAsync(async db =>
+                {
+                    // Two full answers without them, and SHIP never said why.
+                    await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, Ship.Snapshot(), Now, Ct), Ct);
+                    db.ChangeTracker.Clear();
+                    await ShipCopy.WriteAsync(db, await ShipCopy.CompareAsync(db, Ship.Snapshot(), Now.AddMinutes(2), Ct), Ct);
+                    return true;
+                });
+                break;
+            case "never listed" or "only the name":
+                // An id from another directory says nothing about who it is in SHIP.
+                await _test.WithDbAsync(async db =>
+                {
+                    await db.ShipAccounts.Where(a => accounts.Contains(a.UserId)).ExecuteDeleteAsync(Ct);
+                    return await db.Users.Where(u => u.Username.StartsWith("person")).ExecuteUpdateAsync(u => u
+                        .SetProperty(x => x.DirectoryObjectId, (Guid?)null).SetProperty(x => x.Username, x => state == "only the name" ? x.Username : "stranger" + x.Id), Ct);
+                });
+                break;
+            case "two accounts":
+                foreach (var level in levels)
+                {
+                    var second = await _test.AddUserAsync($"second{level}", GroupLevels.User, change: u => u.Disabled = true);
+                    await _test.WithDbAsync(db =>
+                    {
+                        db.ExternalLogins.Add(Link(OidcPresets.Ship, FakeIdp.Issuer, ids[level], second.Id));
+                        return db.SaveChangesAsync(Ct);
+                    });
+                }
+
+                break;
+            case "group missing":
+                // They were Admins when it was last there.
+                Put(_adminGroup);
+                await ReadAsync();
+                Ship.Drop(_adminGroup);
+                break;
+            case "blocked by SHIP":
+                await _test.WithDbAsync(db => db.ShipAccounts.Where(a => accounts.Contains(a.UserId)).ExecuteUpdateAsync(a => a.SetProperty(x => x.BlockedReason, ShipReasons.TurnedOff), Ct));
+                break;
+        }
+
+        if (state is not ("missing" or "blocked by SHIP"))
+        {
+            await ReadAsync();
+        }
+
+        if (state == "HomePort group gone")
+        {
+            await _test.WithDbAsync(async db =>
+            {
+                var store = new SettingsStore(db, _test.Time);
+                var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct);
+                settings.Links.Add(new ShipLevelLink { GroupId = 77, ShipGroupId = helpers });
+                await store.SaveAsync(ShipDirectorySettings.Section, settings, Ct);
+                return true;
+            });
+        }
+
+        // Only the saved copy is left to ask.
+        Ship.Instead = _ => new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+        var offered = await _test.WithDbAsync(db => ShipFollower.EnablesAsync(db, _test.Time, Ct));
+        using var admin = await _test.SignedInClientAsync(boss);
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == boss.Id, Ct);
+            foreach (var session in await db.Sessions.AsNoTracking().Where(s => s.UserId == boss.Id && !s.Revoked).Select(s => s.Id).ToListAsync(Ct))
+            {
+                await SignInProof.RecordAsync(scope.ServiceProvider, session, user, SignInProof.WithSignIn + OidcPresets.Ship, null, Ct);
+            }
+        }
+
+        foreach (var level in levels)
+        {
+            var id = users[$"person{level}"].Id;
+            var before = await UserAsync(id);
+            var code = way switch
+            {
+                "menu" => (await LetInAsync(boss, id))?.Code,
+                "dialog" => (await SaveDisabledAsync(boss, id, false))?.Code,
+                _ => await PatchAsync(admin, id),
+            };
+
+            var after = await UserAsync(id);
+            // What the menu and the dialog show is what the save does.
+            Assert.Equal((level, gives is null), (level, offered[id].Why is not null));
+            Assert.Equal((level, gives is null ? ShipMode.Code : null), (level, code));
+            var gets = gives is { } given ? Math.Max(level, given) : level;
+            Assert.Equal((level, gives is null, gets), (level, after.Disabled, after.GroupId));
+            Assert.Equal((before.Username, before.DisplayName, before.Email), (after.Username, after.DisplayName, after.Email));
+            Assert.Equal((level, gives is not null && gets == GroupLevels.Admin), (level, await CallAsync(tokens[level]) == System.Net.HttpStatusCode.OK));
+            if (gives is not null)
+            {
+                Assert.Equal(0, await OpenSessionsAsync(id));
+            }
+        }
+
+        async Task<System.Net.HttpStatusCode> CallAsync(string token)
+        {
+            using var caller = _test.App.CreateClient();
+            caller.DefaultRequestHeaders.Authorization = new("Bearer", token);
+            using var response = await caller.GetAsync(new Uri("/api/admin/v1/users", UriKind.Relative), Ct);
+            return response.StatusCode;
+        }
+    }
+
+    [Fact]
+    public async Task A_better_level_comes_with_the_next_read_and_signs_them_out()
+    {
+        var alex = Family("alex");
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId);
+        var user = await AccountAsync("alex", GroupLevels.User, alex);
+        Assert.Null(await TurnOnAsync(boss));
+        await DisableByHandAsync(boss, user.Id, true);
+        Members(_adminGroup, [_bossId, alex]);
+        await ReadAsync();
+
+        // A Co-Admin may enable a User, and doesn't make an Admin of them.
+        var helper = await _test.AddUserAsync("helper", GroupLevels.CoAdmin);
+        Assert.Null(await LetInAsync(helper, user.Id));
+        Assert.Equal((GroupLevels.User, false), ((await UserAsync(user.Id)).GroupId, (await UserAsync(user.Id)).Disabled));
+        using var client = await _test.SignedInClientAsync(await UserAsync(user.Id));
+        Assert.Equal(1, await OpenSessionsAsync(user.Id));
+
+        await ReadAsync();
+        Assert.Equal((GroupLevels.Admin, 0), ((await UserAsync(user.Id)).GroupId, await OpenSessionsAsync(user.Id)));
+
+        // And an Admin who was lowered in SHIP meanwhile is still an Admin to a Co-Admin.
+        await DisableByHandAsync(boss, user.Id, true);
+        Members(_adminGroup, [_bossId]);
+        await ReadAsync();
+        Assert.NotNull(await LetInAsync(helper, user.Id));
+        Assert.True((await UserAsync(user.Id)).Disabled);
+    }
+
+    private static async Task<string?> PatchAsync(HttpClient client, int id)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Patch, new Uri($"/api/admin/v1/users/{id}", UriKind.Relative)) { Content = JsonContent.Create(new { disabled = false }) };
+        var page = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        request.Headers.Add("RequestVerificationToken", System.Text.RegularExpressions.Regex.Match(page, "name=\"__RequestVerificationToken\"[^>]* value=\"([^\"]+)\"").Groups[1].Value);
+        using var response = await client.SendAsync(request, Ct);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        return response.IsSuccessStatusCode ? null : text.Contains(ShipMode.Code, StringComparison.Ordinal) ? ShipMode.Code : throw new InvalidOperationException(text);
+    }
+
+    private Task<int> OpenSessionsAsync(int id) => _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == id && !s.Revoked, Ct));
+
+    private async Task<AdminError?> LetInAsync(User admin, int id)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var caller = await CallerAsync(admin);
+        return await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => UserFormSave.LetInAsync(scope.ServiceProvider, caller, id, unlock: false, _test.Time, Ct), Ct);
+    }
+
     public static TheoryData<string> Orders => ShipRuleCases.OrderNames;
 
     [Theory]
@@ -621,6 +942,9 @@ public sealed class ShipFollowerTests : IDisposable
                     Assert.Equal((step.What != "on, not named", false), (named.NeedsTick, named.MustTick));
                     Assert.Null(await TurnOnAsync(boss, ready: true, ticks: step.What == "on, ticked" ? [user.Id] : []));
                     on = true;
+                    break;
+                case "not enabled by hand":
+                    Assert.Equal(ShipMode.Code, (await SaveDisabledAsync(boss, user.Id, false))?.Code);
                     break;
                 case "read again":
                     break;
@@ -1298,13 +1622,15 @@ public sealed class ShipFollowerTests : IDisposable
         return (int)response.StatusCode;
     }
 
-    private async Task DisableByHandAsync(User admin, int id, bool disabled)
+    private async Task DisableByHandAsync(User admin, int id, bool disabled) => Assert.Null(await SaveDisabledAsync(admin, id, disabled));
+
+    private async Task<AdminError?> SaveDisabledAsync(User admin, int id, bool disabled)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var form = UserForm.From(await db.Users.AsNoTracking().SingleAsync(u => u.Id == id, Ct));
         form.Disabled = disabled;
-        Assert.Null(await AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, scope.ServiceProvider.GetRequiredService<MailOutbox>(), new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, form, _test.Time, Ct), Ct));
+        return await AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, scope.ServiceProvider.GetRequiredService<MailOutbox>(), new CurrentUser(admin.Id, admin.Username, admin.GroupId, null), id, form, _test.Time, Ct), Ct);
     }
 
     private async Task<AdminError?> ApproveAsync(User user, ShipHeldLoss[] losses, int[]? matches = null)

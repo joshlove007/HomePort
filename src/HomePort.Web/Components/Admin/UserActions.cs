@@ -6,6 +6,8 @@ namespace HomePort.Web.Components.Admin;
 internal enum UserAction
 {
     ResetPassword,
+    Unlock,
+    Unblock,
     Sessions,
     SignOutEverywhere,
     ResetTwoFactor,
@@ -37,7 +39,9 @@ internal sealed record UserMenuFacts(
     bool HasSsoLinks,
     bool CanMakeLocal = false,
     bool FollowsShip = false,
-    bool IsAdmin = false);
+    bool IsAdmin = false,
+    bool Locked = false,
+    bool Blocked = false);
 
 /// <summary>
 /// The users table's per-person menu: labelled items instead of a row of icons, and a confirmation for everything that
@@ -68,6 +72,20 @@ internal static class UserMenu
         {
             // Opens the password dialog, which is its own confirmation.
             items.Add(new(UserAction.ResetPassword, "Reset password…", MudBlazor.Icons.Material.Outlined.Password));
+        }
+
+        // HomePort's own lock and block. While it follows SHIP, SHIP has others of its own, so these say whose they are.
+        var here = user.FollowsShip ? " in HomePort" : string.Empty;
+        if (user.CanManage && user.Locked && !user.IsSelf)
+        {
+            items.Add(new(UserAction.Unlock, $"Unlock{here}…", MudBlazor.Icons.Material.Outlined.LockOpen,
+                new($"Unlock{here}", $"Take away HomePort's lock on {name}'s account?", "Unlock")));
+        }
+
+        if (user.CanManage && user.Blocked && !user.IsSelf)
+        {
+            items.Add(new(UserAction.Unblock, $"Enable{here}…", MudBlazor.Icons.Material.Outlined.CheckCircle,
+                new($"Enable{here}", $"Let {name}'s account work in HomePort again?", "Enable")));
         }
 
         items.Add(new(UserAction.Sessions, "Sessions", MudBlazor.Icons.Material.Outlined.Devices));

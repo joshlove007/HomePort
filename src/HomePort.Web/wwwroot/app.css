@@ -2620,3 +2620,9 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   flex-wrap: wrap;
   gap: 12px;
 }
+
+/* Why an action isn't in the menu: a sentence, so it wraps. */
+.hp-menu-why {
+  max-width: 18rem;
+  white-space: normal;
+}

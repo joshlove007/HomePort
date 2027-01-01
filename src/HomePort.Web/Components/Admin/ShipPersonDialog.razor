@@ -4,7 +4,7 @@
 @* SHIP's card for one person or group, right in HomePort's list. SHIP decides what the admin may do there. *@
 <MudDialog>
     <DialogContent>
-        <DockSurfaceFrame View="Card" Title="@($"{Card.TabName}: {Name}")" Subject="@Subject" SubjectKind="@Kind" Back="@(Kind == "group" ? "groups" : "users")" />
+        <DockSurfaceFrame View="Card" Title="@Name" Subject="@Subject" SubjectKind="@Kind" Back="@(Kind == "group" ? "groups" : "users")" />
     </DialogContent>
     <DialogActions>
         @if (Edit is not null)

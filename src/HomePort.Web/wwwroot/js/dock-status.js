@@ -151,7 +151,8 @@
 
   // The sentence for a person's own account page.
   const ownStatus = (fact, tab, offered) => {
-    const parts = [`From ${tab}:`];
+    // The SHIP that HomePort follows has this same account, so it needs no name; another app's own account does.
+    const parts = tab ? [`From ${tab}:`] : [];
     if (fact.mustChange) {
       parts.push('You must change your password.');
     } else if (fact.expires instanceof Date) {
@@ -164,7 +165,7 @@
       parts.push(fact.recoveryReady ? 'Password recovery is set up.' : 'Password recovery isn\'t set up yet.');
     }
     if (offered === false) {
-      parts.push(`${tab} doesn't offer a second factor.`);
+      parts.push('A second factor can\'t be set up yet.');
     } else if (fact.mfa !== undefined) {
       parts.push(fact.mfa ? 'A second factor is on.' : 'No second factor yet.');
     }
@@ -298,7 +299,14 @@
           sources().forEach(signInPrompt);
         } else if (answer && answer.users.length > 0) {
           const own = answer.users[0];
-          note(source, own.id === self ? ownStatus(own, source.dataset.tab || 'the app', answer.mfaAvailable) : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`);
+          const text = own.id === self
+            ? ownStatus(own, source.dataset.followed === 'true' ? null : source.dataset.tab || 'the app', answer.mfaAvailable)
+            : `You're signed in to ${source.dataset.tab || 'the app'} as someone else, so its status isn't shown here.`;
+          // An earlier "Sign in" line goes in any case.
+          source.querySelector('.hp-dock-status-note')?.remove();
+          if (text) {
+            note(source, text);
+          }
         }
         continue;
       }

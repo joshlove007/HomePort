@@ -10,7 +10,17 @@ namespace HomePort.Web.Dock;
 /// <c>connect-src</c>), the endpoint, and where its sign-in is, for the "Sign in to see status" prompt.
 /// </summary>
 /// <param name="MfaFixUrl">SHIP's own settings page for its second factor, for when it says it offers none; null for another app.</param>
-public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl, string? MfaFixUrl = null);
+public sealed record DockStatusSource(string TabName, string Origin, string Url, string SignInUrl, string? MfaFixUrl = null)
+{
+    /// <summary>Whether this is the SHIP that HomePort follows, at <paramref name="followed"/>.</summary>
+    public bool IsFollowed(string? followed) => string.Equals(Origin, followed, StringComparison.Ordinal);
+
+    /// <summary>
+    /// What a list calls it. Only the SHIP that HomePort follows, at <paramref name="followed"/>, has the same accounts;
+    /// any other app has its own, so its name stays.
+    /// </summary>
+    public string Title(string? followed) => IsFollowed(followed) ? "Status" : $"Status in {TabName}";
+}
 
 internal static class DockStatus
 {
