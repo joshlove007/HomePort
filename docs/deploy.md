@@ -645,6 +645,9 @@ sudo docker compose up -d
 sudo docker logs homeport
 ```
 
+Apps behind the gate can't be reached from the moment the old container stops until the new one answers. Pull first, as
+above, so that the download isn't part of it. What happens to open connections: [gate.md](gate.md#updates-and-restarts).
+
 If you also take a newer `compose.synology.yml`: it no longer assumes a data folder, and doesn't start until
 `HOMEPORT_CONFIG` is set in `.env`. Point it at the folder you already use, or HomePort starts empty in a new one.
 `docker inspect homeport` shows the current folder under `Mounts`.

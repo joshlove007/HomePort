@@ -86,6 +86,9 @@
     }
   };
 
+  // Somebody chose a row themselves since the last key, so it stays.
+  let chosen = false;
+
   const setActive = option => {
     active?.setAttribute('aria-selected', 'false');
     active = option;
@@ -100,6 +103,8 @@
 
   const filter = () => {
     const query = fold(input.value.trim());
+    chosen = false;
+    clearPeople().forEach(row => row.remove());
     const matches = entries
       .map(entry => ({ entry, rank: score(entry, query) }))
       // Admin sub-pages (a plugin's settings, a widget's) wait for a query, so the empty list is the menu.
@@ -116,6 +121,79 @@
     empty.hidden = matches.length > 0;
     setActive(matches[0]?.entry.option ?? null);
     announceCount();
+  };
+
+  // --- People (Components/Portal/PeopleSearch.cs) --------------------------------------------------------------------
+  // For Co-Admins and up, who get the template: asked of HomePort only, after a 200 ms pause. One order for them and
+  // HomePort's own rows: pages that start with what was typed (or a word in them does), people whose name does, pages that
+  // only contain it, the other people, and last the rows that only have its letters somewhere. Docked apps' finds follow.
+  const template = palette.querySelector('template[data-hp-people]');
+  let asking = null;
+  let pause = 0;
+  let people = [];
+
+  const clearPeople = () => {
+    clearTimeout(pause);
+    asking?.abort();
+    asking = null;
+    const gone = people;
+    people = [];
+    return gone;
+  };
+
+  const showPeople = (found, query) => {
+    const sample = template.content.querySelector('li');
+    const list = palette.querySelector('[role="listbox"]');
+    const row = (person, index) => {
+      const item = sample.cloneNode(true);
+      const option = item.querySelector('a');
+      option.id = `hp-palette-person-${index}`;
+      option.href = person.href;
+      option.querySelector('.hp-palette-name').textContent = person.name;
+      option.querySelector('.hp-palette-detail').textContent = [template.dataset.hpPeopleLabel, person.detail].filter(Boolean).join(' \u00b7 ');
+      return { item, starts: person.starts };
+    };
+    const shown = [...list.children];
+    const ranks = new Map(entries.filter(entry => !entry.option.parentElement.hidden).map(entry => [entry.option.parentElement, score(entry, query)]));
+    // Nothing is added above a row that somebody chose or has the mouse on: it would move away under them. Those can be
+    // two rows, and then it's the lower one that counts.
+    const held = [chosen ? active : null, list.querySelector('[role="option"]:hover')];
+    const from = Math.max(...held.map(option => shown.indexOf(option?.parentElement))) + 1;
+    const kept = shown[from - 1];
+    const after = rank => shown.find((item, index) => index >= from && ((ranks.get(item) ?? 0) > rank || (!kept || ranks.has(kept)) && item.dataset.hpDockRow !== undefined)) ?? null;
+    const places = [after(2), after(4)];
+    const rows = found.map(row);
+    rows.forEach(({ item, starts }) => list.insertBefore(item, places[starts ? 0 : 1]));
+    people = rows.map(({ item }) => item);
+    if (!chosen) {
+      setActive(visible()[0] ?? null);
+    }
+    document.dispatchEvent(new CustomEvent('hp:paletterows'));
+  };
+
+  const findPeople = () => {
+    const query = input.value.trim();
+    if (!template || query.length < 2) {
+      return;
+    }
+    pause = setTimeout(() => {
+      const mine = new AbortController();
+      asking = mine;
+      fetch(template.dataset.hpPeople, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+        signal: mine.signal,
+      })
+        .then(response => (response.ok ? response.json() : null))
+        .then(body => {
+          if (asking === mine && body?.people?.length > 0) {
+            showPeople(body.people, fold(query));
+          }
+        })
+        .catch(() => {});
+    }, 200);
   };
 
   const isOpen = () => !palette.hidden;
@@ -189,6 +267,9 @@
       return;
     }
     palette.hidden = true;
+    // Closing can come from a click on one of them, which Blazor still has to see in its place (data-enhance-nav).
+    const gone = clearPeople();
+    setTimeout(() => gone.forEach(row => row.remove()));
     setExpanded(false);
     clearTimeout(openingAnnouncement);
     ready = false;
@@ -208,6 +289,7 @@
       return;
     }
     const index = shown.indexOf(active);
+    chosen = true;
     setActive(shown[(index + step + shown.length) % shown.length]);
   };
 
@@ -217,6 +299,7 @@
   input.addEventListener('input', () => {
     filter();
     announce();
+    findPeople();
   });
   document.addEventListener('hp:paletterows', () => {
     const shown = visible();
@@ -274,6 +357,7 @@
   palette.addEventListener('mousemove', event => {
     const option = event.target instanceof Element ? event.target.closest('[role="option"]') : null;
     if (option && option !== active) {
+      chosen = true;
       setActive(option);
     }
   });

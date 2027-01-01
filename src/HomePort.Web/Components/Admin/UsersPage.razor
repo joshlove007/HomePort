@@ -334,6 +334,15 @@
         public override int GetHashCode() => User.Id;
     }
 
+    /// <summary>Opens that person over the list (<c>/admin/users?person=12</c>), for a hit in Ctrl+K (<see cref="Portal.PeopleSearch"/>).</summary>
+    [SupplyParameterFromQuery(Name = "person")]
+    public string? PersonQuery { get; set; }
+
+    // The person to open, once the address is the list's own again, so the same person can be picked again later. The
+    // dialogs here close when the address changes (CloseOnNavigation: by itself only another page closes them).
+    private string? _pendingPerson;
+    private Func<bool> _pendingIsNewest = () => false;
+
     private protected List<UserRow> _rows = [];
     private List<Group> _groups = [];
     private bool _gravatar;
@@ -351,14 +360,16 @@
 
     private Dictionary<int, ShipEnable> _enables = [];
 
+    // How many API tokens somebody has that haven't ended, and whom SHIP disabled: what disabling and enabling end.
+    private Dictionary<int, int> _tokens = [];
+    private HashSet<int> _disabledByShip = [];
+
     // SHIP's own pages and card, for people SHIP called an admin. SHIP checks them again whatever shows here.
     private const int MostShown = 50;
     private ShipDock? _ship;
     private ShipAccess _access = ShipAccess.None;
     private bool _shipAdmin => _access.SeesButtons;
 
-    // Counts the clicks on a person: only the newest may open the window.
-    private int _opening;
     private List<ShipPersonRow> _withoutAccount = [];
     private ShipChecking? _checking;
     private protected ShipCardWindow? _card;
@@ -419,6 +430,10 @@
         // Nobody gets in with SHIP while the page says why not.
         var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
         _enables = await ReadAsync(db => ShipFollower.EnablesAsync(db, Time, CancellationToken.None));
+        var now = Time.GetUtcNow().UtcDateTime;
+        _tokens = await ReadAsync(db => db.ApiTokens.AsNoTracking().Where(t => t.Revoked == null && t.Expires > now).GroupBy(t => t.UserId)
+            .Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(t => t.Key, t => t.Count));
+        _disabledByShip = await ReadAsync(db => db.ShipAccounts.AsNoTracking().Where(a => a.BlockedReason != null).Select(a => a.UserId).ToHashSetAsync());
         var people = await LoadShipAsync(scope.ServiceProvider, loaded.Users);
         _groups = loaded.Groups;
         _gravatar = loaded.Gravatar;
@@ -447,7 +462,8 @@
                 IsAdmin: user.GroupId <= GroupLevels.CoAdmin,
                 Locked: user.Locked,
                 // Only where the save would do it too.
-                Blocked: user.Disabled && _enables.GetValueOrDefault(user.Id)?.Why is null);
+                Blocked: user.Disabled && _enables.GetValueOrDefault(user.Id)?.Why is null,
+                TokensEnablingRevokes: _disabledByShip.Contains(user.Id) ? 0 : _tokens.GetValueOrDefault(user.Id));
             var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
             if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
             {
@@ -460,6 +476,78 @@
             return new UserRow(user, GroupName(user.GroupId), methods, lastActive, facts, UserMenu.For(facts), people.GetValueOrDefault(user.Id));
         })];
     }
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        if (PersonQuery is { } person && person != _pendingPerson)
+        {
+            (_pendingPerson, _pendingIsNewest) = (person, Pick());
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (_pendingPerson is not { } wanted || _groups.Count == 0)
+        {
+            return;
+        }
+
+        if (PersonQuery is not null)
+        {
+            if (_leavingAddress != wanted)
+            {
+                _leavingAddress = wanted;
+                Navigation.NavigateTo("/admin/users", replace: true);
+            }
+
+            return;
+        }
+
+        var isNewest = _pendingIsNewest;
+        (_pendingPerson, _leavingAddress) = (null, null);
+        if (!isNewest())
+        {
+            return;
+        }
+
+        // SHIP's window isn't one of MudBlazor's, so the address changing doesn't close it.
+        if (_card is { } card)
+        {
+            await card.LeaveAsync();
+        }
+
+        // Anything can stand in an address: text that isn't an id is nobody, like an id that nobody has.
+        var id = QueryNumber.Read(wanted);
+        if (id is not null)
+        {
+            if (!await MayOpenAsync())
+            {
+                return;
+            }
+
+            // Added, changed or deleted since this list was read.
+            await LoadAsync();
+            StateHasChanged();
+        }
+
+        if (!isNewest())
+        {
+            return;
+        }
+
+        if (_rows.FirstOrDefault(r => r.User.Id == id) is { } row)
+        {
+            await OpenAsync(row);
+        }
+        else
+        {
+            Snackbar.Add("That person isn't in this list.", Severity.Info);
+        }
+    }
+
+    private string? _leavingAddress;
 
     // Who each account is in SHIP, by the id SHIP has for them. Someone who is gone there has no page to open. SHIP's list
     // is only read for whoever may see it (ShipAccess).
@@ -522,10 +610,10 @@
     private protected async Task OpenShipAsync(UserRow row)
     {
         var id = row.Ship!.Id;
-        var opening = ++_opening;
+        var isNewest = Pick();
         var groups = await ShipGroupsOfAsync(id);
         // Somebody else was clicked since, or the window was closed.
-        if (opening != _opening)
+        if (!isNewest())
         {
             return;
         }
@@ -541,11 +629,11 @@
     }
 
     /// <summary>
-    /// Somebody's groups in SHIP, or null for a caller who may no longer see them: as the database says now, since this page
-    /// may have been open for a while.
+    /// Somebody's groups in SHIP, or null for a caller who may no longer see them or has another level than this page was
+    /// opened with: as the database says now, since it may have been open for a while.
     /// </summary>
     private protected virtual Task<List<string>?> ShipGroupsOfAsync(Guid id) => ReadAsync(async db =>
-        await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null ||
+        await SessionRevalidation.FindAsOpenedAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null ||
         !(await Roles.AccessAsync(db, Caller.Id, CancellationToken.None)).SeesButtons
             ? null
             : await db.ShipGroups.AsNoTracking()
@@ -554,7 +642,8 @@
 
     private protected async Task CardClosedAsync(string about)
     {
-        _opening++;
+        // What's still on its way was clicked before.
+        _ = Pick();
         if (_checking is null)
         {
             return;
@@ -588,13 +677,11 @@
     private void ClearFilters() => (_search, _groupFilter) = (null, AllGroups);
 
     // A row opens its person: the edit dialog, or their sessions when the caller may only look.
-    private async Task OpenAsync(TableRowClickEventArgs<UserRow> click)
-    {
-        if (click.Item is not { } row)
-        {
-            return;
-        }
+    private protected Task OpenAsync(TableRowClickEventArgs<UserRow> click) => click.Item is { } row ? OpenAsync(row) : Task.CompletedTask;
 
+    // Both windows check first that the caller's level is still the one this page was opened with.
+    private async Task OpenAsync(UserRow row)
+    {
         if (EditInShip(row) is not null && _ship?.UserCard is not null)
         {
             await OpenShipAsync(row);
@@ -605,6 +692,7 @@
         }
         else
         {
+            _ = Pick();
             Navigation.NavigateTo(SessionsPath(row.User));
         }
     }
@@ -614,14 +702,19 @@
     // A menu stays open until its item's handler returns, so close it before asking anything.
     private async Task PickAsync(UserRow row, UserMenuItem item)
     {
+        var isNewest = Pick();
         await CloseMenuAsync(row);
-        await RunAsync(row.User, item);
+        if (await MayOpenAsync() && isNewest())
+        {
+            await RunAsync(row.User, item);
+        }
     }
 
     private async Task PickShipAsync(UserRow row)
     {
+        var isNewest = Pick();
         await CloseMenuAsync(row);
-        if (_ship?.UserCard is not null)
+        if (isNewest() && _ship?.UserCard is not null)
         {
             await OpenShipAsync(row);
         }
@@ -629,8 +722,12 @@
 
     private async Task PickDetailsAsync(UserRow row)
     {
+        var isNewest = Pick();
         await CloseMenuAsync(row);
-        await EditAsync(row.User);
+        if (isNewest())
+        {
+            await EditAsync(row.User);
+        }
     }
 
     private async Task CloseMenuAsync(UserRow row)
@@ -659,16 +756,34 @@
 
     private async Task AddAsync()
     {
+        var isNewest = Pick();
+        if (!await MayOpenAsync() || !isNewest())
+        {
+            return;
+        }
+
         var defaultGroup = _groups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User;
         await OpenDialogAsync(null, new UserForm { GroupId = defaultGroup }, new Dictionary<string, string>());
     }
 
     // Fields a directory or single sign-on provider manages show read-only, with where they come from.
-    private async Task EditAsync(User user)
+    private protected async Task EditAsync(User user)
     {
-        var managed = await ReadAsync(db => UserIdentity.ManagedFieldsAsync(db, user.Id, CancellationToken.None));
-        await OpenDialogAsync(user, UserForm.From(user), managed.ToDictionary(m => m.Key.ToString(), m => m.Value.SourceLabel));
+        var isNewest = Pick();
+        if (!await MayOpenAsync())
+        {
+            return;
+        }
+
+        var managed = await ManagedFieldsOfAsync(user.Id);
+        if (isNewest())
+        {
+            await OpenDialogAsync(user, UserForm.From(user), managed);
+        }
     }
+
+    private protected virtual Task<Dictionary<string, string>> ManagedFieldsOfAsync(int id) => ReadAsync(async db =>
+        (await UserIdentity.ManagedFieldsAsync(db, id, CancellationToken.None)).ToDictionary(m => m.Key.ToString(), m => m.Value.SourceLabel));
 
     private async Task OpenDialogAsync(User? user, UserForm form, IReadOnlyDictionary<string, string> managed)
     {
@@ -685,10 +800,12 @@
             { d => d.ShipLocked, user is not null && ShipRow(user) is { Ship.Locked: true } },
             { d => d.ShipUnlock, user is not null && ShipRow(user) is { } inShip ? EditInShip(inShip) : null },
             { d => d.NoEnable, user is null ? null : _enables.GetValueOrDefault(user.Id)?.Why },
+            { d => d.Tokens, user is null ? 0 : _tokens.GetValueOrDefault(user.Id) },
+            { d => d.DisabledByShip, user is not null && _disabledByShip.Contains(user.Id) },
             { d => d.DirectoryObjectId, user?.DirectoryObjectId },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };
-        await Dialogs.ShowAsync<UserDialog>(user is null ? "Add user" : $"Edit {user.Username}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        await Dialogs.ShowAsync<UserDialog>(user is null ? "Add user" : $"Edit {user.Username}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnNavigation = true });
     }
 
     private Task<AdminError?> CreateAsync(UserForm form) =>
@@ -706,11 +823,17 @@
 
     private async Task ResetPasswordAsync(User user)
     {
+        var isNewest = Pick();
         List<LinkedSignIn> linked;
         await using (var scope = Scopes.CreateAsyncScope())
         {
             linked = await LinkedSignIns.AfterPasswordAsync(
                 scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(), user.Id, CancellationToken.None);
+        }
+
+        if (!isNewest())
+        {
+            return;
         }
 
         var self = user.Id == Caller.Id;
@@ -722,7 +845,7 @@
             { d => d.RemoveElsewhere, self ? "Unlink your own under Account > Security." : "An Admin can remove them." },
             { d => d.Save, async password => await SetPasswordAsync(user.Id, password) is null },
         };
-        await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnNavigation = true });
     }
 
     private Task<AdminError?> SetPasswordAsync(int id, string password) =>

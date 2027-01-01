@@ -1,5 +1,7 @@
 @* Asks before something that also asks the person to confirm it's them (ConfirmBox, on top of this one when it's needed).
-   Stays open when it didn't work. *@
+   Stays open when it didn't work. A link to something else on the same page closes it too, but not while it's working. *@
+@implements IDisposable
+@inject NavigationManager Navigation
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
@@ -42,9 +44,27 @@
 
     private bool _saving;
 
-    private async Task SaveAsync()
+    // The page went on to something else while this was working, so afterwards there's nothing to come back to.
+    private bool _moved;
+
+    protected override void OnInitialized() => Navigation.LocationChanged += MovedAsync;
+
+    public void Dispose() => Navigation.LocationChanged -= MovedAsync;
+
+    // Not the CloseOnNavigation option, which doesn't know that it's working.
+    private async void MovedAsync(object? sender, LocationChangedEventArgs e) => await InvokeAsync(() =>
+    {
+        _moved = true;
+        if (!_saving)
+        {
+            Dialog.Cancel();
+        }
+    });
+
+    internal async Task SaveAsync()
     {
         _saving = true;
+        _moved = false;
         // Some of it takes a while (an import): closing the dialog mustn't look like it stopped.
         await Dialog.SetOptionsAsync(Dialog.Options with { CloseOnEscapeKey = false });
         try
@@ -52,6 +72,10 @@
             if (await Save())
             {
                 Dialog.Close(DialogResult.Ok(true));
+            }
+            else if (_moved)
+            {
+                Dialog.Cancel();
             }
             else
             {

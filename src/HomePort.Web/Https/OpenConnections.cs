@@ -14,6 +14,7 @@ namespace HomePort.Web.Https;
 internal sealed class OpenConnections
 {
     private readonly ConcurrentDictionary<Connection, bool> _open = new();
+    private readonly TaskCompletionSource _leave = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile Doors _doors = new(_ => false);
 
     // Which ports are closed. Another one for each change to https.
@@ -31,7 +32,7 @@ internal sealed class OpenConnections
 
         public Doors Doors { get; } = doors;
 
-        public void End() => context.Abort(new ConnectionAbortedException("HomePort doesn't answer here any more."));
+        public void End(string why) => context.Abort(new ConnectionAbortedException(why));
 
         public void Begin(bool isHttp2)
         {
@@ -84,7 +85,11 @@ internal sealed class OpenConnections
             }
 
             context.Features.Set(connection);
-            await next(context);
+            var serving = next(context);
+            if (await Task.WhenAny(serving, _leave.Task) == serving)
+            {
+                await serving;
+            }
         }
         finally
         {
@@ -133,7 +138,7 @@ internal sealed class OpenConnections
         {
             if (isClosed(connection.Local))
             {
-                connection.End();
+                connection.End("HomePort doesn't answer here any more.");
             }
             else
             {
@@ -141,6 +146,17 @@ internal sealed class OpenConnections
             }
         }
     }
+
+    /// <summary>HomePort is stopping (<see cref="Hosting.QuickStop"/>): cuts every connection that's still open. Returns how many.</summary>
+    public int EndAll()
+    {
+        var open = _open.Keys.ToList();
+        open.ForEach(connection => connection.End("HomePort is stopping."));
+        return open.Count;
+    }
+
+    /// <summary>HomePort is stopping: doesn't wait any longer for requests that go on without their connection.</summary>
+    public void Leave() => _leave.TrySetResult();
 
     /// <summary>Whether a request came over a connection made after the latest change, where HomePort still answers.</summary>
     public bool IsNew(HttpContext http) =>
