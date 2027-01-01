@@ -1169,7 +1169,8 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   the app was paired reloads once on the CSP violation to get its own. Arriving in place at a plan or logbook page also
   loads it again (`dock-status.js`), so it gets its stricter policy, and leaving the user list drops what was read.
   `dock-status.js` (loaded on admin pages and the Security page) fetches `?ids=` (100 a request, `credentials:
-  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type, draws chips and filters with
+  'include'`, `Dock-Request: 1`) or `?ids=self`, drops any object with a wrong type (an app that answers
+  `mfaAvailable: false`, contract C12, gets one warning with a link to SHIP's Authenticator app settings in place of every "No MFA"), draws chips and filters with
   `textContent`, shows `self` only when its id is the person's, and shows the sign-in prompt on 401, reading again on
   focus. Nothing it reads reaches the server (the Users page is server-interactive, but the cells are plain DOM the
   circuit never reads). Tested in Node by `dock-status.test.mjs`.
