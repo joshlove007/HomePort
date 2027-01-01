@@ -330,13 +330,14 @@ public sealed class OidcSignInTests : IDisposable
     public async Task Provider_errors_are_explained()
     {
         await _test.ConfigureAsync();
-        _test.Idp.TokenError = (HttpStatusCode.Unauthorized, """{"error":"invalid_client","error_description":"AADSTS7000222: The provided client secret keys are expired.","error_codes":[7000222]}""");
-        var expired = await FailedSignInAsync();
+        _test.Idp.TokenError = (HttpStatusCode.Unauthorized, """{"error":"invalid_client","error_description":"The secret is wrong."}""");
+        var rejected = await FailedSignInAsync();
 
+        await _test.ConfigureAsync("entra");
         using var client = _test.Client();
-        var authorizeUrl = await OidcTestApp.StartAsync(client);
+        var authorizeUrl = await OidcTestApp.StartAsync(client, "entra");
         var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
-        using var consent = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?state={state}&error=invalid_client&error_description=AADSTS65001%3A+The+user+or+administrator+has+not+consented", UriKind.Relative), Ct);
+        using var consent = await client.GetAsync(new Uri($"/api/v2/oidc/entra/callback?state={state}&error=invalid_client&error_description=AADSTS65001%3A+The+user+or+administrator+has+not+consented", UriKind.Relative), Ct);
         var consentHtml = await consent.Content.ReadAsStringAsync(Ct);
 
         // Without this browser's state the provider's text isn't repeated, so a crafted link can't put words on the page.
@@ -344,7 +345,7 @@ public sealed class OidcSignInTests : IDisposable
         using var crafted = await other.GetAsync(new Uri("/api/v2/oidc/keycloak/callback?error=x&error_description=Call+555-0100+for+help", UriKind.Relative), Ct);
         var craftedHtml = await crafted.Content.ReadAsStringAsync(Ct);
 
-        Assert.Contains("client secret has expired", expired, StringComparison.Ordinal);
+        Assert.Contains("client ID or secret", rejected, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, consent.StatusCode);
         Assert.Contains("needs consent", consentHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("555-0100", craftedHtml, StringComparison.Ordinal);
