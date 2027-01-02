@@ -27,18 +27,21 @@ public abstract class ReadableWhenDamaged : CheckedSettings
     [JsonIgnore]
     public bool Damaged { get; private set; }
 
+    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
+
     /// <summary>Sets what can't be known to what lets in less and asks for more. The defaults are often the looser ones.</summary>
     protected virtual void BeStrict()
     {
     }
 
     /// <summary>
-    /// For the page that repairs them, which starts from what could still be read: what's in there but isn't a value HomePort knows,
-    /// or only makes sense with something that's lost, becomes strict too.
+    /// For the page that repairs them, which starts from what could still be read and has <see cref="BeStrict"/>'s for the rest: what
+    /// isn't a value HomePort knows, or only makes sense with something that's missing, becomes strict too.
     /// </summary>
-    /// <param name="read">The fields that are stored and can be read.</param>
-    /// <param name="lost">Those that are stored and can't; they have what <see cref="BeStrict"/> gives.</param>
-    protected virtual void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    /// <param name="missing">The fields that aren't stored or can't be read.</param>
+    protected virtual void StayStrict(IReadOnlySet<string> missing)
     {
     }
 
@@ -48,10 +51,10 @@ public abstract class ReadableWhenDamaged : CheckedSettings
         BeStrict();
     }
 
-    internal void PutTogether(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    internal void PutTogether(IReadOnlySet<string> missing)
     {
         Damaged = true;
-        StayStrict(read, lost);
+        StayStrict(missing);
     }
 }
 

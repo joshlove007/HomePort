@@ -70,47 +70,54 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
 
     private static ReadableWhenDamaged PutTogether(string json, ReadableWhenDamaged strict)
     {
-        JsonObject kept = [];
-        var (read, lost) = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        var type = Whole.GetTypeInfo(strict.GetType());
         try
         {
             using var document = JsonDocument.Parse(json);
-            if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.EnumerateObject().Any())
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return strict;
             }
 
-            foreach (var field in document.RootElement.EnumerateObject())
-            {
-                var property = PropertyOf(type, field.Name);
-                var name = property?.Name ?? field.Name;
-                if (property is not null && !CanBeRead(field.Value, property, type.Type))
-                {
-                    kept.Remove(name);
-                    read.Remove(name);
-                    lost.Add(name);
-                    continue;
-                }
-
-                kept[name] = JsonSerializer.SerializeToNode(field.Value);
-                read.Add(name);
-                lost.Remove(name);
-            }
+            var type = Whole.GetTypeInfo(strict.GetType());
+            var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var settings = (ReadableWhenDamaged)Filled(document.RootElement, JsonSerializer.SerializeToNode(strict, type)!.AsObject(), type, missing).Deserialize(type)!;
+            settings.PutTogether(missing);
+            return settings;
         }
         catch (JsonException)
         {
             return strict;
         }
+    }
 
-        var settings = (ReadableWhenDamaged)kept.Deserialize(type)!;
-        foreach (var property in type.Properties.Where(p => lost.Contains(p.Name)))
+    // What can be read of stored, also fields the class doesn't have, and strict's for every other field. One that isn't there is as
+    // unknown as one that can't be read: its default may allow more.
+    private static JsonObject Filled(JsonElement stored, JsonObject strict, JsonTypeInfo type, HashSet<string>? missing = null)
+    {
+        JsonObject filled = [];
+        foreach (var field in stored.EnumerateObject())
         {
-            property.Set?.Invoke(settings, property.Get?.Invoke(strict));
+            var property = PropertyOf(type, field.Name);
+            var name = property?.Name ?? field.Name;
+            if (property is not null && !CanBeRead(field.Value, property, type.Type))
+            {
+                filled.Remove(name);
+                continue;
+            }
+
+            filled[name] = property is not null && field.Value.ValueKind == JsonValueKind.Object && strict[name] is JsonObject inner &&
+                Whole.GetTypeInfo(property.PropertyType) is { Kind: JsonTypeInfoKind.Object } nested
+                    ? Filled(field.Value, inner, nested)
+                    : JsonSerializer.SerializeToNode(field.Value);
         }
 
-        settings.PutTogether(read, lost);
-        return settings;
+        foreach (var property in type.Properties.Where(p => p is { IsExtensionData: false, Get: not null, Set: not null } && !filled.ContainsKey(p.Name)))
+        {
+            filled[property.Name] = strict[property.Name]?.DeepClone();
+            missing?.Add(property.Name);
+        }
+
+        return filled;
     }
 
     // On its own, so one bad field doesn't take the others along.

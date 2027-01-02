@@ -160,7 +160,8 @@ public sealed class DamagedSettingsTests : IDisposable
             Assert.All(Enum.GetValues<ConfirmGroup>(), group => Assert.Equal(ConfirmChoice.EveryTime, stepUp.ChoiceFor(group)));
             var portal = await store.GetAsync<PortalSettings>(PortalSettings.Section, Ct);
             var compatible = FramePolicy.For(new Tab { Name = "app", IframeSecurity = IframeSecurity.Compatible }, portal);
-            Assert.Equal((FramePolicy.Strict.Sandbox, FramePolicy.Strict.Allow, true), (compatible.Sandbox, compatible.Allow, portal.LimitsFrameSources));
+            Assert.Equal((FramePolicy.Strict, true), (compatible, portal.LimitsFrameSources));
+            Assert.Contains("clipboard-write 'none'", compatible.AllowAttribute, StringComparison.Ordinal);
             Assert.Equal(FramePolicy.Recommended, FramePolicy.For(new Tab { Name = "app" }, portal));
             Assert.Equal(LdapSettings.External, (await store.GetAsync<LdapSettings>(LdapSettings.Section, Ct)).Mode);
 

@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using HomePort.Data;
 
 namespace HomePort.Web.Auth;
@@ -97,10 +95,6 @@ internal sealed class SigninSettings : ReadableWhenDamaged
     /// <c>sonarr.example.com</c> or <c>*.example.com</c>. HomePort's own host is always allowed.
     /// </summary>
     public List<string> ReturnHosts { get; set; } = [];
-
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
 
     public TimeSpan RememberedLifetime => TimeSpan.FromDays(Math.Clamp(RememberMeDays, 1, 365));
 

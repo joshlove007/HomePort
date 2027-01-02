@@ -2791,7 +2791,8 @@ public sealed class OrganizrImportTests
         {
             var row = await db.Settings.SingleAsync(s => s.Name == "ldap", Cancel);
             var json = JsonNode.Parse(row.Json)!.AsObject();
-            json["verifyCertificate"] = false;
+            // The page always saves both.
+            (json["mode"], json["verifyCertificate"]) = ("internal", false);
             row.Json = json.ToJsonString();
             await db.SaveChangesAsync(Cancel);
         });

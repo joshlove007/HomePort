@@ -63,7 +63,16 @@ internal sealed class OidcSettings : ReadableWhenDamaged
         return true;
     }
 
-    protected override void BeStrict() => (AutoCreateUsers, LinkExistingUsers) = (false, false);
+    protected override void BeStrict() => (AutoCreateUsers, LinkExistingUsers, GroupMappingMode) = (false, false, ModeLowest);
+
+    protected override void StayStrict(IReadOnlySet<string> missing)
+    {
+        // Nobody knows then which group people should get.
+        if (missing.Contains(nameof(DefaultGroupId)) || missing.Contains(nameof(GroupMappings)))
+        {
+            (AutoCreateUsers, UpdateGroupsOnLogin) = (false, false);
+        }
+    }
 }
 
 /// <summary>One provider's settings, section <c>oidc.&lt;provider&gt;</c> (<c>oidc.entra</c>, <c>oidc.synology</c>, ...).</summary>
@@ -214,15 +223,15 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
 
     protected override void BeStrict() => (TwoFactor, TrustProviderTwoFactor) = (TwoFactorEveryone, false);
 
-    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    protected override void StayStrict(IReadOnlySet<string> missing)
     {
-        if (!KnowsTwoFactor || lost.Contains(nameof(TwoFactor)))
+        if (!KnowsTwoFactor || missing.Contains(nameof(TwoFactor)))
         {
             BeStrict();
         }
 
-        // No pinned keys means any key, and nobody can tell which ones were there.
-        Enabled &= !lost.Contains(nameof(PinnedKeys));
+        // No pinned keys means any key and no groups means the ones for all providers, and nobody can tell which were there.
+        Enabled &= !missing.Contains(nameof(PinnedKeys)) && !missing.Contains(nameof(GroupMappings));
     }
 
     [JsonIgnore]

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 
@@ -61,10 +60,6 @@ internal sealed class SelfServiceSettings : ReadableWhenDamaged
     /// </summary>
     public int PasswordExpiryNoticeDays { get; set; } = DefaultExpiryNoticeDays;
 
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
-
     [JsonIgnore]
     public bool RegistrationOn => Registration is RegistrationOpen or RegistrationPassword;
 
@@ -74,10 +69,10 @@ internal sealed class SelfServiceSettings : ReadableWhenDamaged
     protected override void BeStrict() =>
         RecoveryEnabled = false;
 
-    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    protected override void StayStrict(IReadOnlySet<string> missing)
     {
         // Without the group it was for, new people would join the default one.
-        if (!RegistrationOn || lost.Contains(nameof(RegistrationGroupId)))
+        if (!RegistrationOn || missing.Contains(nameof(RegistrationGroupId)))
         {
             Registration = RegistrationOff;
         }

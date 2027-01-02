@@ -264,9 +264,6 @@ internal sealed class ConfigPlan
         return value.DeepClone();
     }
 
-    private static IEnumerable<Type> CheckedTypes(string section) =>
-        section.StartsWith(OidcSettings.Section + ".", StringComparison.Ordinal) ? [typeof(OidcProviderSettings)] : Backups.SettingsCheck.KnownSections[section];
-
     /// <summary>
     /// Writes the planned changes that differ from what HomePort runs with now (inside the caller's transaction), so a
     /// row is only rewritten when its value really changes. A secret that's sent, not masked, always is. Returns an error when the uuid was changed.
@@ -403,7 +400,7 @@ internal sealed class ConfigPlan
         // A few keys written over settings that can't be read would pass for all of them, and a secret belongs to the rest of
         // its section. Their page saves them whole. Clearing a secret that isn't there is no change.
         var written = secretChanges.Where(s => s.Value.Length > 0 || storedSecrets.Contains(s.Name)).Select(s => SettingsMap.SectionOfSecret(s.Name));
-        if (touched.Concat(written).Any(name => rows.TryGetValue(name, out var row) && CheckedTypes(name).Any(type => SettingsStore.IsDamaged(row.Json, type))))
+        if (touched.Concat(written).Any(name => rows.TryGetValue(name, out var row) && !Backups.SettingsCheck.CanBeRead(name, row.Json)))
         {
             return AdminWrite.Damaged;
         }

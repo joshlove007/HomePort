@@ -129,7 +129,8 @@ Restoring one takes three steps on the page and a restart:
    settings sections are valid JSON and that every known section fits the class HomePort reads it as (the settings
    classes' `Section` constants; one that doesn't, like `gate` with `"proxyEnabled": "bad"`, or that has `null` where
    the class always has a value (a string, a list, a list entry or a nested object, like `"lanNetworks": [null]` or
-   `mail` with `"host": null`), would stop HomePort or a feature after the restore, so the
+   `sso.jellyfin` with `"url": null`; the sign-in settings, email and the portal read a `null` text as empty, so there
+   only one that decides something counts), would stop HomePort or a feature after the restore, so the
    rehearsal names it and where, and staging checks it again), clears the sign-in tables and recovery codes the way
    the restore will (triggers dropped first), and checks that every stored secret (and the Entra certificate, which has
    to be a PKCS#12 file with an RSA private key) can be read, with this

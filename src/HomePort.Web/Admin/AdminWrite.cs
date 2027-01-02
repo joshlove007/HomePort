@@ -9,7 +9,7 @@ internal static class AdminWrite
 {
     /// <summary>Instead of changing a bit of settings that can't be read (<see cref="SettingsStore.SaveAsync"/>).</summary>
     public static AdminError Damaged { get; } = new(StatusCodes.Status409Conflict,
-        "Not saved: the settings this belongs to can't be read right now. An Admin has to repair them first: open their own page, check everything and save it.",
+        "Not saved: the settings this belongs to can't be read right now. An Admin has to repair them first: open their own page, check everything and save it, or restore a backup.",
         Code: "settings.unreadable");
 
     /// <summary>

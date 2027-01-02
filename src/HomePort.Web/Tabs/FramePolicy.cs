@@ -95,9 +95,10 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
         }
     }
 
-    /// <summary>The attributes for <paramref name="tab"/>; <paramref name="portal"/> gives Compatible's.</summary>
+    /// <summary>The attributes for <paramref name="tab"/>; <paramref name="portal"/> gives Compatible's, which is Strict while the portal's settings can't be read.</summary>
     public static FramePolicy For(Tab tab, PortalSettings portal) => tab.IframeSecurity switch
     {
+        IframeSecurity.Compatible when portal.Damaged => Strict,
         IframeSecurity.Compatible => new(
             portal.SandboxAttribute(),
             Join(portal.AllowedFeatures().Except(MediaFeatures), "; "),

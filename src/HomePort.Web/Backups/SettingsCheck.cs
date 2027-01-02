@@ -25,19 +25,26 @@ internal static class SettingsCheck
     internal static IEnumerable<Type> TypesOf(string section) =>
         section.StartsWith(OidcSettings.Section + ".", StringComparison.Ordinal) ? [typeof(OidcProviderSettings)] : Known.Value[section];
 
-    /// <summary>Whether HomePort can read <paramref name="json"/>, stored as <paramref name="section"/>.</summary>
+    /// <summary>
+    /// Whether HomePort can read <paramref name="json"/>, stored as <paramref name="section"/>. The import and the config API write
+    /// over nothing else. A text that's <c>null</c> counts as empty here: a field that's cleared can save one.
+    /// </summary>
     public static bool CanBeRead(string section, string json)
     {
         try
         {
             using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object && !TypesOf(section).Any(type => SettingsStore.IsDamaged(json, type));
+            return document.RootElement.ValueKind == JsonValueKind.Object && TypesOf(section).All(type =>
+                IsChecked(type) ? !SettingsStore.IsDamaged(json, type) : SettingsStore.Deserialize(json, type) is { } value && MissingValue(value, type.Name, 0, nullTexts: true) is null);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
         {
             return false;
         }
     }
+
+    // Their own rules say what has to be there, and read a null text as empty.
+    private static bool IsChecked(Type type) => type.IsSubclassOf(typeof(CheckedSettings));
 
     /// <summary>One line per section that doesn't fit its type, naming the section and the type, never the values.</summary>
     public static List<string> Problems(string databasePath)
@@ -76,7 +83,7 @@ internal static class SettingsCheck
                 continue;
             }
 
-            foreach (var type in Known.Value[name])
+            foreach (var type in TypesOf(name).Where(type => !IsChecked(type)))
             {
                 string? missing;
                 try
@@ -102,7 +109,7 @@ internal static class SettingsCheck
 
     // A null where the class says there's always a value (a list, a list entry, a nested settings object): JSON's null
     // gets past the deserializer, and the code reading the section would throw later. Returns the path to it, or null.
-    private static string? MissingValue(object value, string path, int depth)
+    private static string? MissingValue(object value, string path, int depth, bool nullTexts = false)
     {
         if (depth > 8)
         {
@@ -129,7 +136,7 @@ internal static class SettingsCheck
             // break the code that reads it. A property the class leaves null by default isn't one it relies on.
             if (item is null)
             {
-                if (info.ReadState == NullabilityState.NotNull && DefaultOf(value.GetType(), property) is not null)
+                if (info.ReadState == NullabilityState.NotNull && !(nullTexts && property.PropertyType == typeof(string)) && DefaultOf(value.GetType(), property) is not null)
                 {
                     return at;
                 }
@@ -160,7 +167,7 @@ internal static class SettingsCheck
                     }
                 }
             }
-            else if (IsSettingsObject(item.GetType()) && MissingValue(item, at, depth + 1) is { } nested)
+            else if (IsSettingsObject(item.GetType()) && MissingValue(item, at, depth + 1, nullTexts) is { } nested)
             {
                 return nested;
             }
@@ -170,7 +177,7 @@ internal static class SettingsCheck
 
         string? Check(object? element, NullabilityInfo? elementInfo, string elementPath) =>
             element is null ? (elementInfo?.ReadState == NullabilityState.NotNull ? elementPath : null)
-            : IsSettingsObject(element.GetType()) ? MissingValue(element, elementPath, depth + 1)
+            : IsSettingsObject(element.GetType()) ? MissingValue(element, elementPath, depth + 1, nullTexts)
             : null;
     }
 

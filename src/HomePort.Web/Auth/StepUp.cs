@@ -76,6 +76,7 @@ internal sealed class StepUpSettings : ReadableWhenDamaged
             Hours = (int)(Ask == other.Ask ? TimeSpan.FromHours(Math.Min(Window().TotalHours, other.Window().TotalHours)) : (Ask ? this : other).Window()).TotalHours,
             Required = Required || other.Required,
             AcceptSso = AcceptSso && other.AcceptSso,
+            Other = Other,
         };
         foreach (var group in Enum.GetValues<ConfirmGroup>())
         {
@@ -85,7 +86,7 @@ internal sealed class StepUpSettings : ReadableWhenDamaged
         return both;
     }
 
-    public StepUpSettings Copy() => new() { Ask = Ask, Hours = (int)Window().TotalHours, Groups = new(Groups ?? []), Required = Required, AcceptSso = AcceptSso };
+    public StepUpSettings Copy() => new() { Ask = Ask, Hours = (int)Window().TotalHours, Groups = new(Groups ?? []), Required = Required, AcceptSso = AcceptSso, Other = Other };
 
     public bool Same(StepUpSettings other) =>
         Ask == other.Ask && Window() == other.Window() && Required == other.Required && AcceptSso == other.AcceptSso &&
@@ -97,7 +98,7 @@ internal sealed class StepUpSettings : ReadableWhenDamaged
 
     private static bool IsChoice(string name) => Enum.TryParse<ConfirmChoice>(name, out var choice) && Enum.IsDefined(choice);
 
-    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost) =>
+    protected override void StayStrict(IReadOnlySet<string> missing) =>
         Groups = Groups.ToDictionary(group => group.Key, group => IsChoice(group.Value) ? group.Value : nameof(ConfirmChoice.EveryTime));
 
     protected override void BeStrict() =>

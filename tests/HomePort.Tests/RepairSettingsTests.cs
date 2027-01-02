@@ -258,6 +258,7 @@ public sealed class RepairSettingsTests : IDisposable
     [Theory]
     [InlineData("{", "allow-scripts allow-same-origin allow-forms")]
     [InlineData("""{"sandbox":"allow-scripts","frameSources":null,"newer":1}""", "allow-scripts")]
+    [InlineData("""{"frameSources":null,"title":"Home","autoExpandNavBar":false}""", "allow-scripts allow-same-origin allow-forms")]
     public async Task Repairing_the_portal_settings_keeps_the_frame_limits(string json, string sandbox)
     {
         var caller = await AdminAsync();
@@ -267,6 +268,11 @@ public sealed class RepairSettingsTests : IDisposable
             PortalSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), FormSnapshot.Copy(shown), Ct)));
         var saved = await ReadAsync<PortalSettings>(PortalSettings.Section);
         Assert.Equal((false, sandbox, true), (saved.Damaged, saved.Sandbox, saved.LimitsFrameSources));
+        if (json.Contains("title", StringComparison.Ordinal))
+        {
+            var stored = JsonNode.Parse(await JsonAsync(PortalSettings.Section))!;
+            Assert.Equal(("Home", false), ((string?)stored["title"], (bool?)stored["autoExpandNavBar"]));
+        }
     }
 
     [Fact]
@@ -275,7 +281,7 @@ public sealed class RepairSettingsTests : IDisposable
         var caller = await AdminAsync();
         foreach (var section in new[] { StepUpSettings.Section, PlexSsoSettings.Section, PortalSettings.Section, OidcSettings.Section, OidcProviderSettings.SectionFor("generic") })
         {
-            await StoreAsync(section, "{");
+            await StoreAsync(section, """{"enabled":[],"hours":[],"frameSources":[],"newer":{"a":1}}""");
         }
 
         await SavedAsync<StepUpSettings>(StepUpSettings.Section, (call, stored) => StepUpAdmin.SaveAsync(call, stored.Copy(), Code(), Ct));
@@ -289,11 +295,12 @@ public sealed class RepairSettingsTests : IDisposable
             where T : ReadableWhenDamaged, new()
         {
             await ForgetCodesAsync();
-            var stored = await ReadAsync<T>(section);
+            var stored = await ToRepairAsync<T>(section);
             Assert.True(stored.Damaged, section);
             var refused = await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) => save(AdminCall.ForPage(services, current), stored));
             Assert.True(refused is null, $"{section}: {refused?.Message}");
             Assert.False((await ReadAsync<T>(section)).Damaged, section);
+            Assert.Equal(1, (int?)JsonNode.Parse(await JsonAsync(section))!["newer"]?["a"]);
             Assert.Single(await RepairsAsync(), detail => detail.Contains($"'{section}'", StringComparison.Ordinal));
         }
     }
@@ -322,7 +329,7 @@ public sealed class RepairSettingsTests : IDisposable
     public async Task A_provider_shows_what_is_left_and_strict_choices_for_the_rest()
     {
         var section = OidcProviderSettings.SectionFor("generic");
-        await StoreAsync(section, """{"enabled":true,"clientId":"homeport","twoFactor":"Everyone","trustProviderTwoFactor":true,"pinnedKeys":["abc"],"newer":{"a":1}}""");
+        await StoreAsync(section, """{"enabled":true,"clientId":"homeport","twoFactor":"Everyone","trustProviderTwoFactor":true,"pinnedKeys":["abc"],"groupMappings":{},"newer":{"a":1}}""");
         var left = await ToRepairAsync<OidcProviderSettings>(section);
         Assert.Equal((true, true, "homeport", OidcProviderSettings.TwoFactorEveryone, false), (left.Damaged, left.Enabled, left.ClientId, left.TwoFactor, left.TrustProviderTwoFactor));
         Assert.Equal(["abc"], left.PinnedKeys);
@@ -381,6 +388,9 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData("oidc.entra", """{"clientId":"homeport"}""", true)]
     [InlineData("portal", "{", false)]
     [InlineData("nobodys", "{}", true)]
+    [InlineData("sso.jellyfin", """{"enabled":"perhaps"}""", false)]
+    [InlineData("sso.jellyfin", """{"enabled":true,"url":null}""", true)]
+    [InlineData("gate", """{"hosts":[null]}""", false)]
     public void A_restore_and_the_import_know_what_can_be_read(string section, string json, bool readable) =>
         Assert.Equal(readable, SettingsCheck.CanBeRead(section, json));
 

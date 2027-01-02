@@ -222,7 +222,7 @@ public sealed class RestoreDatabaseChecksTests
     [InlineData("gate", """{"lanNetworks":[null]}""", "LanNetworks[0]")]
     [InlineData("gate", """{"hosts":["portal.example.test",null]}""", "Hosts[1]")]
     [InlineData("securityAlerts", """{"email":null}""", "Email")]
-    [InlineData("mail", """{"host":null}""", "Host")]
+    [InlineData("sso.jellyfin", """{"url":null}""", "Url")]
     public void Settings_with_nulls_where_a_value_is_needed_are_refused_naming_where(string section, string json, string where)
     {
         using var temp = new TempDirectory();
@@ -232,6 +232,17 @@ public sealed class RestoreDatabaseChecksTests
 
         Assert.Contains($"'{section}'", problem, StringComparison.Ordinal);
         Assert.Contains($".{where})", problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>What these classes read, the restore takes too: an older HomePort saved a text that was cleared as null.</summary>
+    [Theory]
+    [InlineData("ldap", """{"enabled":true,"mode":"both","hosts":["ldap://dc.example.com"],"userPrefix":null,"userSuffix":null,"bindUsername":null,"verifyCertificate":true}""")]
+    [InlineData("mail", """{"host":null,"port":587}""")]
+    [InlineData("oidc.entra", """{"enabled":true,"name":null,"clientId":"homeport"}""")]
+    public void Settings_an_older_version_saved_can_be_restored(string section, string json)
+    {
+        using var temp = new TempDirectory();
+        Assert.Empty(SettingsCheck.Problems(SettingsDatabase(temp, [(section, json)])));
     }
 
     [Fact]

@@ -82,10 +82,6 @@ internal sealed class LdapSettings : ReadableWhenDamaged
     public IReadOnlyList<string> AttributeNames() =>
         [.. Enum.GetValues<IdentityField>().SelectMany(field => Attributes.Names(field, AttributeDefaults) ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
 
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
-
     public bool IsConfigured => HostEntries().Any();
 
     /// <summary>Directory passwords are checked: the backend is on and the mode isn't <c>internal</c>.</summary>
@@ -120,19 +116,17 @@ internal sealed class LdapSettings : ReadableWhenDamaged
         (Mode is Internal or Both or External || (Mode.Length == 0 && !Enabled)) &&
         (Has(stored, nameof(Mode)) || !Has(stored, nameof(VerifyCertificate)));
 
-    protected override void BeStrict() => (Mode, Groups) = (External, OnlyMapped());
+    protected override void BeStrict() => (Mode, UseSsl, Groups) = (External, true, OnlyMapped());
 
-    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    protected override void StayStrict(IReadOnlySet<string> missing)
     {
-        if (!read.Contains(nameof(Mode)) || (Mode is not (Internal or Both or External) && (Mode.Length > 0 || Enabled)))
+        if (Mode is not (Internal or Both or External) && (Mode.Length > 0 || Enabled))
         {
             Mode = External;
         }
 
-        if (!read.Contains(nameof(Groups)))
-        {
-            Groups = OnlyMapped();
-        }
+        // Passwords never go to the directory unencrypted because nobody knows how they went before.
+        UseSsl = missing.Contains(nameof(UseSsl)) ? !UseStartTls : UseSsl || missing.Contains(nameof(UseStartTls));
     }
 
     /// <summary>The directory groups are gone as well, so nobody gets in through the directory until an Admin sets them again.</summary>

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 
@@ -47,10 +46,6 @@ internal sealed class MailSettings : ReadableWhenDamaged
     /// password reset link goes.
     /// </summary>
     public string PortalUrl { get; set; } = string.Empty;
-
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
 
     /// <summary>A server and a sender: enough to send.</summary>
     [JsonIgnore]
