@@ -259,6 +259,14 @@ h1:focus {
   line-height: 1.5;
 }
 
+/* Large text on a small phone: the buttons only just fit beside each other. */
+@media (max-width: 19rem) {
+  .hp-header {
+    gap: 4px;
+    padding: 0 8px;
+  }
+}
+
 .hp-header a:focus-visible,
 .hp-header button:focus-visible,
 .hp-header summary:focus-visible {
@@ -524,6 +532,25 @@ h1:focus {
   position: relative;
   overflow: clip;
   overflow-clip-margin: 6px;
+}
+
+/* On a phone the card keeps one height from the wait to what it says in the end, which takes more lines on a narrow one. */
+@media (max-width: 37.5rem) {
+  .hp-dock-surface[data-dock-away] {
+    min-height: 6rem;
+  }
+}
+
+@media (max-width: 25rem) {
+  .hp-dock-surface[data-dock-away] {
+    min-height: 7rem;
+  }
+}
+
+@media (max-width: 21rem) {
+  .hp-dock-surface[data-dock-away] {
+    min-height: 9.5rem;
+  }
 }
 
 .hp-dock-surface:is([data-state="nohello"], [data-dock-away]) .hp-dock-surface-frame {

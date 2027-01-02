@@ -228,6 +228,79 @@
   }
 }
 
+/* Nothing makes a page wider than the screen: not a long name without a space, and not large text (200%) on a phone.
+   Everywhere such a word breaks when it doesn't fit. That alone doesn't let a flex or grid item get narrower than its
+   longest word, so the ones that hold names, addresses or code say so themselves. Not for everything: a short label next
+   to a long text would break too. Inside a wide table the words keep deciding the columns. */
+#hp-admin-main {
+  overflow-wrap: break-word;
+}
+
+#hp-admin-main :is(h1, h2, legend, .mud-switch, .ow-dropzone-hint),
+#hp-admin-main :is(.hp-admin-breadcrumb li, .hp-activity-text > *, .hp-access-audit-meta > *, .hp-access-empty, .hp-health-value, .hp-quicklinks a),
+#hp-admin-main :is(.hp-choice-name, .hp-choice-hint),
+#hp-admin-main code:not(td code, pre code) {
+  overflow-wrap: anywhere;
+}
+
+#hp-admin-main :is(fieldset:not(.mud-input-outlined-border), .mud-alert-position, .mud-alert-message, .mud-chipset, .mud-chip-container) {
+  min-width: 0;
+}
+
+#hp-admin-main :is(.mud-chipset, .mud-chip-container, .mud-chip, .hp-widget-who) {
+  max-width: 100%;
+}
+
+/* A long name makes its chip taller, not wider. */
+#hp-admin-main .mud-chip-size-small {
+  height: auto;
+  min-height: 24px;
+}
+
+#hp-admin-main .mud-chip-size-small .mud-chip-content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#hp-admin-main .hp-list-search {
+  min-width: min(12rem, 100%);
+}
+
+/* Dialogs are outside the page, and a question names what it is about, which can be long. */
+.mud-dialog :is(.mud-dialog-title, .mud-dialog-content) {
+  overflow-wrap: anywhere;
+}
+
+.mud-dialog .mud-dialog-actions {
+  flex-wrap: wrap;
+}
+
+/* About 300px of room at 100%, or 600px at 200%: a table shown as cards puts each label above its value. */
+@media (max-width: 19rem) {
+  #hp-admin-main .mud-table-body .mud-table-cell {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+
+  #hp-admin-main :is(.ow-status, .hp-scope-id) {
+    white-space: normal;
+  }
+
+  /* The arrow says it, and its name stays for screen readers. */
+  .hp-admin-portal-link > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .hp-admin-portal-link {
+    position: relative;
+    padding: 0 .3rem;
+  }
+}
+
 /* The quick switcher (App.razor renders it after the live page): above the fixed header and drawer, below dialogs. */
 .hp-admin-switcher .hp-palette {
   z-index: calc(var(--mud-zindex-appbar, 1300) + 50);
@@ -271,7 +344,7 @@
 
 .hp-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
   gap: 12px;
   margin: 0;
   padding: 0;
