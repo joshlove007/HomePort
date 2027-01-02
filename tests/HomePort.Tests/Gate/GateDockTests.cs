@@ -143,6 +143,26 @@ public sealed class GateDockTests
         Assert.Contains(redeemed.Headers.GetValues("Set-Cookie"), value => value.Contains("__Host-homeport_gate=", StringComparison.Ordinal));
     }
 
+    /// <summary>Gated docking isn't for another port (protocol 13.7), and a frame from before that was said still signs in where the apps are.</summary>
+    [Theory]
+    [InlineData(null, App)]
+    [InlineData(GateAppPort.Standard, App)]
+    [InlineData(GateAppPort.HomePort, App + ":8443")]
+    public async Task With_homeport_on_another_port_docking_says_what_to_change_and_the_frame_signs_in_where_the_apps_are(GateAppPort? port, string origin)
+    {
+        await using var factory = await FactoryAsync(portal: Portal + ":8443", port: port);
+        using var client = factory.AnonymousClient();
+        var session = await SessionAsync(factory, client, "dock-port", GroupLevels.Admin);
+        using var frame = await SendAsync(client, HttpMethod.Get, "/plans?x=1", dest: "iframe");
+        using var issued = await PromptAsync(client, frame, session, "same-site");
+
+        Assert.Equal(Portal + ":8443" + GateDockSignin.Path, frame.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Equal(origin + GateMiddleware.HandshakePath, issued.Headers.Location!.GetLeftPart(UriPartial.Path));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var info = await DockGate.ReadAsync(scope.ServiceProvider, new Uri(App), new Uri(Portal + ":8443"), Ct);
+        Assert.StartsWith("Gated docking needs HomePort on the standard HTTPS port (443) for now. Its public address names port 8443", info.Problem, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("cross-site", "iframe")]
     [InlineData(null, "iframe")]
@@ -308,13 +328,13 @@ public sealed class GateDockTests
         Assert.Equal($"frame-ancestors 'self' {Portal}", (await PageAsync()).Csp);
     }
 
-    private static async Task<HomePortFactory> FactoryAsync(int minGroup = GroupLevels.User)
+    private static async Task<HomePortFactory> FactoryAsync(int minGroup = GroupLevels.User, string portal = Portal, GateAppPort? port = null)
     {
-        var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", Portal)] };
+        var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", portal)] };
         await factory.UpdateAsync(async db =>
         {
             var store = new SettingsStore(db, TimeProvider.System);
-            await store.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Ct);
+            await store.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true, AppPort = port }, Ct);
             await store.SaveAsync(SigninSettings.Section, new SigninSettings { OrganizrCookieForwardAuthOnly = true, RetireLegacySessionCookie = true }, Ct);
             var app = new GatedApp { Host = "ship.example.test", BackendUrl = "http://127.0.0.1:9", HostOnlyCookie = true, MinGroupId = minGroup };
             db.GatedApps.Add(app);

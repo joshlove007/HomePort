@@ -40,23 +40,24 @@ internal static class JellyfinHandoff
 
     /// <summary>
     /// The host name of Jellyfin's browser address (<see cref="JellyfinSsoSettings.BrowserUrl"/>) when it's on the port
-    /// of HomePort's public address, <paramref name="publicUrl"/> (the gate serves no other), else null; and whether Jellyfin SSO is on.
+    /// of <paramref name="apps"/> (<see cref="GateConfig.AppsAt(string?)"/>; the gate serves no other), else null; and whether Jellyfin SSO is on.
     /// </summary>
-    public static async Task<(string? Host, bool Enabled, string BasePath)> HostAsync(SettingsStore settings, string? publicUrl, CancellationToken cancellationToken)
+    public static async Task<(string? Host, bool Enabled, string BasePath)> HostAsync(SettingsStore settings, Uri? apps, CancellationToken cancellationToken)
     {
         var jellyfin = await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
-        return (HostOf(jellyfin.BrowserUrl, publicUrl), jellyfin.Enabled, BasePath(jellyfin.BrowserUrl));
+        return (HostOf(jellyfin.BrowserUrl, apps), jellyfin.Enabled, BasePath(jellyfin.BrowserUrl));
     }
 
     internal static string BasePath(string? browserUrl) => Uri.TryCreate(browserUrl, UriKind.Absolute, out var url)
         ? Uri.UnescapeDataString(url.AbsolutePath).TrimEnd('/') : string.Empty;
 
     internal static bool IsGated(IServiceProvider services, JellyfinSsoSettings settings) =>
-        HostOf(settings.BrowserUrl, services.GetRequiredService<HomePortOptions>().PublicUrl) is { } host && services.GetRequiredService<GateConfig>().Match(new HostString(host)) is not null;
+        services.GetRequiredService<GateConfig>() is var gate &&
+        HostOf(settings.BrowserUrl, gate.AppsAt(services.GetRequiredService<HomePortOptions>().PublicUrl)) is { } host && gate.Match(new HostString(host)) is not null;
 
-    internal static string? HostOf(string? browserUrl, string? publicUrl) =>
+    internal static string? HostOf(string? browserUrl, Uri? apps) =>
         Uri.TryCreate(browserUrl, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" &&
-        (Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) && !portal.IsDefaultPort ? url.Port == portal.Port : url.IsDefaultPort)
+        (apps is { IsDefaultPort: false } ? url.Port == apps.Port : url.IsDefaultPort)
             ? GateSettings.NormalizeHostName(url.HostName())
             : null;
 
@@ -66,7 +67,8 @@ internal static class JellyfinHandoff
     /// </summary>
     public static async Task SetAsync(HttpContext http, string? browserUrl, string credentialsJson, CancellationToken cancellationToken)
     {
-        if (CurrentUser.From(http).SessionId is not { } sessionId || HostOf(browserUrl, http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http)) is not { } host)
+        var apps = http.RequestServices.GetRequiredService<GateConfig>().AppsAt(http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http));
+        if (CurrentUser.From(http).SessionId is not { } sessionId || HostOf(browserUrl, apps) is not { } host)
         {
             return;
         }

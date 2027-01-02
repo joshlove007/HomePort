@@ -110,13 +110,13 @@ internal static class GateHandshake
     }
 
     /// <summary>
-    /// Where people reach an app on <paramref name="host"/>: on the scheme and port of HomePort's saved public address, which the
-    /// gate serves its apps from too. Never a port from a link or a Host header, which could send a code to another service
+    /// Where people reach an app on <paramref name="host"/>: on the scheme of HomePort's saved public address, and its port or
+    /// the standard one (<see cref="GateConfig.AppsAt(string?)"/>). Never a port from a link or a Host header, which could send a code to another service
     /// on the same host (cookies aren't port-scoped).
     /// </summary>
     internal static string AppOrigin(HttpContext http, string host) =>
-        Uri.TryCreate(http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http), UriKind.Absolute, out var portal)
-            ? BarApps.OriginFor(host, portal)
+        http.RequestServices.GetRequiredService<GateConfig>().AppsAt(http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http)) is { } apps
+            ? BarApps.OriginFor(host, apps)
             : $"{http.Request.Scheme}://{host}";
 
     /// <summary><c>/.homeport/handshake?code=&amp;rd=</c> on the app's host: redeems the code once and sets the host cookie.</summary>

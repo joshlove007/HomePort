@@ -45,6 +45,38 @@ internal sealed class GateSettings
     /// <summary><c>gate.barStyle</c>: the bar style apps made for tabs start with.</summary>
     public Data.GateBarStyle BarStyle { get; set; }
 
+    /// <summary>
+    /// <c>gate.appPort</c>: the port people reach the gated apps on, when HomePort's public address names one. Null while nobody
+    /// chose: installs from before this setting, whose apps stay on the standard port (<see cref="AppsAt"/>). One without
+    /// gated apps gets <see cref="GateAppPort.HomePort"/> at its first start (<see cref="Proxy.GateConfig"/>).
+    /// </summary>
+    public GateAppPort? AppPort { get; set; }
+
+    /// <summary>
+    /// HomePort's address <paramref name="portal"/> with the port its apps have: where every address of an app with a host of its
+    /// own starts from. The port comes from the saved address and <see cref="AppPort"/> only, never from a request.
+    /// </summary>
+    public Uri AppsAt(Uri portal) => AppsAt(portal, AppPort);
+
+    internal static Uri AppsAt(Uri portal, GateAppPort? port) =>
+        portal.IsDefaultPort || port == GateAppPort.HomePort ? portal : new UriBuilder(portal) { Port = -1 }.Uri;
+
+    /// <summary>The name of a port choice in the API and the import: <c>homeport</c> or <c>standard</c>.</summary>
+    public static string? PortName(GateAppPort? port) => port switch
+    {
+        GateAppPort.HomePort => "homeport",
+        GateAppPort.Standard => "standard",
+        _ => null,
+    };
+
+    /// <summary>Reads <see cref="PortName"/>; null for anything else.</summary>
+    public static GateAppPort? ParsePort(string? name) => name?.Trim().ToLowerInvariant() switch
+    {
+        "homeport" => GateAppPort.HomePort,
+        "standard" => GateAppPort.Standard,
+        _ => null,
+    };
+
     /// <summary>The last wildcard test (<see cref="Proxy.WildcardProbe"/>), or null before the first.</summary>
     public WildcardCheck? Wildcard { get; set; }
 
@@ -98,7 +130,22 @@ internal sealed class GateSettings
 /// What the last wildcard test found for <see cref="Domain"/>: whether <c>&lt;random&gt;.&lt;domain&gt;</c> reached this
 /// HomePort over its scheme (DNS, certificate and reverse proxy all working), when, and in words.
 /// </summary>
-public sealed record WildcardCheck(string Domain, bool Works, DateTime CheckedUtc, string Detail);
+/// <param name="Port">The port it was asked on; null in tests from before it was noted, which asked on HomePort's own.</param>
+public sealed record WildcardCheck(string Domain, bool Works, DateTime CheckedUtc, string Detail, int? Port = null)
+{
+    /// <summary>Whether it says something about apps of <paramref name="domain"/> at <paramref name="apps"/> (<see cref="GateSettings.AppsAt(Uri)"/>).</summary>
+    internal bool IsFor(string? domain, Uri? apps, Uri? portal) => Domain == domain && (Port ?? portal?.Port) == apps?.Port;
+}
+
+/// <summary>Which port the gated apps are reached on, for a HomePort whose public address names one.</summary>
+public enum GateAppPort
+{
+    /// <summary>The port in HomePort's public address.</summary>
+    HomePort = 0,
+
+    /// <summary>443 (80 over http), behind another proxy.</summary>
+    Standard = 1,
+}
 
 /// <summary>
 /// The forward-auth redirect ("Traefik mode") settings in section <c>compat</c>, names as docs/import.md uses. Other

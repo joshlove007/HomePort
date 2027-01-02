@@ -109,8 +109,9 @@ internal static class DockGate
         }
         else if (active && !host.IsDefaultPort)
         {
-            // Apps behind the gate sign in on HomePort's own port (GateHandshake.AppOrigin), and a gated dock has none.
-            problem = $"Gated docking needs HomePort's public address on the default port too; it names port {host.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}.";
+            // The Dock contract (protocol 13.7) has no port for either side.
+            problem = "Gated docking needs HomePort on the standard HTTPS port (443) for now. Its public address names port " +
+                $"{host.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}: change it on Admin > Address and network, or open the app in a new window.";
         }
         else if (active && found is not null)
         {

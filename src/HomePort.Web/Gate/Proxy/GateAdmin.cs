@@ -211,6 +211,76 @@ internal static partial class GateAdmin
         return null;
     }
 
+    /// <summary>
+    /// Which port the apps are reached on (<see cref="GateSettings.AppPort"/>). The addresses of the tabs whose apps move along with
+    /// it are changed too. <paramref name="confirm"/> runs when that port becomes another: sign-ins go there from then on.
+    /// </summary>
+    public static async Task<AdminError?> SaveAppPortAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, GateAppPort port, Func<CancellationToken, Task<AdminError?>> confirm, AdminCall? call = null)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminError.NotAuthorized;
+        }
+
+        var settings = new SettingsStore(db, time);
+        var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+        if (gate.AppPort == port)
+        {
+            return null;
+        }
+
+        var moves = PortMoves(gate, port, options);
+        if (moves && await confirm(CancellationToken.None) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
+        var tabs = await SetAppPortAsync(db, settings, gate, port, options);
+        var detail = $"Apps are reached on {PortWords(port)}{(tabs == 0 ? string.Empty : $", {tabs} tab address(es) changed")}";
+        if (call is null)
+        {
+            AdminAudit.Add(db, caller, time, "gate.addresses", detail);
+        }
+        else
+        {
+            AdminAudit.Add(call, "gate.addresses", detail);
+        }
+
+        await db.SaveChangesAsync();
+        return null;
+    }
+
+    internal static string PortWords(GateAppPort port) => port == GateAppPort.Standard ? "the standard port" : "HomePort's own port";
+
+    /// <summary>Whether choosing <paramref name="port"/> gives the apps another port than they have.</summary>
+    internal static bool PortMoves(GateSettings gate, GateAppPort port, HomePortOptions options) =>
+        Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) && gate.AppsAt(portal).Port != GateSettings.AppsAt(portal, port).Port;
+
+    /// <summary>Saves the port and moves the addresses of the tabs made for an app (<see cref="GatedApp.TabId"/>); returns how many changed.</summary>
+    internal static async Task<int> SetAppPortAsync(HomePortDb db, SettingsStore settings, GateSettings gate, GateAppPort port, HomePortOptions options)
+    {
+        var changed = 0;
+        if (PortMoves(gate, port, options))
+        {
+            var portal = new Uri(options.PublicUrl!);
+            var linked = await db.GatedApps.AsNoTracking().Where(a => a.TabId != null && a.PathPrefix == null).Select(a => new { a.Host, a.TabId }).ToListAsync();
+            foreach (var app in linked)
+            {
+                var (old, next) = (AppAddresses.HostAddress(gate.AppsAt(portal), app.Host), AppAddresses.HostAddress(GateSettings.AppsAt(portal, port), app.Host));
+                if (await db.Tabs.FindAsync(app.TabId) is { Url: { } url } tab && url.StartsWith(old, StringComparison.OrdinalIgnoreCase))
+                {
+                    tab.Url = next + url[old.Length..];
+                    changed++;
+                }
+            }
+        }
+
+        gate.AppPort = port;
+        await settings.SaveAsync(GateSettings.Section, gate);
+        return changed;
+    }
+
     /// <summary>Keeps what a wildcard test found (<see cref="WildcardProbe"/>), for the editors and the gate page.</summary>
     public static async Task<AdminError?> SaveWildcardCheckAsync(HomePortDb db, CurrentUser caller, TimeProvider time, WildcardCheck check)
     {
@@ -898,12 +968,12 @@ internal static partial class GateAdmin
     }
 
     /// <summary>
-    /// A warning when a host-only cookie app's host names a port: its handshake always returns to the port of HomePort's
-    /// public address (<see cref="GateHandshake.AppOrigin"/>), so the app has to be reachable there. Null when nothing is wrong.
+    /// A warning when a host-only cookie app's host names a port: its handshake always returns to the port the apps are
+    /// on (<see cref="GateHandshake.AppOrigin"/>), so the app has to be reachable there. Null when nothing is wrong.
     /// </summary>
     public static string? PortWarning(string? host, bool hostOnlyCookie) =>
         hostOnlyCookie && host?.Trim().Contains(':', StringComparison.Ordinal) == true
-            ? $"{host.Trim()} names a port, but host-only cookie apps are reached on the port of HomePort's public address only (443 for https when it names none). Leave the port out and serve the app there through your reverse proxy."
+            ? $"{host.Trim()} names a port, but host-only cookie apps are reached only on the port that HomePort's public address and \"Where your apps are reached\" give them (443 for https by default). Leave the port out and serve the app there through your reverse proxy."
             : null;
 
     /// <summary>

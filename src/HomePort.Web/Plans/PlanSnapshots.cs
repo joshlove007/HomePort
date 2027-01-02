@@ -15,7 +15,7 @@ internal sealed record FieldChange(string Label, string? Before, string? After);
 /// <summary>An item a step adds, changes or removes ("Tab", "Plex", "change"), with the fields that differ.</summary>
 internal sealed record ItemChange(string Kind, string Name, string Action, IReadOnlyList<FieldChange> Fields);
 
-/// <summary>An item a step touches: a tab, category or gated app by id, a menu order or the gate's LAN networks.</summary>
+/// <summary>An item a step touches: a tab, category or gated app by id, a menu order, or the gate's LAN networks or app port.</summary>
 internal sealed record ItemRef(string Kind, int Id)
 {
     public const string Tab = "tab";
@@ -24,6 +24,7 @@ internal sealed record ItemRef(string Kind, int Id)
     public const string TabOrder = "tab-order";
     public const string CategoryOrder = "category-order";
     public const string GateLan = "gate-lan";
+    public const string GatePort = "gate-port";
 }
 
 /// <summary>
@@ -150,6 +151,14 @@ internal static class PlanSnapshots
                     refs.AddRange(apps.Where(a => a.LanCidrs.Count == 0).Select(a => new ItemRef(ItemRef.App, a.Id)));
                 }
 
+                if (file?.AppPort is not null)
+                {
+                    refs.Add(new(ItemRef.GatePort, 0));
+                    // The tabs made for an app get its new address.
+                    refs.AddRange((await db.GatedApps.AsNoTracking().Where(a => a.TabId != null && a.PathPrefix == null).OrderBy(a => a.Id).Select(a => a.TabId!.Value).ToListAsync(cancellationToken))
+                        .Select(tab => new ItemRef(ItemRef.Tab, tab)));
+                }
+
                 break;
         }
 
@@ -218,6 +227,11 @@ internal static class PlanSnapshots
                     var gate = await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
                     var lan = gate.LanNetworks.Count == 0 ? None : string.Join(", ", gate.LanNetworks);
                     found.Add(new(item, "Gate", "settings", [("LAN networks", lan)], lan));
+                    break;
+                case ItemRef.GatePort:
+                    var port = (await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).AppPort;
+                    found.Add(new(item, "Gate", "settings", [("Where apps are reached", port is { } chosen ? GateAdmin.PortWords(chosen) : "the standard port (nobody chose)")],
+                        GateSettings.PortName(port) ?? string.Empty));
                     break;
             }
         }

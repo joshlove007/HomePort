@@ -24,7 +24,10 @@ internal sealed class WildcardProbe(HttpClient client, WildcardProbes pending)
         : Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.HostName())
         : null;
 
-    /// <summary>Whether a fresh name under <paramref name="domain"/> reaches this HomePort, and what was found, in words.</summary>
+    /// <summary>
+    /// Whether a fresh name under <paramref name="domain"/> reaches this HomePort on the scheme and port of <paramref name="portal"/>
+    /// (<see cref="GateConfig.AppsAt(Uri)"/>), and what was found, in words.
+    /// </summary>
     public async Task<(bool Works, string Detail)> TestAsync(string domain, Uri portal, CancellationToken cancellationToken)
     {
         var name = $"hp-probe-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5))}.{domain}";

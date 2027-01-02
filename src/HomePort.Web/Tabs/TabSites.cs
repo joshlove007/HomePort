@@ -69,14 +69,28 @@ internal static class TabSites
         if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal))
         {
             known.Add(TabUrls.SiteOf(portal.AbsoluteUri) ?? string.Empty);
+            var apps = await AppsAtAsync(db, portal, cancellationToken);
             foreach (var host in await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken))
             {
-                known.Add(TabUrls.SiteOf(AppAddresses.HostAddress(portal, host)) ?? string.Empty);
+                known.Add(TabUrls.SiteOf(AppAddresses.HostAddress(apps, host)) ?? string.Empty);
             }
         }
 
         return [.. sites.Where(entry => entry.Site == TabUrls.AnySite || !known.Contains(entry.Site!))
             .Select(entry => entry.Site == TabUrls.AnySite ? entry.Address.Trim() : entry.Site!).Distinct(StringComparer.Ordinal)];
+    }
+
+    private static async Task<Uri> AppsAtAsync(HomePortDb db, Uri portal, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await new SettingsStore(db, TimeProvider.System).GetAsync<Gate.GateSettings>(Gate.GateSettings.Section, cancellationToken)).AppsAt(portal);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Settings that can't be read: nothing is served either, and more addresses than usual only mean more questions.
+            return portal;
+        }
     }
 
     /// <summary>Whether the address signs in with a name (<c>https://name@host</c>), which also makes it look like another site.</summary>

@@ -244,7 +244,7 @@ internal sealed partial class PortalMenu
 
             // Only for someone the gate would let in there: the tab's own group may be wider than the app's.
             Reachability? HealthOf(MenuTab tab) => Guarded<Reachability?>(tab.Tab, logger, () =>
-                tab.Url is not null && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal) is { } route &&
+                tab.Url is not null && Uri.TryCreate(portal, tab.Url, out var url) && HealthRouteFor(url, routes, portal, checks.AppsAt(portal)) is { } route &&
                 (tab.Tab.Ping || route.Maintenance || route.Disabled) && Gate.Proxy.GateRules.LetsIn(http, route, caller, PathString.FromUriComponent(url))
                     ? TabReachability.ForMenu(route, health)
                     : null);
@@ -318,20 +318,22 @@ internal sealed partial class PortalMenu
 
     /// <summary>
     /// The gated app whose health check speaks for the tab: only when its address is one the gate serves, with HomePort's
-    /// own scheme and port. Another port on the same name is another service, which nothing checks.
+    /// own scheme and the port its apps are on (<paramref name="apps"/>, <see cref="Gate.Proxy.GateConfig.AppsAt(Uri)"/>). Another port on the same name is another service, which nothing checks.
     /// </summary>
-    internal static Gate.Proxy.GateRoute? HealthRouteFor(Uri url, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, Uri portal)
+    internal static Gate.Proxy.GateRoute? HealthRouteFor(Uri url, IReadOnlyCollection<Gate.Proxy.GateRoute> routes, Uri portal, Uri apps)
     {
-        if (url.Scheme != portal.Scheme || url.Port != portal.Port)
+        if (url.Scheme != portal.Scheme)
         {
             return null;
         }
 
+        // Apps with a host of their own can be on another port than HomePort (GateConfig.AppsAt).
+        var (onPortal, onApps) = (url.Port == portal.Port, url.Port == apps.Port);
         var host = Gate.GateSettings.NormalizeHostName(url.HostName());
         var path = PathString.FromUriComponent(url);
         return routes.FirstOrDefault(route => route.PathPrefix is null
-            ? route.Host == host
-            : host == Gate.GateSettings.NormalizeHostName(portal.HostName()) && path.StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
+            ? onApps && route.Host == host
+            : onPortal && host == Gate.GateSettings.NormalizeHostName(portal.HostName()) && path.StartsWithSegments(route.PathPrefix, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

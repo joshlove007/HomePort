@@ -28,7 +28,7 @@ internal static class TabDots
             var url = string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url;
             return tab.Enabled && PortalMenu.KindOf(tab.Type, url) is TabKind.Iframe or TabKind.NewWindow &&
                    TabUrls.Safe(TabUrls.Substitute(url, anyone)) is { } address && Uri.TryCreate(portal, address, out var app) &&
-                   PortalMenu.HealthRouteFor(app, routes, portal) is not null;
+                   PortalMenu.HealthRouteFor(app, routes, portal, gate.AppsAt(portal)) is not null;
         })];
     }
 

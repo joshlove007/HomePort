@@ -151,6 +151,8 @@ internal static class GateFramingRewrite
             return false;
         }
 
+        // An IPv6 address, of a path app, is in brackets in an address.
+        host = host.Contains(':', StringComparison.Ordinal) ? $"[{host}]" : host;
         var rest = location["http://".Length..];
         // An http origin is HomePort's address at home, and this request came over https all the same.
         var app = origin.StartsWith("https://", StringComparison.Ordinal) ? origin : "https://" + host;

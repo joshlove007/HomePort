@@ -204,7 +204,7 @@ internal sealed partial class GateTransforms : ITransformProvider
         var status = http.Response.StatusCode;
         if (route.FixHttpRedirects && http.Request.IsHttps && status != StatusCodes.Status101SwitchingProtocols)
         {
-            GateFramingRewrite.FixHttpRedirect(headers, route.Host, GateHandshake.AppOrigin(http, route.Host));
+            GateFramingRewrite.FixHttpRedirect(headers, route.Host, route.PathPrefix is null ? GateHandshake.AppOrigin(http, route.Host) : GatePathPrefix.PublicOrigin(http));
         }
 
         foreach (var name in GatePathPrefix.Apply(http, route))

@@ -111,6 +111,7 @@ internal sealed class GateImportFile
 {
     public string? Format { get; set; }
     public List<string>? LanNetworks { get; set; }
+    public string? AppPort { get; set; }
     public List<GateImportApp>? Apps { get; set; }
 }
 
@@ -118,6 +119,7 @@ internal sealed class GateImportFile
 /// <param name="ChangesAccess">The change is High risk: it decides who gets in (a new app, or an update to its mode, groups, allow lists, LAN networks or path rules), turns identity headers on or changes its header rules.</param>
 public sealed record GateImportChange(string Host, string Action, string Details, bool ChangesAccess = false);
 
+/// <param name="LanChange">What changes for the whole gate: its LAN networks, and the port its apps are on.</param>
 /// <summary>The outcome of an import, previewed or applied. Nothing is applied while <see cref="Errors"/> has any.</summary>
 public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, string? LanChange, IReadOnlyList<string> Errors)
 {
@@ -219,9 +221,11 @@ internal static class GateImport
         var changes = new List<GateImportChange>();
         var settings = new SettingsStore(db, time);
         string? lanChange = null;
+        string? portChange = null;
         var asks = new SortedSet<ConfirmGroup>();
         var loosens = new List<GateLoosened>();
         var lanBefore = await GateAdmin.LanAsync(db, CancellationToken.None);
+        var lanReplaced = false;
         if (file.LanNetworks is { } lanList)
         {
             var lan = lanList.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
@@ -245,8 +249,29 @@ internal static class GateImport
 
                     gate.LanNetworks = lan;
                     await settings.SaveAsync(GateSettings.Section, gate);
+                    lanReplaced = true;
                     lanChange = $"The gate's LAN networks become {(lan.Count == 0 ? "none" : string.Join(", ", lan))}.";
                 }
+            }
+        }
+
+        if (file.AppPort is not null)
+        {
+            var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+            if (GateSettings.ParsePort(file.AppPort) is not { } port)
+            {
+                errors.Add("appPort: use \"homeport\" (HomePort's own port) or \"standard\" (443, or 80 over http).");
+            }
+            else if (gate.AppPort != port)
+            {
+                if (GateAdmin.PortMoves(gate, port, options))
+                {
+                    asks.Add(ConfirmGroup.Addresses);
+                }
+
+                var tabs = await GateAdmin.SetAppPortAsync(db, settings, gate, port, options);
+                portChange = $"Apps are reached on {GateAdmin.PortWords(port)}{(tabs == 0 ? string.Empty : $", and the addresses of {tabs} tab(s) change with it")}.";
+                lanChange = lanChange is null ? portChange : $"{lanChange} {portChange}";
             }
         }
 
@@ -370,7 +395,7 @@ internal static class GateImport
         var added = changes.Count(c => c.Action == "Add");
         var updated = changes.Count(c => c.Action == "Update");
         Audit("gate.import", string.Create(CultureInfo.InvariantCulture,
-            $"Imported gate rules: {added} added, {updated} updated, {changes.Count - added - updated} unchanged{(lanChange is null ? string.Empty : ", LAN networks replaced")}"));
+            $"Imported gate rules: {added} added, {updated} updated, {changes.Count - added - updated} unchanged{(lanReplaced ? ", LAN networks replaced" : string.Empty)}{(portChange is null ? string.Empty : $", apps on {GateAdmin.PortWords(GateSettings.ParsePort(file.AppPort)!.Value)}")}"));
         await db.SaveChangesAsync();
         return (new GateImportPlan(changes, lanChange, []), null);
     }
@@ -652,6 +677,11 @@ internal static class GateImport
         {
             var what = ParseMode(newer.Mode) == GateMode.Open ? "mode \"open\"" : newer.NewerFields().First();
             return (null, $"apps[{found.i}] uses {what}, which needs \"format\": \"{Format}\".");
+        }
+
+        if (file.Format == Format1 && file.AppPort is not null)
+        {
+            return (null, $"appPort needs \"format\": \"{Format}\".");
         }
 
         if ((file.Apps?.Count ?? 0) > GateRules.MaxApps)

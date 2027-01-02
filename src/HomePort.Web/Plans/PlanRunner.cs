@@ -196,7 +196,10 @@ internal static class PlanRunner
                 var lan = file?.LanNetworks is null
                     ? null
                     : (await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).LanNetworks;
-                var import = ETags.For(new { apps, lan });
+                // Only with a port in the file, so a plan made before HomePort knew it stays valid.
+                var import = file?.AppPort is null
+                    ? ETags.For(new { apps, lan })
+                    : ETags.For(new { apps, lan, port = GateSettings.PortName((await new SettingsStore(db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).AppPort) });
                 return (import, import);
         }
     }

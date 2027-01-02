@@ -453,7 +453,7 @@
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(300), cancel.Token);
                 await using var scope = Scopes.CreateAsyncScope();
-                var result = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestHostAsync(host, portal, cancel.Token);
+                var result = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestHostAsync(host, scope.ServiceProvider.GetRequiredService<GateConfig>().AppsAt(portal), cancel.Token);
                 await InvokeAsync(() =>
                 {
                     if (_reachHost == host && !cancel.IsCancellationRequested)
@@ -483,8 +483,9 @@
         try
         {
             await using var scope = Scopes.CreateAsyncScope();
-            var (works, detail) = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestAsync(domain, portal, CancellationToken.None);
-            var check = new WildcardCheck(domain, works, Time.GetUtcNow().UtcDateTime, detail);
+            var apps = scope.ServiceProvider.GetRequiredService<GateConfig>().AppsAt(portal);
+            var (works, detail) = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestAsync(domain, apps, CancellationToken.None);
+            var check = new WildcardCheck(domain, works, Time.GetUtcNow().UtcDateTime, detail, apps.Port);
             var caller = CurrentUser.From((await AuthenticationState).User);
             var error = await AdminPage.RunAsCallerAsync(Scopes, caller, Time,
                 (services, current) => GateAdmin.SaveWildcardCheckAsync(services.GetRequiredService<HomePortDb>(), current, Time, check));

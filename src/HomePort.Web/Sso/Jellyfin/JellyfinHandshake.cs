@@ -92,8 +92,8 @@ internal static class JellyfinHandshake
 
     /// <summary>
     /// <c>GET /gate/jellyfin?app=&amp;state=&amp;rd=</c> on HomePort: back to Jellyfin's host, with a code when the caller
-    /// is signed in and their sign-in kept Jellyfin credentials. Always to Jellyfin's host on HomePort's scheme and
-    /// port; <c>rd</c> only supplies the path.
+    /// is signed in and their sign-in kept Jellyfin credentials. Always to Jellyfin's host where the gate's apps are
+    /// (<see cref="GateHandshake.AppOrigin"/>); <c>rd</c> only supplies the path.
     /// </summary>
     public static async Task<IResult> IssueAsync(HttpContext http, CancellationToken cancellationToken)
     {
