@@ -5,6 +5,32 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.ShipDirectory;
 
+/// <summary>Whether and how HomePort follows SHIP at one moment (<see cref="ShipMode.NowAsync"/>).</summary>
+/// <param name="Address">Null while it's off, and when what's stored can't be read.</param>
+/// <param name="Providers">Those that point at that SHIP, the one people sign in through first.</param>
+/// <param name="CanSignIn">Whether one of them is switched on.</param>
+internal sealed record ShipNow(bool On, string? Address, IReadOnlyList<string> Providers, bool CanSignIn)
+{
+    internal const string SwitchedOff = "Sign-in with SHIP is switched off, so only the Local account could get in. Turn it on in the SHIP sign-in settings.";
+
+    /// <inheritdoc cref="ShipMode.ProviderIdAsync" />
+    public string? ProviderId => Providers is [var first, ..] ? first : null;
+
+    /// <inheritdoc cref="ShipMode.AddressProblemAsync" />
+    public string? Problem =>
+        !On || CanSignIn ? null
+            : ProviderId is not null ? SwitchedOff
+            : $"HomePort follows SHIP at {Address ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
+              "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
+
+    /// <inheritdoc cref="ShipMode.IsShipAsync" />
+    public bool IsShip(string providerId, string issuer) => string.Equals(Address, issuer, StringComparison.Ordinal) && Providers.Contains(providerId);
+
+    /// <inheritdoc cref="ShipMode.SecondStepCountsAsync" />
+    public bool SecondStepCounts(string providerId, string? issuer, OidcProviderSettings provider) =>
+        On ? issuer is not null && IsShip(providerId, issuer) : provider.TrustProviderTwoFactor;
+}
+
 /// <summary>
 /// What changes for accounts while HomePort follows SHIP: SHIP decides who there is, their names and their level, and
 /// people sign in with SHIP only. The Local account is the one exception to all of it.
@@ -35,8 +61,29 @@ internal static class ShipMode
 
     public const string NoImport = "HomePort takes its people from SHIP, so an import can't add or change accounts. Turn that off first (Single sign-on, Users and groups from SHIP).";
 
+    /// <summary>
+    /// All of it as it's saved now, for whoever needs more than one answer: they go together, and it's read once.
+    /// <paramref name="config"/> is the sign-in settings when they were read just before. Not for keeping: ask again the next time.
+    /// </summary>
+    public static async Task<ShipNow> NowAsync(HomePortDb db, CancellationToken cancellationToken, OidcConfig? config = null)
+    {
+        var settings = await SettingsAsync(db, cancellationToken);
+        var on = await IsOnAsync(db, settings, cancellationToken);
+        if (settings is not { On: true, Issuer: { } address } || !Uri.TryCreate(ShipSignIn.DiscoveryUrl(address), UriKind.Absolute, out var discovery))
+        {
+            return new ShipNow(on, settings is { On: true } ? settings.Issuer : null, [], false);
+        }
+
+        config ??= await OidcConfig.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
+        var providers = ProvidersAt(config, discovery);
+        return new ShipNow(on, address, providers, providers.Exists(config.IsUsable));
+    }
+
     public static async Task<bool> IsOnAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        await SettingsAsync(db, cancellationToken) is { } settings
+        await IsOnAsync(db, await SettingsAsync(db, cancellationToken), cancellationToken);
+
+    private static async Task<bool> IsOnAsync(HomePortDb db, ShipDirectorySettings? stored, CancellationToken cancellationToken) =>
+        stored is { } settings
             ? settings.On
             // They can't be read. Whoever follows SHIP has the Local account to get in with; anybody else would be shut out.
             : await db.Users.AnyAsync(u => u.IsLocalAccount, cancellationToken);
@@ -101,8 +148,7 @@ internal static class ShipMode
     /// counts at sign-in, and only that SHIP may say them.
     /// </summary>
     public static async Task<bool> IsShipAsync(HomePortDb db, string providerId, string issuer, CancellationToken cancellationToken) =>
-        string.Equals(await AddressAsync(db, cancellationToken), issuer, StringComparison.Ordinal) &&
-        (await ProviderIdsAsync(db, cancellationToken)).Contains(providerId);
+        (await NowAsync(db, cancellationToken)).IsShip(providerId, issuer);
 
     /// <summary>
     /// Whether a second step done at this provider counts here: signing in, checking again and confirming a sensitive action
@@ -110,9 +156,7 @@ internal static class ShipMode
     /// whatever the switch says, and nobody else's does.
     /// </summary>
     public static async Task<bool> SecondStepCountsAsync(HomePortDb db, string providerId, string? issuer, OidcProviderSettings provider, CancellationToken cancellationToken) =>
-        await IsOnAsync(db, cancellationToken)
-            ? issuer is not null && await IsShipAsync(db, providerId, issuer, cancellationToken)
-            : provider.TrustProviderTwoFactor;
+        (await NowAsync(db, cancellationToken)).SecondStepCounts(providerId, issuer, provider);
 
     /// <summary>What SHIP calls a second step, in <c>acr_values</c> and in <c>acr</c>. Every SHIP uses the same word.</summary>
     public const string SecondStepAcr = "mfa";
@@ -163,13 +207,13 @@ internal static class ShipMode
     /// <summary>Whether a saved link is to SHIP, also one from an address it had before: the same links <see cref="ShipTies"/> goes by.</summary>
     public static async Task<bool> HasShipLinkAsync(HomePortDb db, IEnumerable<ExternalLogin> links, CancellationToken cancellationToken)
     {
-        var (address, providers) = (await AddressAsync(db, cancellationToken), await ProviderIdsAsync(db, cancellationToken));
-        return address is not null && links.Any(l => l.Issuer == address || l.Provider == OidcPresets.Ship || providers.Contains(l.Provider));
+        var now = await NowAsync(db, cancellationToken);
+        return now.Address is { } address && links.Any(l => l.Issuer == address || l.Provider == OidcPresets.Ship || now.Providers.Contains(l.Provider));
     }
 
     /// <summary>The providers that point at the SHIP HomePort follows, the one people sign in through first. Empty while it's off.</summary>
     public static async Task<IReadOnlyList<string>> ProviderIdsAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        await AddressAsync(db, cancellationToken) is { } address ? await ProviderIdsAtAsync(db, address, cancellationToken) : [];
+        (await NowAsync(db, cancellationToken)).Providers;
 
     /// <summary>The providers that point at the SHIP at <paramref name="address"/>, also before HomePort follows it.</summary>
     public static async Task<IReadOnlyList<string>> ProviderIdsAtAsync(HomePortDb db, string address, CancellationToken cancellationToken) =>
@@ -178,9 +222,7 @@ internal static class ShipMode
 
     /// <summary>Why nobody could sign in with the SHIP at <paramref name="address"/>, or null: single sign-on or its provider is switched off.</summary>
     public static async Task<string?> SignInProblemAsync(HomePortDb db, string address, CancellationToken cancellationToken) =>
-        await ProviderIdAtAsync(db, address, cancellationToken) is not null
-            ? null
-            : "Sign-in with SHIP is switched off, so only the Local account could get in. Turn it on in the SHIP sign-in settings.";
+        await ProviderIdAtAsync(db, address, cancellationToken) is not null ? null : ShipNow.SwitchedOff;
 
     /// <summary>The provider people sign in to the SHIP at <paramref name="address"/> with, or null while none is on.</summary>
     public static async Task<string?> ProviderIdAtAsync(HomePortDb db, string address, CancellationToken cancellationToken)
@@ -199,14 +241,11 @@ internal static class ShipMode
 
     /// <summary>The provider people sign in with SHIP through, or null when none points at the SHIP HomePort follows.</summary>
     public static async Task<string?> ProviderIdAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        await ProviderIdsAsync(db, cancellationToken) is [var first, ..] ? first : null;
+        (await NowAsync(db, cancellationToken)).ProviderId;
 
     /// <summary>What to fix when nobody can sign in with SHIP, or null: it's switched off, or its address isn't the one HomePort follows.</summary>
     public static async Task<string?> AddressProblemAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        !await IsOnAsync(db, cancellationToken) ? null
-            : await ProviderIdAsync(db, cancellationToken) is not null ? await SignInProblemAsync(db, (await AddressAsync(db, cancellationToken))!, cancellationToken)
-            : $"HomePort follows SHIP at {await AddressAsync(db, cancellationToken) ?? "no address"}, but SHIP sign-in is set up for another address or not at all, so nobody can sign in with SHIP. " +
-              "Set that address in the SHIP sign-in settings again. If SHIP moved, stop following it, change the address and start following it again.";
+        (await NowAsync(db, cancellationToken)).Problem;
 
     /// <summary>
     /// Why SHIP blocked an account, for the Users page: without SHIP's name where the reason is clear without it. Deleted

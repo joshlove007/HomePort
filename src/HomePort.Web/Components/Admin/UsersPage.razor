@@ -422,12 +422,11 @@
             return (await DockStatus.FindAsync(db, store, Caller.GroupId, new Uri(Navigation.BaseUri), CancellationToken.None, scope.ServiceProvider), ldap.DirectoryType == "activeDirectory");
         });
 
-        _following = await ReadAsync(db => ShipMode.IsOnAsync(db, CancellationToken.None));
-        _shipAddress = await ReadAsync(db => ShipMode.AddressAsync(db, CancellationToken.None));
-        _shipProblem = await ReadAsync(db => ShipMode.AddressProblemAsync(db, CancellationToken.None));
-        var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None)) : null;
+        var ship = await ReadAsync(db => ShipMode.NowAsync(db, CancellationToken.None));
+        (_following, _shipAddress, _shipProblem) = (ship.On, ship.Address, ship.Problem);
+        var ties = _following ? await ReadAsync(db => ShipTies.LoadAsync(db, CancellationToken.None, ship)) : null;
         // Nobody gets in with SHIP while the page says why not.
-        var ship = _following && _shipProblem is null ? await ReadAsync(db => ShipMode.ProviderIdAsync(db, CancellationToken.None)) : null;
+        var signIn = _following && _shipProblem is null ? ship.ProviderId : null;
         _enables = await ReadAsync(db => ShipFollower.EnablesAsync(db, Time, CancellationToken.None));
         var now = Time.GetUtcNow().UtcDateTime;
         _tokens = await ReadAsync(db => db.ApiTokens.AsNoTracking().Where(t => t.Revoked == null && t.Expires > now).GroupBy(t => t.UserId)
@@ -471,7 +470,7 @@
 
             var methods = ties is null
                 ? UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames, loaded.DirectoryOnly)
-                : UserSignInMethods.Following(user, ties.CanSignIn(user.Id), ship);
+                : UserSignInMethods.Following(user, ties.CanSignIn(user.Id), signIn);
             return new UserRow(user, GroupName(user.GroupId), methods, lastActive, facts, UserMenu.For(facts), people.GetValueOrDefault(user.Id));
         })];
     }

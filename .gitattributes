@@ -2,5 +2,7 @@
 *.ps1 text eol=crlf
 *.png binary
 *.svg text
+# Sorted, one setting a line: two branches' new lines both stay, and a test says when it has to be made again.
+src/HomePort.Web/Components/Admin/admin-settings.txt text eol=lf merge=union
 # Someone else's file, taken unchanged: its hash is pinned in a test.
 public_suffix_list.dat -text

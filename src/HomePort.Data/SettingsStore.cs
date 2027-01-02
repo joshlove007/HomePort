@@ -47,14 +47,46 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         }
 
         // Not through the shared code, which doesn't say that what's stored is null.
-        if (await ReadAsync(section, cancellationToken) is not { } stored)
+        return Checked<T>(section, (await ReadAsync(section, cancellationToken))?.Json);
+    }
+
+    /// <summary>
+    /// Several sections in one query, for settings that are always needed together. Each goes through the same check as in
+    /// <see cref="GetAsync{T}"/>, and nothing is kept: the next call reads them again.
+    /// </summary>
+    public async Task<Sections> ReadTogetherAsync(IReadOnlyCollection<string> sections, CancellationToken cancellationToken = default) =>
+        new(this, sections, await db.Settings.AsNoTracking().Where(s => sections.Contains(s.Name)).Select(s => new { s.Name, s.Json })
+            .ToDictionaryAsync(s => s.Name, s => s.Json, StringComparer.Ordinal, cancellationToken));
+
+    /// <summary>What <see cref="ReadTogetherAsync"/> read.</summary>
+    public sealed class Sections
+    {
+        private readonly SettingsStore _store;
+        private readonly IReadOnlyCollection<string> _asked;
+        private readonly Dictionary<string, string> _stored;
+
+        internal Sections(SettingsStore store, IReadOnlyCollection<string> asked, Dictionary<string, string> stored) =>
+            (_store, _asked, _stored) = (store, asked, stored);
+
+        /// <summary>As <see cref="GetAsync{T}"/>. Only for a section that was asked for: another one would look like it was never saved.</summary>
+        public T Get<T>(string section)
+            where T : CheckedSettings, new() =>
+            _asked.Contains(section) ? _store.Checked<T>(section, _stored.GetValueOrDefault(section))
+                : throw new ArgumentException($"The settings '{section}' weren't read.", nameof(section));
+    }
+
+    private T Checked<T>(string section, string? json)
+        where T : class, new()
+    {
+        var settings = new T();
+        if (json is null)
         {
             return settings;
         }
 
         try
         {
-            return (T)(object)Check(stored.Json, typeof(T));
+            return (T)(object)Check(json, typeof(T));
         }
         catch (JsonException exception) when (settings is ReadableWhenDamaged)
         {
@@ -66,7 +98,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
 
         var strict = (settings as ReadableWhenDamaged)!;
         strict.StandIn();
-        strict.NameLost(PutTogether(stored.Json, strict));
+        strict.NameLost(PutTogether(json, strict));
         return settings;
     }
 
