@@ -97,6 +97,9 @@
         crumb.textContent = ` \u203a ${name}`;
         title.append(crumb);
       }
+      // The tooltip has all of it, for a window too narrow for even the smaller text.
+      title.classList.toggle('hp-header-long', title.textContent.length > 45);
+      title.title = title.textContent;
     });
   };
 

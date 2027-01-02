@@ -600,16 +600,22 @@ h1:focus {
   opacity: .75;
 }
 
-/* The app's name keeps its room; its sections take what's left. */
+/* The app's name and its page keep their room, a long one on two lines; the sections take what's left. */
 .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
+  display: -webkit-box;
   flex-shrink: 0;
-  max-width: 14rem;
+  max-width: clamp(14rem, 28vw, 22rem);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-@media (min-width: 1440px) {
-  .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
-    max-width: 22rem;
-  }
+/* A very long one (js/dock-ui.js) is smaller, on three lines: room for the 120 characters an app may send. */
+.hp-portal .hp-header-title.hp-header-long:has(+ .hp-dock-nav:not([hidden])) {
+  font-size: .8125rem;
+  -webkit-line-clamp: 3;
 }
 
 @media (max-width: 700px) {

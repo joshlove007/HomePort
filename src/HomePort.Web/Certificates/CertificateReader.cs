@@ -962,7 +962,7 @@ internal static class CertificateReader
         return value.Length > 100 ? value[..99] + "…" : value;
     }
 
-    private static string Day(DateTime time) => time.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
+    private static string Day(DateTime time) => time.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>What was found so far. Holds the key until <see cref="TakeKey"/>, and wipes it otherwise.</summary>
     private sealed class Found : IDisposable
