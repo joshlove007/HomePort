@@ -7,12 +7,21 @@ namespace HomePort.Web.Admin;
 /// <summary>Runs an admin change (its checks and its writes) as one database transaction.</summary>
 internal static class AdminWrite
 {
+    /// <summary>Instead of changing a bit of settings that can't be read (<see cref="SettingsStore.SaveAsync"/>).</summary>
+    public static AdminError Damaged { get; } = new(StatusCodes.Status409Conflict,
+        "Not saved: the settings this belongs to can't be read right now. An Admin has to repair them first: open their own page, check everything and save it, or restore a backup.",
+        Code: "settings.unreadable");
+
     /// <summary>
     /// <see cref="RunAsync(HomePortDb, Func{Task{AdminError}}, CancellationToken)"/> for a change a trusted token may
     /// make: its "apply without approval" is checked again under the write lock.
     /// </summary>
     public static Task<AdminError?> RunAsync(AdminCall call, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
-        RunAsync(call.Db, async () => await ApiTokens.ApiTokenTrust.CheckStillOnAsync(call, cancellationToken) ?? await change(), cancellationToken);
+        RunAsync(call.Db, async () =>
+        {
+            RepairWatch.NoteCaller(call.Db, call.Caller, call.Now, call.Via.Stamp);
+            return await ApiTokens.ApiTokenTrust.CheckStillOnAsync(call, cancellationToken) ?? await change();
+        }, cancellationToken);
 
     /// <summary>
     /// Runs <paramref name="change"/> in a transaction and commits it only when it returns no error. Serializable makes
@@ -35,7 +44,22 @@ internal static class AdminWrite
     private static async Task<AdminError?> RunAsync(HomePortDb db, Func<Task<AdminError?>> change, bool upkeep, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var error = await change();
+        // What HomePort writes down for itself has nobody to ask, and repairs nothing somebody set.
+        using var watch = upkeep ? null : new RepairWatch(db);
+        AdminError? error;
+        try
+        {
+            error = await change();
+            if (error is null && watch is not null)
+            {
+                await watch.SettleAsync(cancellationToken);
+            }
+        }
+        catch (DamagedSettingsException) when (!upkeep)
+        {
+            return Damaged;
+        }
+
         if (error is null)
         {
             if (!upkeep)

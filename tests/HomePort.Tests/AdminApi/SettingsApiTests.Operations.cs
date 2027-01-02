@@ -292,7 +292,7 @@ public sealed partial class SettingsApiTests
     }
 
     [Theory]
-    [InlineData("mail", MailSettings.Section, """{"host":null}""", """{"fromName":"Home"}""")]
+    [InlineData("mail", MailSettings.Section, """{"port":null}""", """{"fromName":"Home"}""")]
     [InlineData("security-alerts", SecurityAlertSettings.Section, """{"email":null}""", """{"newDevice":true}""")]
     [InlineData("security-alerts", SecurityAlertSettings.Section, """{"ntfy":{"server":null}}""", """{"newDevice":true}""")]
     [InlineData("backups", "backups", """{"schedule":null}""", """{"keepLast":20}""")]

@@ -222,7 +222,7 @@ public sealed class RestoreDatabaseChecksTests
     [InlineData("gate", """{"lanNetworks":[null]}""", "LanNetworks[0]")]
     [InlineData("gate", """{"hosts":["portal.example.test",null]}""", "Hosts[1]")]
     [InlineData("securityAlerts", """{"email":null}""", "Email")]
-    [InlineData("mail", """{"host":null}""", "Host")]
+    [InlineData("homepage.plex", """{"url":null}""", "Url")]
     public void Settings_with_nulls_where_a_value_is_needed_are_refused_naming_where(string section, string json, string where)
     {
         using var temp = new TempDirectory();
@@ -232,6 +232,54 @@ public sealed class RestoreDatabaseChecksTests
 
         Assert.Contains($"'{section}'", problem, StringComparison.Ordinal);
         Assert.Contains($".{where})", problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>Half a character anywhere, or no object at all, also in a section no class reads.</summary>
+    [Theory]
+    [InlineData("unmapped", """{"\ud800":1}""")]
+    [InlineData("unmapped", """{"plugins":[{"name":"\udc00"}]}""")]
+    [InlineData("nobodys", """{"nested":{"\ud800":1}}""")]
+    [InlineData("unmapped", "null")]
+    [InlineData("unmapped", "[]")]
+    [InlineData("nobodys", "[{}]")]
+    [InlineData("nobodys", "7")]
+    [InlineData("gate", "null")]
+    [InlineData("homepage.plex", """{"other":"\ud800"}""")]
+    [InlineData("signin", """{"title":"Home","\ud800":1}""")]
+    public void Settings_with_half_a_character_or_without_fields_are_refused(string section, string json)
+    {
+        using var temp = new TempDirectory();
+        var problem = Assert.Single(SettingsCheck.Problems(SettingsDatabase(temp, [(section, json)])));
+        Assert.Contains($"'{section}'", problem, StringComparison.Ordinal);
+        Assert.False(SettingsCheck.CanBeRead(section, json));
+    }
+
+    /// <summary>What these classes read, the restore takes too: an older HomePort saved a text that was cleared as null.</summary>
+    [Theory]
+    [InlineData("ldap", """{"enabled":true,"mode":"both","hosts":["ldap://dc.example.com"],"userPrefix":null,"userSuffix":null,"bindUsername":null,"verifyCertificate":true}""")]
+    [InlineData("mail", """{"host":null,"port":587}""")]
+    [InlineData("oidc.entra", """{"enabled":true,"name":null,"clientId":"homeport"}""")]
+    [InlineData("gate", "{}")]
+    [InlineData("unmapped", "{}")]
+    [InlineData("nobodys", "{}")]
+    public void Settings_an_older_version_saved_can_be_restored(string section, string json)
+    {
+        using var temp = new TempDirectory();
+        Assert.Empty(SettingsCheck.Problems(SettingsDatabase(temp, [(section, json)])));
+    }
+
+    /// <summary>An empty section never stopped a restore. Where it can't be read, the rehearsal says what happens with it.</summary>
+    [Fact]
+    public void Every_section_may_be_empty_and_the_rehearsal_says_which_are_strict_then()
+    {
+        using var temp = new TempDirectory();
+        var sections = SettingsCheck.KnownSections.Select(section => section.Key).Append("oidc.entra").ToList();
+        var notes = new List<string>();
+        Assert.Empty(SettingsCheck.Problems(SettingsDatabase(temp, [.. sections.Select(section => (section, "{}"))]), notes));
+
+        var strict = sections.Where(section => !SettingsCheck.CanBeRead(section, "{}")).Order(StringComparer.Ordinal).ToList();
+        Assert.Contains("ldap", strict);
+        Assert.Equal(strict.Select(section => $"'{section}'"), notes.Select(note => note.Split(' ')[3]).Order(StringComparer.Ordinal));
     }
 
     [Fact]

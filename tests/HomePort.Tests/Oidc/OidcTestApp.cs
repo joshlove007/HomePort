@@ -30,6 +30,7 @@ internal sealed class OidcTestApp : IDisposable
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddHttpClient(nameof(ShipActivity)).ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
+            services.AddSingleton<LdapGateway>(Ldap);
             services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(DockApp ?? new NoDockApp())));
             // Tests read SHIP themselves, when they say so.
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
@@ -46,6 +47,9 @@ internal sealed class OidcTestApp : IDisposable
     public WebApplicationFactory<Program> App { get; }
 
     public FakeIdp Idp { get; } = new();
+
+    /// <summary>The directory, which knows nobody until a test adds them.</summary>
+    public FakeLdapGateway Ldap { get; } = new();
 
     /// <summary>SHIP's directory feed, at the same address as <see cref="Idp"/>.</summary>
     public FakeShipFeed Ship { get; } = new();

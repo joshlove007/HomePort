@@ -56,6 +56,13 @@ internal sealed partial class PasswordSignIn(
     public const string LocalMethod = "local";
     public const string LdapMethod = DirectoryIdentity.Provider;
 
+    // A directory whose mappings can't be read doesn't count there, so this is a way in that doesn't need it.
+    private async Task<bool> HasOtherWayInAsync(User user, SecretFiles? files, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        return files is not null && await SignInMethods.HasAnyAsync(scope.ServiceProvider, user, [], files, cancellationToken);
+    }
+
     public Task<SigninSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
         settingsStore.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
 
@@ -88,6 +95,15 @@ internal sealed partial class PasswordSignIn(
     /// </summary>
     public static string NormalizeUsername(string? username) => DirectoryIdentity.NormalizeName(username);
 
+    /// <summary>What a failed sign-in, and the sign-in page, say while <see cref="SettingsUnreadableAsync"/>.</summary>
+    public const string SettingsUnreadable =
+        "Most passwords don't work here right now, because HomePort can't read some of its sign-in settings. An admin has to repair them first.";
+
+    /// <summary>Whether damaged settings keep passwords from working: the directory's, or who HomePort takes its people from.</summary>
+    public async Task<bool> SettingsUnreadableAsync(CancellationToken cancellationToken) =>
+        (await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Damaged ||
+        (await ShipDirectory.ShipMode.IsUnreadableAsync(db, cancellationToken) && await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken));
+
     /// <summary>
     /// Checks a user name (or principal name, or primary email address) and password. Doesn't sign in:
     /// call <see cref="CompleteAsync"/> after any two-factor check. Every failure counts towards the lockout of the
@@ -119,6 +135,8 @@ internal sealed partial class PasswordSignIn(
         // While HomePort follows SHIP only the Local account has a password here, the directory's included.
         if (name.Length == 0 || string.IsNullOrEmpty(password) || (local?.IsLocalAccount != true && await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken)))
         {
+            // As long as the Local account's, whose password is checked.
+            LocalPasswords.SpendTimeAsIfVerifying(password ?? string.Empty);
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
@@ -203,10 +221,15 @@ internal sealed partial class PasswordSignIn(
                     // Compared against what was read before the bind, unless this account only appeared since (a race).
                     var readBeforeBind = local.Id == loadedId;
                     var managed = groups is not null && DirectoryGroupSync.Manages(local, subject);
+                    // Before the write, since it may ask the providers.
+                    var files = managed && groups!.Outcome == DirectoryGroupOutcome.Deny && directory.Groups.Unreadable && local.GroupId == GroupLevels.Admin
+                        ? await SignInMethods.PrepareAsync(scopes, cancellationToken)
+                        : null;
                     if (managed && groups!.Outcome == DirectoryGroupOutcome.Deny &&
                         await DirectoryGroupSync.RefuseAsync(
                             db, local.Id, new IdentityLink(LdapMethod, issuer, subject), readBeforeBind ? loadedStamp : null, readBeforeBind ? loadedHash : null,
-                            time.GetUtcNow().UtcDateTime, logger, cancellationToken) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
+                            time.GetUtcNow().UtcDateTime, logger, cancellationToken,
+                            otherWayIn: directory.Groups.Unreadable ? () => HasOtherWayInAsync(local, files, cancellationToken) : null) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
                     {
                         return await DenyByGroupsAsync(local, groups.Outcome, cleared: refusal == DirectoryRefusal.Refused, cancellationToken);
                     }
@@ -253,8 +276,10 @@ internal sealed partial class PasswordSignIn(
         }
 
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
-        if (directory.Mode == LdapSettings.External && local?.DirectorySignInDisabled != true)
+        if (local is null ? directory.Mode == LdapSettings.External : !await directory.LocalPasswordWorksAsync(db, local, cancellationToken))
         {
+            // As long as where a password is checked, so the answer doesn't tell whose could work.
+            LocalPasswords.SpendTimeAsIfVerifying(password);
             return (await FailAsync(ip, account, local, settings, cancellationToken)) with { DirectoryDown = directorySignIn is { Status: LdapBindStatus.Unreachable } };
         }
 

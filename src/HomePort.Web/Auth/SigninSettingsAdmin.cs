@@ -30,7 +30,7 @@ internal static class SigninSettingsAdmin
         // Those two have pages of their own.
         var directory = Copy(ldap);
         (directory.Attributes, directory.Groups) = (storedLdap.Attributes, storedLdap.Groups);
-        return !Same(wording, form) || !Same(directory, storedLdap) || ChangesSecret(bindPassword, hasBindPassword);
+        return stored.Damaged || storedLdap.Damaged || !Same(wording, form) || !Same(directory, storedLdap) || ChangesSecret(bindPassword, hasBindPassword);
     }
 
     private static bool ChangesSecret(string? submitted, bool stored) =>
@@ -39,10 +39,34 @@ internal static class SigninSettingsAdmin
     /// <summary>Saves the page's form. <paramref name="moved"/> hears how many directory accounts went to the new address.</summary>
     /// <param name="files">From <see cref="SignInMethods.PrepareSaveAsync"/>, before the write lock.</param>
     /// <param name="reenter">What to say when the stored lookup password may not go to the new servers.</param>
-    public static Task<AdminError?> SaveAsync(
-        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken, SecretFiles? files = null) =>
-        SignInMethods.KeepAnAdminWayInAsync(call.Services, files ?? SecretFiles.UnknownCount,
-            () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken, named: call.Allows(AgentScopes.Read));
+    public static async Task<AdminError?> SaveAsync(
+        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken, SecretFiles? files = null)
+    {
+        var damaged = (await call.Services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Damaged;
+        var left = 0;
+        var error = await SignInMethods.KeepAnAdminWayInAsync(call.Services, files ?? SecretFiles.UnknownCount,
+            async () => await SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, count => left = count, cancellationToken) is { } refused ? refused
+                // The directory would refuse its Admins at their next sign-in, so one of them has to have another way in.
+                : ldap is { UsedForSignIn: true, Groups.Unreadable: true } && !await SignInMethods.AnyAdminCanAsync(call.Services, files ?? SecretFiles.UnknownCount, cancellationToken) ? GroupsFirst
+                : null,
+            cancellationToken, named: call.Allows(AgentScopes.Read));
+        // The form shows "directory only" then, without a directory: nobody can tell any more how it was.
+        return !damaged || error is not { Code: SignInMethods.NoAdminLeftCode } ? error
+            : ldap is { Mode: LdapSettings.External, UsedForSignIn: false } ? error with { Message = ChooseAgain }
+            : ldap.UsedForSignIn && left > 0 ? error with { Message = AnotherDirectory }
+            : error;
+    }
+
+    public static AdminError GroupsFirst { get; } = new(StatusCodes.Status409Conflict,
+        "Not saved: HomePort can't read the directory groups, so no Admin could sign in through the directory. First set them again under Admin > Sign-in > Directory groups, or set up the Local account under Admin > Single sign-on > Local account.",
+        Code: "signin.groups-first");
+
+    public const string AnotherDirectory =
+        "Not saved: the accounts here are linked to a directory with other servers or another base DN, so no Admin could sign in with this one. " +
+        "First save it with the servers and base DN it had. If it has moved, change them after that.";
+
+    public const string ChooseAgain =
+        "Not saved: HomePort can't read how passwords were checked, and with only the directory and no server nobody could sign in. Choose how passwords are checked again, and set up the directory if you use one.";
 
     /// <summary>Saves only what the sign-in page says, which a Co-Admin may change too.</summary>
     public static Task<AdminError?> SavePageTextAsync(IServiceProvider services, SigninSettings form, SecretFiles files, CancellationToken cancellationToken) =>
@@ -79,7 +103,15 @@ internal static class SigninSettingsAdmin
     public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, LdapSettings form, string? bindPassword, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var stored = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var stored = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (stored.Damaged)
+        {
+            // Nobody signs in through the directory now, so this asks about everybody the save lets back in.
+            form = Copy(form);
+            form.Groups = (await settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Groups;
+        }
+
         return await QuestionAsync(scope.ServiceProvider, stored, form, bindPassword, cancellationToken);
     }
 
@@ -93,7 +125,7 @@ internal static class SigninSettingsAdmin
     {
         var after = Copy(form);
         // Those two have pages of their own; the save keeps what they saved.
-        (after.Attributes, after.Groups) = (stored.Attributes, stored.Groups);
+        (after.Attributes, after.Groups) = (stored.Attributes, stored.Damaged ? form.Groups : stored.Groups);
         return ChangesSecret(bindPassword, await services.GetRequiredService<SecretStore>().ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) || !Same(Comparable(stored), Comparable(after))
             ? await DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync(services.GetRequiredService<HomePortDb>(), stored, after, cancellationToken)
             : null;
@@ -108,7 +140,7 @@ internal static class SigninSettingsAdmin
     }
 
     private static async Task<AdminError?> SaveFormAsync(
-        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken)
+        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, Action<int> left, CancellationToken cancellationToken)
     {
         if (call.Caller.GroupId != GroupLevels.Admin)
         {
@@ -117,13 +149,13 @@ internal static class SigninSettingsAdmin
 
         var settings = call.Services.GetRequiredService<SettingsStore>();
         var secrets = call.Services.GetRequiredService<SecretStore>();
-        var storedLdap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var storedLdap = await settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (!await Components.Admin.SigninSettingsPage.MayKeepBindPasswordAsync(settings, secrets, ldap, bindPassword, cancellationToken))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, reenter);
         }
 
-        var stored = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        var stored = await settings.GetToRepairAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         if (NeedsProof(stored, form, storedLdap, ldap, bindPassword, await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) &&
             await SignInChanges.ConfirmAsync(call, new Confirmation(code), Purpose, cancellationToken) is { } refused)
         {
@@ -135,6 +167,8 @@ internal static class SigninSettingsAdmin
             return SignInChanges.PersonOnly("Only a person lets HomePort talk to the directory without TLS, or without checking its certificate, on the Sign-in page.");
         }
 
+        // An import can leave it empty, or as Organizr had it, while no directory is used.
+        ldap.Mode = ldap.ModeInUse;
         var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
         // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
         ldap.Attributes = storedLdap.Attributes;
@@ -143,12 +177,28 @@ internal static class SigninSettingsAdmin
         form.OrganizrCookieHostOnlySince = !form.OrganizrCookieHostOnly ? null
             : stored is { OrganizrCookieHostOnly: true, OrganizrCookieHostOnlySince: { } since } ? since
             : call.Time.GetUtcNow().UtcDateTime;
-        await settings.SaveAsync(SigninSettings.Section, form, cancellationToken);
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, SigninSettings.Section, stored);
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap,
+            (storedLdap.LdapsTurnedOn && ldap.UseSsl ? "; LDAPS switched on, since nobody can tell whether it was" : null) +
+            (storedLdap.GroupsLost ? "; until its directory groups are set again, nobody they don't name signs in through the directory" : null));
+        await settings.SaveWholeAsync(SigninSettings.Section, form, cancellationToken);
         // Weaker TLS is audited on its own (no values), for the security alerts.
-        TlsChanges.AuditIfWeakened(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap, ldap);
-        await settings.SaveAsync(LdapSettings.Section, ldap, cancellationToken);
+        TlsChanges.AuditIfWeakened(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap.TlsBefore(), ldap);
+        await settings.SaveWholeAsync(LdapSettings.Section, ldap, cancellationToken);
         await secrets.ApplyAsync(LdapSettings.BindPasswordSecret, bindPassword, cancellationToken);
-        moved(await DirectoryLinks.MoveToIssuerAsync(call.Db, oldIssuer, PasswordSignIn.DirectoryIssuer(ldap), call.Time.GetUtcNow().UtcDateTime, cancellationToken));
+        var (issuer, now) = (PasswordSignIn.DirectoryIssuer(ldap), call.Time.GetUtcNow().UtcDateTime);
+        if (storedLdap.Damaged)
+        {
+            // What's put together for a repair isn't the address the links were made with, so they're asked themselves.
+            var (count, stay) = await DirectoryLinks.MoveToRepairedAsync(call.Db, issuer, now, cancellationToken);
+            moved(count);
+            left(stay);
+        }
+        else
+        {
+            moved(await DirectoryLinks.MoveToIssuerAsync(call.Db, oldIssuer, issuer, now, cancellationToken));
+        }
+
         return null;
     }
 

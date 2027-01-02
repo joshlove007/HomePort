@@ -1,9 +1,14 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using HomePort.Data;
+
 namespace HomePort.Web.Auth.ShipDirectory;
 
 /// <summary>
 /// Which SHIP group stands for which HomePort level (<c>/admin/oidc/ship/people</c>), and whether HomePort follows SHIP.
+/// Read them with <see cref="ShipMode.StoredAsync"/>.
 /// </summary>
-internal sealed class ShipDirectorySettings
+internal sealed class ShipDirectorySettings : CheckedSettings
 {
     public const string Section = "shipDirectory";
 
@@ -14,6 +19,19 @@ internal sealed class ShipDirectorySettings
     public string? Issuer { get; set; }
 
     public List<ShipLevelLink> Links { get; set; } = [];
+
+    /// <summary>What's stored doesn't say whether it's on: saved before HomePort could follow SHIP, or damaged since.</summary>
+    [JsonIgnore]
+    public bool OnUnknown => _onUnknown;
+
+    private bool _onUnknown;
+
+    protected override bool IsWhole(JsonElement stored)
+    {
+        _onUnknown = !Has(stored, nameof(On));
+        // Nobody could sign in with a SHIP that has no address.
+        return !On || !string.IsNullOrWhiteSpace(Issuer);
+    }
 }
 
 /// <summary>One HomePort level and the SHIP group whose members get it, by the group's objectGUID and never by its name.</summary>

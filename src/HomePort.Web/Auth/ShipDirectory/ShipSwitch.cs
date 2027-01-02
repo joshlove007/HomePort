@@ -208,7 +208,7 @@ internal static partial class ShipSwitch
 
             var db = services.GetRequiredService<HomePortDb>();
             var store = services.GetRequiredService<SettingsStore>();
-            var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+            var settings = await ShipMode.StoredAsync(store, cancellationToken);
             if (settings.On)
             {
                 return new(StatusCodes.Status409Conflict, "HomePort already follows SHIP.");
@@ -308,7 +308,7 @@ internal static partial class ShipSwitch
             await ShipCopy.ClearAsync(db, cancellationToken);
             var copy = await ShipCopy.CompareAsync(db, snapshot, now, cancellationToken);
             await ShipCopy.WriteAsync(db, copy, cancellationToken);
-            var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+            var settings = await ShipMode.StoredAsync(store, cancellationToken);
             (settings.On, settings.Issuer) = (true, issuer);
             ShipCopy.RememberNested(settings, copy.Groups!);
             await store.SaveAsync(ShipDirectorySettings.Section, settings, cancellationToken);
@@ -554,7 +554,7 @@ internal static partial class ShipSwitch
 
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        var settings = await ShipMode.StoredAsync(store, cancellationToken);
         if (!settings.On)
         {
             return new(StatusCodes.Status409Conflict, "HomePort already doesn't follow SHIP.");

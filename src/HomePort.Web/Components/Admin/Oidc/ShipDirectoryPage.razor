@@ -13,7 +13,7 @@
 <PageTitle>Users and groups from SHIP · Admin · HomePort</PageTitle>
 
 <AdminPageShell Parent="/admin/oidc" Title="Users and groups from SHIP" Wide="true"
-                Description="@(_stored.On ? "People and groups are managed in SHIP, and HomePort follows." : "Manage people and groups in SHIP, and HomePort follows. Nothing changes before you turn it on.")"
+                Description="@(_unreadable ? "Manage people and groups in SHIP, and HomePort follows." : _stored.On ? "People and groups are managed in SHIP, and HomePort follows." : "Manage people and groups in SHIP, and HomePort follows. Nothing changes before you turn it on.")"
                 Docs="sso.md#users-and-groups-from-ship">
     <Help>
         <p>
@@ -32,7 +32,14 @@
         </MudButton>
     </Actions>
     <ChildContent>
-        @if (_saved is null)
+        @if (_unreadable)
+        {
+            <MudAlert Severity="Severity.Warning" id="hp-ship-unreadable">
+                What's saved about following SHIP can't be read, so HomePort doesn't know whether it follows SHIP. <MudLink Href="/admin/backups">Restore a backup</MudLink> from before.
+                @(_hasLocalAccount ? "Until then, only the Local account can sign in." : "Until then, people sign in as if HomePort didn't follow SHIP.")
+            </MudAlert>
+        }
+        else if (_saved is null)
         {
             <div aria-busy="true">
                 <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" Class="hp-access-skeleton" />
@@ -212,6 +219,7 @@
     private bool _busy;
     private bool _reading;
     private bool _hasLocalAccount;
+    private bool _unreadable;
     private bool _callerIsLocal;
     private string? _setupProblem;
     private bool _readByItself;
@@ -274,9 +282,15 @@
 
     private protected override async Task LoadAsync()
     {
-        (_stored, _groups, _hasLocalAccount) = await ReadAsync(async db =>
-            (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
-                await db.Users.AnyAsync(u => u.IsLocalAccount)));
+        _hasLocalAccount = await ReadAsync(db => db.Users.AnyAsync(u => u.IsLocalAccount));
+        _unreadable = await ReadAsync(db => ShipMode.IsUnreadableAsync(db, CancellationToken.None));
+        if (_unreadable)
+        {
+            return;
+        }
+
+        (_stored, _groups) = await ReadAsync(async db =>
+            (await ShipMode.StoredAsync(new SettingsStore(db, Time), CancellationToken.None), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
         _callerIsLocal = await ReadAsync(db => db.Users.AnyAsync(u => u.Id == Caller.Id && u.IsLocalAccount));
         _dockedAt = await ReadAsync(async db => (await DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None)).Apps.Values.Select(app => app.Origin).ToHashSet(StringComparer.OrdinalIgnoreCase));
         if (_stored.On)
@@ -321,7 +335,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await base.OnAfterRenderAsync(firstRender);
-        if (_saved is not null && !_readByItself && !_busy)
+        if (!_unreadable && _saved is not null && !_readByItself && !_busy)
         {
             _readByItself = true;
             if (!_stored.On)

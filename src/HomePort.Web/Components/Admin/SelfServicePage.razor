@@ -172,7 +172,7 @@
             </MudStack>
         }
 
-        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Repair="@(_settings?.Damaged == true)" RepairNote="@HomePort.Web.Admin.SettingsRepair.Names(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 
@@ -224,7 +224,7 @@
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var store = services.GetRequiredService<SettingsStore>();
-        _settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section);
+        _settings = await store.GetToRepairAsync<SelfServiceSettings>(SelfServiceSettings.Section);
         _registrationPassword = await services.GetRequiredService<SecretStore>().ExistsAsync(SelfServiceSettings.RegistrationPasswordSecret) ? SecretStore.Masked : string.Empty;
         _groups = await services.GetRequiredService<HomePortDb>().Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
         _mailReady = await services.GetRequiredService<Mailer>().CanSendLinksAsync(CancellationToken.None);

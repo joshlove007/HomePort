@@ -19,7 +19,7 @@
         {
             <div class="hp-admin-widget-row">
                 <span class="hp-list-tile"><TabIconView Icon="@(row.Widget is { } widget ? TabIcons.Known(widget.Icon) : TabIcon.Fallback)" /></span>
-                <div class="hp-admin-card-body" style="min-width: 10rem">
+                <div class="hp-admin-card-body" style="min-width: min(10rem, 100%)">
                     <div class="hp-admin-card-title">@row.Title</div>
                     <WidgetStatusBadge Status="row.Status" Unchecked="row.Unchecked" />
                 </div>
