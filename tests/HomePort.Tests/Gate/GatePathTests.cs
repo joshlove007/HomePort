@@ -77,9 +77,11 @@ public sealed class GatePathFixture : IAsyncLifetime
 
             var ruled = App("ruled", root, GateMode.Gate);
             ruled.PathRules = [new GatePathRule { Prefix = "/public", Access = GatePathAccess.Public }];
+            var closed = App("closed", root);
+            closed.PathRules = [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }];
             var some = App("some", root, GateMode.Paths);
             some.PathPrefixes = ["/admin"];
-            db.GatedApps.AddRange(some, App("root", root), App("books", root + "/books"), App("member", root + "/books", GateMode.Gate), ruled,
+            db.GatedApps.AddRange(some, closed, App("root", root), App("books", root + "/books"), App("member", root + "/books", GateMode.Gate), ruled,
                 Under("/strip", root, strip: true), Under("/keep", root, strip: false), Under("/folder", root + "/books", strip: true));
             await db.SaveChangesAsync();
         });
@@ -251,6 +253,72 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         }
     }
 
+    /// <summary>
+    /// An open app with only /admin closed, by a path rule (<c>closed</c>) and by "Sign-in only on some paths" (<c>some</c>):
+    /// however /admin is written, the rules and the app see the same path.
+    /// </summary>
+    [Theory]
+    [InlineData("/admin/users", "/admin/users")]
+    [InlineData("/%61dmin/users", "/admin/users")]
+    [InlineData("/ADMIN", "/ADMIN")]
+    [InlineData("/aDm%49n", "/aDmIn")]
+    [InlineData("/admin%2Fusers", "/admin%2Fusers")]
+    [InlineData("/Admin%2fusers", "/Admin%2fusers")]
+    [InlineData("/%2Fadmin", "/%2Fadmin")]
+    [InlineData("/x%2F..%2Fadmin", "/x%2F..%2Fadmin")]
+    [InlineData("/x/../admin", "/admin")]
+    [InlineData("/x/./%2E%2e/admin", "/admin")]
+    [InlineData("/x/..%5Cadmin", "/x/..%5Cadmin")]
+    [InlineData("/%5cadmin", "/%5Cadmin")]
+    [InlineData("/x%5C..%2fADMIN", "/x%5C..%2fADMIN")]
+    [InlineData("/%2561dmin", "/%2561dmin")]
+    [InlineData("/x/%252e%252E/admin", "/x/%252e%252E/admin")]
+    [InlineData("/x%252F..%252Fadmin", "/x%252F..%252Fadmin")]
+    [InlineData("/%255Cadmin", "/%255Cadmin")]
+    [InlineData("//admin", "//admin")]
+    [InlineData("/x;/../admin;v=1", "/admin;v=1")]
+    [InlineData("/admin%20", "/admin%20")]
+    [InlineData("/admin.", "/admin.")]
+    public async Task Another_spelling_of_a_closed_path_needs_the_same_sign_in(string sent, string got)
+    {
+        var cookie = await SignInAsync();
+        using var http2 = Client(http2: true);
+        foreach (var host in new[] { "closed.example.com", "some.example.com" })
+        {
+            foreach (var overHttp2 in new[] { false, true })
+            {
+                Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync(host, sent, overHttp2));
+                Assert.Equal((HttpStatusCode.OK, got), await SendAsync(host, sent, overHttp2, cookie));
+            }
+
+            foreach (var client in new[] { null, http2 })
+            {
+                await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync(host, sent, client));
+                Assert.Empty(fixture.Got);
+                Assert.Equal(got, await ConnectAsync(host, sent, client, cookie));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("/public%2Fa")]
+    [InlineData("/PUBLIC/a")]
+    [InlineData("/public/..%5Cadmin")]
+    [InlineData("/public/%252e%252e/admin")]
+    [InlineData("/public%252Fa")]
+    [InlineData("/public;/../admin")]
+    [InlineData("/public/%2e%2e/admin")]
+    public async Task Another_spelling_of_an_open_path_opens_nothing(string sent)
+    {
+        using var http2 = Client(http2: true);
+        foreach (var client in new[] { null, http2 })
+        {
+            Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("ruled.example.com", sent, http2: client is not null));
+            await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync("ruled.example.com", sent, client));
+            Assert.Empty(fixture.Got);
+        }
+    }
+
     private HttpClient Client(bool http2) =>
         new(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = http2 ? fixture.Http2 : fixture.Http1 };
 
@@ -283,19 +351,24 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         return (response.StatusCode, fixture.Got.TryDequeue(out var got) ? got : null);
     }
 
-    private async Task<string?> ConnectAsync(string host, string target, HttpClient? http2 = null)
+    private async Task<string?> ConnectAsync(string host, string target, HttpClient? http2 = null, string? cookie = null)
     {
         fixture.Got.Clear();
         using var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Host", host);
         socket.Options.SetRequestHeader("X-Forwarded-Proto", "https");
+        if (cookie is not null)
+        {
+            socket.Options.SetRequestHeader("Cookie", cookie);
+        }
+
         if (http2 is not null)
         {
             (socket.Options.HttpVersion, socket.Options.HttpVersionPolicy) = (HttpVersion.Version20, HttpVersionPolicy.RequestVersionExact);
         }
 
         var server = http2 is null ? fixture.Http1 : fixture.Http2;
-        await socket.ConnectAsync(new Uri($"ws://{server.Authority}{target}"), http2, Cancel);
+        await socket.ConnectAsync(new Uri($"ws://{server.Authority}{target}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }), http2, Cancel);
         await socket.ReceiveAsync(new byte[10], Cancel);
         Assert.Equal("hello", socket.CloseStatusDescription);
         return fixture.Got.TryDequeue(out var got) ? got : null;
