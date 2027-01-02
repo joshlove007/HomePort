@@ -52,14 +52,18 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Clea
         var settings = await new SettingsStore(db, time).GetAsync<LogbookSettings>(LogbookSettings.Section, cancellationToken);
         var days = Math.Clamp(settings.RetentionDays, LogbookSettings.MinRetentionDays, LogbookSettings.MaxRetentionDays);
         var now = time.GetUtcNow().UtcDateTime;
-        var cutoff = from.AddDays(-days);
+        var keep = TimeSpan.FromDays(days);
+        var cutoff = from - keep;
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "logbook",
+            db.LogbookEntries.Where(e => e.Received < UndatedEntries.First && e.Time < UndatedEntries.First).Select(e => e.Id), from, keep, cancellationToken);
         var total = 0;
         int deleted;
         do
         {
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             // By Received, so its index bounds the search.
-            deleted = await db.LogbookEntries.Where(e => e.Received < cutoff && e.Time < cutoff).OrderBy(e => e.Received).ThenBy(e => e.Id)
+            deleted = await db.LogbookEntries.Where(e => e.Received < cutoff && e.Time < cutoff)
+                .Where(e => e.Received >= UndatedEntries.First || e.Time >= UndatedEntries.First || e.Id <= undatedUpTo).OrderBy(e => e.Received).ThenBy(e => e.Id)
                 .Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
             if (deleted > 0)
             {

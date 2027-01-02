@@ -28,7 +28,7 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
                 {
                     await using var scope = scopes.CreateAsyncScope();
                     var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-                    await SecurityAlertSender.PruneAsync(db, from, stoppingToken);
+                    await SecurityAlertSender.PruneAsync(db, time, from, stoppingToken);
                     if (await PruneAsync(db, time, from, stoppingToken) is > 0 and var deleted)
                     {
                         LogPruned(logger, deleted);
@@ -54,14 +54,16 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
         }
 
         var now = time.GetUtcNow().UtcDateTime;
-        var cutoff = from.AddDays(-Math.Min(days, AuditSettings.MaxRetentionDays));
+        var keep = TimeSpan.FromDays(Math.Min(days, AuditSettings.MaxRetentionDays));
+        var cutoff = from - keep;
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "audit", db.AuditLog.Where(a => a.Time < UndatedEntries.First).Select(a => a.Id), from, keep, cancellationToken);
         var total = 0;
         int deleted;
         do
         {
             // Each batch commits together with its own audit.prune entry, so a run that stops halfway is recorded exactly.
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            deleted = await PruneBatch(db, cutoff).ExecuteDeleteAsync(cancellationToken);
+            deleted = await PruneBatch(db, cutoff, undatedUpTo).ExecuteDeleteAsync(cancellationToken);
             if (deleted > 0)
             {
                 db.AuditLog.Add(new AuditEntry { Time = now, Action = "audit.prune", Detail = $"{deleted} entry(ies) older than {days} day(s)" });
@@ -79,9 +81,10 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
     /// <summary>
     /// The next batch to delete, oldest first. Ordered by Time then Id (the index's own order: SQLite stores the row id
     /// after Time in IX_AuditLog_Time), so the cutoff and limit are a seek on that index, not a scan and a sort.
+    /// Undated ones only up to <paramref name="undatedUpTo"/> (<see cref="UndatedEntries"/>).
     /// </summary>
-    internal static IQueryable<AuditEntry> PruneBatch(HomePortDb db, DateTime cutoff) =>
-        db.AuditLog.Where(a => a.Time < cutoff).OrderBy(a => a.Time).ThenBy(a => a.Id).Take(BatchSize);
+    internal static IQueryable<AuditEntry> PruneBatch(HomePortDb db, DateTime cutoff, long undatedUpTo) =>
+        db.AuditLog.Where(a => a.Time < cutoff && (a.Time >= UndatedEntries.First || a.Id <= undatedUpTo)).OrderBy(a => a.Time).ThenBy(a => a.Id).Take(BatchSize);
 
     /// <summary>Changes the retention period. Admins only: a co-admin could otherwise erase the record of what they did.</summary>
     internal static async Task<AdminError?> SetDaysAsync(HomePortDb db, CurrentUser caller, int days, TimeProvider time, Func<CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)

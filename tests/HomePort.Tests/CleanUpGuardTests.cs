@@ -15,7 +15,7 @@ namespace HomePort.Tests;
 /// <summary>Old entries are only deleted when the clock can be believed (<see cref="CleanUpGuard"/>).</summary>
 public sealed class CleanUpGuardTests : IDisposable
 {
-    private static readonly DateTime Start = new(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Start = new(2028, 12, 1, 12, 0, 0, DateTimeKind.Utc);
 
     private readonly HomePortFactory _factory = new();
     private readonly Clock _clock = new(Start);
@@ -458,8 +458,8 @@ public sealed class CleanUpGuardTests : IDisposable
             await db.SaveChangesAsync(Ct);
         });
 
-        Assert.Equal(1, await _factory.QueryAsync(db => SecurityAlertSender.PruneAsync(db, Start, Ct)));
-        Assert.Equal(1, await _factory.QueryAsync(db => HealthChecksRunner.PruneAsync(db, Start, Ct)));
+        Assert.Equal(1, await _factory.QueryAsync(db => SecurityAlertSender.PruneAsync(db, _clock, Start, Ct)));
+        Assert.Equal(1, await _factory.QueryAsync(db => HealthChecksRunner.PruneAsync(db, _clock, Start, Ct)));
         Assert.Equal("-29", await _factory.QueryAsync(db => db.SecurityAlertDeliveries.Select(d => d.Detail).SingleAsync(Ct)));
         Assert.Equal("-29", await _factory.QueryAsync(db => db.HealthCheckResults.Select(r => r.Detail).SingleAsync(Ct)));
     }
