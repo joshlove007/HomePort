@@ -6,12 +6,14 @@
 @implements IDisposable
 @using HomePort.Web.Address
 @using HomePort.Web.Admin
+@using HomePort.Web.Auth.Oidc
 @using HomePort.Web.Gate
 @using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Hosting
 @inject HomePortOptions Options
 @inject AddressChanges Address
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @* The settings that used to be Compose-only. A change is tried live and undoes itself after two minutes (AddressChanges);
    confirming is a plain form post, so a real request through the proxy proves that the new values work. *@
@@ -30,23 +32,31 @@
             {
                 <MudAlert Severity="@(_result == "yes" ? Severity.Success : Severity.Warning)" id="hp-address-result">@ResultWords(_result)</MudAlert>
             }
-            @if (AddressRules.SharedCookieDomain(Options.CookieDomain) is { } shared)
-            {
-                <MudAlert Severity="Severity.Warning" id="hp-address-shared-domain">@shared</MudAlert>
-            }
             @if (_settings.Pending is { } pending)
             {
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-pending">
                     <div class="hp-settings-card-head">
-                        <MudText Typo="Typo.h6" HtmlTag="h2">Does HomePort still work?</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2">@(pending.TokenId is null ? "Does HomePort still work?" : "A script is trying new settings")</MudText>
                         <StatusBadge Status="AdminStatus.NeedsSetup" Label="@($"Undone in {Left(pending)}")" />
                     </div>
                     <MudText Class="hp-settings-card-help" role="status">
-                        The new settings are in use. Unless an Admin confirms them, HomePort goes back to the old ones by itself.
+                        <span id="hp-address-who">@WhoWords(pending)</span>
+                        The new settings are in use. Unless an Admin keeps them, HomePort goes back to the old ones by itself.
+                        @if (pending.TokenId is not null)
+                        {
+                            <span>The fields below show the old ones: what you save there takes the place of the script's change.</span>
+                        }
                     </MudText>
+                    <ul class="hp-plain-list ml-5 mb-3" id="hp-address-values">
+                        @foreach (var change in AddressChanges.WaitingWords(Options, _settings))
+                        {
+                            <li>@change</li>
+                        }
+                    </ul>
                     @if (OnNewAddress)
                     {
-                        <form method="post" action="@AddressEndpoints.ConfirmPath" data-enhance="false">
+                        @* What a script tries asks to confirm it's you first, on this page. Without the live page the server asks for it. *@
+                        <form method="post" action="@AddressEndpoints.ConfirmPath" data-enhance="false" @ref="_keepForm" @onsubmit="@OnKeep(pending)">
                             <AntiforgeryToken />
                             <input type="hidden" name="@AddressEndpoints.IdField" value="@pending.Id" />
                             <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">Keep the new settings</MudButton>
@@ -61,12 +71,16 @@
                     }
                 </MudPaper>
             }
+            @if (AddressRules.SharedCookieDomain(Options.CookieDomain) is { } shared)
+            {
+                <MudAlert Severity="Severity.Warning" id="hp-address-shared-domain">@shared</MudAlert>
+            }
 
             <AddressField Label="Public address" FieldLabel="Address" Value="_publicUrl" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.PublicUrlField)"
                           Placeholder="https://homepage.example.com" Help="The address people use. Sign-in links, emails and single sign-on use it.">
                 @if (MovesHost)
                 {
-                    <MudCheckBox T="bool" @bind-Value="_keepOldHost" @bind-Value:after="Changed" Color="Color.Primary" Disabled="Locked" Label="@($"Keep answering on {Options.Address.PortalHost} too")" />
+                    <MudCheckBox T="bool" @bind-Value="_keepOldHost" @bind-Value:after="Changed" Color="Color.Primary" Disabled="Locked" Label="@($"Keep answering on {Before.PortalHost} too")" />
                 }
             </AddressField>
             <AddressField Label="Trusted proxies" FieldLabel="Addresses or networks" Value="_networks" Many="true" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.NetworksField)"
@@ -97,7 +111,7 @@
                 </MudText>
             </MudPaper>
 
-            @if (_settings.Pending is null && Dirty)
+            @if (_settings.Pending is null or { TokenId: not null } && Dirty)
             {
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-apply">
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Try the changes</MudText>
@@ -124,6 +138,10 @@
                                     <li><MudText Typo="Typo.body2">@note</MudText></li>
                                 }
                             </ul>
+                        }
+                        @if (_settings.Pending is { } givesWay)
+                        {
+                            <MudText Class="mb-2" id="hp-address-replaces">This undoes the change that API token "@givesWay.TokenName" is trying, and tries yours instead.</MudText>
                         }
                         @if (_check.Warnings.Count > 0)
                         {
@@ -155,6 +173,10 @@
     private string? _result;
     private string? _waitingFor;
     private ITimer? _clock;
+    private ElementReference _keepForm;
+
+    // While the box asks for a second step to keep this change.
+    private (string Id, CancellationTokenSource Gone)? _keeping;
 
     // Without a public address HomePort can't tell which names are its own.
     private (string Label, string Help) UnknownWords => (Options.Address.PortalHost is null ? UnknownHostAnswer.Allow : Options.UnknownHosts) switch
@@ -164,11 +186,15 @@
         _ => ("Not found", "A name that isn't HomePort's or a gated app's gets a plain \"not found\"."),
     };
 
-    private bool Locked => _busy || _settings?.Pending is not null;
+    // A token's change never stands in an Admin's way.
+    private bool Locked => _busy || _settings?.Pending is { TokenId: null };
+
+    // What the fields start from.
+    private AddressSnapshot Before => _settings?.Pending is { TokenId: not null } ? Address.Settled(_settings) : Options.Address;
 
     private bool Dirty => _publicUrl.Dirty || _networks.Dirty || _sites.Dirty || _cookieDomain.Dirty || _hosts.Dirty;
 
-    private bool MovesHost => _publicUrl.Dirty && Options.Address.PortalHost is { } host &&
+    private bool MovesHost => _publicUrl.Dirty && Before.PortalHost is { } host &&
         (!Uri.TryCreate(_publicUrl.Text.Trim(), UriKind.Absolute, out var url) || GateSettings.NormalizeHostName(url.HostName()) != host);
 
     private bool OnNewAddress => Options.Address.PortalOrigin is not { } origin || _settings?.Pending is not { } pending
@@ -206,8 +232,8 @@
 
     private async Task ReadSettingsAsync()
     {
-        _settings = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
-        var (saved, compose) = (_settings.Saved, Options.Compose);
+        _settings = (await ReadAsync(db => Address.ReadAsync(db, CancellationToken.None))).Settings;
+        var (saved, compose) = (ShownOf(_settings), Options.Compose);
         _publicUrl = Field(saved.PublicUrl, compose.PublicUrl);
         _networks = Field(Lines(saved.TrustedProxyNetworks), Lines(compose.TrustedProxyNetworks));
         _sites = Field(Lines(saved.FrameAncestors), Lines(compose.FrameAncestors));
@@ -220,14 +246,30 @@
     // Confirmed, undone or changed elsewhere (another window, the timer, the admin command). What's being typed stays.
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
-        var now = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
-        if (now.Pending?.Id != _waitingFor || !Dirty)
+        var now = (await ReadAsync(db => Address.ReadAsync(db, CancellationToken.None))).Settings;
+        if (Dirty && !Locked && _settings is not null && now.Pending is null or { TokenId: not null } && AddressChanges.Same(ShownOf(_settings), ShownOf(now)))
+        {
+            // Only a token's change came or went: what's being typed is checked again and stays.
+            if (now.Pending?.Id != _waitingFor)
+            {
+                (_settings, _waitingFor) = (now, now.Pending?.Id);
+                Changed();
+            }
+        }
+        else if (now.Pending?.Id != _waitingFor || !Dirty)
         {
             await ReadSettingsAsync();
         }
 
+        if (_keeping is { } keeping && _settings?.Pending?.Id != keeping.Id)
+        {
+            await keeping.Gone.CancelAsync();
+        }
+
         StateHasChanged();
     });
+
+    private static AddressValues ShownOf(AddressSettings settings) => settings.Pending is { TokenId: not null } ? settings.Settled : settings.Saved;
 
     private void Changed()
     {
@@ -259,6 +301,63 @@
         }
     }
 
+    // Only for what a script tries. Otherwise the browser sends the form by itself, which any handler would stop.
+    private EventCallback<EventArgs> OnKeep(PendingAddress pending) =>
+        pending.TokenId is null ? default : EventCallback.Factory.Create<EventArgs>(this, () => KeepAsync(pending.Id));
+
+    // Whether they confirmed it's them is only looked at here; the form uses it up.
+    private async Task KeepAsync(string id)
+    {
+        if (_busy || _settings?.Pending?.Id != id)
+        {
+            return;
+        }
+
+        _busy = true;
+        _result = null;
+        using var gone = new CancellationTokenSource();
+        _keeping = (id, gone);
+        try
+        {
+            var error = await ConfirmBox.RunAsync(Dialogs, async () =>
+            {
+                await using var scope = Scopes.CreateAsyncScope();
+                return await SignInProof.RequireAndKeepAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), ConfirmGroup.Addresses, null,
+                    SignInProof.SettingsPurpose, CancellationToken.None, ConfirmNeed.SecondStep, justNow: true);
+            }, "This keeps the settings that a script changed.", gone.Token);
+
+            // Undone while the box was open, which closed it. Another one that came instead is something else to look at.
+            if (_settings?.Pending?.Id != id)
+            {
+                Snackbar.Add(ResultWords("expired"), Severity.Warning);
+                return;
+            }
+
+            if (error is not null)
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+                return;
+            }
+
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/send-form.js"]}");
+            await module.InvokeVoidAsync("send", _keepForm);
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // The page is leaving, or the form stays for another try.
+        }
+        finally
+        {
+            _keeping = null;
+            _busy = false;
+        }
+    }
+
+    private static string WhoWords(PendingAddress pending) =>
+        pending.TokenId is not null ? $"API token \"{pending.TokenName}\" of {pending.By} changed them by itself."
+        : pending.PlanId is { } plan ? $"{pending.By} approved plan {plan}{(pending.TokenName is { } token ? $" of API token \"{token}\"" : null)}."
+        : $"{pending.By ?? "An Admin"} changed them.";
+
     private async Task UndoAsync(string id)
     {
         _busy = true;
@@ -288,7 +387,7 @@
             CookieDomain = Typed(_cookieDomain, AddressRules.CookieDomainField),
             AdditionalHosts = GetLines(Typed(_hosts, AddressRules.HostsField)),
         };
-        return new AddressEdit(set, compose, _keepOldHost, _accepted);
+        return new AddressEdit(set, compose, _keepOldHost, _accepted, _settings?.Pending is { TokenId: not null } trying ? trying.Id : null);
 
         string? Typed(AddressField.State field, string name)
         {
@@ -321,6 +420,7 @@
     private static string ResultWords(string result) => result switch
     {
         "yes" => "Confirmed. The new settings are kept.",
+        AddressEndpoints.NotConfirmed => "Confirm it's you first: press Keep the new settings again.",
         "host" => "That wasn't HomePort's new public address. Open it there and confirm again.",
         "https" => "HomePort didn't see that request as https. Undo this change, then set the public address together with your proxy under Trusted proxies.",
         "connection" => "Your browser was still using its old connection, which doesn't show that the new settings work. Close this tab, open HomePort in a new one and confirm there.",
@@ -328,6 +428,7 @@
         "own-https" => "That came in over HomePort's own HTTPS, which this change stops using as the way in. Open HomePort the way it should work from now on and confirm there.",
         "certificate" => "HomePort has no valid certificate for its public address. Undo this change and add one on Certificates first.",
         "proxy" => "Your request came through a proxy that HomePort doesn't trust. Undo this change, then add the proxy's address under Trusted proxies.",
+        AddressEndpoints.Unreadable => "The saved settings can't be read any more, so this change can't be kept. Undo it, or wait until it's undone, and make it again.",
         _ => "Too late: that change was already undone. Nothing is waiting any more.",
     };
 

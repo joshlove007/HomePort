@@ -1,5 +1,6 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Address;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
 using HomePort.Web.Certificates;
@@ -34,7 +35,7 @@ internal static class HttpsReadiness
     /// <param name="overIt">The page that asks was opened at the public address, over HomePort's own https.</param>
     public static async Task<IReadOnlyList<HttpsStep>> ReadAsync(IServiceProvider services, HttpsSettings settings, bool overIt, CancellationToken cancellationToken)
     {
-        var address = services.GetRequiredService<HomePortOptions>().Address;
+        var address = (await AddressInForce.ReadAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePortOptions>(), cancellationToken)).Settled;
         var (store, status) = (services.GetRequiredService<SettingsStore>(), services.GetRequiredService<EdgeListeners>().Status);
         var isHttps = address.PublicUrl?.StartsWith("https:", StringComparison.OrdinalIgnoreCase) == true && address.PortalHost is not null;
         var hasCertificate = address.PortalHost is { } host &&
@@ -81,7 +82,7 @@ internal static class HttpsReadiness
         var kept = (await services.GetRequiredService<SettingsStore>().GetAsync<HomeSignInProofs>(HomeSignInProofs.Section, cancellationToken)).Latest
             .Where(proof => proof.Time >= since && proof.At == HostNetworks.Plain(local).ToString())
             .Select(proof => (proof.UserId, From: IPAddress.TryParse(proof.From, out var address) ? address : null, proof.Time));
-        var (networks, proxies) = (services.GetRequiredService<HostNetworks>(), services.GetRequiredService<HomePortOptions>().Address.Networks);
+        var (networks, proxies) = (services.GetRequiredService<HostNetworks>(), (await AddressInForce.ReadAsync(db, services.GetRequiredService<HomePortOptions>(), cancellationToken)).Settled.Networks);
         var found = entries.Select(entry => (entry.UserId, From: From(entry.Detail), entry.Time)).Concat(kept)
             .Where(entry => entry.From is { } from && SetupOptions.IsLocal(from) && networks.Client(from, settings, proxies).Client is not null)
             .ToLookup(entry => entry.UserId, entry => (From: entry.From!, entry.Time));

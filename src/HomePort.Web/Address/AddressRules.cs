@@ -16,7 +16,11 @@ namespace HomePort.Web.Address;
 /// <param name="Errors">By field (the API's names): the change is refused.</param>
 /// <param name="Warnings">The Admin has to accept these.</param>
 /// <param name="Notes">What else depends on the values, to look at.</param>
-internal sealed record AddressCheck(Dictionary<string, string> Errors, List<string> Warnings, List<string> Notes);
+internal sealed record AddressCheck(Dictionary<string, string> Errors, List<string> Warnings, List<string> Notes)
+{
+    /// <summary>A new cookie domain, and nothing says which name is HomePort's own, so nobody knows whether it covers that.</summary>
+    public bool CookieDomainUnchecked { get; init; }
+}
 
 /// <summary>What the address settings may be.</summary>
 internal static class AddressRules
@@ -150,12 +154,13 @@ internal static class AddressRules
     /// </summary>
     /// <param name="requestHost">The host the Admin is on now; null for the API.</param>
     /// <param name="clientAddress">The Admin's own address, when it's known.</param>
+    /// <param name="now">What to compare with, from the same transaction as the change: what HomePort runs on can be a few seconds behind.</param>
     public static async Task<AddressCheck> CheckAsync(
-        IServiceProvider services, HomePortOptions options, AddressValues next, string? requestHost, string? clientAddress, CancellationToken cancellationToken)
+        IServiceProvider services, HomePortOptions options, AddressValues next, string? requestHost, string? clientAddress, AddressSnapshot now,
+        CancellationToken cancellationToken, bool byToken = false)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var now = options.Address;
         var errors = new Dictionary<string, string>(StringComparer.Ordinal);
         List<string> warnings = [], notes = [];
 
@@ -180,8 +185,7 @@ internal static class AddressRules
 
         if (next.CookieDomain is { } typedDomain)
         {
-            var inUse = AddressSnapshot.SameDomain(typedDomain, now.CookieDomain);
-            (next.CookieDomain, var error) = CookieDomain(typedDomain, inUse);
+            (next.CookieDomain, var error) = CookieDomain(typedDomain, inUse: AddressSnapshot.SameDomain(typedDomain, now.CookieDomain));
             Note(errors, CookieDomainField, error);
         }
         else if (options.Compose.CookieDomain is { } composeDomain && !AddressSnapshot.SameDomain(composeDomain, now.CookieDomain))
@@ -245,7 +249,9 @@ internal static class AddressRules
         }
 
         // The domain must cover HomePort's own host, or browsers drop the cookies.
-        if (domain is not null && (host ?? requestHost) is { } ownHost && (values.PublicUrl != now.PublicUrl || domain != now.CookieDomain))
+        var ownHost = host ?? requestHost;
+        var checksDomain = domain is not null && (values.PublicUrl != now.PublicUrl || domain != now.CookieDomain);
+        if (checksDomain && ownHost is not null)
         {
             if (!AppAddresses.CookieReaches(domain, GateSettings.NormalizeHostName(ownHost)))
             {
@@ -262,7 +268,7 @@ internal static class AddressRules
             notes.Add("People stay signed in to HomePort. Apps that share its sign-in (Jellyfin, Plex, Seerr, an nginx gate) may ask them to sign in once more.");
         }
 
-        if (origin != now.PortalOrigin && await HttpsSettings.IsOnAsync(db, cancellationToken))
+        if (origin != now.PortalOrigin && await HttpsSettings.IsOnAsync(db, services.GetRequiredService<AddressChanges>(), cancellationToken))
         {
             if (url?.Scheme != Uri.UriSchemeHttps)
             {
@@ -301,6 +307,17 @@ internal static class AddressRules
             warnings.Add("The address changes from https to http: sign-ins would travel unprotected, and browsers that remember https may refuse to open it.");
         }
 
+        // The person on the page moves it themselves; a token never decides where such links lead.
+        if (byToken && url is not null && (!Uri.TryCreate(now.PublicUrl, UriKind.Absolute, out var before) || host != now.PortalHost || url.Scheme != before.Scheme || url.Port != before.Port))
+        {
+            warnings.Add($"HomePort moves to another address. Links in emails, password resets too, lead to {origin} from the moment it's tried.");
+        }
+
+        if (byToken && domain is not null && !AddressSnapshot.SameDomain(domain, now.CookieDomain) && !AppAddresses.CookieReaches(now.CookieDomain, domain.Trim().Trim('.').ToLowerInvariant()))
+        {
+            warnings.Add($"The sign-in cookies that HomePort shares would also reach every other name under {domain}, from the moment it's tried.");
+        }
+
         if (origin != now.PortalOrigin && url is not null)
         {
             var oidc = await OidcConfig.LoadAsync(store, cancellationToken);
@@ -322,7 +339,7 @@ internal static class AddressRules
             notes.Add("People who installed HomePort as an app install it again from the new address.");
         }
 
-        return new AddressCheck(errors, warnings, notes);
+        return new AddressCheck(errors, warnings, notes) { CookieDomainUnchecked = checksDomain && ownHost is null };
     }
 
     private static void Note(Dictionary<string, string> errors, string field, string? error)

@@ -161,6 +161,7 @@ internal static class McpTools
         PlanOps.TabOrder or PlanOps.CategoryOrder => ["ids"],
         PlanOps.GateAppUpdate => [.. typeof(GateImportApp).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name))],
         PlanOps.GateImport => ["format", "apps"],
+        PlanOps.AddressUpdate => [.. Address.AddressRules.Fields, "useCompose", "keepOldHost"],
         _ => [],
     };
 

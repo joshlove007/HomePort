@@ -147,7 +147,7 @@ internal static partial class GateAdmin
             return AdminError.NotAuthorized;
         }
 
-        if (proxyEnabled && string.IsNullOrWhiteSpace(options.PublicUrl))
+        if (proxyEnabled && (await Address.AddressInForce.ReadAsync(db, options, CancellationToken.None)).Both.Any(address => string.IsNullOrWhiteSpace(address.PublicUrl)))
         {
             return Invalid("Set HomePort__PublicUrl first: the gate sends people to HomePort's sign-in page there.");
         }
@@ -550,8 +550,8 @@ internal static partial class GateAdmin
             return Fail("The host must be a host name like sonarr.example.com.");
         }
 
-        var portalHost = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.HostName()) : null;
-        if (host == portalHost && pathApp is null)
+        var address = await Address.AddressInForce.ReadAsync(db, options, CancellationToken.None);
+        if (address.IsPortalHost(host) && pathApp is null)
         {
             return Fail("That is HomePort's own host; it can't be gated.");
         }
@@ -563,7 +563,7 @@ internal static partial class GateAdmin
         }
 
         var backendHost = GateSettings.NormalizeHostName(backend.HostName());
-        if (backendHost == host || backendHost == portalHost)
+        if (backendHost == host || address.IsPortalHost(backendHost))
         {
             return Fail("The backend can't be the gated host or HomePort itself.");
         }

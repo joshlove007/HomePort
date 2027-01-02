@@ -5,6 +5,7 @@
 @using HomePort.Web.Admin
 @using HomePort.Web.Plans
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <PageTitle>Plan @Id · Admin · HomePort</PageTitle>
 
@@ -117,17 +118,21 @@ else
                         }
                         @if (result.Changed)
                         {
-                            <p class="hp-plan-blocked" role="alert">Changed since the plan was made. What's there now is shown below; the agent has to make the plan again.</p>
+                            <p class="hp-plan-blocked" role="alert">@(TriesAddress ? "Something is different from when the plan was made: the settings it started from, or a warning below." : "Changed since the plan was made. What's there now is shown below; the agent has to make the plan again.")</p>
                         }
                         else if (result.Error is { } error)
                         {
                             <p class="hp-plan-blocked" role="alert">HomePort would refuse this step now: @error.Message</p>
                         }
+                        @foreach (var warning in result.Address?.Warnings ?? result.Step.Warnings ?? [])
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@warning@(_previewed && result.Step.Warnings?.Contains(warning) != true ? " The plan didn't say this." : null)</MudAlert>
+                        }
                         @foreach (var item in result.Changes)
                         {
                             <div class="hp-plan-item">
                                 <div class="hp-plan-item-head">
-                                    @ActionWords(item.Action) @item.Kind.ToLowerInvariant() <span class="hp-plan-untrusted">@item.Name</span>
+                                    @ActionWords(item.Action) @PlanSnapshots.KindWords(item) <span class="hp-plan-untrusted">@item.Name</span>
                                 </div>
                                 @if (item.Fields.Count > 0)
                                 {
@@ -143,6 +148,15 @@ else
                                         <tbody>
                                             @foreach (var field in item.Fields)
                                             {
+                                                if (PlanSnapshots.OnlySource(item, field) is { } source)
+                                                {
+                                                    <tr>
+                                                        <th scope="row">@field.Label</th>
+                                                        <td colspan="2"><span class="hp-plan-value">@source.Value</span> @Address.AddressChanges.SourceWords(source.Saved)</td>
+                                                    </tr>
+                                                    continue;
+                                                }
+
                                                 <tr>
                                                     <th scope="row">@field.Label</th>
                                                     @if (item.Action != "add") {<td><span class="@($"hp-plan-value{(item.Action == "change" ? " hp-plan-before" : null)}")">@field.Before</span></td>}
@@ -153,6 +167,16 @@ else
                                     </table>
                                 }
                             </div>
+                        }
+                        @if (result.Address is { Notes.Count: > 0 } address)
+                        {
+                            <MudText Typo="Typo.body2">Good to know:</MudText>
+                            <ul class="hp-plain-list ml-5">
+                                @foreach (var more in address.Notes)
+                                {
+                                    <li><MudText Typo="Typo.body2">@more</MudText></li>
+                                }
+                            </ul>
                         }
                         @if (_previewed && result.Changes.Count == 0 && result.Error is null && !result.Changed)
                         {
@@ -194,6 +218,18 @@ else
                 {
                     <MudAlert Severity="Severity.Warning" Class="mb-3">The token that made this plan was revoked, so the plan can't be approved. Reject it.</MudAlert>
                 }
+                else if (WaitsForOther)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mb-3">
+                        Other address settings are being tried now. Keep or undo them on <MudLink Href="@Address.AddressEndpoints.PagePath">Address and network</MudLink>, then reload this page.
+                    </MudAlert>
+                }
+                else if (Blocked && TriesAddress && _results.Any(r => r.Changed))
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mb-3">
+                        It can't be approved like this. Reject it so the agent makes it again, or make the change yourself on <MudLink Href="@Address.AddressEndpoints.PagePath">Address and network</MudLink>.
+                    </MudAlert>
+                }
                 else if (Blocked)
                 {
                     <MudAlert Severity="Severity.Warning" Class="mb-3">
@@ -203,8 +239,10 @@ else
                 }
                 else
                 {
-                    <MudText Class="mb-2">All or nothing: if any step fails, none apply. There's no automatic undo; the audit log records each change.</MudText>
-                    <MudCheckBox T="bool" @bind-Value="_confirmed" Color="Color.Primary" Label="I checked these changes" />
+                    <MudText Class="mb-2">@(TriesAddress
+                        ? "HomePort tries the new settings for two minutes. You go to Address and network, where you keep them or undo them; otherwise HomePort goes back to the old ones by itself."
+                        : "All or nothing: if any step fails, none apply. There's no automatic undo; the audit log records each change.")</MudText>
+                    <MudCheckBox T="bool" @bind-Value="_confirmed" Color="Color.Primary" Label="@(_results.Any(r => r.Address is { Warnings.Count: > 0 }) ? "I checked these changes and accept the warnings" : "I checked these changes")" />
                     <MudButton Variant="Variant.Filled" Color="@(High ? Color.Error : Color.Primary)" Class="mt-2" OnClick="ApproveAsync"
                                Disabled="@(_busy || !CanApprove)">@ApplyWords</MudButton>
                 }
@@ -251,13 +289,19 @@ else
     // The token that asked was revoked (or revoked and cleared away since).
     private bool TokenGone => _maker?.Revoked is not null || (_plan?.CreatedByTokenId is not null && _maker is null);
 
+    private bool TriesAddress => _results.Any(r => r.Step.Op == PlanOps.AddressUpdate);
+
+    private bool WaitsForOther => _results.Any(r => r.Error?.Code == "address.pending");
+
     private bool CanApprove => !Blocked && !TokenGone && _confirmed;
+
+    private string CurrentHost => new Uri(Navigation.BaseUri).HostName();
 
     private int ChangeCount => _results.Sum(r => r.Changes.Count);
 
     private string StepsHeading => _stepCount == 1 ? "1 step" : $"{_stepCount} steps";
 
-    private string ApplyWords => ChangeCount == 1 ? "Apply 1 change now" : $"Apply {ChangeCount} changes now";
+    private string ApplyWords => TriesAddress ? "Try for two minutes" : ChangeCount == 1 ? "Apply 1 change now" : $"Apply {ChangeCount} changes now";
 
     private string? _loadedFor;
     private int _loads;
@@ -295,7 +339,7 @@ else
         // Worked out again on every load, from the data as it is now; only while it can still be approved.
         var previewed = plan is not null && PlansAdmin.StatusOf(plan, now) == PlansAdmin.Pending;
         List<StepResult> results = previewed
-            ? await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller), plan!, CancellationToken.None)
+            ? await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller) with { RequestHost = CurrentHost }, plan!, CancellationToken.None)
             : [.. (document?.Steps ?? []).Select((step, index) => new StepResult(index + 1, step, step.Precondition, false, null, step.Reasons, [], false))];
         if (load != _loads)
         {
@@ -342,7 +386,7 @@ else
             var error = await ConfirmBox.RunAsync(Dialogs, async () =>
             {
                 await using var scope = Scopes.CreateAsyncScope();
-                outcome = await PlansAdmin.ApproveAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), id, hash, null, CancellationToken.None);
+                outcome = await PlansAdmin.ApproveAsync(AdminCall.ForPage(scope.ServiceProvider, Caller) with { RequestHost = CurrentHost }, id, hash, null, CancellationToken.None);
                 return outcome.Error;
             });
             if (error is not null)
@@ -354,6 +398,12 @@ else
             if (outcome.Applied)
             {
                 Changes.Raise(this);
+            }
+
+            if (outcome.TriesAddress)
+            {
+                Navigation.NavigateTo(Address.AddressEndpoints.PagePath);
+                return;
             }
 
             await LoadAsync();
@@ -409,6 +459,7 @@ else
         PlanOps.CategoryOrder => "Reorder the categories",
         PlanOps.GateAppUpdate => "Change a gated app",
         PlanOps.GateAppDelete => "Delete a gated app",
+        PlanOps.AddressUpdate => "Change HomePort's address and network settings",
         _ => "Import gate rules",
     };
 
