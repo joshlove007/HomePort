@@ -34,7 +34,23 @@
         }
         else
         {
-            @if (!_directoryReady)
+            @if (_unreadable)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-4" id="hp-dirgroups-unreadable">
+                    The saved directory settings can't be read. @HomePort.Web.Admin.SettingsRepair.Names(_ldap)
+                    @(_stored.Unreadable
+                        ? "These mappings are among them: here's what's left, and it refuses everybody else. Set them again and save, before anything else."
+                        : "These mappings still can.")
+                    If nobody can sign in through the directory after that, check and save <MudLink Href="/admin/signin">Sign-in</MudLink> too. Restoring a backup from before puts all of it back.
+                </MudAlert>
+            }
+            else if (_stored.Unreadable)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mb-4" id="hp-dirgroups-incomplete">
+                    These mappings couldn't be read when the directory was repaired. Until you set them again, the directory refuses everybody they don't name.
+                </MudAlert>
+            }
+            else if (!_directoryReady)
             {
                 <MudAlert Severity="Severity.Info" Class="mb-4">
                     Set up the directory (servers, base DN and the lookup account) on <MudLink Href="/admin/signin">Sign-in</MudLink> first.
@@ -97,7 +113,7 @@
                             is in the audit log.
                         </MudText>
                         <div class="d-flex align-center gap-2 flex-wrap">
-                            <div style="flex: 0 1 20rem; min-width: 12rem">
+                            <div style="flex: 0 1 20rem; min-width: min(12rem, 100%)">
                                 <MudTextField T="string" Immediate="true" @bind-Value="_testName" Label="User name" OnKeyUp="TestOnEnterAsync" />
                             </div>
                             <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_testing || !_directoryReady || string.IsNullOrWhiteSpace(_testName))"
@@ -162,7 +178,7 @@
                 </MudCard>
             </MudStack>
 
-            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Repair="_stored.Unreadable" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
         }
     </ChildContent>
 </AdminPageShell>
@@ -177,6 +193,8 @@
     private DirectoryGroupSettings _stored = new();
     private readonly FormSnapshot _saved = new();
     private bool _directoryReady;
+    private bool _unreadable;
+    private LdapSettings? _ldap;
 
     // Why Refresh and Test are off until the directory is set up on Sign-in.
     private const string SetUpFirst = "Set up the directory first.";
@@ -216,11 +234,11 @@
         var (ldap, groups) = await ReadAsync(async db =>
         {
             var store = new SettingsStore(db, Time);
-            return (await store.GetAsync<LdapSettings>(LdapSettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
+            return (await store.GetToRepairAsync<LdapSettings>(LdapSettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
         });
         _groups = groups;
-        _stored = ldap.Groups;
-        _directoryReady = ldap.Enabled && ldap.IsConfigured && !string.IsNullOrWhiteSpace(ldap.BaseDn);
+        (_ldap, _stored, _unreadable) = (ldap, ldap.Groups, ldap.Damaged);
+        _directoryReady = !ldap.Damaged && ldap.Enabled && ldap.IsConfigured && !string.IsNullOrWhiteSpace(ldap.BaseDn);
         _isActiveDirectory = ldap.DirectoryType is not ("openLdap" or "freeIpa");
         _form = new Form
         {
@@ -279,7 +297,7 @@
             {
                 // The edits stay. The mapping may have changed elsewhere, so compare with it as it's saved now: the
                 // confirmation then shows whenever the server asks for one.
-                _stored = (await ReadAsync(db => new SettingsStore(db, Time).GetAsync<LdapSettings>(LdapSettings.Section))).Groups;
+                _stored = (await ReadAsync(db => new SettingsStore(db, Time).GetToRepairAsync<LdapSettings>(LdapSettings.Section))).Groups;
             }
         }
         finally

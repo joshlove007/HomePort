@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Backups;
 using HomePort.Web.Gate;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
@@ -127,7 +128,7 @@ internal sealed partial class SecurityAlertWatcher(
                     else
                     {
                         // Too old to alert on, but the roles and the gate still follow it.
-                        AuditAlerts.Replay(scan, entry);
+                        await AuditAlerts.ReplayAsync(scan, entry, cancellationToken);
                     }
 
                     cursor = entry.Id;
@@ -138,7 +139,7 @@ internal sealed partial class SecurityAlertWatcher(
                 // While working through a backlog the state follows the entries as they happened: the fallbacks still
                 // alert at once (a flood of entries mustn't hold back a new admin), but only once caught up may the
                 // database as it is now take a role or the gate back, which the next batch may still be judged by.
-                scan.StateChanged |= CheckAdmins(state, admins, entries, now, caughtUp, Raise);
+                scan.StateChanged |= await CheckAdminsAsync(db, state, admins, entries, now, caughtUp, Raise, cancellationToken);
                 scan.StateChanged |= CheckGate(state, gateOn, entries, now, caughtUp, Raise);
                 scan.StateChanged |= CheckTls(state, tls, scan.TlsAlerted, now, Raise);
                 // Only once caught up: failures are counted by their own times, and the wall clock would drop the ones
@@ -155,6 +156,7 @@ internal sealed partial class SecurityAlertWatcher(
                 var clock = caughtUp || lastTime is not { } last || last > now ? now : last;
                 // Whatever this look got to: alerts already through the throttle must go out, or they'd be lost.
                 AuditAlerts.RaiseFailures(scan.FailureAlerts, clock, Raise);
+                AuditAlerts.RaiseEmailChanges(scan.EmailChanges, Raise);
                 // A summary is for an event that's still switched on.
                 raised.AddRange(throttle.Due(clock, now).Where(alert => alert.Always || settings.IsOn(alert.Event)));
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
@@ -203,7 +205,7 @@ internal sealed partial class SecurityAlertWatcher(
             saved.AuditCursor = Math.Min(saved.AuditCursor, last);
             saved.GateOn ??= gateOn;
             // What was last seen stays the baseline, so a weakening saved while HomePort was stopped still alerts.
-            foreach (var (section, json) in tls)
+            foreach (var (section, json) in tls.Where(t => ReadableTls(t.Section, t.Json) is not null))
             {
                 saved.Tls.TryAdd(section, json);
             }
@@ -222,7 +224,7 @@ internal sealed partial class SecurityAlertWatcher(
             Admins = admins.ToDictionary(u => u.Id, u => u.GroupId),
             AdminNames = admins.ToDictionary(u => u.Id, u => u.Username),
             GateOn = gateOn,
-            Tls = tls.ToDictionary(t => t.Section, t => t.Json, StringComparer.Ordinal),
+            Tls = tls.Where(t => ReadableTls(t.Section, t.Json) is not null).ToDictionary(t => t.Section, t => t.Json, StringComparer.Ordinal),
         };
         SaveState(now);
         return true;
@@ -341,13 +343,13 @@ internal sealed partial class SecurityAlertWatcher(
     /// before entries named it. Returns whether the set changed. Until <paramref name="caughtUp"/> it only adds (or
     /// raises) roles: one taken away since may still be what a later entry of the backlog is judged by.
     /// </summary>
-    private static bool CheckAdmins(
-        SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise)
+    private static async Task<bool> CheckAdminsAsync(
+        HomePortDb db, SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise, CancellationToken cancellationToken)
     {
         var added = current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId).ToList();
         foreach (var user in added)
         {
-            raise(AuditAlerts.NewAdmin(user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now));
+            raise(await AuditAlerts.NewAdminAsync(db, user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now, entry: null, cancellationToken));
         }
 
         if (!caughtUp)
@@ -403,7 +405,13 @@ internal sealed partial class SecurityAlertWatcher(
                 continue;
             }
 
-            if (before is not null && !alerted.Contains(section) && JsonNode.Parse(before) is JsonObject old && JsonNode.Parse(json) is JsonObject next &&
+            // Settings that can't be read connect to nothing. What they're repaired to is compared with what was there before.
+            if (ReadableTls(section, json) is not { } next)
+            {
+                continue;
+            }
+
+            if (before is not null && !alerted.Contains(section) && ReadableTls(section, before) is { } old &&
                 CredentialBindings.WeakensTls(section, old, next))
             {
                 raise(AuditAlerts.TlsWeakened(TlsChanges.Label(section), now, section));
@@ -415,6 +423,9 @@ internal sealed partial class SecurityAlertWatcher(
 
         return changed;
     }
+
+    // As HomePort reads the section: one that's JSON and still doesn't fit is no connection either.
+    private static JsonObject? ReadableTls(string section, string json) => SettingsCheck.CanBeRead(section, json) ? SettingsJson.ParseObject(json) : null;
 
     /// <summary>Each watched section as stored, or as its defaults when it was never saved.</summary>
     private static async Task<List<(string Section, string Json)>> ReadTlsAsync(HomePortDb db, CancellationToken cancellationToken)

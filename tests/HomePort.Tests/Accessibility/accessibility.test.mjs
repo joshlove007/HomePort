@@ -343,7 +343,7 @@ test('a tab without the dot shows one only while its app is off, also when a che
 
 // One docked tab, with dock-host.js and portal.js as the portal loads them. Only the timers a test runs go off.
 const APP = 'https://ship.example.test';
-const dockedTab = ({ known = 'unknown', up = 'up', src = APP + '/', ...dataset } = {}) => {
+const dockedTab = ({ known = 'unknown', up = 'up', framing = null, src = APP + '/', ...dataset } = {}) => {
   const document = new Element();
   const window = new Element();
   document.documentElement = Object.assign(new Element(), { classList: { contains: () => false } });
@@ -362,7 +362,7 @@ const dockedTab = ({ known = 'unknown', up = 'up', src = APP + '/', ...dataset }
   frame.closest = () => pane;
   shell.dataset = { hpInitial: 'SHIP' };
   shell.closest = () => pane;
-  const answers = { known, up };
+  const answers = { known, up, framing };
   const timers = new Map();
   let id = 0;
   let reload = () => {};
@@ -378,7 +378,8 @@ const dockedTab = ({ known = 'unknown', up = 'up', src = APP + '/', ...dataset }
     history: { replaceState() {}, pushState() {} }, localStorage: { getItem: () => null, setItem() {} }, HTMLElement: Element, Element, HTMLIFrameElement: Element,
     getComputedStyle: () => ({ getPropertyValue: () => '' }), CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     setTimeout: (callback, wait) => { timers.set(++id, [callback, wait]); return id; }, clearTimeout: key => timers.delete(key), setInterval: callback => { reload = callback; return 1; },
-    fetch: async url => ({ ok: true, json: async () => ({ state: url.includes('/known') ? answers.known : answers.up }) }) });
+    fetch: async url => ({ ok: true, json: async () => url.endsWith('/frame-check') ? { verdict: await answers.framing } :
+      { state: url.includes('/known') ? answers.known : answers.up } }) });
   vm.runInContext(source('dock-host.js'), realm);
   vm.runInContext(source('portal.js'), realm);
   // The timers that wait this long.
@@ -400,13 +401,15 @@ const dockedTab = ({ known = 'unknown', up = 'up', src = APP + '/', ...dataset }
     'the network is back': () => window.dispatch('online'),
     'the tab is shown again': () => window.dispatch('hashchange'),
     'Try again': () => shell.dispatch('click', { target: pane }),
+    'Show the page anyway': () => shell.dispatch('click', { target: Object.assign(new Element(),
+      { closest: selector => selector === '.hp-pane' ? pane : selector === '[data-hp-show-anyway]' ? shell : null }) }),
     hello: () => window.dispatch('message', { source: frame.contentWindow, origin: APP,
       data: { dock: 1, type: 'dock:hello', supportedVersions: [1], app: { id: 'test.fake.ship', name: 'Fake SHIP' }, capabilities: [] } }),
     // Its frame loads, and nothing said hello for 4 seconds.
     'no hello, and it forgot HomePort': async () => { answers.known = 'forgotten'; await frameLoads(); await after(4000); },
     'no hello, and no clear answer': async () => { answers.known = 'unknown'; await frameLoads(); await after(4000); },
   };
-  return { pane, frame, answers, sent, after, loads: () => loads, event: async name => { await events[name](); await settle(); },
+  return { pane, frame, answers, sent, after, waits: () => new Set([...timers.values()].map(([, wait]) => wait)), loads: () => loads, event: async name => { await events[name](); await settle(); },
     // What covers the app, if anything, and what is known against it.
     now: () => [pane.dataset.state === 'failed' ? pane.dataset.reason : 'open', pane.dataset.frameHint ?? null].join('/') };
 };
@@ -458,11 +461,187 @@ test('a forgotten app that works again after Try again stays open, and one that 
   assert.equal(gone.now(), 'forgotten/forgotten');
 });
 
+// An ordinary tab the server says refuses to be shown in HomePort.
+const blockedTab = async options => {
+  const tab = dockedTab({ dockOrigin: undefined, frameHint: 'blocked', ...options });
+  await settle();
+  return tab;
+};
+
+test('a blocked app that still refuses after Try again never leaves an empty pane', async () => {
+  // A Co-Admin's pane checks it again: the card comes back, also when the load comes first.
+  const coAdmin = await blockedTab({ frameRecheck: 'true', framing: 'blocked' });
+  await coAdmin.event('Try again');
+  await coAdmin.event('its frame loads');
+  assert.deepEqual([coAdmin.now(), coAdmin.pane.dataset.reason, coAdmin.loads()], ['blocked/blocked', 'blocked', 1]);
+
+  // Nobody else may ask for that check, and it may have no answer: the bar with the ways out, at once.
+  for (const options of [{}, { frameRecheck: 'true' }, { frameRecheck: 'true', framing: 'unknown' }]) {
+    const tab = await blockedTab(options);
+    await tab.event('Try again');
+    await tab.event('its frame loads');
+    await tab.after(0);
+    assert.deepEqual([tab.now(), tab.pane.dataset.hint], ['open/blocked', 'unknown']);
+  }
+});
+
+test('a Co-Admin can show a blocked app anyway, for this time only', async () => {
+  const tab = await blockedTab({ frameRecheck: 'true', framing: 'blocked', timeout: 'reload', timeoutMs: '1000' });
+  await tab.event('Try again');
+  assert.equal(tab.now(), 'blocked/blocked');
+  await tab.event('Show the page anyway');
+  await tab.event('its frame loads');
+  await tab.after(0);
+  // The app, with the bar, and the mark is still there for the next time.
+  assert.deepEqual([tab.now(), tab.pane.dataset.hint, tab.loads()], ['open/blocked', 'unknown', 2]);
+  await tab.event('the scheduled reload');
+  assert.deepEqual([tab.now(), tab.loads()], ['blocked/blocked', 2]);
+});
+
+test('a docked app that says hello is shown, whether the check that calls it blocked is in before that or after', async () => {
+  for (const order of [['the check', 'hello'], ['hello', 'the check']]) {
+    const tab = dockedTab({ frameHint: 'blocked', frameRecheck: 'true', framing: 'blocked' });
+    await settle();
+    let answer;
+    tab.answers.framing = new Promise(resolve => { answer = resolve; });
+    await tab.event('Try again');
+    for (const step of order) {
+      if (step === 'hello') {
+        await tab.event('hello');
+      } else {
+        answer('blocked');
+        await settle();
+        assert.equal(tab.now(), order[0] === step ? 'blocked/blocked' : 'open/');
+      }
+    }
+    await tab.event('its frame loads');
+    for (const wait of [...tab.waits()].filter(wait => wait <= 1500)) { await tab.after(wait); }
+    assert.deepEqual([tab.now(), tab.pane.dataset.state, tab.pane.dataset.hint], ['open/', 'loaded', undefined], order.join());
+  }
+});
+
+test('Show the page anyway needs one click, also when the server cannot reach the app or it is on this computer', async () => {
+  for (const options of [{ up: 'down' }, { up: 'unknown', src: 'http://127.0.0.1:8080/' }]) {
+    for (const slow of [false, true]) {
+      const tab = await blockedTab({ frameRecheck: 'true', framing: 'blocked', timeout: 'reload', timeoutMs: '1000', ...options });
+      await tab.event('Try again');
+      await tab.event('Show the page anyway');
+      if (slow) { await tab.after(8000); }
+      await tab.event('its frame loads');
+      await tab.after(0);
+      assert.deepEqual([tab.now(), tab.pane.dataset.state, tab.pane.dataset.hint], ['open/blocked', 'loaded', 'unknown'], JSON.stringify([options, slow]));
+    }
+  }
+
+  // Only for that time: Try again asks the server as before.
+  const tab = await blockedTab({ up: 'down' });
+  await tab.event('Show the page anyway');
+  await tab.event('Try again');
+  await tab.event('its frame loads');
+  assert.equal(tab.now(), 'down/blocked');
+});
+
+test('a slow blocked app keeps the bar when it has loaded after all', async () => {
+  const tab = await blockedTab();
+  await tab.event('Try again');
+  await tab.after(8000);
+  await tab.after(0);
+  await tab.event('its frame loads');
+  assert.deepEqual([tab.now(), tab.pane.dataset.hint], ['open/blocked', 'unknown']);
+});
+
+test('a blocked app that allows HomePort by now opens with Try again, without a bar', async () => {
+  const tab = await blockedTab({ frameRecheck: 'true', framing: 'blocked' });
+  tab.answers.framing = 'allowed';
+  await tab.event('Try again');
+  await tab.event('its frame loads');
+  await tab.after(0);
+  assert.deepEqual([tab.now(), tab.pane.dataset.hint], ['open/', undefined]);
+});
+
 test('a fresh page asks whether the app knows HomePort again, and loads it when it does', async () => {
   const back = dockedTab({ frameHint: 'forgotten', known: 'known' });
   assert.equal(back.now(), 'forgotten/forgotten');
   await settle();
   assert.deepEqual([back.now(), back.loads()], ['open/', 1]);
+});
+
+// admin-drag.js with one row (and the page beside it), and MudBlazor's server slow to mark the row: "marked" says it has.
+const dragPage = () => {
+  const document = new Element();
+  document.documentElement = { toggleAttribute() {} };
+  const row = new Element();
+  const beside = Object.assign(new Element(), { closest: () => null });
+  const page = { marked: false, ended: [], timer: null, now: 0 };
+  Object.assign(row, { isConnected: true, closest: () => row, classList: { contains: () => page.marked },
+    dispatchEvent: event => { page.ended.push(event); page.marked = false; document.dispatch('dragend', { target: row }); } });
+  vm.runInContext(source('admin-drag.js'), vm.createContext({ document, window: {}, Element, Date: { now: () => page.now },
+    MouseEvent: class { constructor(type, options) { Object.assign(this, options, { type }); } },
+    setTimeout: callback => { page.timer = callback; return 1; }, clearTimeout: () => { page.timer = null; } }));
+  page.on = (name, target = row) => document.dispatch(name, { target, touches: [{}] });
+  page.beside = beside;
+  page.wait = () => { const timer = page.timer; page.timer = null; timer?.(); };
+  return page;
+};
+
+test('a touch the phone takes away ends the drag once the server has started it', () => {
+  const page = dragPage();
+  page.on('touchstart');
+  page.on('touchcancel');
+  page.wait();
+  assert.equal(page.ended.length, 0);
+  page.marked = true;
+  page.wait();
+  // Blazor only passes on a drag event that has a dataTransfer.
+  assert.deepEqual(page.ended.map(event => [event.type, event.bubbles, typeof event.dataTransfer]), [['dragend', true, 'object']]);
+});
+
+test('a touch taken away ends the drag after a long stop too, and a drag that never starts is not waited for for ever', () => {
+  const page = dragPage();
+  page.on('touchstart');
+  page.on('touchcancel');
+  // The page stands still during a call, and its timer goes off before the server's answer is in.
+  page.now += 60000;
+  page.wait();
+  page.marked = true;
+  page.wait();
+  assert.equal(page.ended.length, 1);
+
+  page.on('touchstart');
+  page.on('touchcancel');
+  let waits = 0;
+  for (; page.timer && waits < 1000; waits++) { page.wait(); }
+  assert.equal(waits, 201);
+});
+
+test("a long press that becomes the browser's own drag goes on after the touch is cancelled", () => {
+  for (const order of [['dragstart', 'touchcancel'], ['touchcancel', 'dragstart']]) {
+    const page = dragPage();
+    page.on('touchstart');
+    page.marked = true;
+    order.forEach(name => page.on(name));
+    page.wait();
+    assert.equal(page.ended.length, 0, order.join());
+
+    // Its own end is the end of it: the next touch that is taken away ends its drag again.
+    page.on('dragend');
+    page.on('touchstart');
+    page.on('touchcancel');
+    page.wait();
+    assert.equal(page.ended.length, 1, order.join());
+  }
+});
+
+test('only a new drag keeps a cancelled one from being ended', () => {
+  for (const [name, ends] of [['touchstart beside', 1], ['pointerdown', 1], ['touchstart', 0], ['dragstart', 0]]) {
+    const page = dragPage();
+    page.on('touchstart');
+    page.on('touchcancel');
+    page.on(name.split(' ')[0], name.endsWith('beside') ? page.beside : undefined);
+    page.marked = true;
+    page.wait();
+    assert.equal(page.ended.length, ends, name);
+  }
 });
 
 test('the error bar takes the focus itself, so typing on and Enter keep the page, and one Tab gets to Reload', () => {

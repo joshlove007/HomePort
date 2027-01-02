@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -23,8 +24,18 @@ internal static class PortalSettingsAdmin
         }
 
         var store = call.Services.GetRequiredService<SettingsStore>();
-        var stored = await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         var before = await store.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        if (before.Damaged && call.Caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminWrite.Damaged;
+        }
+
+        // Of what can't be read, the fields that still can are kept. Half a character in a field that nothing here reads damages none of
+        // these settings, but it can't be written again either.
+        var broken = await store.ReadAsync(PortalSettings.Section, cancellationToken) is { } row && SettingsJson.HasBrokenText(row.Json);
+        var stored = before.Damaged || broken
+            ? JsonSerializer.SerializeToNode(await store.GetToRepairAsync<PortalSettings>(PortalSettings.Section, cancellationToken), JsonSerializerOptions.Web)!.Deserialize<Dictionary<string, JsonNode?>>()!
+            : await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;
@@ -46,6 +57,7 @@ internal static class PortalSettingsAdmin
         }
 
         AdminAudit.Add(call, "config.update", $"Portal menu: {ChangedFields.Words(changed)}");
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, PortalSettings.Section, before);
         await store.SaveAsync(PortalSettings.Section, stored, cancellationToken);
         return null;
     }

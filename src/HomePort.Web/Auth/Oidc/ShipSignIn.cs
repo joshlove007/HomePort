@@ -81,7 +81,7 @@ internal static class ShipSignIn
             .Select(preset => (Preset: preset, Settings: config.GetProvider(preset.Id)))
             .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId) && p.Preset.DiscoveryUrlFor(p.Settings) is not null)
             .Where(p => p.Preset.Id == OidcPresets.Ship ||
-                        (!p.Preset.IsEntra && p.Preset.Id != "google" && PointsAtShip(p.Settings.Name, p.Preset.DiscoveryUrlFor(p.Settings), addresses)))
+                        (!p.Preset.IsEntra && p.Preset.Id != "google" && PointsAtShip(p.Settings, p.Preset.DiscoveryUrlFor(p.Settings), addresses)))
             .OrderByDescending(p => p.Settings.Enabled)
             .Select(p => p.Preset)
             .FirstOrDefault();
@@ -108,6 +108,10 @@ internal static class ShipSignIn
             ? Origin(discovery)
             : null;
     }
+
+    /// <summary>As below, or one that Connect SHIP set up for the SHIP it still points at.</summary>
+    internal static bool PointsAtShip(OidcProviderSettings provider, string? discoveryUrl, IEnumerable<string> addresses) =>
+        (provider.ConnectedShip is { } ship && PointsAtShip(string.Empty, discoveryUrl, [ship])) || PointsAtShip(provider.Name, discoveryUrl, addresses);
 
     /// <summary>
     /// A provider that's called SHIP, or whose discovery document is where SHIP serves it on one of SHIP's addresses (the
@@ -236,6 +240,11 @@ internal static class ShipSignIn
         var store = services.GetRequiredService<SettingsStore>();
         var addresses = await AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken);
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        if (config.Global.Damaged)
+        {
+            return "The stored single sign-on settings can't be read. Save them again on Admin > Single sign-on first.";
+        }
+
         if (Find(config, [.. addresses, origin]) is { } other && other.Id != OidcPresets.Ship)
         {
             return $"SHIP sign-in is already set up through {other.NameFor(config.GetProvider(other.Id))}. Manage it there.";

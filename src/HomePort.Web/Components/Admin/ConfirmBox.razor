@@ -13,7 +13,7 @@
         <div class="hp-confirm-body" @ref="_root">
             @if (Why is not null)
             {
-                <MudText Typo="Typo.body2">@Why</MudText>
+                <MudText Typo="Typo.body2" Class="hp-confirm-why">@Why</MudText>
             }
             @if (_problem is not null)
             {
@@ -37,7 +37,8 @@
                         <MudLink Href="@OidcConfirm.SignInsPage[1..]" Target="_blank">Account › Security</MudLink>@(offer.Password ? "." : ", then enter its code here.")
                     </MudText>
                 }
-                @foreach (var other in offer.NotNow)
+                @* Signing out is no advice while they may not get back in, and there's another way here. *@
+                @foreach (var other in offer.NotNow.Where(other => !offer.StaySignedIn || other is { Setting: false, Changed: false }))
                 {
                     <MudText Typo="Typo.body2">@SignInProof.Words(other)</MudText>
                 }
@@ -154,7 +155,7 @@
 
     private static async Task<bool> AskAsync(IDialogService dialogs, ConfirmAsk ask, string? why)
     {
-        var parameters = new DialogParameters<ConfirmBox> { { d => d.What, ask }, { d => d.Why, why } };
+        var parameters = new DialogParameters<ConfirmBox> { { d => d.What, ask }, { d => d.Why, ask.Words(why) } };
         var dialog = await dialogs.ShowAsync<ConfirmBox>("Confirm it's you", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, BackdropClick = false, CloseOnNavigation = true });
         return await dialog.Result is { Canceled: false };
     }

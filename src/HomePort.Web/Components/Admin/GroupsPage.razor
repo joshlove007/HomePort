@@ -239,7 +239,7 @@ else
 
         var (copy, links) = await ReadAsync(async db => (
             await ShipCopy.ReadAsync(db, CancellationToken.None),
-            (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section)).Links));
+            (await ShipMode.StoredAsync(new SettingsStore(db, Time), CancellationToken.None)).Links));
         // SHIP's helper groups have no name, and people don't know them.
         _shipGroups = [.. copy.Groups.Values.Where(g => !g.Hidden && !string.IsNullOrWhiteSpace(g.Name)).OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Select(g =>
         {
@@ -309,7 +309,7 @@ else
 
     private async Task OpenDialogAsync(Group? group)
     {
-        var parameters = new DialogParameters<NameIconDialog>
+        var parameters = new EditorParameters<NameIconDialog>(group?.Id)
         {
             { d => d.Name, group?.Name ?? string.Empty },
             { d => d.Image, group?.Image },

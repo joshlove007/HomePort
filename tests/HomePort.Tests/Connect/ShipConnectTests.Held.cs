@@ -443,7 +443,7 @@ public sealed partial class ShipConnectTests
         await using var scope = _app.App.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct);
-        settings.On = on;
+        (settings.On, settings.Issuer) = (on, FakeShip.Origin);
         await store.SaveAsync(ShipDirectorySettings.Section, settings, Ct);
     }
 

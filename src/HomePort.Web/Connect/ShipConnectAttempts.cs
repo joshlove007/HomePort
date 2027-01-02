@@ -176,6 +176,15 @@ internal sealed class ShipConnectAttempt
     /// <summary>Whether SHIP itself said that everything works inside HomePort; null when its answer never came.</summary>
     public bool? FullApp { get; set; }
 
+    /// <summary>The tab this attempt added, as it was saved (<see cref="DockConnect.VersionAsync"/>). None when it was there before.</summary>
+    public (int Id, string Version)? AddedTab { get; set; }
+
+    /// <summary><see cref="AddedTab"/>, when this ended because SHIP named another address after the docking: the page offers to remove it.</summary>
+    public (int Id, string Version)? RemovableTab { get; set; }
+
+    /// <summary>The admin removed it on the page.</summary>
+    public bool TabRemoved { get; private set; }
+
     /// <summary>Why it ended as a whole, with nothing more to do on it.</summary>
     public string? Ended { get; private set; }
 
@@ -288,6 +297,12 @@ internal sealed class ShipConnectAttempt
         Verifier = null;
         Registration = null;
         DropReturnedCode();
+    }
+
+    public void RemovedTab()
+    {
+        (RemovableTab, TabRemoved) = (null, true);
+        Changed?.Invoke();
     }
 
     /// <param name="superseded">A newer attempt took over, and that one says how sign-in is.</param>

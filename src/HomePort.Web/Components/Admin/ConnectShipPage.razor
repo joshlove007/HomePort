@@ -7,6 +7,7 @@
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
 @using HomePort.Web.Components.Admin.Oidc
+@using HomePort.Web.Tabs
 @inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 @inject NavigationManager Navigation
@@ -14,6 +15,7 @@
 @inject ShipConnectAttempts Attempts
 @inject TimeProvider Time
 @inject IJSRuntime JS
+@inject AdminChanges Changes
 
 <PageTitle>Connect SHIP · Admin · HomePort</PageTitle>
 
@@ -42,8 +44,20 @@
                     }
                     @ended
                 </MudAlert>
+                @if (attempt.TabRemoved)
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true" Class="mt-2" role="status" data-hp-connect-tab-removed="">The tab “@attempt.TabName” is removed.</MudAlert>
+                }
+                @if (_message is { } notRemoved)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" role="status">@notRemoved</MudAlert>
+                }
                 <div class="hp-dock-actions mt-3">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@StartAgainUrl(attempt)">Start again</MudButton>
+                    @if (_canRemove)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="() => RemoveTabAsync(attempt)" Disabled="_busy" data-hp-connect-remove-tab="">Remove this tab</MudButton>
+                    }
                 </div>
             }
             else if (attempt.Return is null)
@@ -248,6 +262,7 @@
     private bool _failed;
     private bool _linked = true;
     private bool _framed;
+    private bool _canRemove;
     private string? _message;
 
     private Uri Current => new(Navigation.BaseUri);
@@ -281,6 +296,8 @@
         {
             await LoadLinkAsync(caller);
         }
+
+        await LoadRemovableAsync();
 
         if (Attempt is null && _given != (Address ?? string.Empty))
         {
@@ -447,7 +464,43 @@
         _ => "waiting",
     };
 
-    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadRemovableAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadRemovableAsync() => _canRemove = _attempt is { Ended: not null } attempt && await Connect.CanRemoveTabAsync(attempt);
+
+    internal async Task RemoveTabAsync(ShipConnectAttempt attempt)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        (_busy, _message) = (true, null);
+        try
+        {
+            if (!await UserConfirmDialog.AskAsync(Dialogs, TabsAdmin.DeleteQuestion(attempt.TabName)))
+            {
+                return;
+            }
+
+            var caller = await CallerAsync();
+            _message = (await ConfirmBox.RunAsync(Dialogs, () => Connect.RemoveTabAsync(caller, attempt.Id)))?.Message;
+            if (_message is null)
+            {
+                Changes.Raise(this);
+            }
+
+            await LoadRemovableAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private void Leave()
     {

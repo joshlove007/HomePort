@@ -225,7 +225,7 @@ internal static class OidcAdminRights
     /// <returns>What went off, in the page's words.</returns>
     public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next, DateTime now, OidcProviderSettings? loaded = null)
     {
-        next.ConnectionChanged = Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged
+        next.ConnectionChanged = !stored.TargetLost && Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged
             // Never the same twice, so whoever compares two of them sees every change.
             : stored.ConnectionChanged is { } last && last >= now && !ClockAhead.IsAhead(last, now) ? last.AddTicks(1) : now;
         if (Target(preset, stored) != Target(preset, next))
@@ -438,9 +438,10 @@ internal static class OidcAdminRights
     /// <param name="Missing">The mapped groups that aren't there any more: their people get <paramref name="Default"/>.</param>
     /// <param name="Default">The level of a new account that no mapping matches.</param>
     /// <param name="LinksAdmins">It links Admin and Co-Admin accounts by itself (<see cref="OidcProviderSettings.LinkAdmins"/>), and there's something to find them by.</param>
+    /// <param name="Waiting">The mappings that wait for an Admin: a group one of them finds gives nothing by another one either (<see cref="MappedMatch"/>).</param>
     /// <param name="Attributes">What fills an account's names and addresses, which others may be found by.</param>
     private sealed record Rules(
-        Reads Reads, HashSet<string> Pins, Dictionary<string, int> Table, HashSet<int> Missing, string Mode, bool Updates, bool Creates, int Default, bool LinksAdmins, string Attributes)
+        Reads Reads, HashSet<string> Pins, Dictionary<string, int> Table, HashSet<int> Missing, string Mode, bool Updates, bool Creates, int Default, bool LinksAdmins, HashSet<(string Group, int Id)> Waiting, string Attributes)
     {
         /// <param name="withHeld">
         /// Every mapping there is: also those that wait for an Admin (<see cref="OidcProviderSettings.HeldGroups"/>), and whether or
@@ -457,7 +458,8 @@ internal static class OidcAdminRights
                 new(preset.Id, Target(preset, provider), claim, string.Join(' ', scopes.Order(StringComparer.Ordinal)), provider.IdTokenOnly, trustsNames, shared.LinkExistingUsers),
                 [.. provider.PinnedKeys], table, [.. table.Values.Where(id => groups.All(g => g.Id != id))],
                 shared.GroupMappingMode, provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers, GroupMappingRows.GroupSignInGives(null, shared.DefaultGroupId, groups),
-                provider.LinkAdmins && (trustsNames || shared.LinkExistingUsers), JsonSerializer.Serialize(provider.Attributes));
+                provider.LinkAdmins && (trustsNames || shared.LinkExistingUsers),
+                [.. provider.MappingTable(shared).Where(row => provider.Holds(row.Key)).Select(row => (row.Key.ToUpperInvariant(), row.Value))], JsonSerializer.Serialize(provider.Attributes));
         }
 
         /// <summary>All of it in one text, to compare (records compare their lists by reference), with the mappings that <paramref name="held"/> says wait.</summary>
@@ -503,6 +505,12 @@ internal static class OidcAdminRights
     {
         // Another address, claim, scope or way to find accounts can mean other people or other groups.
         if (old.Reads != next.Reads || old.Mode != next.Mode)
+        {
+            return false;
+        }
+
+        // One that waited and is gone, counts or gives another group: what it held back counts by the other mappings from now on.
+        if (!old.Waiting.IsSubsetOf(next.Waiting))
         {
             return false;
         }

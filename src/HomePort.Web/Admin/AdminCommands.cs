@@ -206,6 +206,7 @@ internal static class AdminCommands
                 following ? $"HomePort takes its people from SHIP ({await ShipMode.AddressAsync(db, CancellationToken.None)}): they only sign in there. Only the Local account signs in with a password."
                     : ldap.UsedForSignIn
                     ? $"Sign-in checks the directory ({PasswordSignIn.DirectoryIssuer(ldap)}), mode {ldap.Mode}."
+                    : ldap.Damaged ? DirectoryDamaged
                     : ldap.Mode == LdapSettings.External ? "Sign-in is set to the directory only, but no directory is set up: nobody signs in with a password." : "Sign-in checks HomePort passwords only.",
             };
             var usable = 0;
@@ -373,7 +374,11 @@ internal static class AdminCommands
         var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
         var signIn = SignInLink(scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl);
         lines.Add("Next steps:");
-        if (ldap.Mode == LdapSettings.External)
+        if (ldap.Damaged && !await ldap.LocalPasswordWorksAsync(db, user, CancellationToken.None))
+        {
+            lines.Add("  1. " + DirectoryDamaged + " To get in, use admin local-account.");
+        }
+        else if (ldap is { Mode: LdapSettings.External, Damaged: false })
         {
             // Directory-only sign-in never checks a HomePort password, so this one can't be used to sign in. The name has no
             // control characters (checked before it was created), so it can always be quoted.
@@ -505,6 +510,9 @@ internal static class AdminCommands
         : password.Length < PasswordDialog.MinimumLength ? $"Use a password of at least {PasswordDialog.MinimumLength.ToString(CultureInfo.InvariantCulture)} characters."
         : UserRules.CheckPassword(password)?.Message;
 
+    private const string DirectoryDamaged =
+        "The directory settings can't be read, so only the Local account signs in with a password, or without one the Admins with a HomePort password of their own.";
+
     private static async Task<Outcome> SetPasswordAsync(IServiceProvider scope, HomePortDb db, User user, string? password)
     {
         if (user.IsLocalAccount)
@@ -529,6 +537,10 @@ internal static class AdminCommands
         if (await ShipMode.FollowsAsync(db, user, CancellationToken.None))
         {
             message += Environment.NewLine + "Note: HomePort takes its people from SHIP, so this password only works once that's turned off. To get in without SHIP, use admin local-account.";
+        }
+        else if (ldap.Damaged)
+        {
+            message += Environment.NewLine + "Note: " + DirectoryDamaged;
         }
         else if (ldap.Mode == LdapSettings.External)
         {

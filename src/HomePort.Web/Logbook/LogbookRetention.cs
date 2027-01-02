@@ -24,10 +24,10 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Clea
             {
                 try
                 {
-                    if (await guard.MayDeleteAsync(stoppingToken))
+                    if (await guard.CountFromAsync(stoppingToken) is { } from)
                     {
                         await using var scope = scopes.CreateAsyncScope();
-                        await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
+                        await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, from, stoppingToken);
                     }
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
@@ -44,15 +44,15 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Clea
     }
 
     /// <summary>
-    /// Deletes what both happened and arrived before the retention period, in batches, each recorded in the audit log.
+    /// Deletes what both happened and arrived before the retention period, in batches, each recorded in the audit log. Ages count from <paramref name="from"/>.
     /// Records are kept far past the 8 days a late retry can still come in (§7.2).
     /// </summary>
-    internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
+    internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, DateTime from, CancellationToken cancellationToken)
     {
         var settings = await new SettingsStore(db, time).GetAsync<LogbookSettings>(LogbookSettings.Section, cancellationToken);
         var days = Math.Clamp(settings.RetentionDays, LogbookSettings.MinRetentionDays, LogbookSettings.MaxRetentionDays);
         var now = time.GetUtcNow().UtcDateTime;
-        var cutoff = now.AddDays(-days);
+        var cutoff = from.AddDays(-days);
         var total = 0;
         int deleted;
         do

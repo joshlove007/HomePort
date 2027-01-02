@@ -347,7 +347,18 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain("milliseconds", html, StringComparison.Ordinal);
     }
 
-    private static async Task<string> RenderBarAsync(bool dirty)
+    /// <summary>Settings that can't be read are saved as they're shown, so Save is there without an edit and Discard isn't.</summary>
+    [Fact]
+    public async Task The_bar_offers_to_repair_settings_that_cant_be_read()
+    {
+        var html = await RenderBarAsync(dirty: false, repair: true);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode(UnsavedChangesBar.RepairText)[..30], html, StringComparison.Ordinal);
+        Assert.Contains("hp-unsaved-save", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("hp-unsaved-discard", html, StringComparison.Ordinal);
+        Assert.Contains("hp-unsaved-discard", await RenderBarAsync(dirty: true, repair: true), StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RenderBarAsync(bool dirty, bool repair = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -358,7 +369,7 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
         await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
         return await renderer.Dispatcher.InvokeAsync(async () =>
         {
-            var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(UnsavedChangesBar.Dirty)] = dirty });
+            var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(UnsavedChangesBar.Dirty)] = dirty, [nameof(UnsavedChangesBar.Repair)] = repair });
             return (await renderer.RenderComponentAsync<UnsavedChangesBar>(parameters)).ToHtmlString();
         });
     }
@@ -404,7 +415,7 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
 #pragma warning disable BL0006 // A renderer of its own, so after-render work (the navigation lock) runs as in a browser.
-    private sealed class LiveRenderer(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
+    internal sealed class LiveRenderer(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
     {
         public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
 

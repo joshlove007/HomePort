@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
@@ -22,6 +23,9 @@ internal sealed record StepResult(
 
     /// <summary>What it asks about on its own page (<see cref="AdminCall.ConfirmAsync"/>), so the Admin who approves it is asked too, whatever the risk.</summary>
     public IReadOnlyList<Auth.ConfirmGroup> Asks { get; init; } = [];
+
+    /// <summary>What it makes less strict about an app, as it is saved now: the approval's question says so.</summary>
+    public IReadOnlyList<GateLoosened> Loosens { get; init; } = [];
 }
 
 /// <summary>
@@ -53,11 +57,41 @@ internal static class PlanRunner
     public static async Task<List<StepResult>> RunAsync(
         AdminCall call, IReadOnlyList<PlanStep> steps, Mode mode, IReadOnlyList<string?>? ifMatches, CancellationToken cancellationToken)
     {
+        // Applying has one already. A plan that's being made or shown writes too, and is refused for the same.
+        using var watch = RepairWatch.IsOpen(call.Db) ? null : new RepairWatch(call.Db);
         var results = new List<StepResult>();
         var createdCategories = new HashSet<int>();
         for (var i = 0; i < steps.Count; i++)
         {
+            try
+            {
+                if (!await RunStepAsync(i))
+                {
+                    break;
+                }
+            }
+            catch (JsonException)
+            {
+                // Settings the step needs, which can't be read. It wrote nothing that stays: whoever runs the steps rolls them back.
+                results.Add(new(i + 1, steps[i], Missing, false, UnreadableSettings, [], [], false));
+                break;
+            }
+        }
+
+        return results;
+
+        // False when the plan stops here.
+        async Task<bool> RunStepAsync(int i)
+        {
             var step = steps[i];
+            // Every gate step goes by the gate's settings, and a null in them would only show half way.
+            if (PlanOps.IsGate(step.Op) &&
+                await call.Db.Settings.AsNoTracking().Where(s => s.Name == GateSettings.Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken) is { } gate &&
+                !Backups.SettingsCheck.CanBeRead(GateSettings.Section, gate))
+            {
+                throw new JsonException("The gate's settings can't be read.");
+            }
+
             var notes = new List<string>();
             var (etag, now) = await PreconditionAsync(call, step, createdCategories, cancellationToken);
             var changed = mode == Mode.Make ? ifMatches?[i] is { } read && read != etag : step.Precondition != now;
@@ -66,12 +100,18 @@ internal static class PlanRunner
             if (changed && mode != Mode.Preview)
             {
                 results.Add(new(i + 1, step, now, true, ChangedSince, notes, [], false));
-                break;
+                return false;
             }
 
             var asks = new List<Auth.ConfirmGroup>();
+            var loosens = new List<GateLoosened>();
             var (error, createdId, reloadsGate) = await ExecuteAsync(
-                call with { HighRiskNotes = notes, Confirmation = Auth.Confirmation.Noting(asks.Add) }, step, cancellationToken);
+                call with { HighRiskNotes = notes, LoosenedNotes = loosens, Confirmation = Auth.Confirmation.Noting(asks.Add) }, step, cancellationToken);
+            if (error is null && await RepairWatch.RefusedAsync(call.Db, call.Caller, cancellationToken) is { Count: > 0 })
+            {
+                error = UnreadableSettings;
+            }
+
             if (error is null && step.Op == PlanOps.CategoryCreate && createdId is { } category)
             {
                 createdCategories.Add(category);
@@ -88,19 +128,22 @@ internal static class PlanRunner
                 error = ChangedSince;
             }
 
-            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, Asks = asks });
+            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, Asks = asks, Loosens = loosens });
             if (error is not null)
             {
-                break;
+                return false;
             }
 
             // Each step saved what it changed. The next one reads rows afresh, as a request of its own would: some writes
             // (clearing another default) bypass tracked copies, which would otherwise be stale.
             call.Db.ChangeTracker.Clear();
+            return true;
         }
-
-        return results;
     }
+
+    /// <summary>The refusal for a step that would write over settings that can't be read, or needs them. When the plan is made, and again when it's applied.</summary>
+    public static readonly AdminError UnreadableSettings = new(StatusCodes.Status409Conflict,
+        "These settings can't be read. An Admin sets them up again on their page first.", Code: "settings.unreadable");
 
     /// <summary>The refusal for a step whose item changed since the plan was made (or the agent read it).</summary>
     public static readonly AdminError ChangedSince = new(StatusCodes.Status412PreconditionFailed,

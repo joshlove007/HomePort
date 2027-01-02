@@ -113,7 +113,7 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
         var config = await SecurityAlertConfig.ReadAsync(services, cancellationToken);
         var settings = config.Settings;
         // Ready only as the mailer would send: set up, with a readable password when it signs in with a user name.
-        var mailReady = (await services.GetRequiredService<Mailer>().ReadServerAsync(cancellationToken)).Problem is null;
+        var mailReady = await IsMailReadyAsync(services.GetRequiredService<Mailer>(), cancellationToken);
         var recipients = await SecurityAlertChannels.RecipientsAsync(db, settings.Email.UserIds, cancellationToken);
         var sending = services.GetRequiredService<SecurityAlertSender>().Sending();
         var last = new Dictionary<AlertChannel, bool?>();
@@ -126,6 +126,19 @@ internal sealed record SecurityAlertStatus(int EventsOn, IReadOnlyList<AlertChan
         return From(settings, mailReady, recipients.Count,
             !string.IsNullOrEmpty(config.WebhookUrl), !string.IsNullOrEmpty(config.WebhookSecret), !string.IsNullOrEmpty(config.NtfyTopic),
             channel => last[channel]);
+    }
+
+    private static async Task<bool> IsMailReadyAsync(Mailer mailer, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await mailer.ReadServerAsync(cancellationToken)).Problem is null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // The email settings can't be read. Their page says so.
+            return false;
+        }
     }
 
     /// <summary>

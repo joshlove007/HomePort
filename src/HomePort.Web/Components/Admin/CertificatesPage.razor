@@ -640,7 +640,7 @@
     private static string DaysLeft(KeysAside aside) =>
         Math.Max(1, CertificateHousekeeping.UnknownDays + 1 - Math.Max(1, aside.Seen)) is var left && left == 1 ? "a day" : $"{left} days";
 
-    private static string Day(DateOnly day) => day.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+    private static string Day(DateOnly day) => day.ToString("ddd d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
     private static IEnumerable<string> Notes(CertificateStatus row)
     {

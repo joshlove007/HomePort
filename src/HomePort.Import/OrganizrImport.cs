@@ -14,10 +14,10 @@ namespace HomePort.Import;
 /// keeps a credential HomePort keeps (skipped secrets, or one read from a file) from following an address the import changes, and <paramref name="forgetProviderTrust"/>
 /// what an Admin trusted a sign-in provider with.
 /// <paramref name="serverAddresses"/> and <paramref name="secretAddresses"/> say which addresses HomePort's server calls,
-/// for the report's loopback warnings.
+/// for the report's loopback warnings. Saved settings that <paramref name="canRead"/> turns down stay as they are.
 /// </summary>
 public sealed partial class OrganizrImport(
-    HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses, ForgetProviderTrust forgetProviderTrust, ServerAddresses serverAddresses, SecretAddresses secretAddresses)
+    HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses, ForgetProviderTrust forgetProviderTrust, ServerAddresses serverAddresses, SecretAddresses secretAddresses, CanReadSettings canRead)
 {
     /// <summary>Folder under the data path for the database snapshot and uploads; everything in it is temporary.</summary>
     public const string WorkFolderName = "import";
@@ -64,6 +64,7 @@ public sealed partial class OrganizrImport(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
+            db.AccountsChangedBy = new(options.ActorUserId, options.ActorUsername);
             run.SsoBefore = await ReadSsoAsync(cancellationToken);
             run.ModeBefore = (await ReadDirectoryAsync(cancellationToken)).Mode;
             var adminsBefore = await AdminsWhoCanSignInAsync(run, await ReadDirectoryAsync(cancellationToken), cancellationToken);
@@ -81,6 +82,7 @@ public sealed partial class OrganizrImport(
             await LinkDirectoryAccountsAsync(run, cancellationToken);
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
+            ReportUnreadable(run);
             ReportReplaced(run);
             await SaveMadeAsync(run, cancellationToken);
             images.ReportBundledImages();
@@ -104,7 +106,13 @@ public sealed partial class OrganizrImport(
                         Detail = Summary(report),
                     });
                     await db.SaveChangesAsync(cancellationToken);
+                    var before = db.AddressesNotTold;
                     await transaction.CommitAsync(cancellationToken);
+                    if (db.AddressesNotTold - before is > 0 and var untold)
+                    {
+                        report.Warn($"{untold} Admin(s) got a new email address without a message to their old one: too many changed at once. The audit log names them all (user.admin-email).");
+                    }
+
                     images.MoveStagedIntoPlace();
                 }
                 finally
@@ -125,6 +133,7 @@ public sealed partial class OrganizrImport(
         {
             // Rolled-back or committed, the tracked entities must not leak into the caller's next use of the context.
             db.ChangeTracker.Clear();
+            db.AccountsChangedBy = null;
         }
 
         return report;
@@ -283,5 +292,11 @@ public sealed partial class OrganizrImport(
 
         /// <summary>The import kept HomePort's saved LDAP servers or base DN: another directory than the one Organizr used.</summary>
         public bool KeptOtherDirectory { get; set; }
+
+        /// <summary>Saved settings sections HomePort can't read.</summary>
+        public HashSet<string> Unreadable { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Those of them the report has named.</summary>
+        public HashSet<string> UnreadableNamed { get; } = new(StringComparer.Ordinal);
     }
 }

@@ -18,6 +18,9 @@ public sealed record DockSurfaceView(string Name, string TabName, string Origin,
     /// <summary>The app's tab.</summary>
     public int TabId { get; init; }
 
+    /// <summary>Which pairing with the app this is: another one after it's paired again.</summary>
+    public string? Pairing { get; init; }
+
     /// <summary>Whoever looks is an Admin, so they can pair the app again when it no longer knows HomePort.</summary>
     public bool CanPair { get; init; }
 }
@@ -57,6 +60,7 @@ internal static class DockSurfaces
             {
                 Subjects = declared.Subjects,
                 TabId = tab.Id,
+                Pairing = new DateTimeOffset(DateTime.SpecifyKind(app.Paired, DateTimeKind.Utc)).ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
                 CanPair = group <= GroupLevels.Admin,
             };
         }

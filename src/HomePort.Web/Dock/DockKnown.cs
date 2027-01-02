@@ -31,10 +31,11 @@ internal sealed class DockKnown(DockFetch fetch, TimeProvider time)
         // Pairing or checking again, or another page: what was known doesn't count any more.
         var about = string.Create(CultureInfo.InvariantCulture, $"{manifest.EmbedUrl}\n{app.Paired:O}\n{app.LastCheck:O}");
         var origin = DockRules.Origin(host);
-        var now = time.GetUtcNow().UtcDateTime;
         Task<DockStanding> standing;
         lock (_sync)
         {
+            // In here: whoever waited for an answer to be kept would otherwise seem to come from before it, and ask again.
+            var now = time.GetUtcNow().UtcDateTime;
             if (_answers.GetValueOrDefault(tabId) is { } kept && kept.About == about && now - kept.Started < KeepFor && now >= kept.Started)
             {
                 if (kept.Host != origin)

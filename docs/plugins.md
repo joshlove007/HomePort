@@ -89,7 +89,7 @@ Healthchecks server: `<ping URL>/<check id>` when it answered, `<ping URL>/<chec
   pages or a script; 6 a minute per person; audited as `healthchecks.run`), and the cron schedule
   (`HEALTHCHECKS-cron-run-schedule`, server time zone) while `HEALTHCHECKS-cron-run-enabled` is on. One run at a time.
 - **Results** (up or down, what was seen, whether the ping got through) are kept, the newest 100 per check and at
-  most 30 days. The run route answers each service's `name`, `up`, `detail` and `pinged`; never addresses or ids.
+  most about 30 days (longer after HomePort was off). The run route answers each service's `name`, `up`, `detail` and `pinged`; never addresses or ids.
 - Services are Organizr's `HEALTHCHECKS-all-items`: a JSON list of `{name, uuid, internalURL, externalURL, enabled}`
   (HomePort also reads `url` and other spellings of those names). Through `PUT /api/v2/config` it may be sent as a JSON
   array or as its JSON text; a changed list must be all services HomePort can run, else 422. A check id lets anyone

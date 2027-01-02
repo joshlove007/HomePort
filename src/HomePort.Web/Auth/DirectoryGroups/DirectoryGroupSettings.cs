@@ -26,6 +26,13 @@ internal sealed class DirectoryGroupSettings
     /// <summary>Refuse a directory sign-in when no mapping matches (wins over <see cref="DefaultGroupId"/>).</summary>
     public bool DenyWhenNoMatch { get; set; }
 
+    /// <summary>
+    /// Some of this couldn't be read when the directory was repaired, so it refuses more people than it was meant to. Until an
+    /// Admin saves it again, whoever it refuses keeps their sessions and password, and it's nobody's way in for sure.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Unreadable { get; set; }
+
     /// <summary>Whether the group lookup is worth doing: switched on and something to apply.</summary>
     [JsonIgnore]
     public bool InUse => Enabled && (Mappings.Count > 0 || DefaultGroupId is not null || DenyWhenNoMatch);

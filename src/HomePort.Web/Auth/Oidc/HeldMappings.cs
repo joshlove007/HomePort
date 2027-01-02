@@ -137,6 +137,11 @@ internal static class HeldMappings
             }
 
             var config = await OidcConfig.LoadAsync(store, cancellationToken);
+            if (config.Global.Damaged || config.GetProvider(providerId).Damaged)
+            {
+                return AdminWrite.Damaged;
+            }
+
             if (!(await HeldAsync(db, config, providerId, cancellationToken)).Any(h => h == now with { People = null }))
             {
                 return new AdminError(StatusCodes.Status409Conflict, Changed);
@@ -187,6 +192,11 @@ internal static class HeldMappings
             }
 
             var config = await OidcConfig.LoadAsync(store, cancellationToken);
+            if (config.Global.Damaged || config.GetProvider(providerId).Damaged)
+            {
+                return AdminWrite.Damaged;
+            }
+
             var stored = config.GetProvider(providerId);
             var named = question.LetGo.Where(m => m.ProviderId == providerId).ToList();
             if (named.Count == 0 || await OidcAdminRights.NeedsAnotherYesAsync(

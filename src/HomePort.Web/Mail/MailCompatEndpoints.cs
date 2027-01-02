@@ -62,7 +62,7 @@ internal static class MailCompatEndpoints
         var (sent, message) = await MailAdmin.SendTestAsAsync(http.RequestServices, caller, to, "the PHP Mailer test route", http.RequestAborted);
         return sent
             ? OrganizrResponse.Success(null, message)
-            : OrganizrResponse.Error(message, message == MailAdmin.TooManyTests ? StatusCodes.Status429TooManyRequests : StatusCodes.Status500InternalServerError);
+            : OrganizrResponse.Error(message, message == MailAdmin.TooManyTests ? StatusCodes.Status429TooManyRequests : message == MailAdmin.CantBeRead ? StatusCodes.Status409Conflict : StatusCodes.Status500InternalServerError);
     }
 
     /// <summary>Every account with a usable email address, by user name.</summary>

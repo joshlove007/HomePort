@@ -58,7 +58,8 @@ internal static class AuthCompatEndpoints
 
         if (check.Status != SignInStatus.Success || check.User is not { } user)
         {
-            return OrganizrResponse.Error("User credentials incorrect", StatusCodes.Status401Unauthorized);
+            return OrganizrResponse.Error(
+                await signIn.SettingsUnreadableAsync(cancellationToken) ? PasswordSignIn.SettingsUnreadable : "User credentials incorrect", StatusCodes.Status401Unauthorized);
         }
 
         // The stamp the password was checked under; a two-factor sign-in only completes while it still holds.
@@ -161,7 +162,7 @@ internal static class AuthCompatEndpoints
     }
 }
 
-/// <summary>Reads a compat POST body the way docs/spec/api/index.md, "Request bodies", describes: JSON when the content type says so, else the form.</summary>
+/// <summary>Reads a compat POST body the way docs/spec/api/index.md, "Request bodies", describes: JSON when the content type says so (refused when it can't be read, as in <see cref="CompatBody"/>), else the form.</summary>
 internal static class CompatRequest
 {
     public static async Task<Dictionary<string, string?>> ReadAsync(HttpContext http, CancellationToken cancellationToken)
@@ -170,24 +171,17 @@ internal static class CompatRequest
         var request = http.Request;
         if (request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true)
         {
-            try
+            if (await CompatBody.ReadJsonAsync(request) is { ValueKind: JsonValueKind.Object } json)
             {
-                using var json = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
-                if (json.RootElement.ValueKind == JsonValueKind.Object)
+                foreach (var property in json.EnumerateObject())
                 {
-                    foreach (var property in json.RootElement.EnumerateObject())
+                    values[property.Name] = property.Value.ValueKind switch
                     {
-                        values[property.Name] = property.Value.ValueKind switch
-                        {
-                            JsonValueKind.String => property.Value.GetString(),
-                            JsonValueKind.Null => null,
-                            _ => property.Value.GetRawText(),
-                        };
-                    }
+                        JsonValueKind.String => property.Value.GetString(),
+                        JsonValueKind.Null => null,
+                        _ => property.Value.GetRawText(),
+                    };
                 }
-            }
-            catch (JsonException)
-            {
             }
         }
         else if (request.HasFormContentType)

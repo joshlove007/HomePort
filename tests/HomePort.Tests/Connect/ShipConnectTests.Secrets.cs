@@ -6,6 +6,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Connect;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -232,14 +233,33 @@ public sealed partial class ShipConnectTests
         Assert.Contains("can't read its stored secret", missing, StringComparison.Ordinal);
     }
 
+    /// <summary>The look at whether sign-in works, before a repair, hears it first: it's told then, and the repair doesn't take it back.</summary>
     [Fact]
-    public async Task A_damaged_note_counts_as_none()
+    public async Task A_refusal_found_when_connecting_again_is_told_before_the_repair()
+    {
+        var admin = await ConnectedAsync();
+        _app.Ship.Instead = request => IsToken(request) ? Refusal() : null;
+
+        var start = await StartAsync(admin);
+
+        Assert.Single(await RefusalsAsync());
+        _app.Ship.Instead = null;
+        await FinishAsync(admin, _ship.Allow(start));
+        Assert.Single(await RefusalsAsync());
+    }
+
+    [Theory]
+    [InlineData("{ damaged")]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("{\"secret\":{}}")]
+    public async Task A_damaged_note_counts_as_none(string damaged)
     {
         var admin = await ConnectedAsync();
         async Task DamageAsync() => await _app.WithDbAsync(async db =>
         {
             await db.Settings.Where(s => s.Name == "connect-refused.ship").ExecuteDeleteAsync(Ct);
-            db.Settings.Add(new() { Name = "connect-refused.ship", Json = "{ damaged", Updated = DateTime.UtcNow });
+            db.Settings.Add(new() { Name = "connect-refused.ship", Json = damaged, Updated = DateTime.UtcNow });
             return await db.SaveChangesAsync(Ct);
         });
         await DamageAsync();
@@ -251,6 +271,38 @@ public sealed partial class ShipConnectTests
         _app.Ship.Instead = request => IsToken(request) ? Refusal() : null;
         await ReadPeopleAsync(admin);
         await ReadPeopleAsync(admin);
+        Assert.Single(await RefusalsAsync());
+    }
+
+    [Fact]
+    public async Task A_provider_that_cant_be_read_says_nothing_about_its_secret_and_stays_as_it_is()
+    {
+        await ConnectedAsync();
+        var secret = (await ProviderAsync()).SecretConnected;
+        Assert.NotNull(secret);
+        var json = await DamageProviderAsync();
+
+        await _app.App.Services.GetRequiredService<ConnectedSecrets>().RefusedAsync(OidcPresets.Ship, secret);
+
+        Assert.Empty(await RefusalsAsync());
+        Assert.Equal(json, await RowAsync(ShipSection));
+    }
+
+    [Fact]
+    public async Task Repairing_the_provider_keeps_where_its_secret_came_from()
+    {
+        var admin = await ConnectedAsync();
+        await _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, LocalPasswords.Hash(new User { Username = "x" }, "Correct-horse-1")), Ct));
+        var secret = (await ProviderAsync()).SecretConnected;
+        await DamageProviderAsync();
+        var (loaded, _) = await OidcAdminActions.SavedProviderAsync(_app.Scopes, OidcPresets.Ship, Ct);
+        var form = FormSnapshot.Copy(loaded);
+        (form.Enabled, form.Scopes) = (true, ["openid", "profile", "email", "groups"]);
+
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, SecretStore.Masked, Confirmed.Passed, Ct, loaded: loaded));
+
+        Assert.Equal(secret, (await ProviderAsync()).SecretConnected);
+        await _app.App.Services.GetRequiredService<ConnectedSecrets>().RefusedAsync(OidcPresets.Ship, secret);
         Assert.Single(await RefusalsAsync());
     }
 

@@ -36,7 +36,38 @@ internal static class ShipMode
     public const string NoImport = "HomePort takes its people from SHIP, so an import can't add or change accounts. Turn that off first (Single sign-on, Users and groups from SHIP).";
 
     public static async Task<bool> IsOnAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        (await new SettingsStore(db, TimeProvider.System).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
+        await SettingsAsync(db, cancellationToken) is { } settings
+            ? settings.On
+            // They can't be read. Whoever follows SHIP has the Local account to get in with; anybody else would be shut out.
+            : await db.Users.AnyAsync(u => u.IsLocalAccount, cancellationToken);
+
+    /// <summary>Whether what's stored about it can't be read.</summary>
+    public static async Task<bool> IsUnreadableAsync(HomePortDb db, CancellationToken cancellationToken) => await SettingsAsync(db, cancellationToken) is null;
+
+    /// <summary>
+    /// What's stored about it. A <see cref="System.Text.Json.JsonException"/> when that can't be read, also when it doesn't say
+    /// whether HomePort follows SHIP while there's a copy of one.
+    /// </summary>
+    public static async Task<ShipDirectorySettings> StoredAsync(SettingsStore store, CancellationToken cancellationToken)
+    {
+        var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        return settings.OnUnknown && (await store.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken)).Issuer is not null
+            ? throw new System.Text.Json.JsonException("It isn't known whether HomePort follows SHIP.")
+            : settings;
+    }
+
+    // Null when what's stored can't be read.
+    private static async Task<ShipDirectorySettings?> SettingsAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await StoredAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Whether SHIP decides about <paramref name="user"/> now.</summary>
     public static async Task<bool> FollowsAsync(HomePortDb db, User user, CancellationToken cancellationToken) =>
@@ -54,7 +85,7 @@ internal static class ShipMode
 
     /// <summary>Where "do this in SHIP" leads (SHIP's address), or null when HomePort doesn't follow it. Pages show it with <c>InShip</c>.</summary>
     public static async Task<string?> AddressAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        await new SettingsStore(db, TimeProvider.System).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken) is { On: true } settings ? settings.Issuer : null;
+        await SettingsAsync(db, cancellationToken) is { On: true } settings ? settings.Issuer : null;
 
     /// <summary>
     /// Whether a sign-in that passed its checks may still start a session: the mode may have been turned on while somebody

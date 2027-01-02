@@ -64,13 +64,15 @@ internal static class SelfServiceAdmin
         }
 
         var store = services.GetRequiredService<SettingsStore>();
-        if (OpensUp(await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section), submitted, !SecretStore.KeepsStored(registrationPassword)) &&
+        var before = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section);
+        if (OpensUp(before, submitted, !SecretStore.KeepsStored(registrationPassword)) &&
             await confirm(CancellationToken.None) is { } unconfirmed)
         {
             return unconfirmed;
         }
 
-        await store.SaveAsync(SelfServiceSettings.Section, submitted);
+        SettingsRepair.Audit(db, caller, services.GetRequiredService<TimeProvider>(), SelfServiceSettings.Section, before);
+        await store.SaveWholeAsync(SelfServiceSettings.Section, submitted);
         await secrets.ApplyAsync(SelfServiceSettings.RegistrationPasswordSecret, registrationPassword);
         var portal = PasswordPortalSettings.ParseBase(submitted.PasswordPortal.Url) is { } portalUrl ? $"password portal {portalUrl.Authority}" : "no password portal";
         var expiry = submitted.PasswordExpiryNoticeDays > 0 ? $"expiry notice {submitted.PasswordExpiryNoticeDays.ToString(System.Globalization.CultureInfo.InvariantCulture)} days" : "expiry notice off";

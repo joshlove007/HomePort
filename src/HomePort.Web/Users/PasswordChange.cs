@@ -41,7 +41,8 @@ internal enum PasswordChangeResult
 /// admin reset's (<see cref="PasswordDialog.MinimumLength"/>, <see cref="UserRules.CheckPassword"/>,
 /// <see cref="UserRules.HashPassword"/>); a wrong current password counts towards the sign-in lockout
 /// (<see cref="SignInThrottle"/>, per account and per address). A change ends every other session of the account and keeps
-/// the one it was made from, and is audited as <c>user.password_change</c> (never with a password in it).
+/// the one it was made from, and is audited as <c>user.password_change</c>, or
+/// <see cref="Auth.LocalAccount.PasswordAction"/> for the Local account (never with a password in it).
 /// </summary>
 internal static class PasswordChange
 {
@@ -147,7 +148,7 @@ internal static class PasswordChange
 
         // Rotates the security stamp too, so pending two-factor challenges end.
         var ended = await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, now, cancellationToken);
-        AdminAudit.Add(db, caller, time, AuditAction, $"{AdminAudit.Describe("User", user.Id, user.Username, ["password"])}; {ended.ToString(System.Globalization.CultureInfo.InvariantCulture)} other session(s) signed out");
+        AdminAudit.Add(db, caller, time, user.IsLocalAccount ? Auth.LocalAccount.PasswordAction : AuditAction, $"{AdminAudit.Describe("User", user.Id, user.Username, ["password"])}; {ended.ToString(System.Globalization.CultureInfo.InvariantCulture)} other session(s) signed out");
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         throttle.RecordSuccess(account);

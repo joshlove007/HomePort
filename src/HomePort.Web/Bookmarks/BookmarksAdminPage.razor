@@ -322,7 +322,7 @@
 
     private async Task OpenCategoryAsync(BookmarkCategory? category)
     {
-        var parameters = new DialogParameters<BookmarkCategoryDialog>
+        var parameters = new EditorParameters<BookmarkCategoryDialog>(category?.Id)
         {
             { d => d.Name, category?.Name ?? string.Empty },
             { d => d.IsDefault, category?.IsDefault ?? _categories.Count == 0 },
@@ -330,7 +330,7 @@
             { d => d.LockDefault, category?.IsDefault ?? false },
             { d => d.Save, async (name, isDefault) => await SaveCategoryAsync(category?.Id, name, isDefault) is null },
         };
-        await Dialogs.ShowAsync<BookmarkCategoryDialog>(category is null ? "Add category" : "Edit category", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        await Dialogs.ShowAsync<BookmarkCategoryDialog>(category is null ? "Add category" : $"Edit {category.Name}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
     }
 
     private Task<AdminError?> SaveCategoryAsync(int? id, string name, bool isDefault) => TryChangeAsync(async (db, caller) =>
@@ -432,7 +432,7 @@
 
     private async Task OpenBookmarkAsync(Bookmark bookmark, bool isNew)
     {
-        var parameters = new DialogParameters<BookmarkDialog>
+        var parameters = new EditorParameters<BookmarkDialog>(isNew ? null : bookmark.Id)
         {
             { d => d.Bookmark, bookmark },
             { d => d.IsNew, isNew },
@@ -440,7 +440,7 @@
             { d => d.Groups, _groups },
             { d => d.Save, async () => await SaveBookmarkAsync(bookmark, isNew) is null },
         };
-        await Dialogs.ShowAsync<BookmarkDialog>(isNew ? "Add bookmark" : "Edit bookmark", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        await Dialogs.ShowAsync<BookmarkDialog>(isNew ? "Add bookmark" : $"Edit {bookmark.Name}", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
     }
 
     private Task<AdminError?> SaveBookmarkAsync(Bookmark bookmark, bool isNew) => TryChangeAsync(async (db, caller) =>

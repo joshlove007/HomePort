@@ -1039,6 +1039,59 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal(asked + 2, Framings());
     }
 
+    /// <summary>Somebody who waited while another asked the app gets that answer, although they came first.</summary>
+    [Fact]
+    public async Task Asking_just_before_somebody_elses_answer_is_kept_doesnt_ask_again()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Asked late"), Confirmed.Passed, Ct));
+        var app = (await SavedAsync("Asked late")).Dock!;
+        using var clock = new SlowFirstClock();
+        var known = new DockKnown(_fixture.Host.Services.GetRequiredService<DockFetch>(), clock);
+        var asked = Framings();
+
+        var first = Task.Run(() => known.CheckAsync(1, app, Host, Ct), Ct);
+        await clock.Read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        // Its own thread, to see that the second one either waits for the first or is through.
+        Task<DockStanding>? second = null;
+        var asking = new Thread(() => second = known.CheckAsync(1, app, Host, Ct)) { IsBackground = true };
+        asking.Start();
+        Assert.True(SpinWait.SpinUntil(() => !asking.IsAlive || asking.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(10)));
+        clock.Go();
+        Assert.True(asking.Join(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal([DockStanding.Known, DockStanding.Known], await Task.WhenAll(first, second!));
+        Assert.Equal(asked + 1, Framings());
+    }
+
+    // The first time anybody reads it takes until Go; later ones are later.
+    private sealed class SlowFirstClock : TimeProvider, IDisposable
+    {
+        private readonly TaskCompletionSource _read = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _go = new();
+        private int _reads;
+
+        public Task Read => _read.Task;
+
+        public void Go() => _go.Set();
+
+        public void Dispose() => _go.Dispose();
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            var read = Interlocked.Increment(ref _reads);
+            if (read == 1)
+            {
+                _read.SetResult();
+                _go.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero).AddSeconds(read);
+        }
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

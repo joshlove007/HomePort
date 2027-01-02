@@ -157,7 +157,7 @@ else
         </ul>
     }
 
-    <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Repair="@(_isAdmin && _settings!.Damaged)" RepairNote="@RepairNote" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
 }
 </AdminPageShell>
 </BrowserZone>
@@ -176,6 +176,8 @@ else
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
     private OidcSettings? _stored;
+    // As loaded: the switch in the form may have been used since.
+    private bool _loadedOff;
     private OidcPreset? _ship;
     private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
@@ -266,6 +268,8 @@ else
         await LoadAsync();
     }
 
+    private string RepairNote => $"{HomePort.Web.Admin.SettingsRepair.Names(_settings)} {(_loadedOff ? "Single sign-on is off until you've checked it and switched it on." : null)}".Trim();
+
     // The page lives as long as its connection, so every load and change uses a fresh scope (and database context).
     private async Task LoadAsync()
     {
@@ -273,7 +277,8 @@ else
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
-        _settings = _config.Global;
+        _settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcSettings>(OidcSettings.Section);
+        _loadedOff = !_settings.Enabled;
         _stored = await ReadStoredAsync();
         // Providers with mappings of their own don't use these.
         var holding = OidcPresets.All.Select(p => (Preset: p, Provider: _config.GetProvider(p.Id))).Where(p => p.Provider is { HeldGroups.Count: > 0, GroupMappings: not { Count: > 0 } }).ToList();

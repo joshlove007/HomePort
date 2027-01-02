@@ -64,10 +64,12 @@ internal static class SignInMethods
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
         var subject = PasswordSignIn.DirectorySubject(DirectoryIdentity.NormalizeName(user.Username));
-        var viaDirectory = !user.DirectorySignInDisabled && ldap.UsedForSignIn &&
+        // What's left of a mapping that couldn't be read may refuse anybody.
+        var asksDirectory = ldap is not { UsedForSignIn: true, Groups.Unreadable: true };
+        var viaDirectory = asksDirectory && !user.DirectorySignInDisabled && ldap.UsedForSignIn &&
                            (user.GroupId > GroupLevels.CoAdmin || user.AuthSource == DirectoryIdentity.Provider) &&
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
-        var viaPassword = HasPassword(user, ldap);
+        var viaPassword = (asksDirectory || user.IsLocalAccount || user.DirectorySignInDisabled || user.AuthSource != DirectoryIdentity.Provider) && await HasPasswordAsync(db, user, ldap, cancellationToken);
         // The Local account never signs in without its code.
         return (viaDirectory || viaPassword) &&
                await (user.IsLocalAccount ? CodeUsableAsync(secrets, user, cancellationToken) : TwoFactorUsableAsync(secrets, user, cancellationToken));
@@ -91,8 +93,8 @@ internal static class SignInMethods
         return false;
     }
 
-    private static bool HasPassword(User user, LdapSettings ldap) =>
-        !string.IsNullOrEmpty(user.PasswordHash) && (ldap.Mode != LdapSettings.External || user.DirectorySignInDisabled);
+    private static async Task<bool> HasPasswordAsync(HomePortDb db, User user, LdapSettings ldap, CancellationToken cancellationToken) =>
+        !string.IsNullOrEmpty(user.PasswordHash) && await ldap.LocalPasswordWorksAsync(db, user, cancellationToken);
 
     /// <summary>
     /// Whether <paramref name="user"/> could sign in with nothing but HomePort: a password it keeps itself, and its own
@@ -102,7 +104,8 @@ internal static class SignInMethods
         user is { Locked: false, Disabled: false } &&
         (await ShipMode.IsOnAsync(services.GetRequiredService<HomePortDb>(), cancellationToken)
             ? user.IsLocalAccount && !string.IsNullOrEmpty(user.PasswordHash)
-            : HasPassword(user, await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken))) &&
+            : await HasPasswordAsync(services.GetRequiredService<HomePortDb>(), user,
+                await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken), cancellationToken)) &&
         await CodeUsableAsync(services.GetRequiredService<SecretStore>(), user, cancellationToken);
 
     /// <summary>
@@ -274,6 +277,10 @@ internal static class SignInMethods
     /// it while one could before, or when it stops a provider people are sent to (<see cref="SignInDependence"/>). Runs in the caller's write transaction, which a refusal rolls back. It judges what HomePort
     /// itself knows and never asks a provider or the directory: whatever it can't tell counts as a way in, so an outage
     /// doesn't block the save that repairs it.
+    /// <para>
+    /// While settings about signing in can't be read, often no Admin can sign in already. So a save that repairs some of them also has
+    /// to leave an Admin who can (<see cref="RepairNeedsAnAdmin"/>), whoever could before.
+    /// </para>
     /// </summary>
     /// <param name="save">Returns null when it saved.</param>
     /// <param name="named">Whether the caller may hear what the providers are called here.</param>
@@ -284,15 +291,74 @@ internal static class SignInMethods
         // Once by the files as they were read, and once as if every file could be read: one that's only away for a moment
         // mustn't make the last way in look lost already.
         var (could, couldWithFiles) = (await AnyAdminCanAsync(services, files, cancellationToken), await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken));
+        var unreadable = await UnreadableAsync(services, cancellationToken);
         return await save() is { } refused ? refused
-            : (could && !await AnyAdminCanAsync(services, files, cancellationToken)) || (couldWithFiles && !await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken)) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: "signin.no-admin-left")
+            : (could && !await AnyAdminCanAsync(services, files, cancellationToken)) || (couldWithFiles && !await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken)) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: NoAdminLeftCode)
+            : unreadable.Count > 0 && await RepairedWithoutAnAdminAsync(services, unreadable, files, cancellationToken) ? RepairNeedsAnAdmin
             : SignInDependence.Problem(before, await SignInDependence.LoadAsync(services, files, named, cancellationToken));
     }
+
+    public static AdminError RepairNeedsAnAdmin { get; } = new(StatusCodes.Status409Conflict,
+        "Not saved: HomePort couldn't read these settings, and no Admin could sign in after this. Check them and switch on what your Admins sign in with. " +
+        "A provider that couldn't be read may ask everybody for a second step again, so choose there who needs one. When the directory and single sign-on both can't be read, " +
+        "start with the one your Admins use. Or first set up the Local account under Admin > Single sign-on > Local account: it gets in whatever you choose here.", Code: NoAdminLeftCode);
+
+    // The sections that decide whether somebody can sign in, and can't be read now.
+    private static async Task<HashSet<string>> UnreadableAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        HashSet<string> sections = [.. OidcPresets.All.Where(p => config.GetProvider(p.Id).Damaged).Select(p => OidcProviderSettings.SectionFor(p.Id))];
+        if (config.Global.Damaged)
+        {
+            sections.Add(OidcSettings.Section);
+        }
+
+        if ((await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Damaged)
+        {
+            sections.Add(LdapSettings.Section);
+        }
+
+        return sections;
+    }
+
+    /// <summary>
+    /// Whether the save repaired one of <paramref name="before"/>, and no Admin can sign in now. Single sign-on and a provider are two
+    /// pages: while one of them still can't be read, the other may be saved if an Admin comes in once both are right. The
+    /// second save is judged again.
+    /// </summary>
+    private static async Task<bool> RepairedWithoutAnAdminAsync(IServiceProvider services, HashSet<string> before, SecretFiles files, CancellationToken cancellationToken)
+    {
+        var left = await UnreadableAsync(services, cancellationToken);
+        if (before.IsSubsetOf(left) || await AnyAdminCanAsync(services, files, cancellationToken))
+        {
+            return false;
+        }
+
+        // The directory needs no other page, so there's nothing to wait for.
+        if (!before.Except(left).Any(section => section != LdapSettings.Section))
+        {
+            return true;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        var globalLeft = left.Contains(OidcSettings.Section);
+        // Who comes from SHIP needs no link for it.
+        var providers = await ShipMode.IsOnAsync(db, cancellationToken)
+            ? [.. OidcPresets.All.Select(p => p.Id)]
+            : await db.ExternalLogins.Where(l => l.User!.GroupId == GroupLevels.Admin && !l.User.Locked && !l.User.Disabled).Select(l => l.Provider).Distinct().ToListAsync(cancellationToken);
+        return !(globalLeft || config.Global.Enabled) || !providers.Any(id =>
+            left.Contains(OidcProviderSettings.SectionFor(id)) || (globalLeft && config.GetProvider(id) is { Enabled: true, ClientId.Length: > 0 }));
+    }
+
+    public const string NoAdminLeftCode = "signin.no-admin-left";
 
     public const string NoAdminLeft =
         "Not saved: no Admin could sign in any more. First set up the Local account under Admin > Single sign-on > Local account, or give an Admin another way to sign in that stays on.";
 
-    private static async Task<bool> AnyAdminCanAsync(IServiceProvider services, SecretFiles files, CancellationToken cancellationToken)
+    /// <summary>Whether an active Admin could sign in with the settings as they are in this transaction.</summary>
+    internal static async Task<bool> AnyAdminCanAsync(IServiceProvider services, SecretFiles files, CancellationToken cancellationToken)
     {
         var admins = await services.GetRequiredService<HomePortDb>().Users.AsNoTracking()
             .Where(u => u.GroupId == GroupLevels.Admin && !u.Locked && !u.Disabled)

@@ -19,6 +19,9 @@ internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings
 
     public List<SecurityAlert> FailureAlerts { get; } = [];
 
+    /// <summary>New email addresses of Admins and Co-Admins, for one alert per who changed them (<see cref="AuditAlerts.RaiseEmailChanges"/>).</summary>
+    public List<AuditEntry> EmailChanges { get; } = [];
+
     /// <summary>Sections whose weaker TLS an entry already alerted on, so the watcher's comparison doesn't again.</summary>
     public HashSet<string> TlsAlerted { get; } = new(StringComparer.Ordinal);
 }
@@ -127,6 +130,13 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Auth.LocalAccount.PasswordAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account got a new password",
+                    $"{By(entry)} changed the password of HomePort's emergency Admin account. The old one stopped working; its authenticator and recovery codes stay. " +
+                    "If this wasn't planned, set it up again on Admin > Single sign-on > Local account.",
+                    entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case Auth.LocalAccount.DeletedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account was deleted",
                     $"{By(entry)} deleted {Name(DescribedAccount(entry.Detail)?.Name)}, HomePort's emergency Admin account. There's no way in any more when single sign-on doesn't work. " +
@@ -134,7 +144,7 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 // It's an Admin less, as with any other account.
-                AdminChange(scan, entry, notify: false);
+                await AdminChangeAsync(scan, entry, notify: false, cancellationToken);
                 break;
             case "user.2fa.off":
                 await TwoFactorOffAsync(scan, entry, UserIdIn(entry.Detail) ?? entry.UserId, cancellationToken);
@@ -158,8 +168,11 @@ internal static partial class AuditAlerts
                 { Always = true });
                 break;
 
+            case AdminEmailChanges.Action:
+                scan.EmailChanges.Add(entry);
+                break;
             case "user.create" or "user.update" or "invite.redeem" or "user.delete":
-                AdminChange(scan, entry, notify: true);
+                await AdminChangeAsync(scan, entry, notify: true, cancellationToken);
                 break;
             case "gate.proxy":
                 GateChange(scan, entry, notify: true);
@@ -310,6 +323,13 @@ internal static partial class AuditAlerts
                     $"{By(entry)} was connecting SHIP, and the answer came from another SHIP than the one HomePort asked. HomePort sent it nothing and saved nothing. " +
                     "Somebody may have tried to trick them: the audit log names both addresses.",
                     entry.Time, "protection-off:connect-other-ship:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Connect.ShipConnect.OtherIssuerAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Another SHIP answered",
+                    $"{By(entry)} was connecting SHIP. SHIP's sign-in details named the SHIP that HomePort asked at first, and then another address or none. HomePort threw the secret away and didn't set up sign-in. " +
+                    "Somebody may have changed SHIP or its address: check both apps' audit logs, and the SHIP tab under Admin > Tabs.",
+                    entry.Time, "protection-off:connect-other-issuer:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
             case Connect.ShipConnect.ReusedAction:
@@ -479,15 +499,46 @@ internal static partial class AuditAlerts
     }
 
     /// <summary>
+    /// One alert for the new email addresses (<see cref="AdminEmailChanges"/>) the same person, or HomePort itself, saved
+    /// since the last look, naming the accounts and never an address. A sync that goes on for longer shares a key, so the
+    /// rest of it follows in one summary.
+    /// </summary>
+    public static void RaiseEmailChanges(List<AuditEntry> found, Action<SecurityAlert> raise)
+    {
+        foreach (var group in found.GroupBy(entry => (entry.UserId, entry.Username, entry.Via)))
+        {
+            var last = group.Last();
+            var accounts = group.Select(entry => DescribedAccount(entry.Detail)).GroupBy(account => account?.Id)
+                .Select(same => (Name: Name(same.Last()?.Name), IsGone: same.Last()?.After == ": " + AdminEmailChanges.Removed)).ToList();
+            var names = accounts.ConvertAll(account => account.Name);
+            var gone = accounts.Where(account => account.IsGone).Select(account => account.Name).ToList();
+            var who = List(names);
+            var (bySync, one) = (last.Username is null, names.Count == 1);
+            var now = gone.Count == 0 ? $"Their alerts and account emails go to the new {(one ? "one" : "ones")} now."
+                : gone.Count == names.Count ? $"{(one ? "The account has" : "These accounts have")} no email address any more, so alerts and account emails only reach other addresses {(one ? "it has" : "they have")}."
+                : $"Their alerts and account emails go to the new ones now, but {List(gone)} {(gone.Count == 1 ? "has" : "have")} no email address any more.";
+            raise(new SecurityAlert(SecurityEvent.ProtectionOff,
+                one ? gone.Count == 1 ? $"Email address removed for admin {who}" : $"New email address for admin {who}"
+                    : gone.Count == 0 ? $"New email addresses for {Count(names.Count)} admins" : $"Email addresses changed for {Count(names.Count)} admins",
+                $"{(bySync ? "A sync" : By(last))} {(gone.Count == names.Count ? "removed" : "changed")} the email address of {who}. {now} " +
+                "If this wasn't planned, check Admin > Users and the audit log.",
+                last.Time, bySync ? "admin-email:sync" : "admin-email:" + last.Id.ToString(CultureInfo.InvariantCulture), last.Username)
+            { Always = true, Count = names.Count, Subjects = names, NameAgain = true });
+        }
+
+        static string List(List<string> names) => string.Join(", ", names.Take(20)) + (names.Count > 20 ? $" and {Count(names.Count - 20)} more" : string.Empty);
+    }
+
+    /// <summary>
     /// An entry too old to alert on (the watcher catching up after a long stop) still moves what the state remembers:
     /// the admins and the gate follow it, quietly, so a later entry is judged by the role it really had then.
     /// </summary>
-    public static void Replay(ScanContext scan, AuditEntry entry)
+    public static async Task ReplayAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
     {
         switch (entry.Action)
         {
             case "user.create" or "user.update" or "invite.redeem" or "user.delete" or Auth.LocalAccount.DeletedAction:
-                AdminChange(scan, entry, notify: false);
+                await AdminChangeAsync(scan, entry, notify: false, cancellationToken);
                 break;
             case "gate.proxy":
                 GateChange(scan, entry, notify: false);
@@ -647,9 +698,9 @@ internal static partial class AuditAlerts
     /// An account created in, moved into or out of, or deleted from the Admin or Co-Admin group, as the entry says, in
     /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
     /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
-    /// fallback for changes no entry describes. Without <paramref name="notify"/> (<see cref="Replay"/>) only the state follows.
+    /// fallback for changes no entry describes. Without <paramref name="notify"/> (<see cref="ReplayAsync"/>) only the state follows.
     /// </summary>
-    private static void AdminChange(ScanContext scan, AuditEntry entry, bool notify)
+    private static async Task AdminChangeAsync(ScanContext scan, AuditEntry entry, bool notify, CancellationToken cancellationToken)
     {
         if (DescribedAccount(entry.Detail) is not { } account)
         {
@@ -684,7 +735,7 @@ internal static partial class AuditAlerts
 
         if (notify && (back || !admins.TryGetValue(id, out var before) || before > to))
         {
-            scan.Raise(NewAdmin(id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
+            scan.Raise(await NewAdminAsync(scan.Db, id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time, entry.Id, cancellationToken));
         }
 
         if (!admins.TryGetValue(id, out var known) || known != to || scan.State.AdminNames.GetValueOrDefault(id) != name)
@@ -716,14 +767,20 @@ internal static partial class AuditAlerts
     }
 
     /// <summary>An account that is now an Admin or Co-Admin; <paramref name="by"/> who did it, when known.</summary>
-    public static SecurityAlert NewAdmin(int id, string? username, int group, string? by, DateTime time)
+    /// <param name="entry">The audit entry that says so, if one does: what happened after it has alerts of its own.</param>
+    public static async Task<SecurityAlert> NewAdminAsync(
+        HomePortDb db, int id, string? username, int group, string? by, DateTime time, long? entry, CancellationToken cancellationToken)
     {
         var role = group == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
         var name = Name(username);
         var who = by is null ? string.Empty : $" {by} made the change.";
+        // With any of it, the alert is never switched off, and only held back when it has nothing new to say.
+        var before = await AdminHistory.ReadAsync(db, id, username, time, entry, cancellationToken);
+        var key = $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}";
         return new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
-            $"The account {name} is now {role}.{who} If you didn't expect this, check the Users page and the audit log.",
-            time, $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}", username);
+            $"The account {name} is now {role}.{who}{before.Text} If you didn't expect this, check the Users page and the audit log.",
+            time, before.Text.Length == 0 ? key : string.Create(CultureInfo.InvariantCulture, $"{key}:{group}:{before.Key}"), username)
+        { Always = before.Text.Length > 0 };
     }
 
     private static int? Level(string digits) =>

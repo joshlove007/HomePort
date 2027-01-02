@@ -1,6 +1,7 @@
 using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate.Proxy;
@@ -607,6 +608,8 @@ internal static class DockConnect
             : [];
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var tabId = 0;
+        var isNew = draft.Id == 0;
+        string? added = null;
         var gateChanged = false;
         var heldLinks = string.Empty;
         var error = await AdminWrite.RunAsync(db, async () =>
@@ -717,6 +720,7 @@ internal static class DockConnect
             await db.SaveChangesAsync(cancellationToken);
             await TabFrameHints.RecordAsync(db, settings, tab.Id, tab.Url, host, FrameVerdict.Allowed, cancellationToken);
             tabId = tab.Id;
+            added = isNew ? await VersionAsync(db, settings, tabId, cancellationToken) : null;
             return null;
         }, cancellationToken);
 
@@ -728,8 +732,35 @@ internal static class DockConnect
         return error is null
             ? DockOutcome.Done(tabId, Allowed(manifest.Name, framing) + (refusedSurfaces.Count > 0
                 ? $" It doesn't allow HomePort to show these cards yet, so they're left out: {SurfaceLabels(refusedSurfaces)}.{DockHeldLinks.WaitingToo(heldLinks, refusedSurfaces)}"
-                : null))
+                : null)) with { Added = added }
             : DockOutcome.Failed(error.Message);
+    }
+
+    /// <summary>
+    /// What an Admin can set on a docked tab, as one value to compare: the tab without its place in the menu, its app address and
+    /// what the app may do. Null when there's no such tab or it isn't docked any more.
+    /// </summary>
+    internal static async Task<string?> VersionAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken)
+    {
+        if (await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tabId, cancellationToken) is not { } tab ||
+            (await DockApps.LoadAsync(settings, cancellationToken)).Apps.GetValueOrDefault(tabId) is not { } dock || !DockApps.Applies(tab, dock))
+        {
+            return null;
+        }
+
+        var address = await db.GatedApps.AsNoTracking().Where(a => a.TabId == tabId).MinAsync(a => (int?)a.Id, cancellationToken);
+        return ETags.For(new
+        {
+            Tab = TabView.From(tab, address, docked: true).ETag,
+            dock.Origin,
+            Paired = dock.Paired.Ticks,
+            dock.Grants,
+            dock.Surfaces,
+            dock.Permissions,
+            dock.Sandbox,
+            dock.Gated,
+            dock.WeakerIsolationAccepted,
+        });
     }
 
     private static async Task<string?> ProofAsync(IServiceProvider services, Uri app, CancellationToken cancellationToken) =>
@@ -797,6 +828,9 @@ internal sealed record DockOutcome(int? TabId, string Message)
 
     /// <summary>What was paired isn't what's there now: trying the same again can't work.</summary>
     public bool StartAgain { get; init; }
+
+    /// <summary>The <see cref="DockConnect.VersionAsync"/> of a tab this added, as it was saved; null when the tab was there before.</summary>
+    public string? Added { get; init; }
 
     /// <summary>Finishing a pairing failed, and the same pairing can be tried again.</summary>
     public bool CanRetry { get; init; }

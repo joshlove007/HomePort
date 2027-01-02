@@ -215,6 +215,13 @@ also raise a security alert. An answer HomePort can't read in full counts as one
 or an answer that got lost, docking goes on. If HomePort itself fails while it saves sign-in, **Try again** repeats only
 that, and nobody has to allow anything again. If it lost SHIP's answer, that counts as an answer that got lost. When SHIP's
 sign-in details aren't complete, the page says what's missing, docking goes on, and **Try again** reads only them again.
+If they name another address by then, or none, HomePort throws the secret away, doesn't set up sign-in, and raises a
+security alert. The SHIP tab stays as an ordinary docked app. When this attempt added it, and nobody changed it since,
+**Remove this tab** on the page deletes it, as **Delete** under Tabs does.
+
+While HomePort can't read its single sign-on settings, what's saved about following SHIP, or which apps are docked,
+**Connect SHIP** changes nothing and says which of them it is. When that happens halfway, **Try again** goes on once
+they're repaired.
 
 Connecting again repairs a SHIP sign-in whose secret is missing or refused. For the same SHIP and the same client, the group
 mappings you had count again as they did before, and the page names each one that gives Admin or Co-Admin, with the people in
@@ -528,7 +535,8 @@ many codes are left, and makes new ones once you confirm it's you; the password 
   it, for up to 15 minutes, but that takes knowing the password. Setting it up again ends that pause.
 - Nobody can disable, lock or demote it, link it to anything, or turn off its two-factor sign-in. Its user name and
   password can't be changed on the Users page or through the API. An Admin can set it up again or delete it on its own
-  page, after confirming it's them, and both send a security alert.
+  page, after confirming it's them. Signed in with it, you can also change its password on **Account → Security**, with
+  the current one. Each of these sends a security alert, whatever the alert switches say.
 - Lost the phone or the password? **Set it up again** on the same page, or run
   [`admin local-account`](admin-cli.md#commands) on the server when nobody can sign in.
 
@@ -551,6 +559,27 @@ Only what HomePort knows itself counts: accounts that aren't locked or disabled,
 still give, if two-factor sign-in is on), a directory link while the directory is used, or a link to a provider that's on and
 completely set up. It never asks the provider or the directory, so an outage doesn't stop you from repairing the settings.
 It also can't see a wrong address or client id: test those before you turn the other ways off.
+
+#### When stored settings can't be read
+
+After an edit of the database by hand, say. Text that isn't JSON can't be read, and neither can an empty value (`null` or `{}`), a `null` where a value must be, or a word HomePort doesn't know for how passwords are checked or who needs a second step. Settings from an older HomePort, an import or the config API may lack fields; those have their defaults. While the directory is off, any word for how passwords are checked will do: HomePort checks its own.
+
+HomePort then uses strict settings for that part and writes which one to its log. Who still gets in depends on the part:
+
+| Settings that can't be read | Who still gets in |
+| --- | --- |
+| The directory (`ldap`) | With a password one way only: the [Local account](#the-local-account), at `/signin/local`. Without one, the Admins with a HomePort password of their own, so not one known to be the directory's. Everybody else reads that an admin has to repair the settings. Single sign-on goes on working. |
+| Taking people from SHIP (`shipDirectory`) | Only the Local account. Nobody's level changes, and nobody is enabled or added. Following SHIP needs a Local account, which can't be deleted meanwhile, so without one HomePort can't have followed it and everybody signs in as usual. |
+| Single sign-on, or one provider (`oidc`, `oidc.<provider>`) | Everybody with a HomePort or directory password. That provider is off, and still counts as the second step of the people linked to it, also when only whether it's on is missing. |
+| "Confirm it's you" (`stepup`) | Everybody. Every sensitive change asks, and single sign-on's second step counts. |
+| Password reset and registration (`signin.selfservice`), email (`mail`) | Everybody. Reset by email and registration are off. |
+| The Sign-in page's other settings | Everybody. |
+| Plex, Jellyfin or Seerr sign-on (`sso.plex`, `sso.jellyfin`, `sso.seerr`) | Everybody. That app's sign-on is off, so people sign in there themselves. |
+| The portal (`portal`) | Everybody. Only the tabs' own addresses can be shown in a frame, and apps set to **Compatible** are opened as **Strict**: no new windows, downloads, alert boxes, clipboard or leaving HomePort. Docked apps and tabs set to Recommended, Strict or Custom open as usual. |
+
+**To repair them**, sign in (if you still are, stay signed in until it's done) and open that settings page: Sign-in (the directory is there too), Single sign-on, the provider's page, Email, Password reset, Portal settings or App sign-on. A bar says that they can't be read and names them, and **Save** works without changing anything. Check everything first: the page shows what could still be read and strict settings for the rest, also for what's missing. A provider is shown as off when anything but its name or the secret's expiry date is gone, and so is single sign-on as a whole when it's how people get their group: switch it on once you've checked it, which the bar says too. A repair of the directory, single sign-on or a provider always leaves an Admin who can sign in: otherwise it isn't saved, and the page says to switch on what your Admins sign in with, or to set up the [Local account](#the-local-account) first. When both single sign-on and its provider have to be repaired, either page can go first. When it's the directory and single sign-on, start with the one your Admins use. A provider that couldn't be read may ask everybody for a second step again, so choose there who needs one. The accounts from the directory stay linked to it when the repair gives it another port or other TLS. With other servers or another base DN it may be another directory, where the same names are other people, so nobody is moved there and the page says so: Admins and Co-Admins can't sign in with it, and when nobody else could repair it either, it isn't saved. If the directory has really moved, save it with the address it had first, and change it after that. LDAPS is switched on when nobody can tell whether the directory's connection was encrypted, and the bar says so. What a page doesn't show is kept too. Each repair is in the audit log (`settings.repair`), with the names of what couldn't be read. Jellyfin and Seerr sign-on have a button **Set it up again** instead, which starts the same way. A saved key or password is only kept when everything that says where and how it's sent could be read and is still the same. Otherwise type it again, also with the same address. For Jellyfin and Seerr that clears the address too. Only Admins can do any of this; a Co-Admin is told that one has to. On the Sign-in page, choose again how passwords are checked if there's no Local account: with "directory only" and no server nobody could sign in, so that isn't saved. Until an Admin has done this, a Co-Admin's changes there and the config API's are refused. When the
+directory groups can't be read either, set them again on **Directory groups** first; the bar says so. Until then the directory signs in nobody they don't name, and a default group of Admin or Co-Admin doesn't count (single sign-on's doesn't either, when its mappings can't be read), and the Sign-in page isn't saved while that would leave no Admin a way in. Nobody is signed out over it. For any of them, and for the parts without a page here, restoring a backup from before works too and keeps everything. A backup with settings that can't be read isn't restored, and an Organizr import leaves such settings as they are, whichever part they belong to, with the passwords and keys that go with them. It says so in its check and report. The config API leaves the sign-in settings, email and the portal alone too. Anything else an Admin can repair with it, when all of that part can be read afterwards; otherwise it answers `409`. That goes for every page too: only an Admin writes over settings that can't be read, never a Co-Admin or a limited API token, and the audit log says so. Send the key or password again when the address is what couldn't be read.
+When nobody can sign in, [`admin local-account`](admin-cli.md#commands) on the server makes the Local account.
 
 ### Signing-key pins
 
@@ -780,11 +809,15 @@ The page lists what's in each group. In more detail:
   it the identity headers, accepting any certificate from it, or any change to its header rules (a new one, one changed,
   taken away or moved). Its name, icon, order and which
   people or groups get in don't ask, nor does turning something off.
-- **Who opens a gate app without signing in**: making it or some of its paths public, any switch of how people sign in to
-  it, its own LAN networks, and any change to its path rules after which somebody at home or away reaches a path without
-  signing in who couldn't before (taking a *Sign in* rule away counts, and so does turning on an app that somebody
-  opens without signing in). Where paths are written with different capitals (`/app/a` and `/App/b`) or have letters
-  outside a to z, any change to the rules asks. That goes for Admin › Gate, the tab editor, the API, an import and a
+- **Who opens a gate app without signing in**: any change after which somebody at home or away opens it, or one of
+  its paths, without signing in who couldn't before (taking a *Sign in* rule away counts, and so does turning on an app that
+  somebody opens without signing in). Letting people away from home reach an app or a path that only opened at home asks
+  too, also when they have to sign in, and so do more LAN networks of its own where something goes by the LAN, or taking its list away when
+  the gate's list has more. Turning such an app off asks as well: [another proxy](forward-auth.md#one-apps-rules) that asks HomePort with
+  `app=auto` may then let in people from anywhere. Making an app stricter doesn't ask (sign-in instead of public, fewer LAN networks),
+  but a change that's stricter in one place and less strict in another does. Where paths are written with different
+  capitals (`/app/a` and `/App/b`) or have letters outside a to z, HomePort can't tell, so any change to them asks. The box
+  says what opens. That goes for Admin › Gate, the tab editor, the API, an import and a
   plan. It's a group of its own, *Who opens an app without signing in*.
 - **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
   listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead

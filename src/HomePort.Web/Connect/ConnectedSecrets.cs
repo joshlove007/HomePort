@@ -110,7 +110,7 @@ internal sealed partial class ConnectedSecrets(IServiceScopeFactory scopes, Time
             {
                 try
                 {
-                    return (await store.GetAsync<Told>(Section(providerId), CancellationToken.None)).Secret;
+                    return (await store.GetCheckedAsync<Told>(Section(providerId), CancellationToken.None)).Secret;
                 }
                 catch (JsonException)
                 {

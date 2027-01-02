@@ -259,7 +259,7 @@ else if (_provider is not null)
             </tbody>
         </MudSimpleTable>
     }
-    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Repair="@(_isAdmin && _provider!.Damaged)" RepairNote="@RepairNote" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
     </ChildContent>
     </AdminPageShell>
 }
@@ -269,6 +269,9 @@ else if (_provider is not null)
     private readonly FormSnapshot _saved = new();
 
     // What the unsaved-changes bar compares (only Admins can save here); Discard reads the saved settings again.
+    // As loaded: the switch in the form may have been used since.
+    private string RepairNote => $"{HomePort.Web.Admin.SettingsRepair.Names(_provider)} {(_loaded is { Enabled: false } ? "It's off until you've checked it and switched it on." : null)}".Trim();
+
     private object Snapshot => new { _provider, _mappingRows, _secret, _scopes, _secretExpires };
 
     [Parameter]
@@ -362,8 +365,10 @@ else if (_provider is not null)
     {
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
-        _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
-        _stored = _loaded = FormSnapshot.Copy(_provider);
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        _provider = await settings.GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+        // As it was read, since a copy doesn't say what couldn't be.
+        _stored = _loaded = await settings.GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset.Id));
         _isShip = await ShipSignIn.IsShipAsync(scope.ServiceProvider, _preset, CancellationToken.None);
         if (!_preset.IsEntra && _provider.UsesCertificate)
         {
@@ -420,7 +425,7 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, now.GetProvider(_preset.Id), _provider, now.Global, _loaded)), CancellationToken.None) : null;
+            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, _provider.Damaged ? _loaded! : now.GetProvider(_preset.Id), _provider, now.Global, _loaded)), CancellationToken.None) : null;
             if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
             {
                 return;

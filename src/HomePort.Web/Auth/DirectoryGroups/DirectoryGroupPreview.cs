@@ -138,7 +138,9 @@ internal static class DirectoryGroupPreview
         }
         else if (account.LastActiveAdmin && (denied || (gives is { } to && to != GroupLevels.Admin)))
         {
-            why = denied
+            why = denied && settings.Unreadable
+                ? "The saved mappings can't be read, but they're the last active Admin: they stay Admin, and may sign in with the directory while they have no other way in."
+                : denied
                 ? "No mapping matches, and sign-in needs one to, but they're the last active Admin: they may still sign in and stay Admin."
                 : $"Admin: they're the last active Admin, so they stay Admin. Otherwise the mapping would say: {why}";
             (gives, denied) = (GroupLevels.Admin, false);

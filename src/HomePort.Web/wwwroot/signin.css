@@ -1,4 +1,10 @@
 /* Forms shared by the sign-in pages and the account pages, then what only the sign-in pages have (Components/Layout/SignInLayout.razor). */
+/* The library's styles name its fonts here; HomePort's have the ones scaled to Inter too (app.css). */
+.ow-signin-page {
+  --ow-font: var(--hp-font);
+  --ow-heading-font: var(--hp-heading-font);
+}
+
 .hp-signin-form {
   display: flex;
   flex-direction: column;

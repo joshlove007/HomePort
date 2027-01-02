@@ -128,5 +128,5 @@ internal static class CertificateWatch
     private static string Validity(CertificateVersion version, DateTime now) =>
         version.NotAfter <= now ? $"expired on {Day(version.NotAfter)}" : $"isn't valid before {Day(version.NotBefore)}";
 
-    private static string Day(DateTime time) => time.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
+    private static string Day(DateTime time) => time.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 }

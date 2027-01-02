@@ -46,7 +46,7 @@ internal static class OidcAdminActions
     public const string TooManyPins = "At most 20 pinned signing keys may be saved.";
     public const string ReenterClientSecret =
         "Enter the client secret again, or clear it. You changed where HomePort finds this provider (the discovery URL or tenant), " +
-        "and HomePort only sends a stored secret to the provider it was saved for.";
+        "or that can't be read any more, and HomePort only sends a stored secret to the provider it was saved for.";
 
     /// <summary>The caller's group as it is now, or null when their session is no longer active.</summary>
     internal static async Task<int?> CurrentGroupAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
@@ -110,7 +110,7 @@ internal static class OidcAdminActions
     public static OidcSettings SharedAsSaved(OidcSettings stored, OidcSettings form, OidcSettings? loaded)
     {
         var saved = FormSnapshot.Copy(form);
-        if (loaded is not null && !PrivilegeChanged(loaded, form))
+        if (loaded is not null && !stored.Damaged && !PrivilegeChanged(loaded, form))
         {
             KeepAccess(stored, saved);
         }
@@ -131,7 +131,9 @@ internal static class OidcAdminActions
             return new(StatusCodes.Status409Conflict, HeldChanged);
         }
 
-        if (PrivilegeChanged(stored, submitted) && await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
+        // What can't be read may have let in fewer.
+        var privileged = stored.Damaged || PrivilegeChanged(stored, submitted);
+        if (privileged && await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -146,12 +148,19 @@ internal static class OidcAdminActions
         var before = await OidcConfig.LoadAsync(store, cancellationToken);
         foreach (var (id, provider) in OidcAdminRights.WithShared(before with { Global = stored }, submitted).Providers.Where(p => p.Value != before.Providers[p.Key]))
         {
+            if (before.Providers[id].Damaged)
+            {
+                // A copy no longer says that it only stands in.
+                throw new DamagedSettingsException($"The stored settings of '{id}' can't be read, so they can't be changed a bit at a time.");
+            }
+
             await store.SaveAsync(OidcProviderSettings.SectionFor(id), provider, cancellationToken);
             AuditHeldToo(call, id, provider.HeldGroups!.Except(before.Providers[id].HeldGroups!));
         }
 
-        await store.SaveAsync(OidcSettings.Section, submitted, cancellationToken);
-        if (PrivilegeChanged(stored, submitted))
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, OidcSettings.Section, stored);
+        await store.SaveWholeAsync(OidcSettings.Section, submitted, cancellationToken);
+        if (stored.Damaged || PrivilegeChanged(stored, submitted))
         {
             AdminAudit.Add(call.Db, call.Caller, call.Time, GlobalAction, DescribeGlobal(submitted));
             if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
@@ -247,7 +256,7 @@ internal static class OidcAdminActions
         var store = call.Services.GetRequiredService<SettingsStore>();
         var secrets = call.Services.GetRequiredService<SecretStore>();
         var section = OidcProviderSettings.SectionFor(providerId);
-        var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
+        var stored = await store.GetToRepairAsync<OidcProviderSettings>(section, cancellationToken);
         submitted.ClientSecretFile = submitted.ClientSecretFile.Trim();
         if (secrets.Files.ProblemWithChange(stored.ClientSecretFile, submitted.ClientSecretFile) is { } fileProblem)
         {
@@ -278,6 +287,8 @@ internal static class OidcAdminActions
         var letGo = hold is null ? after.LetGo : [];
         submitted.HeldGroups = [.. (hold is null ? after.Groups : [.. stored.HeldGroups ?? [], .. hold, .. after.Too]).Distinct(StringComparer.OrdinalIgnoreCase)];
         submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? after.For : OidcAdminRights.AddressText(preset, submitted);
+        // Only Connect gives what to hold, and there it's SHIP. A form can't say so.
+        submitted.ConnectedShip = hold is null ? stored.ConnectedShip : ShipSignIn.Origin(submitted.DiscoveryUrl);
         // Nor does it say where the secret came from. Another client or address forgets it in ForgetTrust.
         submitted.SecretConnected = submitted.ClientSecretFile == stored.ClientSecretFile && submitted.IsPublicClient == stored.IsPublicClient ? stored.SecretConnected : null;
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
@@ -285,6 +296,11 @@ internal static class OidcAdminActions
         var on = shared;
         if (turnOn && !shared.Enabled)
         {
+            if (shared.Damaged)
+            {
+                return AdminWrite.Damaged;
+            }
+
             on = FormSnapshot.Copy(shared);
             on.Enabled = true;
         }
@@ -301,7 +317,7 @@ internal static class OidcAdminActions
             submitted.SecretConnected = null;
         }
 
-        if (!secretChanged && on == shared && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
+        if (!stored.Damaged && !secretChanged && on == shared && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
         {
             return null;
         }
@@ -311,13 +327,14 @@ internal static class OidcAdminActions
             return refused;
         }
 
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, section, stored);
         await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
         if (connected)
         {
             submitted.SecretConnected = await Connect.ConnectedSecrets.WrittenAsync(call.Db, providerId, cancellationToken);
         }
 
-        await store.SaveAsync(section, submitted, cancellationToken);
+        await store.SaveWholeAsync(section, submitted, cancellationToken);
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
             CredentialBindings.AuditWords(section, stored, submitted) +
             (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
@@ -357,7 +374,7 @@ internal static class OidcAdminActions
     /// <summary>A provider's saved settings and whether it has a stored client secret, read together.</summary>
     public static Task<(OidcProviderSettings Stored, bool HasSecret)> SavedProviderAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>
         InScopeAsync(scopes, (db, services) => HomePort.Web.Homepage.SettingsSnapshot.ReadAsync(db, async () => (
-            await services.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken),
+            await services.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken),
             await services.GetRequiredService<SecretStore>().ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken)), cancellationToken));
 
     /// <summary>Makes a new Entra certificate (the old one stops working once Entra only knows the new one), Admins only.</summary>
@@ -475,13 +492,22 @@ internal static class OidcAdminActions
     private static async Task<string?> InWriteLockAsync(HomePortDb db, Func<Task<string?>> change, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var error = await change();
-        if (error is null)
+        using var watch = new RepairWatch(db);
+        try
         {
-            await transaction.CommitAsync(cancellationToken);
-        }
+            var error = await change();
+            if (error is null)
+            {
+                await watch.SettleAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
 
-        return error;
+            return error;
+        }
+        catch (DamagedSettingsException)
+        {
+            return AdminWrite.Damaged.Message;
+        }
     }
 
     // As above, and refused when it would leave no Admin a way to sign in, or stop a provider people are sent to.

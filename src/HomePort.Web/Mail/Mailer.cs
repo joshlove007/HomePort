@@ -13,7 +13,7 @@ namespace HomePort.Web.Mail;
 internal sealed partial class Mailer(
     HomePortDb db, SettingsStore settings, SecretStore secrets, HomePortOptions options, CustomCertificateAuthority authority, TimeProvider time, ILogger<Mailer> logger)
 {
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    public static TimeSpan Timeout { get; internal set; } = TimeSpan.FromSeconds(30);
 
     public Task<MailSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
         settings.GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
@@ -46,6 +46,11 @@ internal sealed partial class Mailer(
         var (saved, stored) = await SettingsSnapshot.ReadAsync(db, async () =>
         {
             var current = await GetSettingsAsync(cancellationToken);
+            if (current.Damaged)
+            {
+                throw new System.Text.Json.JsonException("The stored email settings can't be read.");
+            }
+
             var secret = current.Username.Length > 0 && current.PasswordFile.Trim().Length == 0
                 ? await secrets.GetAsync(MailSettings.PasswordSecret, cancellationToken)
                 : null;

@@ -1056,23 +1056,6 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
             return Task.CompletedTask;
         };
         await EndedAsync(await FinishAsync(admin, back), "discovery issuer");
-
-        // The docking was saved on the word of the right SHIP, so it's there and the page says so.
-        _ship.During = () =>
-        {
-            _ship.SignInDetails = _ => Details(FakeShip.Origin, "token_endpoint");
-            return Task.CompletedTask;
-        };
-        _ship.SignInDetails = null;
-        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
-        Assert.True(await DockedAsync());
-        _ship.SignInDetails = _ => Details(issuer, "");
-        await RunAsync(attempt);
-
-        Assert.Contains("didn't set up sign-in", attempt.Ended, StringComparison.Ordinal);
-        Assert.Contains("is there already", attempt.Ended, StringComparison.Ordinal);
-        await NothingSavedAsync();
-        Assert.Null(attempt.Registration);
     }
 
     private static HttpResponseMessage Details(string? issuer, string without)
@@ -1574,6 +1557,34 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.DoesNotContain("connect_", start.Url, StringComparison.Ordinal);
         Assert.Equal(ConnectState.Done, (await FinishAsync(admin, _ship.Allow(start.Url!)))[ConnectPart.Docking].State);
         Assert.Equal(0, _ship.Calls);
+    }
+
+    /// <summary>The page with SHIP's people finds SHIP by what was saved for signing in, so it needs no tab and no name that says SHIP.</summary>
+    [Fact]
+    public async Task Ship_under_another_providers_name_is_known_without_its_tab()
+    {
+        await _app.ConfigureAsync("generic", provider: p => (p.Name, p.DiscoveryUrl) = ("Our login", FakeShip.Origin + "/.well-known/openid-configuration"));
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName("generic"), string.Empty, Ct);
+        var admin = await SignInAsync();
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        Assert.Equal(("generic", ConnectState.Done, ConnectState.Done), (attempt.ProviderId, attempt[ConnectPart.SignIn].State, attempt[ConnectPart.People].State));
+        // As when the docking didn't work out.
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(DockApps.Section, new DockApps(), Ct);
+        await _app.WithDbAsync(db => db.Tabs.Where(t => t.Url!.StartsWith(FakeShip.Origin)).ExecuteDeleteAsync(Ct));
+        var read = await ShipDirectoryAdmin.ReadShipAsync(_app.Scopes, admin.User, Ct);
+        Assert.True(read.Snapshot is { People.Count: > 0 }, read.Problem);
+
+        // A save of the page keeps it; another address is somebody else until Connect says so.
+        var form = (await ConfigAsync()).GetProvider("generic");
+        form.Name = "Our other login";
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, "generic", form, SecretStore.Masked, Confirmed.Passed, Ct));
+        Assert.NotNull((await ShipDirectoryAdmin.ReadShipAsync(_app.Scopes, admin.User, Ct)).Snapshot);
+        form = (await ConfigAsync()).GetProvider("generic");
+        form.DiscoveryUrl = "https://id.example.test/.well-known/openid-configuration";
+        await store.SaveAsync(OidcProviderSettings.SectionFor("generic"), form, Ct);
+        Assert.Contains("Set up SHIP sign-in first", (await ShipDirectoryAdmin.ReadShipAsync(_app.Scopes, admin.User, Ct)).Problem, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -53,9 +53,10 @@
             Everyone's newest @RecentLimit results. Each person keeps their newest @SpeedtestHistory.KeepPerUser; only the network
             (IPv4 /24, IPv6 /48) is stored, never the full address.
         </MudText>
-        <MudTable T="SpeedtestResult" Items="_results" Loading="_results is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
+        <BrowserZone>
+        <MudTable T="SpeedtestResult" Items="_results" Loading="_results is null" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
             <HeaderContent>
-                <MudTh>When (UTC)</MudTh>
+                <MudTh>When</MudTh>
                 <MudTh>User</MudTh>
                 <MudTh>Network</MudTh>
                 <MudTh>Download</MudTh>
@@ -64,7 +65,7 @@
                 <MudTh>Jitter</MudTh>
             </HeaderContent>
             <RowTemplate>
-                <MudTd DataLabel="When">@context.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)</MudTd>
+                <MudTd DataLabel="When"><LocalTime Value="context.Time" Focusable="false" /></MudTd>
                 <MudTd DataLabel="User">@context.Username</MudTd>
                 <MudTd DataLabel="Network">@context.ClientNetwork</MudTd>
                 <MudTd DataLabel="Download">@Number(context.DownloadMbps) Mbit/s</MudTd>
@@ -76,6 +77,7 @@
                 <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="No one has run a speed test yet." Action="@(_canRunTest ? RunTest : null)" />
             </NoRecordsContent>
         </MudTable>
+        </BrowserZone>
 
         <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>

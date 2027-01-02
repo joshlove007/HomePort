@@ -35,8 +35,11 @@ internal sealed record SignInProofOffer(bool Code, bool Password, IReadOnlyList<
     /// <summary>Their single sign-on, or the part of it, that can't be used now. It's their second step all the same, so their password alone doesn't do.</summary>
     public IReadOnlyList<StepUpNotNow> NotNow { get; init; } = [];
 
+    /// <summary>What they sign in with can't be read, so signing out could keep them out.</summary>
+    public bool StaySignedIn { get; init; }
+
     /// <summary>What to do when there's nothing to ask for.</summary>
-    public string Missing => NotNow.Count > 0 ? string.Join(" ", NotNow.Select(SignInProof.Words)) + " " + SignInProof.OtherWays : SecondStep ? FreshCode.NothingToConfirmWith : Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
+    public string Missing => StaySignedIn ? SignInProof.StaySignedInWords : NotNow.Count > 0 ? string.Join(" ", NotNow.Select(SignInProof.Words)) + " " + SignInProof.OtherWays : SecondStep ? FreshCode.NothingToConfirmWith : Following ? SignInProof.NeedsShip : SignInProof.NothingYet;
 
     /// <summary>There's nothing to ask for, so only a sign-in just now counts.</summary>
     public bool SignInAgain => !Code && !Password && Providers.Count == 0 && !Confirmed;
@@ -98,6 +101,11 @@ internal static class SignInProof
 
     /// <summary>As <see cref="NothingYet"/>, while HomePort follows SHIP: a password or a new code doesn't help then.</summary>
     public const string NeedsShip = "HomePort follows SHIP now, so confirm it's you with SHIP: sign out, choose \"Sign in with SHIP\" and come back here. When SHIP is down, use the Local account at " + LocalAccount.SignInPath + ".";
+
+    /// <summary>Instead of any advice to sign out, while the settings they sign in with can't be read (<see cref="StaysSignedInAsync"/>).</summary>
+    public const string StaySignedInWords =
+        "Stay signed in: the settings you sign in with can't be read, so once you sign out you may not get back in until they're repaired. If nothing here can confirm it's you, " +
+        "run the admin command on the server: admin local-account <user> makes the Local account, which signs in at " + LocalAccount.SignInPath + " and can repair them. Restoring a backup from before works too.";
 
     /// <summary>After why single sign-on can't confirm it now.</summary>
     public const string OtherWays = "If you can't wait for that, use the Local account at " + LocalAccount.SignInPath + " or the admin command on the server.";
@@ -532,6 +540,7 @@ internal static class SignInProof
 
         return new AdminError(StatusCodes.Status403Forbidden,
             ways.Count > 0 ? $"Confirm it's you before {what}: {string.Join(", or ", ways)}."
+            : offer.StaySignedIn ? offer.Missing
             : justNow && offer.NotNow.Count == 0 ? $"Confirm it's you before {what}: sign out and in again, then send this again within {Minutes(JustNow)} minutes."
             : offer.Missing,
             Code: "stepup.confirm");
@@ -628,7 +637,7 @@ internal static class SignInProof
         // does for the settings, for somebody with nothing else, and while an Admin turned the second step off.
         var offer = await OfferAsync(services, caller, user, justNow && !settings.Required, cancellationToken, remembered: false);
         return need == ConfirmNeed.SecondStep && settings.Required && !offer.SecondStep
-            ? SignInProofOffer.None with { SecondStep = true, Following = offer.Following }
+            ? SignInProofOffer.None with { SecondStep = true, Following = offer.Following, StaySignedIn = await StaysSignedInAsync(services, user, cancellationToken) }
             : offer with { Password = offer.Password && !(need == ConfirmNeed.SecondStep && settings.Required) };
     }
 
@@ -683,12 +692,37 @@ internal static class SignInProof
             {
                 Unclear = unclear,
                 NotNow = answer == ConfirmsWith.Code ? [] : links.NotNow,
+                StaySignedIn = answer != ConfirmsWith.Code && (links.NotNow.Count > 0 || (!password && links.Counting.Count == 0)) && await StaysSignedInAsync(services, user, cancellationToken),
             };
         }
 
         var linked = await StepUp.LinkedProvidersAsync(services, user.Id, sessionId, cancellationToken, links.Taken);
+        var nothing = !password && linked.Count == 0;
         return new(false, password, linked, false,
-            Confirmed: justNow && !password && linked.Count == 0 && await SignedInJustNowAsync(services, sessionId, following, cancellationToken)) { Following = following };
+            Confirmed: justNow && nothing && await SignedInJustNowAsync(services, sessionId, following, cancellationToken))
+        {
+            Following = following,
+            StaySignedIn = nothing && await StaysSignedInAsync(services, user, cancellationToken),
+        };
+    }
+
+    /// <summary>Whether the settings <paramref name="caller"/> signs in with can't be read: then nothing tells them to sign out.</summary>
+    public static async Task<bool> StaysSignedInAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
+        await FindUserAsync(services, caller, cancellationToken) is { } user && await StaysSignedInAsync(services, user, cancellationToken);
+
+    private static async Task<bool> StaysSignedInAsync(IServiceProvider services, User user, CancellationToken cancellationToken)
+    {
+        if (await StepUp.IsUnreadableAsync(services, user.Id, cancellationToken))
+        {
+            return true;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        // With a password of HomePort's own, signing in asks the same: it may not count either while the directory's settings are lost.
+        return ldap.Damaged && (user.AuthSource == DirectoryIdentity.Provider ||
+            (!string.IsNullOrEmpty(user.PasswordHash) && !await ldap.LocalPasswordWorksAsync(db, user, cancellationToken)) ||
+            await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken));
     }
 
     // Sign-in set to the directory only makes every account look like a directory one, also those that never used it.
@@ -696,6 +730,11 @@ internal static class SignInProof
     {
         var db = services.GetRequiredService<HomePortDb>();
         var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (ldap.Damaged)
+        {
+            return !string.IsNullOrEmpty(user.PasswordHash) && await ldap.LocalPasswordWorksAsync(db, user, cancellationToken);
+        }
+
         return await PasswordChange.OfferAsync(db, user, ldap, cancellationToken) switch
         {
             PasswordChangeOffer.Available => true,
