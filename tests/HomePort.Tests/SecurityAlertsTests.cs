@@ -1902,11 +1902,6 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [InlineData("user.attributes", "User {0} 'y': email from SHIP; was 'z': username from SHIP; was 'x'", true)]
     [InlineData("user.attributes", "User {0} 'x': email from Sam's sign-in", true)]
     [InlineData("user.attributes", "User {0} 'x': username from SHIP; was 'a, email, b'", false)]
-    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was \u2018y\u2019", true)]
-    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was \u2018y; was \u2019z\u2019", true)]
-    [InlineData("user.attributes", "User {0} 'y': email from SHIP; was \u2018z\u2019': username from SHIP; was \u2018x\u2019", false)]
-    [InlineData("user.attributes", "User {0} 'y': email from SHIP; was 'z': username from SHIP; was \u2018x\u2019", false)]
-    [InlineData("user.attributes", "User {0} 'x': username from SHIP; was \u2018a, email, b\u2019", false)]
     [InlineData("user.attributes", "User {0} 'y': email from SHIP': display name from SHIP", false)]
     [InlineData("user.attributes", "User {0} 'x': email, as before SHIP", true)]
     [InlineData("user.attributes", "User {0} 'x': email (same address) from SHIP", false)]
@@ -1928,6 +1923,81 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         var alert = Assert.Single(await ScanAsync(), a => a.Title == $"{user.Username} is now an Admin");
         Assert.Equal(named, alert.Text.Contains("Its email address was changed", StringComparison.Ordinal));
+    }
+
+    /// <summary>An entry that has the name apart is read one way, whatever the name or the source's label holds.</summary>
+    [Theory]
+    [InlineData("x", "email, other emails from Keycloak", true)]
+    [InlineData("x", "username, email removed from Sam's sign-in", true)]
+    [InlineData("x", "username, email from SHIP; was 'y': username from SHIP; was 'z'", true)]
+    [InlineData("john': email from evil", "email from SHIP; was 'x'", true)]
+    [InlineData("john': email from evil", "display name from Keycloak", false)]
+    [InlineData("john': email from evil", "username from SHIP; was 'x'", false)]
+    [InlineData("x", "username from SHIP; was 'y': email from SHIP; was 'z'", false)]
+    [InlineData("x", "username from SHIP; was 'a, email, b'", false)]
+    [InlineData("x", "display name from One, email from Two", false)]
+    [InlineData("x", "email (same address) from SHIP", false)]
+    [InlineData("x", "email, as before SHIP", true)]
+    public async Task A_name_or_label_is_never_taken_for_a_change(string name, string changed, bool named)
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-apart-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        await ScanAsync();
+        await AuditAsync("user.attributes", $"User {user.Id} '{name}': {changed}", new User { Id = user.Id, Username = name });
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == $"{user.Username} is now an Admin");
+        Assert.Equal(named, alert.Text.Contains("Its email address was changed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_deleted_account_with_a_name_that_only_reads_like_this_one_isn_t_named()
+    {
+        await UseSettingsAsync();
+        var gone = Random.Shared.Next(1_000_000, int.MaxValue);
+        var user = await Factory.AddUserAsync("alerts-reads-like", GroupLevels.User);
+        await ScanAsync();
+        await AuditAsync("user.attributes", $"User {gone} 'alerts-reads-like': x': display name from Keycloak", new User { Id = gone, Username = "alerts-reads-like': x" });
+        await AuditAsync("user.delete", $"User {gone} 'alerts-renamed'", null);
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+        Assert.DoesNotContain("was deleted", Assert.Single(await ScanAsync(), a => a.Title == "alerts-reads-like is now an Admin").Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>The account is found to be an Admin before its entries are read, and then they come.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_reset_that_waits_in_the_next_batch_is_told_once(bool anotherBefore)
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync(anotherBefore ? "alerts-next-two" : "alerts-next-one", GroupLevels.CoAdmin);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).GroupId = GroupLevels.Admin;
+            for (var i = 0; i < SecurityAlertWatcher.BatchSize; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, Action = "tab.update", Detail = "Tab 1 'Filler'" });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        if (anotherBefore)
+        {
+            await AuditAsync("user.password-reset", $"User {user.Id} '{user.Username}'", null);
+        }
+
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
+
+        var first = Assert.Single(await ScanAsync(), a => a.Account == user.Username);
+        Assert.Equal($"{user.Username} is now an Admin", first.Title);
+        Assert.Contains("Its password was set again by an import", first.Text, StringComparison.Ordinal);
+        // The one the alert doesn't say is told by itself.
+        Assert.Equal(anotherBefore ? [$"Password reset for admin {user.Username}"] : [], (await ScanAsync()).Where(a => a.Account == user.Username).Select(a => a.Title));
+
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, from Organizr", null);
+        Assert.Single(await ScanAsync(), a => a.Title == $"Password set again for admin {user.Username}");
     }
 
     [Theory]
@@ -2176,7 +2246,6 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
     [Theory]
     [InlineData("user.update", "User {0} 'Alerts-Old-{0}': password")]
-    [InlineData("user.attributes", "User {0} 'Alerts-Old-{0}': username from SHIP; was \u2018x\u2019")]
     [InlineData("user.attributes", "User {0} 'Alerts-Old-{0}': username from SHIP; was 'y; was 'z'")]
     [InlineData("user.attributes", "User {0} 'Alerts-Old-{0}': email from Sam's sign-in")]
     public async Task A_deleted_account_counts_by_the_name_it_had_before(string action, string detail)

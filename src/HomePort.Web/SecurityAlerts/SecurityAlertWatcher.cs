@@ -139,7 +139,7 @@ internal sealed partial class SecurityAlertWatcher(
                 // While working through a backlog the state follows the entries as they happened: the fallbacks still
                 // alert at once (a flood of entries mustn't hold back a new admin), but only once caught up may the
                 // database as it is now take a role or the gate back, which the next batch may still be judged by.
-                scan.StateChanged |= await CheckAdminsAsync(db, state, admins, entries, now, caughtUp, Raise, cancellationToken);
+                scan.StateChanged |= await CheckAdminsAsync(db, state, admins, entries, cursor, now, caughtUp, Raise, cancellationToken);
                 scan.StateChanged |= CheckGate(state, gateOn, entries, now, caughtUp, Raise);
                 scan.StateChanged |= CheckTls(state, tls, scan.TlsAlerted, now, Raise);
                 // Only once caught up: failures are counted by their own times, and the wall clock would drop the ones
@@ -170,6 +170,7 @@ internal sealed partial class SecurityAlertWatcher(
 
                 var cursorMoved = cursor != state.AuditCursor;
                 state.AuditCursor = cursor;
+                state.ToldResets.RemoveAll(id => id <= cursor);
                 // Also when deliveries finished (or were queued) since the last save, so the checkpoint never lists an
                 // alert that was already sent.
                 if (scan.StateChanged || raised.Count > 0 || sender.PendingVersion != _pendingSaved ||
@@ -203,6 +204,7 @@ internal sealed partial class SecurityAlertWatcher(
         {
             // A database restored from an older backup: start from its end rather than wait for ids to catch up.
             saved.AuditCursor = Math.Min(saved.AuditCursor, last);
+            saved.ToldResets = [.. (saved.ToldResets ?? []).Where(id => id <= last)];
             saved.GateOn ??= gateOn;
             // What was last seen stays the baseline, so a weakening saved while HomePort was stopped still alerts.
             foreach (var (section, json) in tls.Where(t => ReadableTls(t.Section, t.Json) is not null))
@@ -343,13 +345,20 @@ internal sealed partial class SecurityAlertWatcher(
     /// before entries named it. Returns whether the set changed. Until <paramref name="caughtUp"/> it only adds (or
     /// raises) roles: one taken away since may still be what a later entry of the backlog is judged by.
     /// </summary>
+    /// <param name="read">The last entry read so far.</param>
     private static async Task<bool> CheckAdminsAsync(
-        HomePortDb db, SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+        HomePortDb db, SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, long read, DateTime now, bool caughtUp, Action<SecurityAlert> raise, CancellationToken cancellationToken)
     {
         var added = current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId).ToList();
         foreach (var user in added)
         {
-            raise(await AuditAlerts.NewAdminAsync(db, user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now, entry: null, cancellationToken));
+            var (alert, reset) = await AuditAlerts.NewAdminAsync(db, user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now, entry: null, cancellationToken);
+            raise(alert);
+            // It reads the whole log, so it can name a reset that the next look comes to.
+            if (reset is { } id && id > read && !state.ToldResets.Contains(id))
+            {
+                state.ToldResets.Add(id);
+            }
         }
 
         if (!caughtUp)

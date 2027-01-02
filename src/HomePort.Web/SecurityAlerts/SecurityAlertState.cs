@@ -24,6 +24,9 @@ internal sealed class SecurityAlertState
     /// </summary>
     public Dictionary<int, string> AdminNames { get; set; } = [];
 
+    /// <summary>Entries after <see cref="AuditCursor"/> with a password reset that the alert about a new Admin said already.</summary>
+    public List<long> ToldResets { get; set; } = [];
+
     /// <summary>Whether the built-in gate was on at the last look (<c>gate.proxyEnabled</c>).</summary>
     public bool? GateOn { get; set; }
 

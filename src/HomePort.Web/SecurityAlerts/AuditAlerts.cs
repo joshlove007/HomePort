@@ -716,7 +716,7 @@ internal static partial class AuditAlerts
         var isNew = notify && (back || !admins.TryGetValue(id, out var before) || before > to);
         if (isNew)
         {
-            scan.Raise(await NewAdminAsync(scan.Db, id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time, entry.Id, cancellationToken));
+            scan.Raise((await NewAdminAsync(scan.Db, id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time, entry.Id, cancellationToken)).Alert);
         }
 
         if (!admins.TryGetValue(id, out var known) || known != to || scan.State.AdminNames.GetValueOrDefault(id) != name)
@@ -732,7 +732,8 @@ internal static partial class AuditAlerts
     /// <summary>The password of an Admin or Co-Admin set by somebody else, a script or an emailed link (<see cref="AdminHistory.IsPasswordReset"/>).</summary>
     private static void PasswordReset(ScanContext scan, AuditEntry entry)
     {
-        if (DescribedAccount(entry.Detail) is not { } account || !AdminHistory.IsPasswordReset(entry.Action, entry.UserId, entry.Detail!, account.Id))
+        if (DescribedAccount(entry.Detail) is not { } account || !AdminHistory.IsPasswordReset(entry.Action, entry.UserId, entry.Detail!, account.Id) ||
+            scan.State.ToldResets.Contains(entry.Id))
         {
             return;
         }
@@ -775,7 +776,8 @@ internal static partial class AuditAlerts
 
     /// <summary>An account that is now an Admin or Co-Admin; <paramref name="by"/> who did it, when known.</summary>
     /// <param name="entry">The audit entry that says so, if one does: what happened after it has alerts of its own.</param>
-    public static async Task<SecurityAlert> NewAdminAsync(
+    /// <returns>The alert, and the entry of the password reset it names.</returns>
+    public static async Task<(SecurityAlert Alert, long? Reset)> NewAdminAsync(
         HomePortDb db, int id, string? username, int group, string? by, DateTime time, long? entry, CancellationToken cancellationToken)
     {
         var role = group == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
@@ -784,10 +786,10 @@ internal static partial class AuditAlerts
         // With any of it, the alert is never switched off, and only held back when it has nothing new to say.
         var before = await AdminHistory.ReadAsync(db, id, username, time, entry, cancellationToken);
         var key = $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}";
-        return new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
+        return (new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
             $"The account {name} is now {role}.{who}{before.Text} If you didn't expect this, check the Users page and the audit log.",
             time, before.Text.Length == 0 ? key : string.Create(CultureInfo.InvariantCulture, $"{key}:{group}:{before.Key}"), username)
-        { Always = before.Text.Length > 0 };
+        { Always = before.Text.Length > 0 }, before.Reset);
     }
 
     private static int? Level(string digits) =>

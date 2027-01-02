@@ -17,7 +17,8 @@ internal static partial class AdminHistory
 {
     /// <param name="Text">Sentences that each start with a space, or nothing.</param>
     /// <param name="Key">Which entries it's from: the same while there's nothing new to say.</param>
-    public sealed record News(string Text, string Key);
+    /// <param name="Reset">The entry of the password reset it names.</param>
+    public sealed record News(string Text, string Key, long? Reset);
 
     /// <param name="upTo">The entry that made it one; null when none says so.</param>
     public static async Task<News> ReadAsync(HomePortDb db, int id, string? username, DateTime at, long? upTo, CancellationToken cancellationToken)
@@ -29,8 +30,8 @@ internal static partial class AdminHistory
         var changes = await log
             .Where(a => (a.Action == "user.update" || a.Action == "user.attributes" || a.Action == AdminEmailChanges.Action) &&
                         a.Detail != null && a.Detail.StartsWith(named) && a.Detail.Contains("email"))
-            .OrderByDescending(a => a.Id).Select(a => new { a.Id, a.Time, a.Action, Detail = a.Detail! }).ToListAsync(cancellationToken);
-        var email = changes.Find(a => a.Action == "user.attributes" ? SyncedEmail(a.Detail) : Lists(EmailChange(), a.Detail));
+            .OrderByDescending(a => a.Id).Select(a => new { a.Id, a.Time, a.Action, a.UserId, a.Username, Detail = a.Detail! }).ToListAsync(cancellationToken);
+        var email = changes.Find(a => a.Action == "user.attributes" ? SyncedEmail(a.UserId, a.Username, a.Detail) : Lists(EmailChange(), a.Detail));
         var hasEmail = email is null || await db.Users.AnyAsync(u => u.Id == id && u.Email != null && u.Email != string.Empty, cancellationToken);
 
         // SHIP's own link by its user id says who the person is, as in the alert about a link.
@@ -76,7 +77,7 @@ internal static partial class AdminHistory
             (secondStep is null ? string.Empty : $" Its two-factor sign-in was reset on {Day(secondStep.Time)}{(offLast ? string.Empty : onAgain)}: check that they know about it.") +
             (secondStepOff is null ? string.Empty : $" They turned off their two-factor sign-in themselves on {Day(secondStepOff.Time)}{(offLast ? onAgain : string.Empty)}: check that it was really them.") +
             (deleted is { } before ? $" Another account with this user name was deleted on {Day(before.Time)}, so this may not be the person you know." : string.Empty),
-            string.Create(CultureInfo.InvariantCulture, $"{email?.Id}:{link?.Id}:{deleted?.Id}:{password?.Id}:{secondStep?.Id}:{secondStepOff?.Id}"));
+            string.Create(CultureInfo.InvariantCulture, $"{email?.Id}:{link?.Id}:{deleted?.Id}:{password?.Id}:{secondStep?.Id}:{secondStepOff?.Id}"), password?.Id);
     }
 
     /// <summary>
@@ -110,7 +111,8 @@ internal static partial class AdminHistory
                 ids.Add(id.ToString(CultureInfo.InvariantCulture));
             }
 
-            if (entry.Detail is { } detail && Head().Match(detail) is { Success: true } head && IsNamed(entry.Action, detail[head.Length..], username))
+            if (entry.Detail is { } detail && Head().Match(detail) is { Success: true } head &&
+                (entry.Action != "user.attributes" || AfterName(entry.UserId, entry.Username, detail) is null) && IsNamed(entry.Action, detail[head.Length..], username))
             {
                 ids.Add(head.Groups[1].Value);
             }
@@ -142,16 +144,27 @@ internal static partial class AdminHistory
     private static bool Lists(Regex change, string detail) => change.IsMatch(detail[(detail.LastIndexOf('\'') + 1)..]);
 
     /// <summary>Whether SHIP or another sync gave the account another address. Where an entry can be read two ways, one that says so counts.</summary>
-    private static bool SyncedEmail(string detail) => ClearSync(detail) is { } clear ? Lists(EmailChange(), clear) : SyncedEmailSomewhere().IsMatch(detail);
+    private static bool SyncedEmail(int? account, string? name, string detail) =>
+        AfterName(account, name, detail) is { } after ? Fields(after).Any(field => field is "email" or "email removed")
+        : ClearSync(detail) is { } clear ? Lists(EmailChange(), clear) : SyncedEmailSomewhere().IsMatch(detail);
 
     /// <summary>
-    /// A <c>user.attributes</c> entry up to the old name that SHIP's end with ("; was \u2018bob\u2019", <c>ShipFollower</c>), so the last
-    /// quote in it is the new name's. Null when nobody can tell: entries from before that had the old name in the same quotes as
-    /// the new one, and a source's name could hold one too.
+    /// What a <c>user.attributes</c> entry says after the name. The entry has the account and that name apart too, so whatever the
+    /// name holds is no matter. Null for SHIP's from before they had.
+    /// </summary>
+    private static string? AfterName(int? account, string? name, string detail) =>
+        account is { } id && string.Create(CultureInfo.InvariantCulture, $"User {id} '{name}': ") is var head && detail.StartsWith(head, StringComparison.Ordinal) ? detail[head.Length..] : null;
+
+    // "username, email from SHIP; was 'bob'" or "email, as before SHIP": HomePort's own words up to the source.
+    private static string[] Fields(string after) =>
+        after[..(after.IndexOf(" from ", StringComparison.Ordinal) is >= 0 and var from ? from : after.Length)].Split(", ");
+
+    /// <summary>
+    /// An older <c>user.attributes</c> entry of SHIP's when the last quote in it is the name's. Null when nobody can tell, as
+    /// one with an old name ends in that, in the same quotes.
     /// </summary>
     private static string? ClearSync(string detail) =>
-        detail.EndsWith('\u2019') && detail.LastIndexOf("; was \u2018", StringComparison.Ordinal) is > 0 and var was ? detail[..was]
-        : detail.EndsWith(" from SHIP", StringComparison.Ordinal) || detail.EndsWith(", as before SHIP", StringComparison.Ordinal) ? detail
+        detail.EndsWith(" from SHIP", StringComparison.Ordinal) || detail.EndsWith(", as before SHIP", StringComparison.Ordinal) ? detail
         : null;
 
     private static string Day(DateTime time) => time.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) + " (UTC)";

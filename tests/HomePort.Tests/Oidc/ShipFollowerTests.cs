@@ -1637,7 +1637,7 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     [Fact]
-    public async Task The_entry_about_a_new_name_keeps_the_old_one_apart()
+    public async Task The_entry_about_a_new_name_has_the_account_and_its_name_apart()
     {
         var (_, users) = await FamilyOfAsync(1);
         Item(users[0].Id)["username"] = "o'brien";
@@ -1645,8 +1645,8 @@ public sealed class ShipFollowerTests : IDisposable
         Item(users[0].Id)["username"] = "someone.new";
         await ReadAsync();
 
-        // The security alerts read what comes before the last "; was \u2018", so the old name can't hold that quote.
-        Assert.Contains(await AuditAsync("user.attributes"), a => a.Detail == $"User {users[0].User.Id} 'someone.new': username from SHIP; was \u2018o\u2019brien\u2019");
+        // The security alerts go by these, so a name in the text can hold anything.
+        Assert.Contains(await AuditAsync("user.attributes"), a => (a.UserId, a.Username) == (users[0].User.Id, "someone.new") && a.Detail == $"User {users[0].User.Id} 'someone.new': username from SHIP; was 'o'brien'");
     }
 
     [Fact]
