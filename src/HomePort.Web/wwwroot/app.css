@@ -358,10 +358,20 @@ h1:focus {
   visibility: hidden;
 }
 
-/* The card asks something first (dock:dialog, js/dock-host.js), so HomePort's own buttons under it step back. They still
-   work, so whoever points at one or gets to it by keyboard sees it plainly. */
+/* The card asks something first (dock:dialog, js/dock-host.js), so HomePort's own buttons under it step back: no fill and
+   no colour of their own, but text as easy to read as any other, and an edge in the same colour. They still work, so
+   whoever points at one or gets to it by keyboard sees it as always. The edge is an outline, so nothing moves and forced
+   colours keep it. */
 .hp-dock-surface[data-dock-asking] ~ [data-dock-actions] :is(button, a):not(:hover, :focus-visible) {
-  opacity: .45;
+  border-color: currentColor;
+  background: none;
+  box-shadow: none;
+  color: var(--mud-palette-text-secondary, var(--hp-muted));
+}
+
+.hp-dock-surface[data-dock-asking] ~ [data-dock-actions] .mud-button-filled:not(:hover, :focus-visible) {
+  outline: 1px solid;
+  outline-offset: -1px;
 }
 
 /* What HomePort knows stands in the card's place until the app has drawn something. Both take the same place, so the page
