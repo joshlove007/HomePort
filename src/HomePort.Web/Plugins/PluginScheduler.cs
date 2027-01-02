@@ -90,9 +90,9 @@ internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, Clean
 
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            await HealthChecksRunner.PruneAsync(db, from, cancellationToken);
+            await HealthChecksRunner.PruneAsync(db, time, from, cancellationToken);
             var settings = await ChatSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
-            if (await ChatRules.PruneAsync(db, settings, from, cancellationToken) is > 0 and var pruned)
+            if (await ChatRules.PruneAsync(db, time, settings, from, cancellationToken) is > 0 and var pruned)
             {
                 LogChatPruned(logger, pruned);
             }
