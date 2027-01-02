@@ -72,6 +72,13 @@ else if (_pairAgain.Count > 0)
     </MudAlert>
 }
 
+@foreach (var (origin, names) in _twice)
+{
+    <MudAlert @key="origin" Severity="Severity.Info" Class="mb-4">
+        @($"The tabs {string.Join(" and ", names)} dock the same app, {origin}. HomePort docks each app once now. Both go on working with what an Admin allowed each of them; undock the one you don't need.")
+    </MudAlert>
+}
+
 @if (_tabs is null)
 {
     <div class="hp-list" aria-busy="true" aria-label="Loading tabs">
@@ -231,6 +238,7 @@ else
     private List<Category> _categories = [];
     private List<Group> _groups = [];
     private HashSet<int> _docked = [];
+    private List<(string Origin, List<string> Tabs)> _twice = [];
     private HomePort.Web.Dock.DockApps _docks = new();
     // What's left of them while they can't be read, and the tabs that are in it.
     private HomePort.Web.Dock.DockApps? _unreadableDocks;
@@ -325,7 +333,8 @@ else
             : null;
         _comeBack = [.. _tabs.Where(t => _unreadableDocks?.Apps.TryGetValue(t.Id, out var dock) == true && !dock.Gated && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Name)];
         _pairAgain = (_unreadableDocks ?? _docks).ToPairAgain(_tabs);
-        _docked = [.. _tabs.Where(t => !_docks.PairAgain.ContainsKey(t.Id) && _docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
+        _docked = [.. _tabs.Where(t => _docks.StateOf(t) == HomePort.Web.Dock.DockState.Docked).Select(t => t.Id)];
+        _twice = _docks.Twice(_tabs);
         await using (var scope = Scopes.CreateAsyncScope())
         {
             _connect = await HomePort.Web.Dock.DockManageLinks.FindAsync(scope.ServiceProvider, Caller, (links, _) => links.ConnectApp, "tabs", CancellationToken.None);

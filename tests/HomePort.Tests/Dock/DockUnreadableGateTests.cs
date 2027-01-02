@@ -199,7 +199,7 @@ public sealed class DockUnreadableGateTests : IDisposable
             .Where(file => Path.GetExtension(file) is ".cs" or ".razor" or ".js" && !file.Contains($"{separator}obj{separator}", StringComparison.Ordinal) && !file.Contains($"{separator}bin{separator}", StringComparison.Ordinal))
             .Where(file => System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(file), @"([dD]ocks|[aA]pps|left|DockApps)\.PairAgain|""pairAgain"))
             .Select(file => Path.GetFileName(file)).Order(StringComparer.Ordinal);
-        Assert.Equal("DockApps.cs, DockConnect.cs, GateApiEndpoints.cs, OrganizrImport.Tabs.cs, TabsApiEndpoints.cs, TabsPage.razor", string.Join(", ", readers));
+        Assert.Equal("DockApps.cs, DockConnect.cs, TabsPage.razor", string.Join(", ", readers));
     }
 
     /// <summary>An ordinary user can't pair anything, so the tab only says who can.</summary>
@@ -254,6 +254,30 @@ public sealed class DockUnreadableGateTests : IDisposable
 
         Assert.Equal(gate, await GateAsync());
         Assert.True(await InScopeAsync(services => services.GetRequiredService<HomePortDb>().Tabs.AnyAsync(tab => tab.Id == TabId, Ct)));
+    }
+
+    /// <summary>The first version with docking allowed it, so an update doesn't undock either one.</summary>
+    [Fact]
+    public async Task Two_tabs_that_dock_one_app_stay_docked_and_the_page_says_so()
+    {
+        await SeedAsync("""{"apps":{"1":ENTRY,"2":ENTRY}}""".Replace("ENTRY", Entry(), StringComparison.Ordinal), gate: false);
+        await SecondTabAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Tabs.SingleAsync(tab => tab.Id == 2, Ct)).Url = "https://one.example.com/second";
+            await db.SaveChangesAsync(Ct);
+        });
+        Assert.Equal([1, 2], (await AppsAsync()).Apps.Keys.Order());
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("looks", GroupLevels.Admin));
+        Assert.Contains("The tabs One and Second dock the same app, https://one.example.com.", WebUtility.HtmlDecode(await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct)), StringComparison.Ordinal);
+
+        // One that only kept its entry while it opens elsewhere isn't docked.
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Tabs.SingleAsync(tab => tab.Id == 2, Ct)).Url = "https://two.example.com/";
+            await db.SaveChangesAsync(Ct);
+        });
+        Assert.DoesNotContain("dock the same app", await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct), StringComparison.Ordinal);
     }
 
     private Task<AdminError?> LeaveAsync(CurrentUser admin, params int[] shown) =>

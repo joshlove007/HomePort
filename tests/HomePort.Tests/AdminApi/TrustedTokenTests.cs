@@ -265,15 +265,72 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             await StoreAsync(before);
         }
 
-        Task StoreAsync(string? json) => Factory.UpdateAsync(async db =>
+    }
+
+    private Task StoreAsync(string? json) => Factory.UpdateAsync(async db =>
+    {
+        await db.Settings.Where(s => s.Name == DockApps.Section).ExecuteDeleteAsync(Cancel);
+        if (json is not null)
         {
-            await db.Settings.Where(s => s.Name == DockApps.Section).ExecuteDeleteAsync(Cancel);
-            if (json is not null)
-            {
-                db.Settings.Add(new SettingsSection { Name = DockApps.Section, Json = json, Updated = DateTime.UtcNow });
-                await db.SaveChangesAsync(Cancel);
-            }
+            db.Settings.Add(new SettingsSection { Name = DockApps.Section, Json = json, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        }
+    });
+
+    /// <summary>A tab whose app has to pair again is an Admin's to change, and so is a docked tab's app on the gate.</summary>
+    [Theory]
+    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":true}}}""", true)]
+    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":false}}}""", true)]
+    [InlineData("""{"apps":{"ID":{"origin":"https://APP"}}}""", false)]
+    public async Task A_docked_tab_and_its_app_on_the_gate_need_approval(string stored, bool waits)
+    {
+        var (token, _) = await WiringTokenAsync(trusted: true);
+        var (host, tabId, appId, before) = (Unique("again") + ".example.com", 0, 0, (string?)null);
+        await Factory.UpdateAsync(async db =>
+        {
+            var tab = new Tab { Name = Unique("again"), Url = $"https://{host}/", Type = TabType.Iframe, Owner = ItemOwner.Rigging, Enabled = true, GroupId = GroupLevels.User };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+            tabId = tab.Id;
+            before = await db.Settings.Where(s => s.Name == DockApps.Section).Select(s => s.Json).SingleOrDefaultAsync(Cancel);
         });
+        await StoreAsync(stored.Replace("ID", $"{tabId}", StringComparison.Ordinal).Replace("APP", host, StringComparison.Ordinal));
+        try
+        {
+            foreach (var body in new[] { $$"""{ "url": "https://{{host}}/other" }""", """{ "group": "Guest" }""", """{ "enabled": false }""", """{ "opens": "new-window" }""" })
+            {
+                using var refused = await SendAsync(HttpMethod.Patch, $"/tabs/{tabId}", token, body);
+                Assert.Equal((body, !waits && body.Contains("url", StringComparison.Ordinal) ? "tab.docked" : "auth.high-risk"), (body, await CodeAsync(refused)));
+            }
+
+            await Factory.UpdateAsync(async db =>
+            {
+                var app = new GatedApp { Host = host, BackendUrl = "http://192.168.0.28/", TabId = tabId, Owner = ItemOwner.Rigging };
+                db.GatedApps.Add(app);
+                await db.SaveChangesAsync(Cancel);
+                appId = app.Id;
+            });
+            using var off = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", token, """{ "enabled": false }""");
+            using var offByFile = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(host, """ "enabled": false """, "http://192.168.0.28/"));
+            using var gone = await SendAsync(HttpMethod.Delete, $"/gate/apps/{appId}", token);
+            using var tabGone = await SendAsync(HttpMethod.Delete, $"/tabs/{tabId}", token);
+            Assert.Equal(["auth.high-risk", "auth.high-risk", "auth.high-risk", "auth.high-risk"],
+                [await CodeAsync(off), await CodeAsync(offByFile), await CodeAsync(gone), await CodeAsync(tabGone)]);
+            await Factory.UpdateAsync(async db =>
+            {
+                Assert.True((await db.GatedApps.SingleAsync(a => a.Id == appId, Cancel)).Enabled);
+                Assert.Equal($"https://{host}/", (await db.Tabs.SingleAsync(t => t.Id == tabId, Cancel)).Url);
+            });
+
+            // An ordinary tab's app stays the token's own.
+            await StoreAsync(before);
+            using var own = await SendAsync(HttpMethod.Delete, $"/gate/apps/{appId}", token);
+            Assert.Equal(HttpStatusCode.NoContent, own.StatusCode);
+        }
+        finally
+        {
+            await StoreAsync(before);
+        }
     }
 
     [Theory]

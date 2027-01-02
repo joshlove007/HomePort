@@ -82,6 +82,27 @@ public sealed class DockApp
     public bool LastCheckLeftOut { get; set; }
 }
 
+/// <summary>Whether a tab is docked, was, or nobody can tell (<see cref="DockApps.StateOf"/>).</summary>
+internal enum DockState
+{
+    /// <summary>An ordinary tab.</summary>
+    None,
+
+    /// <summary>Not docked as it opens now, but there may be a pairing that counts again when it opens its app in a frame.</summary>
+    Kept,
+
+    Docked,
+
+    /// <summary>Its app has to pair again (<see cref="DockApps.PairAgain"/>).</summary>
+    Waits,
+
+    /// <summary>The same, and its app stays on the gate until then.</summary>
+    WaitsOnGate,
+
+    /// <summary>The docked apps can't be read, and this may be one.</summary>
+    Unknown,
+}
+
 /// <summary>A tab whose app has to pair again (<see cref="DockApps.PairAgain"/>).</summary>
 public sealed class DockPairAgain
 {
@@ -128,6 +149,9 @@ public sealed class DockApps : ReadableWhenDamaged
 
     // Apps that don't say whether they came through the gate.
     private readonly HashSet<int> _gateUnknown = [];
+
+    // While they can't be read: the tabs with an app of their own on the gate. Null when that wasn't looked up.
+    private HashSet<int>? _ownApps;
 
     /// <summary>While they can't be read: nobody can tell which tabs were docked.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -263,6 +287,11 @@ public sealed class DockApps : ReadableWhenDamaged
     internal static async Task<DockApps> LoadAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
     {
         var apps = await LoadAsync(settings, cancellationToken);
+        if (apps.Damaged)
+        {
+            apps._ownApps = await db.GatedApps.Where(app => app.TabId != null).Select(app => app.TabId!.Value).ToHashSetAsync(cancellationToken);
+        }
+
         if (apps.Apps.Count > 0)
         {
             var ids = apps.Apps.Keys.ToList();
@@ -275,6 +304,47 @@ public sealed class DockApps : ReadableWhenDamaged
 
         return apps;
     }
+
+    /// <summary>
+    /// Whether <paramref name="tab"/> is docked, was, or nobody can tell: for everything that may be done with the tab or its app on the
+    /// gate. Ask it of what <see cref="LoadAsync(HomePortDb, SettingsStore, CancellationToken)"/> read.
+    /// </summary>
+    internal DockState StateOf(Data.Tab tab)
+    {
+        if (Damaged)
+        {
+            return tab.Type == Data.TabType.Iframe || _ownApps?.Contains(tab.Id) != false ? DockState.Unknown : DockState.Kept;
+        }
+
+        if (PairAgain.TryGetValue(tab.Id, out var again))
+        {
+            return again.Gated ? DockState.WaitsOnGate : DockState.Waits;
+        }
+
+        return !Apps.TryGetValue(tab.Id, out var app) ? DockState.None : Applies(tab, app) ? DockState.Docked : DockState.Kept;
+    }
+
+    /// <summary>It's for an Admin to pair it again or not, so until then nothing about it changes without one.</summary>
+    internal static bool IsForAdmin(DockState state) => state is DockState.Waits or DockState.WaitsOnGate or DockState.Unknown;
+
+    /// <summary>
+    /// The tabs the import leaves as they are: every one that isn't an ordinary tab (<see cref="StateOf"/>), and the ids of those that are
+    /// gone but still have an entry.
+    /// </summary>
+    internal static async Task<IReadOnlySet<int>> ForImportAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var docks = await LoadAsync(db, new SettingsStore(db, TimeProvider.System), cancellationToken);
+        var tabs = await db.Tabs.AsNoTracking().ToListAsync(cancellationToken);
+        return tabs.Where(tab => docks.StateOf(tab) != DockState.None).Select(tab => tab.Id).Concat(docks.Apps.Keys).Concat(docks.PairAgain.Keys).ToHashSet();
+    }
+
+    /// <summary>
+    /// The names of tabs that dock one app twice, by its address. HomePort allowed that before it docked each app once, and an Admin gave
+    /// each tab what it has, so they stay docked and the Tabs page says so.
+    /// </summary>
+    internal List<(string Origin, List<string> Tabs)> Twice(IEnumerable<Data.Tab> tabs) =>
+        [.. tabs.Where(tab => StateOf(tab) == DockState.Docked).GroupBy(tab => Apps[tab.Id].Origin).Where(same => same.Count() > 1)
+            .Select(same => (same.Key, same.Select(tab => tab.Name).ToList()))];
 
     /// <summary>The docked apps, and while they can't be read, what's left of them for saying what happens to each tab.</summary>
     internal static async Task<DockApps> LeftAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
@@ -339,7 +409,8 @@ public sealed class DockApps : ReadableWhenDamaged
 
     /// <summary>
     /// Was docked, or may have been, as far as anybody can tell now (<see cref="LeftAsync"/>): then it stays where docked tabs are and
-    /// links to the app's pages (<c>?at=</c>) go on working, with nothing granted.
+    /// links to the app's pages (<c>?at=</c>) go on working, with nothing granted. Only for what's shown: <see cref="StateOf"/> says what
+    /// may be done with it.
     /// </summary>
     internal bool WasDocked(Data.Tab tab) => tab.Type == Data.TabType.Iframe && tab.Url?.Contains('{', StringComparison.Ordinal) == false &&
         (PairAgain.ContainsKey(tab.Id) || (Damaged && Apps.GetValueOrDefault(tab.Id) is { } app && Applies(tab, app)));

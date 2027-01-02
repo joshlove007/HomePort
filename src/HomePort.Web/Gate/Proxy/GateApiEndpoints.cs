@@ -363,6 +363,11 @@ internal static class GateApiEndpoints
             return new("No change", null, null);
         }
 
+        if (await TurnedOffRiskAsync(call, existing, app!, cancellationToken) is { } undocks)
+        {
+            return new(null, null, undocks);
+        }
+
         var pastOwn = await PastOwnAsync(call, existing, app!, cancellationToken);
 
         if (GateImport.TouchesAccess(changed, app!) && AppRisk(call, pastOwn, "Changing who gets into an app") is { } high)
@@ -543,9 +548,10 @@ internal static class GateApiEndpoints
             GateImportPlan? applied = null;
             error = await AdminWrite.RunAsync(call, async () =>
             {
-                var saved = call.Trust is null ? [] : await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
+                var saved = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
                 (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, (group, token) => call.ConfirmAsync(group, token), call);
-                return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null);
+                return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null)
+                    ?? await ImportTurnsOffAsync(call, applied!, saved, cancellationToken);
             }, cancellationToken);
             db.ChangeTracker.Clear();
             if (applied is null)
@@ -677,6 +683,26 @@ internal static class GateApiEndpoints
         pastOwn ? HighRisk(call, what) : call.HighRiskOnOwnItem(what, Refusal(what));
 
     /// <summary>
+    /// Taking away the app on the gate of a docked tab undocks it, which trust doesn't cover. For one that has to pair again only an
+    /// Admin decides, as for the tab itself.
+    /// </summary>
+    internal static AdminError? DockRisk(AdminCall call, Dock.DockState state, string what) =>
+        Dock.DockApps.IsForAdmin(state) || (call.OnlyTrusted && state == Dock.DockState.Docked) ? HighRisk(call, what) : null;
+
+    /// <summary><see cref="DockRisk"/> for turning <paramref name="saved"/> off.</summary>
+    private static async Task<AdminError?> TurnedOffRiskAsync(AdminCall call, GatedApp? saved, GatedApp app, CancellationToken cancellationToken)
+    {
+        if (saved is not { Enabled: true, TabId: { } tabId } || app.Enabled ||
+            await call.Db.Tabs.AsNoTracking().FirstOrDefaultAsync(tab => tab.Id == tabId, cancellationToken) is not { } tab)
+        {
+            return null;
+        }
+
+        var docks = await Dock.DockApps.LoadAsync(call.Db, new SettingsStore(call.Db, call.Time), cancellationToken);
+        return DockRisk(call, docks.StateOf(tab), "Turning off the app on the gate of a tab with a Dock pairing");
+    }
+
+    /// <summary>
     /// For a trusted token: whether changing an app reaches past its own items, so it needs approval after all. The saved
     /// or new app gets HomePort's cookie or uses a local backend, its host has more behind it (the forward-auth list,
     /// Jellyfin sign-on, a Dock pairing), or it takes a host it may not claim.
@@ -699,20 +725,20 @@ internal static class GateApiEndpoints
         var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
         var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
         var docks = await Dock.DockApps.LoadAsync(call.Db, store, cancellationToken);
-        if (docks.Damaged || (saved?.TabId is { } tabId && docks.PairAgain.ContainsKey(tabId)))
+        var allTabs = await call.Db.Tabs.AsNoTracking().ToListAsync(cancellationToken);
+        // Any of them may be docked, or this one was and has to pair again.
+        if (docks.Damaged || (allTabs.Find(tab => tab.Id == saved?.TabId) is { } own && Dock.DockApps.IsForAdmin(docks.StateOf(own))))
         {
-            // Any of them may be docked, or this one was and has to pair again.
             return true;
         }
 
         var docked = docks.Apps.Values
             .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.HostName()) : null)
             .ToHashSet();
-        var waiting = docks.PairAgain.Keys.ToList();
-        docked.UnionWith((await call.Db.Tabs.AsNoTracking().Where(t => waiting.Contains(t.Id)).Select(t => t.Url).ToListAsync(cancellationToken))
-            .Select(url => Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var address) ? GateSettings.NormalizeHostName(address.HostName()) : null));
+        docked.UnionWith(allTabs.Where(tab => Dock.DockApps.IsForAdmin(docks.StateOf(tab)))
+            .Select(tab => Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var address) ? GateSettings.NormalizeHostName(address.HostName()) : null));
         // A tab whose address has variables could send a viewer's values ({komga} is a session cookie) to this app.
-        var templates = (await call.Db.Tabs.AsNoTracking().Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken))
+        var templates = allTabs
             .SelectMany(tab => new[] { tab.Url, tab.LocalUrl })
             .Where(url => url?.Contains('{', StringComparison.Ordinal) == true)
             .ToList();
@@ -760,6 +786,23 @@ internal static class GateApiEndpoints
         }
 
         return AppRisk(call, pastOwn, ImportRisk);
+    }
+
+    /// <summary><see cref="TurnedOffRiskAsync"/> for every app an import turns off.</summary>
+    private static async Task<AdminError?> ImportTurnsOffAsync(AdminCall call, GateImportPlan plan, List<GatedApp> saved, CancellationToken cancellationToken)
+    {
+        foreach (var change in plan.Changes)
+        {
+            var before = saved.Find(app => app.Host == change.Host);
+            if (before is { Enabled: true, TabId: not null } &&
+                await call.Db.GatedApps.AsNoTracking().FirstOrDefaultAsync(app => app.Id == before.Id, cancellationToken) is { } now &&
+                await TurnedOffRiskAsync(call, before, now, cancellationToken) is { } refused)
+            {
+                return refused;
+            }
+        }
+
+        return null;
     }
 
     private static string Refusal(string what) => $"{what} is High risk: it needs a token with admin:high, or an Admin on the gate page.";

@@ -71,12 +71,6 @@ internal static class TabRisk
     private static FramePolicy Rendered(Tab tab, PortalSettings portal, DockApp? dock) =>
         Docked(tab, dock) is { } docked ? docked.Frame : FramePolicy.For(tab, portal);
 
-    /// <summary>
-    /// A Dock pairing kept while the tab opened something else applies again (the tab opens in the portal again, or its
-    /// address is the app's again), bringing back everything it was granted: searching with people's rights, navigation.
-    /// </summary>
-    public static bool RestoresDock(Tab before, Tab after, DockApp? dock) => Docked(before, dock) is null && Docked(after, dock) is not null;
-
     /// <summary>Changes what a Dock pairing goes by: how the tab opens, its address or its frame.</summary>
     public static bool TouchesDock(Tab before, Tab after) =>
         before.Type != after.Type || before.Url != after.Url || before.LocalUrl != after.LocalUrl || before.IframeSecurity != after.IframeSecurity ||

@@ -391,7 +391,7 @@ internal static class AppAddresses
             var docks = await Dock.DockApps.LoadAsync(db, services.GetRequiredService<SettingsStore>(), CancellationToken.None);
             // The gate decides, not what's left of the docked apps: while they can't be read any tab with an app may be docked through it,
             // and afterwards those that have to pair again were. However the tab opens now, its app stays as it is and only follows who sees the tab.
-            if ((docks.Damaged || docks.WasGated(tab.Id)) && await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(app => app.TabId == tab.Id) is { } own)
+            if (docks.StateOf(tab) is Dock.DockState.Unknown or Dock.DockState.WaitsOnGate && await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(app => app.TabId == tab.Id) is { } own)
             {
                 if (tab.Type != TabType.Iframe && !KeepsApp(await PlanAsync(db, services, tab, request), request, own))
                 {
@@ -661,7 +661,7 @@ internal static class AppAddresses
             return (false, new AdminError(StatusCodes.Status403Forbidden, "This tab has an app address on the gate, so only an Admin can delete it."));
         }
 
-        if ((await Dock.DockApps.LoadAsync(new SettingsStore(db, time), CancellationToken.None)).Damaged)
+        if ((await Dock.DockApps.LoadAsync(db, new SettingsStore(db, time), CancellationToken.None)).StateOf(tab) == Dock.DockState.Unknown)
         {
             return (false, new AdminError(StatusCodes.Status409Conflict, Dock.DockApps.GateStays));
         }

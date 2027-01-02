@@ -157,7 +157,9 @@ Still refused for High-risk changes, so use a plan:
 - tab and category order, homepage, announcements, and every other area, which keep needing their scopes.
 
 Trust only waives approval. What `gate:write` already allows without it (turning an app off or deleting it, TLS
-verification, maintenance) works as before. Turning trust off also stops requests already on their way.
+verification, maintenance) works as before, except that turning off or deleting the gate app of a docked tab needs approval, as
+switching off its Dock pairing does. A tab whose app has to [pair again](docking.md#when-the-docked-apps-cant-be-read) counts as
+docked in all of this, and so does every one that may be docked while that can't be read. Turning trust off also stops requests already on their way.
 
 Each change is audited as usual, plus `apitoken.trusted-apply`, which raises the "Change without approval" security
 alert. A restore turns it off.
@@ -771,7 +773,7 @@ happens. Each step is one of the writes above, run by the same code, with the sa
 | `category.update`, `category.delete` | `id` (and `body` to update) | `PATCH`, `DELETE /categories/{id}` |
 | `category.order` | `body`: `{ "ids": [...] }` | `PUT /categories/order` |
 | `gate.app.update` | `id`, `body` (and `gate:write`) | `PATCH /gate/apps/{id}` |
-| `gate.app.delete` | `id` (and `gate:write`); no `body` | `DELETE /gate/apps/{id}`: Normal risk. A tab the app was made for opens its own address again, which the approval page shows as that tab's change |
+| `gate.app.delete` | `id` (and `gate:write`); no `body` | `DELETE /gate/apps/{id}`: Normal risk, and High risk when the app's tab has to [pair again](docking.md#when-the-docked-apps-cant-be-read). A tab the app was made for opens its own address again, which the approval page shows as that tab's change |
 | `gate.import` | `body`: the import file (and `gate:write`) | `POST /gate/import?preview=false` |
 
 | Route | Scope | |

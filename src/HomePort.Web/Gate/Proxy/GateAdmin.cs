@@ -774,9 +774,18 @@ internal static partial class GateAdmin
             return null;
         }
 
-        if (app.TabId is not null && (await Dock.DockApps.LoadAsync(new SettingsStore(db, time), CancellationToken.None)).Damaged)
+        if (app.TabId is { } own && await db.Tabs.FindAsync(own) is { } dockedTab)
         {
-            return new AdminError(StatusCodes.Status409Conflict, Dock.DockApps.GateStays);
+            var state = (await Dock.DockApps.LoadAsync(db, new SettingsStore(db, time), CancellationToken.None)).StateOf(dockedTab);
+            if (state == Dock.DockState.Unknown)
+            {
+                return new AdminError(StatusCodes.Status409Conflict, Dock.DockApps.GateStays);
+            }
+
+            if (call is not null && GateApiEndpoints.DockRisk(call, state, "Deleting the app on the gate of a tab with a Dock pairing") is { } risk)
+            {
+                return risk;
+            }
         }
 
         await GateHeaderRules.DropSecretsAsync(db, app.HeaderRules, []);

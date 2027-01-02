@@ -258,27 +258,16 @@ public sealed partial class OrganizrImport
     private const string DockSection = "tabs.dock";
 
     /// <summary>
-    /// Tabs an app behind the gate belongs to, or that are docked (<see cref="DockSection"/>, by tab id): every tab when nobody can
-    /// tell which those are.
+    /// Tabs an app behind the gate belongs to, or that are docked, were, or may be: every tab while HomePort can't read all of
+    /// <see cref="DockSection"/>, as the report says then.
     /// </summary>
     private async Task<HashSet<int>> TabsInUseAsync(CancellationToken cancellationToken)
     {
         var ids = await db.GatedApps.Where(a => a.TabId != null).Select(a => a.TabId!.Value).ToHashSetAsync(cancellationToken);
-        var docks = await db.Settings.AsNoTracking().Where(s => s.Name == DockSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-        if (docks is not null && !canRead(DockSection, docks))
+        ids.UnionWith(await dockedTabs(db, cancellationToken));
+        if (await db.Settings.AsNoTracking().Where(s => s.Name == DockSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken) is { } docks && !canRead(DockSection, docks))
         {
-            return await db.Tabs.Select(tab => tab.Id).ToHashSetAsync(cancellationToken);
-        }
-
-        if (docks is null)
-        {
-            return ids;
-        }
-
-        // pairAgain: their app has to pair again after a repair.
-        foreach (var apps in new[] { ParseObject(docks)["apps"], ParseObject(docks)["pairAgain"] }.OfType<JsonObject>())
-        {
-            ids.UnionWith(apps.Select(a => int.TryParse(a.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0));
+            ids.UnionWith(await db.Tabs.Select(tab => tab.Id).ToListAsync(cancellationToken));
         }
 
         return ids;

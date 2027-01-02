@@ -66,7 +66,8 @@ still restore a backup from before. Until it's repaired:
 - No app can be docked or undocked. A tab that may have been docked opens in a docked tab's frame with nothing allowed.
 - A tab's app on the gate stays as it is, whatever is done with the tab. It only follows who sees the tab, and neither it nor the tab
   can be deleted. A tab in a frame with an app of its own there is paused, with a link to open it in a new window.
-- A trusted token needs an approval to delete a tab or change an app on the gate.
+- A trusted token needs an approval to delete a tab or change an app on the gate. After the repair that stays so for each tab whose app
+  has to pair again.
 
 To repair it, an Admin opens **Admin > Tabs** and chooses **Set it up again**. An app comes back by itself, with what you allowed it,
 when its own entry can be read whole, is there only once and is for the address its tab opens. Every other app has to pair again, and
@@ -98,7 +99,8 @@ Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
   same button in the tab itself and on the app's cards. Everybody else reads that an Admin has to connect it again.
 
 HomePort docks each app once: a second tab for an app that's already docked isn't offered **Docked**, and says which
-tab has it.
+tab has it. The first version with docking allowed two. Both stay docked with what an Admin allowed each of them, and the Tabs page
+names them so you can undock one.
 
 Neither app tells the other when it ends the pairing. After **Undock**, remove HomePort in the app too (in SHIP:
 **Settings, Docking**, then **Unpair**). When HomePort was removed in the app first, either pair again or undock the tab.

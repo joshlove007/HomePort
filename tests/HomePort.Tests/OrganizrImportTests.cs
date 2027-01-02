@@ -1861,6 +1861,9 @@ public sealed class OrganizrImportTests
     [Theory]
     [InlineData("""{"apps":{"3":{}}}""")]
     [InlineData("""{"apps":{},"pairAgain":{"3":{"name":"App","gated":false}}}""")]
+    [InlineData("""{"Apps":{},"PairAgain":{"3":{"name":"App","gated":false}}}""")]
+    [InlineData("""{"apps":{},"pairAgain":{"+3":{"name":"App","gated":false}}}""")]
+    [InlineData("""{"APPS":{"03":{}}}""")]
     public async Task An_imported_tab_the_gate_or_dock_uses_now_stays_as_it_is(string docks)
     {
         using var factory = new HomePortFactory();
