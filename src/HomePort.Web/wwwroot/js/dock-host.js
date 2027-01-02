@@ -976,14 +976,10 @@
     clearTimeout(s.noHello);
     clearTimeout(s.noLoad);
     const src = frame.getAttribute('src');
-    const blank = !src || src === 'about:blank';
-    // A hello ends the last page's dimming by itself, and its page may have opened a box before this, its own load. So only
-    // a page without one starts plain here. When the hello was the last page's after all, its dimming can stay on a page
-    // that never says hello, for those 5 minutes at most.
-    if (between === 0 || blank) {
-      forgetAsking(pane);
-    }
-    if (blank) {
+    // Every load ends the dimming (§8.2), also one without a hello, such as an error page. A box opened before its own
+    // page's load loses it too, until the page's next true.
+    forgetAsking(pane);
+    if (!src || src === 'about:blank') {
       s.welcomed = false;
       s.location = null;
       emit(pane, 'reset', {});

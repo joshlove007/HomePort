@@ -877,11 +877,6 @@ test('without a false it ends after 5 minutes, and only a new welcome or documen
   assert.equal(dimmed(), true);
   wait(ASKING_MS);
   host.runAfter(ASKING_MS);
-  // The load of the page that used them up, and then another page's.
-  host.load(surface);
-  say(false);
-  say(true);
-  assert.equal(dimmed(), false);
   host.load(surface);
   say(true);
   assert.equal(dimmed(), true);
@@ -906,15 +901,18 @@ test('opening and closing again and again gets no more than those 5 minutes', t 
   assert.equal(dimmed(), false);
 });
 
-test('a box stays dimmed whether its page has finished loading or not', t => {
+test('every load ends the dimming, also of a box opened before it, until the next true', t => {
   const { surface, host, welcome, say, dimmed } = asking(t);
   // hello, open, load
   say(true);
   host.load(surface);
+  assert.equal(dimmed(), false);
+  say(true);
   assert.equal(dimmed(), true);
-  // load, hello, open
+  // An error page, which never says hello.
   host.load(surface);
   assert.equal(dimmed(), false);
+  // load, hello, open
   welcome();
   say(true);
   assert.equal(dimmed(), true);
@@ -935,29 +933,6 @@ test('a card that loads again with a box open starts plain', t => {
   assert.equal(dimmed(), false);
   welcome();
   assert.equal(dimmed(), false);
-});
-
-test('a box opens dimmed after a page that said nothing, by a retry or by going on from it', t => {
-  const { surface, host, welcome, say, dimmed } = asking(t);
-  host.load(surface);
-  // A page without a hello, and HomePort tries again.
-  const loads = countLoads(surface);
-  host.load(surface);
-  host.runAfter(4000);
-  host.runAfter(5000);
-  assert.equal(loads(), 1);
-  welcome();
-  say(true);
-  host.load(surface);
-  assert.equal(dimmed(), true);
-
-  // A sign-in page without a hello, and from there to the app.
-  host.load(surface);
-  assert.equal(dimmed(), false);
-  welcome();
-  say(true);
-  host.load(surface);
-  assert.equal(dimmed(), true);
 });
 
 test('an emptied card is plain, also when its page had said hello', t => {
