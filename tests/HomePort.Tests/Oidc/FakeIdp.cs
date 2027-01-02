@@ -112,16 +112,19 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>
     /// From now on no discovery document is answered before this many were asked for. Who gives up on the first and asks the next
     /// one then gets all of them in the end, because giving up doesn't end a request: <see cref="DiscoveryApart"/> shows that.
+    /// With <paramref name="hold"/>, they aren't answered before that has ended either.
     /// </summary>
-    public void AnswerDiscoveryTogether(int requests) => _together = new(requests);
+    public void AnswerDiscoveryTogether(int requests, Task? hold = null) => _together = new(requests, hold ?? Task.CompletedTask);
 
     /// <summary>How long after the first of them the last one was asked for, or null when they weren't all.</summary>
     public TimeSpan? DiscoveryApart => _together is { All.Task.IsCompletedSuccessfully: true } together ? together.All.Task.Result : null;
 
     private Together? _together;
 
-    private sealed class Together(int requests)
+    private sealed class Together(int requests, Task hold)
     {
+        public Task Hold => hold;
+
         private readonly Lock _lock = new();
         private int _asked;
         private long _first;
@@ -217,6 +220,7 @@ internal sealed class FakeIdp : HttpMessageHandler
             if (_together is { } together)
             {
                 await together.AskedAsync(cancellationToken);
+                await together.Hold.WaitAsync(cancellationToken);
             }
 
             if (DiscoveryHangs)

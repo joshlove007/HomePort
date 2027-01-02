@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -312,9 +313,17 @@ public sealed class SecondStepNotNowTests : IDisposable
         await using var scope = _test.App.Services.CreateAsyncScope();
         var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
 
-        // Neither answers before both are asked.
-        _test.Idp.AnswerDiscoveryTogether(2);
-        await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        // Neither answers before both are asked, and not for half the limit: an offer that's there by then didn't wait for them.
+        // One that waits only comes without them once the limit is over, so how long it took tells that apart on a slow machine.
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _test.Idp.AnswerDiscoveryTogether(2, hold.Task);
+        var started = Stopwatch.GetTimestamp();
+        var offer = SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        await Task.WhenAny(offer, Task.Delay(StepUp.AskLimit / 2, Ct));
+        var early = offer.IsCompleted && Stopwatch.GetElapsedTime(started) < StepUp.AskLimit - TimeSpan.FromSeconds(0.5);
+        hold.SetResult();
+        await offer;
+        Assert.False(early, "The offer was there before any provider had answered and before the limit was over: it didn't wait for them.");
         AssertAskedTogether();
         Assert.Equal(2, _test.Idp.DiscoveryRequests);
 
