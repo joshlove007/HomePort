@@ -24,7 +24,7 @@ public sealed class DockUnreadableTests : IDisposable
     private static readonly string Broken = $$"""
         {"apps":{"1":{"origin":"https://one.example.com","grants":"theme","manifest":{{Manifest("One")}}},
         "2":{"origin":"https://two.example.com","grants":7,"surfaces":"admin.user","manifest":{{Manifest("Two")}}},
-        "3":{"origin":"https://three.example.com","gated":true,"manifest":{{Manifest("Three")}}},
+        "3":{{JsonSerializer.Serialize(new DockApp { Origin = "https://three.example.com", Gated = true, Manifest = JsonSerializer.Deserialize<string>(Manifest("Three"))! }, JsonSerializerOptions.Web)}},
         "4":null,"5":{"origin":"https://five.example.com","grants":"theme","manifest":"{}"} },"newer":1}
         """;
 
@@ -180,7 +180,7 @@ public sealed class DockUnreadableTests : IDisposable
         Assert.Null(await RepairAsync(admin));
         var apps = await AppsAsync();
         Assert.Empty(apps.Apps);
-        Assert.Equal("One", apps.PairAgain[1]);
+        Assert.Equal("One", apps.PairAgain[1].Name);
     }
 
     /// <summary>By the app's name, or the tab's and its address, before the repair and after it until an Admin paired them or leaves them.</summary>
@@ -190,16 +190,19 @@ public sealed class DockUnreadableTests : IDisposable
         var admin = await CallerAsync(GroupLevels.Admin);
         await TabsAsync("One", "Second", "Three", "Four");
         await SeedAsync();
-        const string Names = "Two (the tab Second), Three, the tab Four (https://four.example.com/).";
+        string[] names = ["Two (the tab Second)", "Three, paused and kept on the gate", "the tab Four (https://four.example.com/)"];
 
         var page = await PageAsync("/admin/tabs");
         Assert.Contains("brings back One with", page, StringComparison.Ordinal);
-        Assert.Contains("These have to pair with HomePort again: " + Names, Spaced(page), StringComparison.Ordinal);
+        Assert.Contains("These have to pair with HomePort again:", page, StringComparison.Ordinal);
+        Assert.Equal(names, Waiting(page));
 
         Assert.Null(await RepairAsync(admin));
         page = await PageAsync("/admin/tabs");
         Assert.DoesNotContain("hp-unreadable-tabs-dock", page, StringComparison.Ordinal);
-        Assert.Contains("These have to pair with HomePort again: " + Names, Spaced(page), StringComparison.Ordinal);
+        Assert.Contains("These have to pair with HomePort again:", page, StringComparison.Ordinal);
+        names[1] += " Undock";
+        Assert.Equal(names, Waiting(page));
 
         // One that's undocked, or whose tab goes, isn't named any more.
         Assert.Null(await InScopeAsync(services => DockConnect.UndockAsync(services, admin, 2, Ct)));
@@ -212,10 +215,15 @@ public sealed class DockUnreadableTests : IDisposable
         });
         Assert.Equal([3], (await AppsAsync()).PairAgain.Keys);
         var coAdmin = await CallerAsync(GroupLevels.CoAdmin);
-        Assert.Equal(403, (await InScopeAsync(services => DockConnect.LeaveUnpairedAsync(services, coAdmin, Ct)))?.Status);
-        Assert.Null(await InScopeAsync(services => DockConnect.LeaveUnpairedAsync(services, admin, Ct)));
-        Assert.Equal([1], (await AppsAsync()).Apps.Keys);
-        Assert.DoesNotContain("hp-pair-again", await PageAsync("/admin/tabs"), StringComparison.Ordinal);
+        Assert.Equal(403, (await InScopeAsync(services => DockConnect.LeaveUnpairedAsync(Confirmed.Call(services, coAdmin), [3], Ct)))?.Status);
+        // Three came through the gate, so it isn't the button's to leave.
+        Assert.Null(await InScopeAsync(services => DockConnect.LeaveUnpairedAsync(Confirmed.Call(services, admin), [1, 3], Ct)));
+        Assert.Equal([1, 3], (await AppsAsync()).Apps.Keys.Order());
+        page = await PageAsync("/admin/tabs");
+        Assert.Equal(["Three, paused and kept on the gate Undock"], Waiting(page));
+        Assert.DoesNotContain("Leave the rest", page, StringComparison.Ordinal);
+        // One is docked, and the one that waits isn't said to be.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, ">Docked<"));
     }
 
     /// <summary>Nobody can tell then, so it says that instead of naming an app.</summary>
@@ -228,11 +236,16 @@ public sealed class DockUnreadableTests : IDisposable
         var admin = await CallerAsync(GroupLevels.Admin);
         await TabsAsync("One", "Second");
         await StoreAsync(DockApps.Section, stored);
-        const string Words = "HomePort can't read which of these tabs were docked. The ones that were have to pair with HomePort again: the tab One (https://one.example.com/), the tab Second (https://second.example.com/).";
+        const string Words = "HomePort can't read which of these tabs were docked. The ones that were have to pair with HomePort again:";
+        string[] tabs = ["the tab One (https://one.example.com/)", "the tab Second (https://second.example.com/)"];
 
-        Assert.Contains(Words, Spaced(await PageAsync("/admin/tabs")), StringComparison.Ordinal);
+        var page = await PageAsync("/admin/tabs");
+        Assert.Contains(Words, page, StringComparison.Ordinal);
+        Assert.Equal(tabs, Waiting(page));
         Assert.Null(await RepairAsync(admin));
-        Assert.Contains(Words, Spaced(await PageAsync("/admin/tabs")), StringComparison.Ordinal);
+        page = await PageAsync("/admin/tabs");
+        Assert.Contains(Words, page, StringComparison.Ordinal);
+        Assert.Equal(tabs, Waiting(page));
     }
 
     /// <summary>The tab opens as an ordinary one with nothing of Dock's, and links to the app's pages and the front door go on finding it.</summary>
@@ -259,6 +272,8 @@ public sealed class DockUnreadableTests : IDisposable
             var page = await client.GetStringAsync(new Uri($"/tab/{name}?at=/people?id=7", UriKind.Relative), Ct);
             Assert.Contains($"src=\"{host}/people?id=7\"", page, StringComparison.Ordinal);
             Assert.Equal(repaired && name == "One", page.Contains($"data-dock-origin=\"{host}\"", StringComparison.Ordinal));
+            // A docked tab's frame with nothing allowed, never an ordinary tab's wider one.
+            Assert.Contains($"sandbox=\"{DockGrants.BaseSandbox}\"", page, StringComparison.Ordinal);
             Assert.DoesNotContain("evil.example", await client.GetStringAsync(new Uri($"/tab/{name}?at=//evil.example/", UriKind.Relative), Ct), StringComparison.Ordinal);
         }
 
@@ -317,7 +332,13 @@ public sealed class DockUnreadableTests : IDisposable
         return WebUtility.HtmlDecode(await client.GetStringAsync(new Uri(path, UriKind.Relative), Ct));
     }
 
-    private static string Spaced(string page) => string.Join(' ', page.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    // The list of those that have to pair again, as it reads.
+    private static List<string> Waiting(string page)
+    {
+        var start = page.IndexOf("<ul", page.IndexOf("have to pair with HomePort again:", StringComparison.Ordinal), StringComparison.Ordinal);
+        return [.. System.Text.RegularExpressions.Regex.Matches(page[start..page.IndexOf("</ul>", start, StringComparison.Ordinal)], "<li.*?</li>", System.Text.RegularExpressions.RegexOptions.Singleline)
+            .Select(item => string.Join(' ', System.Text.RegularExpressions.Regex.Replace(item.Value, "<svg.*?</svg>|<[^>]*>", " ", System.Text.RegularExpressions.RegexOptions.Singleline).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace(" ,", ",", StringComparison.Ordinal))];
+    }
 
     private async Task<CurrentUser> CallerAsync(int group)
     {

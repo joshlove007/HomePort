@@ -774,6 +774,11 @@ internal static partial class GateAdmin
             return null;
         }
 
+        if (app.TabId is not null && (await Dock.DockApps.LoadAsync(new SettingsStore(db, time), CancellationToken.None)).Damaged)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, Dock.DockApps.GateStays);
+        }
+
         await GateHeaderRules.DropSecretsAsync(db, app.HeaderRules, []);
         db.GatedApps.Remove(app);
         await db.GateHandshakeCodes.Where(c => c.AppId == id).ExecuteDeleteAsync();

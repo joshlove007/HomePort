@@ -82,6 +82,16 @@ public sealed class DockApp
     public bool LastCheckLeftOut { get; set; }
 }
 
+/// <summary>A tab whose app has to pair again (<see cref="DockApps.PairAgain"/>).</summary>
+public sealed class DockPairAgain
+{
+    /// <summary>The app's own name, empty when that can't be read.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>It was docked through the gate.</summary>
+    public bool Gated { get; set; }
+}
+
 /// <summary>
 /// The docked tabs, by tab id, in the settings section <see cref="Section"/> (a handful of apps, so no table of their
 /// own). An entry only counts while its tab exists and still opens the entry's origin; every change drops entries whose
@@ -93,16 +103,22 @@ public sealed class DockApps : ReadableWhenDamaged
 {
     public const string Section = "tabs.dock";
 
+    /// <summary>Why a tab's app on the gate isn't changed or deleted now: the tab may be docked through it.</summary>
+    internal const string GateStays = "The saved docked apps can't be read, and this tab may be docked through its app on the gate. That stays as it is until an Admin sets docking up again on the Tabs page.";
+
+    /// <summary>The same once they can be read, for a tab whose app has to pair again.</summary>
+    internal const string GateWaits = "This tab was docked through its app on the gate, which has to pair with HomePort again. Its app on the gate stays as it is until then. Pair it again or undock it on the Tabs page first.";
+
     /// <summary>Why nothing can be docked or undocked now.</summary>
     internal const string CantBeRead = "The saved docked apps can't be read, so nothing is docked and this can't be changed. An Admin can repair that on the Tabs page.";
 
     public Dictionary<int, DockApp> Apps { get; set; } = [];
 
     /// <summary>
-    /// Tabs whose app has to pair again, since what it had couldn't be read (or came through the gate), with the app's name, empty when
-    /// that couldn't be read either. Only for saying so: nothing is granted by it.
+    /// Tabs whose app has to pair again, since what it had couldn't be read or came through the gate. Nothing is granted by it: it
+    /// only says so to Admins, keeps the tab where it is, and keeps one from the gate there. Never for the app itself.
     /// </summary>
-    public Dictionary<int, string> PairAgain { get; set; } = [];
+    public Dictionary<int, DockPairAgain> PairAgain { get; set; } = [];
 
     /// <summary>Nobody could tell which tabs were docked, so <see cref="PairAgain"/> has every one that opens in a frame.</summary>
     public bool PairAgainUnsure { get; set; }
@@ -110,93 +126,229 @@ public sealed class DockApps : ReadableWhenDamaged
     // Whether every entry says which tab it's for, while they can't all be read.
     private bool _tabsKnown;
 
+    // Apps that don't say whether they came through the gate.
+    private readonly HashSet<int> _gateUnknown = [];
+
     /// <summary>While they can't be read: nobody can tell which tabs were docked.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool TabsUnknown => Damaged && !_tabsKnown;
 
-    protected override bool IsWhole(JsonElement stored) => Has(stored, nameof(Apps));
+    // What DockApp got in which release, oldest first. Every save writes all of them for every app, so an entry has those of the release
+    // that wrote it and all older ones.
+    internal static readonly string[][] Releases =
+    [
+        [
+            nameof(DockApp.Origin), nameof(DockApp.Grants), nameof(DockApp.Permissions), nameof(DockApp.Sandbox), nameof(DockApp.ManifestBase), nameof(DockApp.Manifest),
+            nameof(DockApp.ManifestFetched), nameof(DockApp.Paired), nameof(DockApp.PairedBy), nameof(DockApp.Manual), nameof(DockApp.WeakerIsolationAccepted),
+            nameof(DockApp.LastCheck), nameof(DockApp.LastCheckAllowed),
+        ],
+        [nameof(DockApp.Surfaces)],
+        [nameof(DockApp.Gated), nameof(DockApp.GatedPaused), nameof(DockApp.GatedChanged)],
+        [nameof(DockApp.SectionIcons)],
+        [nameof(DockApp.LastCheckLeftOut)],
+        [nameof(DockApp.HeldLinks), nameof(DockApp.ShownLinks)],
+    ];
+
+    protected override bool IsWhole(JsonElement stored)
+    {
+        if (!Has(stored, nameof(Apps)) || new[] { nameof(Apps), nameof(PairAgain), nameof(PairAgainUnsure) }.Any(name => All(stored, name).Count() > 1))
+        {
+            return false;
+        }
+
+        // A tab that's there twice, 1 and 01 too, or an app with a part missing: nobody can tell what was allowed.
+        return new[] { Last(stored, nameof(Apps)), Last(stored, nameof(PairAgain)) }.OfType<JsonElement>().All(HasEachTabOnce) &&
+            SettingsJson.Fields(Last(stored, nameof(Apps))!.Value).All(app => HasItsParts(app.Value));
+    }
+
+    private static bool HasEachTabOnce(JsonElement tabs)
+    {
+        var ids = SettingsJson.Fields(tabs).Select(tab => TabId(tab.Name)).ToList();
+        return ids.Distinct().Count() == ids.Count;
+    }
+
+    // Nothing twice, and no older part missing next to a newer one.
+    private static bool HasItsParts(JsonElement app)
+    {
+        var names = SettingsJson.Fields(app).Select(field => field.Name).OfType<string>().ToList();
+        var there = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var newest = Array.FindLastIndex(Releases, release => release.Any(there.Contains));
+        return there.Count == names.Count && (newest < 1 || Releases.Take(newest + 1).All(release => release.All(there.Contains)));
+    }
+
+    // As reading them does.
+    private static int? TabId(string? key) => int.TryParse(key, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var id) ? id : null;
 
     protected override void KeepEntries(JsonElement stored)
     {
-        var fields = stored.EnumerateObject().Where(field => field.Name.Equals(nameof(Apps), StringComparison.OrdinalIgnoreCase)).ToList();
-        _tabsKnown = fields.Count == 1 && fields[0].Value.ValueKind == JsonValueKind.Object;
+        // Of a list that's there twice only the last one counts, whatever it is: an earlier one was never in use.
+        var lists = All(stored, nameof(Apps)).ToList();
+        _tabsKnown = lists is [{ ValueKind: JsonValueKind.Object }] && !IsLost(JsonNamingPolicy.CamelCase.ConvertName(nameof(PairAgain))) &&
+            All(stored, nameof(PairAgain)).ToList() is [] or [{ ValueKind: JsonValueKind.Object }];
         Apps.Clear();
-        foreach (var entry in fields.Where(field => field.Value.ValueKind == JsonValueKind.Object).SelectMany(field => field.Value.EnumerateObject()))
+        if (lists.LastOrDefault() is not { ValueKind: JsonValueKind.Object } last)
         {
-            if (!int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
-            {
-                _tabsKnown = false;
-                continue;
-            }
+            return;
+        }
 
-            // Whole ones only: an app with a part missing could come back with other rights than an Admin gave it.
-            if (entry.Value.ValueKind == JsonValueKind.Object && SettingsStore.LostFields(entry.Value.GetRawText(), typeof(DockApp)) is { Count: 0 } &&
-                entry.Value.Deserialize<DockApp>(JsonSerializerOptions.Web) is { Origin.Length: > 0 } app && DockManifest.FromSnapshot(app.Manifest, app.Origin) is { } manifest)
+        var earlier = lists.SkipLast(1).Where(list => list.ValueKind == JsonValueKind.Object).SelectMany(SettingsJson.Fields).Select(entry => TabId(entry.Name)).ToHashSet();
+        var entries = SettingsJson.Fields(last).Select(entry => (Id: TabId(entry.Name), entry.Value, entry.Readable)).ToList();
+        _tabsKnown &= entries.TrueForAll(entry => entry.Id is not null);
+        var origins = entries.Select(entry => TextOf(entry.Value, nameof(DockApp.Origin))).OfType<string>().ToLookup(origin => origin, StringComparer.OrdinalIgnoreCase);
+        foreach (var same in entries.Where(entry => entry.Id is not null).GroupBy(entry => entry.Id!.Value))
+        {
+            var (id, entry) = (same.Key, same.Last().Value);
+            // Whole ones only, each tab and each app once: otherwise an app could come back with other rights than an Admin gave it.
+            if (same.Count() == 1 && !earlier.Contains(id) && same.Single().Readable && entry.ValueKind == JsonValueKind.Object && HasItsParts(entry) &&
+                SettingsStore.LostFields(entry.GetRawText(), typeof(DockApp)) is { Count: 0 } &&
+                entry.Deserialize<DockApp>(JsonSerializerOptions.Web) is { Origin.Length: > 0 } app && origins[app.Origin].Count() == 1 &&
+                DockManifest.FromSnapshot(app.Manifest, app.Origin) is { } manifest && (app.Gated || !PairAgain.ContainsKey(id)))
             {
                 Apps[id] = app;
                 if (app.Gated)
                 {
                     // Nobody noted meanwhile whether the gate stopped or started serving it (DockGate.RecordRoutesAsync).
                     (app.GatedChanged, app.GatedPaused) = (true, true);
-                    PairAgain[id] = manifest.Name;
+                    PairAgain[id] = new() { Name = manifest.Name, Gated = true };
                 }
+
+                continue;
             }
-            else
+
+            var gated = same.SelectMany(twin => All(twin.Value, nameof(DockApp.Gated))).ToList();
+            var before = PairAgain.GetValueOrDefault(id);
+            PairAgain[id] = new()
             {
-                Apps.Remove(id);
-                PairAgain[id] = NameIn(entry.Value) ?? string.Empty;
+                Name = NameIn(entry) ?? before?.Name ?? string.Empty,
+                Gated = before?.Gated == true || gated.Exists(value => value.ValueKind == JsonValueKind.True),
+            };
+            if (gated.Count == 0 || gated.Exists(value => value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
+            {
+                _gateUnknown.Add(id);
             }
         }
     }
 
+    private static IEnumerable<JsonElement> All(JsonElement settings, string property) => settings.ValueKind != JsonValueKind.Object ? []
+        : SettingsJson.Fields(settings).Where(field => property.Equals(field.Name, StringComparison.OrdinalIgnoreCase)).Select(field => field.Value);
+
+    private static JsonElement? Last(JsonElement settings, string property) => All(settings, property).Select(value => (JsonElement?)value).LastOrDefault();
+
+    private static string? TextOf(JsonElement settings, string property) =>
+        Last(settings, property) is { ValueKind: JsonValueKind.String } text && !SettingsJson.HasBrokenText(text) ? text.GetString() : null;
+
     // The app's own name in what's left of its entry.
     private static string? NameIn(JsonElement entry)
     {
-        if (entry.ValueKind != JsonValueKind.Object)
+        if (TextOf(entry, nameof(DockApp.Manifest)) is not { } manifest)
         {
             return null;
         }
 
         try
         {
-            var manifest = entry.EnumerateObject().Where(field => field.Name.Equals(nameof(DockApp.Manifest), StringComparison.OrdinalIgnoreCase) && field.Value.ValueKind == JsonValueKind.String)
-                .Select(field => field.Value.GetString()).FirstOrDefault();
-            using var read = manifest is null ? null : SettingsJson.Open(manifest);
-            return read?.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
-                ? DockRules.Text(name.GetString(), 40) : null;
+            using var read = SettingsJson.Open(manifest);
+            return TextOf(read.RootElement, "name") is { } name ? DockRules.Text(name, 40) : null;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (JsonException)
         {
             return null;
         }
     }
 
-    /// <summary>For the repair: says it only of tabs that are still there and open in a frame, and of all of those when nobody can tell.</summary>
-    internal async Task SettleAsync(HomePortDb db, CancellationToken cancellationToken)
+    /// <summary>
+    /// The docked apps, and in <see cref="PairAgain"/> also a tab in a frame that has an app of its own on the gate while its entry is for
+    /// another address. Not for saving: <see cref="UpdateAsync"/> reads its own.
+    /// </summary>
+    internal static async Task<DockApps> LoadAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
     {
-        var frames = await db.Tabs.Where(tab => tab.Type == Data.TabType.Iframe).Select(tab => tab.Id).ToListAsync(cancellationToken);
-        PairAgain = PairAgain.Where(entry => frames.Contains(entry.Key)).ToDictionary();
-        if (TabsUnknown)
+        var apps = await LoadAsync(settings, cancellationToken);
+        if (apps.Apps.Count > 0)
         {
-            PairAgainUnsure = true;
-            foreach (var id in frames.Where(id => !Apps.ContainsKey(id)))
+            var ids = apps.Apps.Keys.ToList();
+            var tabs = await db.Tabs.AsNoTracking().Where(tab => ids.Contains(tab.Id) && tab.Type == Data.TabType.Iframe && db.GatedApps.Any(app => app.TabId == tab.Id)).ToListAsync(cancellationToken);
+            foreach (var tab in tabs.Where(tab => !Applies(tab, apps.Apps[tab.Id])))
             {
-                PairAgain.TryAdd(id, string.Empty);
+                apps.PairAgain[tab.Id] = new() { Gated = true };
             }
         }
+
+        return apps;
+    }
+
+    /// <summary>The docked apps, and while they can't be read, what's left of them for saying what happens to each tab.</summary>
+    internal static async Task<DockApps> LeftAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
+    {
+        var apps = await LoadAsync(db, settings, cancellationToken);
+        if (!apps.Damaged)
+        {
+            return apps;
+        }
+
+        var left = await settings.GetToRepairAsync<DockApps>(Section, cancellationToken);
+        await left.SettleAsync(db, cancellationToken);
+        return left;
+    }
+
+    /// <summary>
+    /// Goes by the tabs and the gate for what the stored ones don't say: every tab in a frame may have been docked when nobody can
+    /// tell, and one in a frame with an app of its own on the gate was docked through it, since nothing else makes one.
+    /// </summary>
+    internal async Task SettleAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var tabs = await db.Tabs.AsNoTracking().ToListAsync(cancellationToken);
+        var gate = await db.GatedApps.AsNoTracking().Select(app => new { app.TabId, app.Host, app.PathPrefix }).ToListAsync(cancellationToken);
+        var own = gate.Where(app => app.TabId is not null).Select(app => app.TabId!.Value).ToHashSet();
+        var hosts = gate.Where(app => app.PathPrefix is null).Select(app => app.Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        PairAgain = PairAgain.Where(entry => tabs.Exists(tab => tab.Id == entry.Key)).ToDictionary();
+        foreach (var tab in tabs)
+        {
+            var frame = tab.Type == Data.TabType.Iframe;
+            if (frame && Apps.TryGetValue(tab.Id, out var other) && !Applies(tab, other))
+            {
+                // It's for another address, so nobody can tell what this tab had.
+                Apps.Remove(tab.Id);
+                PairAgain[tab.Id] = new() { Gated = other.Gated };
+            }
+
+            if (TabsUnknown && frame && !Apps.ContainsKey(tab.Id))
+            {
+                PairAgain.TryAdd(tab.Id, new());
+            }
+
+            if (frame && own.Contains(tab.Id) && Apps.GetValueOrDefault(tab.Id) is not { Gated: true })
+            {
+                PairAgain.TryAdd(tab.Id, new() { Name = Apps.Remove(tab.Id, out var app) ? DockManifest.FromSnapshot(app.Manifest, app.Origin)?.Name ?? string.Empty : string.Empty });
+            }
+
+            if (PairAgain.TryGetValue(tab.Id, out var again))
+            {
+                again.Gated |= own.Contains(tab.Id) || (_gateUnknown.Contains(tab.Id) && Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var address) &&
+                    hosts.Contains(Gate.GateSettings.NormalizeHostName(address.HostName())));
+            }
+        }
+
+        PairAgainUnsure = (PairAgainUnsure || TabsUnknown) && PairAgain.Values.Any(app => !app.Gated);
     }
 
     /// <summary>Who has to pair again, by the app's name, or the tab's and its address when that can't be read.</summary>
-    internal List<string> ToPairAgain(IEnumerable<Data.Tab> tabs) =>
-        [.. tabs.Where(tab => tab.Type == Data.TabType.Iframe && (PairAgain.ContainsKey(tab.Id) || (TabsUnknown && !Apps.ContainsKey(tab.Id))))
-            .Select(tab => PairAgain.GetValueOrDefault(tab.Id) is { Length: > 0 } name ? name.Equals(tab.Name, StringComparison.OrdinalIgnoreCase) ? name : $"{name} (the tab {tab.Name})" : $"the tab {tab.Name} ({tab.Url})")];
+    internal List<(int TabId, string Name, bool Gated)> ToPairAgain(IEnumerable<Data.Tab> tabs) =>
+        [.. tabs.Where(tab => PairAgain.TryGetValue(tab.Id, out var app) && (app.Gated || tab.Type == Data.TabType.Iframe)).Select(tab => (tab.Id,
+            PairAgain[tab.Id].Name is { Length: > 0 } name ? name.Equals(tab.Name, StringComparison.OrdinalIgnoreCase) ? name : $"{name} (the tab {tab.Name})" : $"the tab {tab.Name} ({tab.Url})",
+            PairAgain[tab.Id].Gated))];
 
     /// <summary>
-    /// Was docked, or may have been, as far as anybody can tell now: then it stays where docked tabs are and links to the app's pages
-    /// (<c>?at=</c>) go on working. It's shown as an ordinary tab, with nothing granted.
+    /// Was docked, or may have been, as far as anybody can tell now (<see cref="LeftAsync"/>): then it stays where docked tabs are and
+    /// links to the app's pages (<c>?at=</c>) go on working, with nothing granted.
     /// </summary>
     internal bool WasDocked(Data.Tab tab) => tab.Type == Data.TabType.Iframe && tab.Url?.Contains('{', StringComparison.Ordinal) == false &&
-        (PairAgain.ContainsKey(tab.Id) || (Damaged && (TabsUnknown || (Apps.GetValueOrDefault(tab.Id) is { } app && Applies(tab, app)))));
+        (PairAgain.ContainsKey(tab.Id) || (Damaged && Apps.GetValueOrDefault(tab.Id) is { } app && Applies(tab, app)));
+
+    /// <summary>
+    /// Was docked through the gate, however it opens now. Its app stays there, and it isn't shown in a frame, until it's paired again or
+    /// an Admin undocks it.
+    /// </summary>
+    internal bool WasGated(int tabId) => PairAgain.GetValueOrDefault(tabId) is { Gated: true };
 
     public static Task<DockApps> LoadAsync(SettingsStore settings, CancellationToken cancellationToken) =>
         settings.GetAsync<DockApps>(Section, cancellationToken);
@@ -278,7 +430,7 @@ public sealed class DockApps : ReadableWhenDamaged
         var existing = await db.Tabs.Where(t => ids.Contains(t.Id)).Select(t => t.Id).ToListAsync(cancellationToken);
         var over = ids.Where(id => !existing.Contains(id) || Apps.GetValueOrDefault(id) is { GatedChanged: false }).ToList();
         over.ForEach(id => PairAgain.Remove(id));
-        PairAgainUnsure &= PairAgain.Count > 0;
+        PairAgainUnsure &= PairAgain.Values.Any(app => !app.Gated);
         return over.Count > 0;
     }
 

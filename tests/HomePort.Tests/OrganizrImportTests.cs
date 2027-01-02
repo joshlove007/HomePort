@@ -1857,8 +1857,11 @@ public sealed class OrganizrImportTests
         await factory.UpdateAsync(async db => Assert.Equal("https://app.portal.example.test", (await db.Tabs.SingleAsync(t => t.Id == 3, Cancel)).Url));
     }
 
-    [Fact]
-    public async Task An_imported_tab_the_gate_or_dock_uses_now_stays_as_it_is()
+    /// <summary>Also one whose app has to pair again after a repair.</summary>
+    [Theory]
+    [InlineData("""{"apps":{"3":{}}}""")]
+    [InlineData("""{"apps":{},"pairAgain":{"3":{"name":"App","gated":false}}}""")]
+    public async Task An_imported_tab_the_gate_or_dock_uses_now_stays_as_it_is(string docks)
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
@@ -1868,7 +1871,7 @@ public sealed class OrganizrImportTests
             (await db.Tabs.SingleAsync(t => t.Id == 2, Cancel)).Url = "https://plex.portal.example.test";
             (await db.Tabs.SingleAsync(t => t.Id == 3, Cancel)).Url = "https://app.portal.example.test";
             db.GatedApps.Add(new GatedApp { Host = "plex.portal.example.test", BackendUrl = "http://192.0.2.1", TabId = 2 });
-            db.Settings.Add(new SettingsSection { Name = "tabs.dock", Json = """{"apps":{"3":{}}}""", Updated = DateTime.UtcNow });
+            db.Settings.Add(new SettingsSection { Name = "tabs.dock", Json = docks, Updated = DateTime.UtcNow });
             await db.SaveChangesAsync(Cancel);
         });
 

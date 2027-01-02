@@ -39,6 +39,8 @@ internal sealed record DockGateFixes(Uri App, string Name, IReadOnlyList<DockGat
 internal static class DockGate
 {
     public const string Changed = "Whether HomePort's gate serves this app changed. Pair it again before docking it; you can open it in a new window meanwhile.";
+    public const string SetUpAgain = "An admin has to set this up again. You can open it in a new window meanwhile.";
+    public const string PairAgain = "HomePort's gate serves this app, and it has to pair with HomePort again before it's shown here. An Admin does that on the Tabs page; you can open it in a new window meanwhile.";
     public const string Paused = "HomePort couldn't verify that its gate is in the public path. Docking is paused; open the app in a new window until the proof passes again.";
 
     /// <summary>The active gated pairing for a gate host, including its tab for the framed sign-in return.</summary>

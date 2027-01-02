@@ -60,19 +60,25 @@ pairing page but already allows HomePort, **<App> already allows HomePort** does
 
 ## When the docked apps can't be read
 
-After an edit of the database by hand, say. HomePort then docks nothing: the tabs stay and open like any other, and what's stored
-stays as it is, so you can still restore a backup from before. Until it's repaired no app can be docked or undocked, a gated app keeps
-its place on the gate, and a trusted token needs an approval to delete a tab or change an app on the gate.
+After an edit of the database by hand, say. HomePort then docks nothing. The tabs stay, and what's stored stays as it is, so you can
+still restore a backup from before. Until it's repaired:
 
-To repair it, an Admin opens **Admin > Tabs** and chooses **Set it up again**. The page names the apps that come back: those whose
-own entry can be read whole, with what you allowed them. It also names the ones that have to pair again: every other app, which has
-nothing granted until you do, and each one that was docked through the gate, since HomePort couldn't keep track of the gate meanwhile.
-When an app's name can't be read, it's the tab's name and address. Pairing again is the same as the first time: the app's own
+- No app can be docked or undocked. A tab that may have been docked opens in a docked tab's frame with nothing allowed.
+- A tab's app on the gate stays as it is, whatever is done with the tab. It only follows who sees the tab, and neither it nor the tab
+  can be deleted. A tab in a frame with an app of its own there is paused, with a link to open it in a new window.
+- A trusted token needs an approval to delete a tab or change an app on the gate.
+
+To repair it, an Admin opens **Admin > Tabs** and chooses **Set it up again**. An app comes back by itself, with what you allowed it,
+when its own entry can be read whole, is there only once and is for the address its tab opens. Every other app has to pair again, and
+so does each one that was docked through the gate, since HomePort couldn't keep track of the gate meanwhile. The page lists them all,
+by the tab's name and address when the app's own name can't be read. Pairing again is the same as the first time: the app's own
 approval, then HomePort's check that the app lets it show its pages.
 
-Until then the app's tab is an ordinary one, or paused when the app came through the gate. It keeps its place, on the front door too, and links to a page of the app
-(`/tab/SHIP?at=/people`) go on working; search, sections, cards and badges come back with the pairing. The page goes on naming the
-apps that still have to pair, until you've paired them or choose **Leave the rest as ordinary tabs**.
+Until then the app is allowed nothing. Its tab keeps its place, on the front door too, and links to a page of the app
+(`/tab/SHIP?at=/people`) go on working; search, sections, cards and badges come back with the pairing. **Leave the rest as ordinary
+tabs** stops the page from naming those you don't want to dock. It never includes an app that came through the gate: its tab stays
+paused and its app stays on the gate until you pair it again, or choose **Undock** next to it. An undocked one is an ordinary tab, and
+its app leaves the gate the next time the tab is saved without an address there.
 
 ## Later
 

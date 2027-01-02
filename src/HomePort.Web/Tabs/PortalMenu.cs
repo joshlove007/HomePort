@@ -124,8 +124,8 @@ internal sealed partial class PortalMenu
         }
     }
 
-    /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane: a docked tab's own (protocol §13.4), or its preset's.</summary>
-    public FramePolicy FrameFor(MenuTab tab) => DockFor(tab)?.Frame ?? FramePolicy.For(tab.Tab, Settings);
+    /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane: a docked tab's own (protocol §13.4), the least of those while its app has to pair again, or its preset's.</summary>
+    public FramePolicy FrameFor(MenuTab tab) => DockFor(tab)?.Frame ?? (WereDocked.Contains(tab.Tab.Id) ? Dock.DockedTab.Nothing : FramePolicy.For(tab.Tab, Settings));
 
     /// <summary>The caller turned off searching inside docked apps (Account › Preferences).</summary>
     public bool NoAppSearch { get; init; }
@@ -135,6 +135,14 @@ internal sealed partial class PortalMenu
 
     /// <summary>Tabs whose app has to pair again, or can't be told now (<see cref="Dock.DockApps.WasDocked"/>).</summary>
     public IReadOnlySet<int> WereDocked { get; private init; } = new HashSet<int>();
+
+    /// <summary>Tabs that were docked through the gate (<see cref="Dock.DockApps.WasGated"/>).</summary>
+    public IReadOnlySet<int> WereGated { get; private init; } = new HashSet<int>();
+
+    /// <summary>Why the tab isn't shown in its frame now, for a docked app or one that was docked through the gate.</summary>
+    public string? PauseFor(MenuTab tab) => WereGated.Contains(tab.Tab.Id) && tab.Kind == TabKind.Iframe
+        ? Caller.Meets(GroupLevels.Admin) ? Dock.DockGate.PairAgain : Dock.DockGate.SetUpAgain
+        : DockFor(tab)?.Pause;
 
     private readonly Dictionary<int, Dock.DockedTab?> _docked = [];
 
@@ -208,10 +216,11 @@ internal sealed partial class PortalMenu
         var categories = await db.Categories.AsNoTracking().ToListAsync(cancellationToken);
 
         var variables = TabUrlContext.For(http, user, groupName);
-        var docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken);
+        var docks = await Dock.DockApps.LoadAsync(db, settingsStore, cancellationToken);
 
-        var leftDocks = docks.Damaged ? await settingsStore.GetToRepairAsync<Dock.DockApps>(Dock.DockApps.Section, cancellationToken) : docks;
+        var leftDocks = docks.Damaged ? await Dock.DockApps.LeftAsync(db, settingsStore, cancellationToken) : docks;
         var wereDocked = tabs.Where(leftDocks.WasDocked).Select(tab => tab.Id).ToHashSet();
+        var wereGated = tabs.Select(tab => tab.Id).Where(leftDocks.WasGated).ToHashSet();
 
         var publicUrl = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().PublicUrl;
 
@@ -287,6 +296,7 @@ internal sealed partial class PortalMenu
             Settings = settings,
             Docks = docks,
             WereDocked = wereDocked,
+            WereGated = wereGated,
             NoAppSearch = user is not null && (await settingsStore.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(user.Id), cancellationToken)).NoAppSearch,
             Navigation = navigation,
             Tabs = visible,

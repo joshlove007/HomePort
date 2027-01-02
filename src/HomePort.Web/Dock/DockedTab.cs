@@ -31,9 +31,14 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
     /// The pane's <c>sandbox</c> (the base set plus the approved extras, never top navigation), <c>allow</c> (the
     /// granted features, then <c>'none'</c> for every restricted one) and <c>referrerpolicy</c> (none).
     /// </summary>
-    public FramePolicy Frame => new(
-        DockRules.Join([.. DockRules.Tokens(DockGrants.BaseSandbox), .. DockGrants.Known(DockRules.Tokens(App.Sandbox), DockGrants.Sandbox)]),
-        string.Join("; ", DockGrants.Known(DockRules.Tokens(App.Permissions), DockGrants.Permissions)),
+    public FramePolicy Frame => FrameWith(App);
+
+    /// <summary>The same with nothing approved.</summary>
+    public static FramePolicy Nothing { get; } = FrameWith(new DockApp());
+
+    private static FramePolicy FrameWith(DockApp app) => new(
+        DockRules.Join([.. DockRules.Tokens(DockGrants.BaseSandbox), .. DockGrants.Known(DockRules.Tokens(app.Sandbox), DockGrants.Sandbox)]),
+        string.Join("; ", DockGrants.Known(DockRules.Tokens(app.Permissions), DockGrants.Permissions)),
         "no-referrer");
 
     /// <summary>The search limits dock-host.js enforces: at most 20 results and 1,500 ms whatever the manifest says.</summary>

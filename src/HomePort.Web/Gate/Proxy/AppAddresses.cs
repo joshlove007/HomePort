@@ -386,12 +386,22 @@ internal static class AppAddresses
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request,
         Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, string? via = null)
     {
-        if (tab.Id != 0 && tab.Type == TabType.Iframe)
+        if (tab.Id != 0)
         {
-            var docks = await Dock.DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
-            // While that can't be read, any tab with an app may be docked through the gate. Its app stays as it is, and only follows who sees the tab.
-            if ((docks.Damaged && await db.GatedApps.AnyAsync(app => app.TabId == tab.Id)) ||
-                (docks.Apps.GetValueOrDefault(tab.Id) is { Gated: true } dock && Dock.DockApps.Applies(tab, dock)))
+            var docks = await Dock.DockApps.LoadAsync(db, services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+            // The gate decides, not what's left of the docked apps: while they can't be read any tab with an app may be docked through it,
+            // and afterwards those that have to pair again were. However the tab opens now, its app stays as it is and only follows who sees the tab.
+            if ((docks.Damaged || docks.WasGated(tab.Id)) && await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(app => app.TabId == tab.Id) is { } own)
+            {
+                if (tab.Type != TabType.Iframe && !KeepsApp(await PlanAsync(db, services, tab, request), request, own))
+                {
+                    return (null, new AdminError(StatusCodes.Status409Conflict, docks.Damaged ? Dock.DockApps.GateStays : Dock.DockApps.GateWaits));
+                }
+
+                return IsAdmin(caller) || PointsAt(tab.Url, own) ? await SyncGatedAsync(db, caller, time, tab, via) : (null, OnlyAdmins);
+            }
+
+            if (docks.Apps.GetValueOrDefault(tab.Id) is { Gated: true } dock && Dock.DockApps.Applies(tab, dock))
             {
                 return await SyncGatedAsync(db, caller, time, tab, via);
             }
@@ -434,8 +444,7 @@ internal static class AppAddresses
         {
             // A co-admin can still save a tab whose app needs nothing new; anything for the gate needs an Admin. That
             // includes the tab's address, which is the app's (flipping "Opens" back and forth unlocks it in the editor).
-            return plan.Existing is { } same && plan.Backend == same.BackendUrl && same.MinGroupId == GroupFor(tab) && PointsAt(tab.Url, same) &&
-                   !plan.Moves && !ChangesBar(request, same) && !ChangesSignIn(request, same) && (!request.AllowLocalBackend || same.AllowLocalBackend)
+            return plan.Existing is { } same && same.MinGroupId == GroupFor(tab) && PointsAt(tab.Url, same) && KeepsApp(plan, request, same)
                 ? (null, null)
                 : (null, plan.Existing is null ? null : OnlyAdmins);
         }
@@ -584,6 +593,11 @@ internal static class AppAddresses
         return (new AppAddressOutcome(created ? "Created" : "Updated", plan.Address, row.PathPrefix is not null, notes) { AppId = row.Id }, null);
     }
 
+    // Saving asks for nothing new from the gate.
+    private static bool KeepsApp(AppAddressPlan plan, AppAddressRequest request, GatedApp app) =>
+        plan.Wanted && plan.Backend == app.BackendUrl && !plan.Moves && !ChangesBar(request, app) && !ChangesSignIn(request, app) &&
+        (!request.AllowLocalBackend || app.AllowLocalBackend);
+
     /// <summary>Gated docking keeps a tab-owned gate and its public address, but still follows changes to who may open the tab.</summary>
     internal static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncGatedAsync(HomePortDb db, CurrentUser caller, TimeProvider time, Tab tab, string? via = null)
     {
@@ -645,6 +659,11 @@ internal static class AppAddresses
         if (!IsAdmin(caller))
         {
             return (false, new AdminError(StatusCodes.Status403Forbidden, "This tab has an app address on the gate, so only an Admin can delete it."));
+        }
+
+        if ((await Dock.DockApps.LoadAsync(new SettingsStore(db, time), CancellationToken.None)).Damaged)
+        {
+            return (false, new AdminError(StatusCodes.Status409Conflict, Dock.DockApps.GateStays));
         }
 
         foreach (var app in apps)

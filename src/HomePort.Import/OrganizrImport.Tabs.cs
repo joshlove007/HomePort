@@ -270,7 +270,13 @@ public sealed partial class OrganizrImport
             return await db.Tabs.Select(tab => tab.Id).ToHashSetAsync(cancellationToken);
         }
 
-        if (docks is not null && ParseObject(docks)["apps"] is JsonObject apps)
+        if (docks is null)
+        {
+            return ids;
+        }
+
+        // pairAgain: their app has to pair again after a repair.
+        foreach (var apps in new[] { ParseObject(docks)["apps"], ParseObject(docks)["pairAgain"] }.OfType<JsonObject>())
         {
             ids.UnionWith(apps.Select(a => int.TryParse(a.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0));
         }

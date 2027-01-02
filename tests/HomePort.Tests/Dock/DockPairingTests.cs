@@ -420,7 +420,7 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Null(await WaitsAsync());
 
         Task<string?> WaitsAsync() => InScopeAsync(async services =>
-            (await DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct)).PairAgain.GetValueOrDefault(tab.Id));
+            (await DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct)).PairAgain.GetValueOrDefault(tab.Id)?.Name);
     }
 
     [Fact]

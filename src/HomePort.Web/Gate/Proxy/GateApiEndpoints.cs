@@ -698,16 +698,19 @@ internal static class GateApiEndpoints
         var store = new SettingsStore(call.Db, call.Time);
         var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
         var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
-        var docks = await Dock.DockApps.LoadAsync(store, cancellationToken);
-        if (docks.Damaged)
+        var docks = await Dock.DockApps.LoadAsync(call.Db, store, cancellationToken);
+        if (docks.Damaged || (saved?.TabId is { } tabId && docks.PairAgain.ContainsKey(tabId)))
         {
-            // Any of them may be docked.
+            // Any of them may be docked, or this one was and has to pair again.
             return true;
         }
 
         var docked = docks.Apps.Values
             .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.HostName()) : null)
             .ToHashSet();
+        var waiting = docks.PairAgain.Keys.ToList();
+        docked.UnionWith((await call.Db.Tabs.AsNoTracking().Where(t => waiting.Contains(t.Id)).Select(t => t.Url).ToListAsync(cancellationToken))
+            .Select(url => Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var address) ? GateSettings.NormalizeHostName(address.HostName()) : null));
         // A tab whose address has variables could send a viewer's values ({komga} is a session cookie) to this app.
         var templates = (await call.Db.Tabs.AsNoTracking().Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken))
             .SelectMany(tab => new[] { tab.Url, tab.LocalUrl })

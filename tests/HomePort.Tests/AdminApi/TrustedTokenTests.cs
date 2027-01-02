@@ -247,6 +247,18 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             // What a pairing has nothing to do with is its own as before.
             using var renamed = await SendAsync(HttpMethod.Patch, $"/tabs/{tabId}", token, $$"""{ "name": "{{name}}-2" }""");
             Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+
+            // After a repair the same counts for one that has to pair again, and for its app on the gate.
+            await Factory.UpdateAsync(async db =>
+            {
+                db.GatedApps.Add(new GatedApp { Host = app, BackendUrl = "http://192.168.0.28/", TabId = tabId, Owner = ItemOwner.Rigging });
+                await db.SaveChangesAsync(Cancel);
+            });
+            await StoreAsync("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":true}}}""".Replace("ID", $"{tabId}", StringComparison.Ordinal));
+            using var repointed = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(app, """ "mode": "open" """));
+            using var widened = await SendAsync(HttpMethod.Patch, $"/tabs/{tabId}", token, """{ "group": "Guest" }""");
+            using var gone = await SendAsync(HttpMethod.Delete, $"/tabs/{tabId}", token);
+            Assert.Equal(["auth.high-risk", "auth.high-risk", "auth.high-risk"], [await CodeAsync(repointed), await CodeAsync(widened), await CodeAsync(gone)]);
         }
         finally
         {
