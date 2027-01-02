@@ -244,6 +244,29 @@ internal static partial class LogbookSources
         return null;
     }
 
+    /// <summary>HomePort's own note that a source ended its registration itself.</summary>
+    public const string DisconnectedType = "io.homeport.logbook.source.disconnected.v1";
+
+    /// <summary>The audit entry its security alert is made from (<see cref="SecurityAlerts.AuditAlerts"/>).</summary>
+    public const string DisconnectedAction = "logbook.source.disconnect";
+
+    /// <summary>
+    /// A token is revoking itself: when it belongs to an approved source, adds a Logbook warning and the audit entry that
+    /// raises the alert, for the caller to save with the revocation. A source an Admin already revoked, or never approved,
+    /// wasn't connected any more or yet.
+    /// </summary>
+    public static async Task NoteDisconnectedAsync(AdminCall call, int tokenId, DateTime now, CancellationToken cancellationToken)
+    {
+        if (await call.Db.LogbookSources.FirstOrDefaultAsync(s => s.TokenId == tokenId && s.State == LogbookSourceState.Approved, cancellationToken) is not { } source)
+        {
+            return;
+        }
+
+        call.Db.LogbookEntries.Add(LogbookRotation.Note(source.Source, DisconnectedType, "warning", now,
+            new { note = LogbookNotifier.AppName(source.Kind) + " disconnected itself" }));
+        AdminAudit.Add(call, DisconnectedAction, Describe(source));
+    }
+
     /// <summary>An Admin sets how long a source may go unheard before the warning.</summary>
     public static async Task<AdminError?> SetSilenceAsync(IServiceProvider services, CurrentUser caller, int minutes,
         Func<CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)

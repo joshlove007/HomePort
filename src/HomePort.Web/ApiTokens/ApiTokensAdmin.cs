@@ -725,6 +725,11 @@ internal static class ApiTokensAdmin
         {
             row.Revoked = now;
             AdminAudit.Add(call, "apitoken.revoke", AdminAudit.Describe("API token", row.Id, row.Name) + (call.IsToken ? ", by itself" : string.Empty));
+            if (call.IsToken)
+            {
+                await Logbook.LogbookSources.NoteDisconnectedAsync(call, row.Id, now, cancellationToken);
+            }
+
             await call.Db.SaveChangesAsync(cancellationToken);
         }
 

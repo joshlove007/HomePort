@@ -2789,6 +2789,29 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.True(await SecurityAlertStatus.LastDeliveredAsync(db, channel, new HashSet<Guid>(), Ct));
     }
 
+    [Fact]
+    public async Task A_Logbook_source_that_disconnected_itself_is_always_alerted()
+    {
+        // Its app's alerts are off, and it isn't one of them.
+        await UseSettingsAsync(s => s.AlertsFromRigging = false);
+        await ScanAsync();
+        var install = Guid.NewGuid().ToString("N");
+        for (var i = 1; i <= 2; i++)
+        {
+            await AuditAsync(HomePort.Web.Logbook.LogbookSources.DisconnectedAction, $"Logbook source {i} 'rigging://{install}'", null);
+        }
+
+        var alerts = (await ScanAsync()).Where(a => a.Title == "Rigging disconnected itself").ToList();
+
+        // Paired again and disconnected again is a second one, never held back as a repeat.
+        Assert.Equal(2, alerts.Count);
+        Assert.All(alerts, a =>
+        {
+            Assert.Equal((SecurityEvent.RiggingAlert, true, true), (a.Event, a.Always, a.Privileged));
+            Assert.StartsWith($"Rigging ({install[..8]}) ended its own connection", a.Text, StringComparison.Ordinal);
+        });
+    }
+
     private Task<IReadOnlyList<SecurityAlert>> ScanAsync() => Watcher.ScanAsync(Ct);
 
     // Delivers one alert with a sender of its own, so no other test's deliveries share its workers, and waits until every
