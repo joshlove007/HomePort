@@ -1,4 +1,4 @@
-/* Admin > Access > Agent plans. Colours are MudBlazor's palette and the shared --hp-* status tokens, so both themes work. */
+/* Admin > Access > Agent plans, and the Logbook. Colours are MudBlazor's palette and the shared --hp-* status tokens, so both themes work. */
 
 .hp-plan-card {
   padding: 16px;
@@ -25,6 +25,7 @@
 .hp-plan-facts dd {
   margin: 0;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .hp-plan-reason {
@@ -44,6 +45,9 @@
   font-size: .8125rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  /* One that wraps is a closed box on each line. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .hp-plan-untrusted-block {
@@ -56,6 +60,32 @@
   font-size: .8125rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A Logbook entry in a sentence, and its data behind a toggle. */
+.hp-logbook-sentence {
+  margin: 0 0 16px;
+  max-width: 48rem;
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+/* A type is one long word, which would make the list wider than a phone. */
+.hp-logbook-type {
+  overflow-wrap: anywhere;
+}
+
+.hp-logbook-raw > summary {
+  width: fit-content;
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hp-logbook-raw > summary:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
 }
 
 .hp-plan-chip {
@@ -196,6 +226,10 @@
 }
 
 @media (max-width: 600px) {
+  .hp-logbook-address {
+    overflow-wrap: anywhere;
+  }
+
   .hp-plan-facts {
     grid-template-columns: 1fr;
   }

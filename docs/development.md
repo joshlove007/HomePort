@@ -573,7 +573,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). The same class keeps one dialog of each kind open at a time, so a double-click or a held Enter never stacks them: show dialogs through `IDialogService`, and give an editor `EditorParameters` with the id of what it edits. A question asked twice gets its yes once; only "Confirm it's you" and "Discard unsaved changes?" give everybody who asked the same answer. A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
@@ -1577,10 +1577,12 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
-in small batches and leaves an `audit.prune` entry. It, the Logbook's and the chat's first ask `Hosting/CleanUpGuard.cs`, so
+in small batches and leaves an `audit.prune` entry. It and the other jobs that delete by age (the Logbook,
+the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/CleanUpGuard.cs`, so
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
 when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
-nothing for another 24 hours, with a line in the log. A new job that deletes by age asks it too.
+nothing for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
+evening a week, say) cleans up at its next start, with ages counted from the start before. A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
@@ -1659,7 +1661,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. Alerts no switch turns off (`Always`) have 50 more places of their own, 20 of them only for urgent ones, so a full queue doesn't keep them out of any channel's line. What doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. Alerts no switch turns off (`Always`), protection off and backup restores have 50 more places of their own, 20 of them only for urgent ones, and new admins have 20 that nothing else takes, so a full queue doesn't keep them out of any channel's line. An app made public has none of its own: one import can make any number of them. What doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never

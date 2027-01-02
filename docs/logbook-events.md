@@ -970,8 +970,10 @@ each side; that is the accepted cost.
   revoking the source cuts it off at once.
 - **The token alone, or the key alone**, gives no accepted event and no rotation: both are needed.
 - **A stolen token** can revoke itself ([5.8](#58-revoking-its-own-token)), which disconnects the source. HomePort's
-  admins hear of it: that alert ignores the kind's alerts switch, the deduplication and the hourly limits, so it can't be
-  hidden behind other alerts. It can't be repeated to flood them either, since each one takes a source an Admin approved.
+  admins hear of it: that alert isn't held back by the kind's alerts switch, the deduplication or the hourly limits, and
+  it has places of its own in HomePort's alert queue, so a flood of other events from the source can't hide it. The
+  exception is a full queue: when those places and the rest are all taken, it's only counted in the queue's "held back"
+  summary. It can't be repeated to flood admins either, since each one takes a source an Admin approved.
 - **`delivered`** lets a source stop HomePort's notifications for its own events. A compromised sender gains nothing
   by it that it couldn't get by not sending them at all, and the events still show in HomePort.
 - **`critical`** can't be buried: a sender's admin can't raise ordinary alerts until the limit or the deduplication

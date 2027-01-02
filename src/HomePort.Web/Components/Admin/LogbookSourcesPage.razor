@@ -37,9 +37,17 @@ else
                 <MudLink Href="@($"{LogbookSources.SourcesPath}/{context.Id}")">@LogbookSourcePage.Shown(context)</MudLink>
                 <div class="mud-text-secondary">@context.Kind · <code>@context.Source[(context.Kind.Length + 3)..][..8]</code></div>
             </MudTd>
-            <MudTd DataLabel="Address">@context.SourceUrl</MudTd>
+            <MudTd DataLabel="Address"><span class="hp-logbook-address">@context.SourceUrl</span></MudTd>
             <MudTd DataLabel="Token">@(context.Token?.Name ?? "Cleared")</MudTd>
-            <MudTd DataLabel="Status"><LogbookSourceStatus Source="context" Now="_now" /></MudTd>
+            <MudTd DataLabel="Status">
+                <div>
+                    <LogbookSourceStatus Source="context" Now="_now" />
+                    @if (context.LastHeard is { } heard && LogbookSources.IsLive(context, _now))
+                    {
+                        <div class="mud-text-secondary">Last heard <LocalTime Value="heard" />@(context.Queued > 0 ? LogbookSourcePage.QueuedWords(context.Queued) : null)</div>
+                    }
+                </div>
+            </MudTd>
         </RowTemplate>
     </MudTable>
 }
@@ -57,6 +65,7 @@ else
     </MudStack>
 }
 </BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plans.css"]" />
 </ChildContent>
 </AdminPageShell>
 

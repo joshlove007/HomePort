@@ -1,3 +1,5 @@
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using OwnWaters.UI.Theme;
 using Microsoft.AspNetCore.Components;
@@ -200,6 +202,195 @@ public sealed class UnsavedDialogsTests
         Assert.All(options, line => Assert.Contains("CloseOnNavigation = true", line, StringComparison.Ordinal));
     }
 
+    /// <summary>A double-click or a held Enter: the clicks come one after the other, each before the window covers the button.</summary>
+    [Fact]
+    public async Task The_same_editor_opens_once_however_often_its_asked_for()
+    {
+        var lab = new Lab();
+        var first = await lab.EditAsync<UserDialog>("Edit robin", 2);
+        for (var i = 0; i < 7; i++)
+        {
+            Assert.True((await (await lab.EditAsync<UserDialog>("Edit robin", 2)).Result)!.Canceled);
+        }
+
+        Assert.Same(first, Assert.Single(lab.Questions));
+        Assert.False(first.Result.IsCompleted);
+
+        // Once it's closed, the next click opens it again.
+        first.Close();
+        await lab.EditAsync<UserDialog>("Edit robin", 2);
+        Assert.Equal(2, lab.Questions.Count);
+    }
+
+    /// <summary>Also when both have the same title, such as "Reset password" or two bookmarks with one name.</summary>
+    [Theory]
+    [InlineData(false, "Edit alex")]
+    [InlineData(true, "Edit alex")]
+    [InlineData(false, "Edit robin")]
+    [InlineData(true, "Edit robin")]
+    public async Task Of_two_people_the_last_one_clicked_stays_unless_the_first_has_edits(bool edited, string title)
+    {
+        var lab = new Lab();
+        var robin = await lab.EditAsync<PasswordDialog>("Edit robin", 2);
+        robin.InjectDialog(new Editor { HasUnsavedEdits = edited });
+
+        var alex = await lab.EditAsync<PasswordDialog>(title, 3);
+
+        Assert.Equal(!edited, robin.Result.IsCompleted);
+        Assert.Equal(edited, alex.Result.IsCompleted);
+        Assert.Equal(edited ? 1 : 2, lab.Questions.Count);
+    }
+
+    /// <summary>Otherwise a yes would count for each time it was asked.</summary>
+    [Fact]
+    public async Task A_question_asked_again_counts_as_cancelled_and_the_first_still_gets_its_answer()
+    {
+        var lab = new Lab();
+        var first = UserConfirmDialog.AskAsync(lab.Dialogs, new("Delete robin", "Delete robin?", "Delete"));
+
+        Assert.False(await UserConfirmDialog.AskAsync(lab.Dialogs, new("Delete robin", "Delete robin?", "Delete")));
+        Assert.False(await UserConfirmDialog.AskAsync(lab.Dialogs, new("Delete alex", "Delete alex?", "Delete")));
+        Assert.False(first.IsCompleted);
+
+        Assert.Single(lab.Questions).Close(DialogResult.Ok(true));
+        Assert.True(await first);
+    }
+
+    [Fact]
+    public async Task The_same_message_box_opens_once_and_another_question_still_comes()
+    {
+        var lab = new Lab();
+        var first = lab.Dialogs.ShowMessageBoxAsync("Discard changes", "Close without saving?", yesText: "Discard");
+
+        Assert.Null(await lab.Dialogs.ShowMessageBoxAsync("Discard changes", "Close without saving?", yesText: "Discard"));
+        Assert.Single(lab.Questions);
+        _ = lab.Dialogs.ShowMessageBoxAsync("Install the plugin?", "It restarts.", yesText: "Install");
+        Assert.Equal(2, lab.Questions.Count);
+
+        lab.Questions[0].Close(DialogResult.Ok(true));
+        Assert.True(await first);
+    }
+
+    [Fact]
+    public async Task A_question_over_an_editor_still_opens()
+    {
+        var lab = new Lab();
+        var editor = await lab.ShowAsync<UserDialog>("Edit robin");
+
+        var answer = UserConfirmDialog.AskAsync(lab.Dialogs, new("Give admin rights?", "Sure?", "Confirm"));
+
+        Assert.Equal(2, lab.Questions.Count);
+        Assert.False(answer.IsCompleted);
+        Assert.False(editor.Result.IsCompleted);
+    }
+
+    [Fact]
+    public async Task What_was_open_on_another_page_keeps_nothing_closed()
+    {
+        var lab = new Lab();
+        await lab.ShowAsync<NameIconDialog>("Add category");
+
+        lab.Navigation.NavigateTo("/admin/groups");
+        await lab.ShowAsync<NameIconDialog>("Add category");
+
+        Assert.Equal(2, lab.Questions.Count);
+    }
+
+    /// <summary>Two switches flipped in a row: one box, and each change then goes on by itself.</summary>
+    [Fact]
+    public async Task Two_changes_that_ask_who_you_are_share_one_box()
+    {
+        var lab = new Lab();
+        var confirmed = false;
+        var tries = 0;
+        Task<AdminError?> Change() => ConfirmBox.RunAsync(lab.Dialogs, () =>
+        {
+            tries++;
+            return Task.FromResult(confirmed ? null : new AdminError(401, "Confirm it's you.") { Ask = new(ConfirmGroup.SignIn, ConfirmNeed.Any) });
+        });
+
+        var (one, two) = (Change(), Change());
+        var box = Assert.Single(lab.Questions);
+        confirmed = true;
+        box.Close(DialogResult.Ok(true));
+
+        Assert.Null(await one);
+        Assert.Null(await two);
+        Assert.Equal(4, tries);
+        Assert.Single(lab.Questions);
+    }
+
+    /// <summary>
+    /// Two clicks on a link are two navigations, and the second one ends the first: only its answer still leads anywhere. The
+    /// question came with the first.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_link_clicked_twice_on_a_page_with_changes_asks_once_and_Discard_goes_there(bool discard)
+    {
+        var lab = new Lab();
+        await using var services = new ServiceCollection().AddLogging().AddMudServices()
+            .AddSingleton<IJSRuntime, NoBrowser>().AddSingleton<NavigationManager>(lab.Navigation).AddSingleton(lab.Dialogs).BuildServiceProvider();
+        using var renderer = new AdminFormsTests.LiveRenderer(services);
+        await renderer.RenderAsync<UnsavedChangesBar>(new Dictionary<string, object?> { [nameof(UnsavedChangesBar.OtherUnsaved)] = true });
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var (one, two) = (lab.Navigation.ClickAsync("/admin"), lab.Navigation.ClickAsync("/admin"));
+            var question = Assert.Single(lab.Questions);
+            Assert.False(two.IsCompleted);
+            question.Close(discard ? DialogResult.Ok(true) : DialogResult.Cancel());
+
+            Assert.False(await one.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+            Assert.Equal(discard, await two.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+            Assert.EndsWith(discard ? "/admin" : "/admin/tabs", lab.Navigation.Uri, StringComparison.Ordinal);
+        });
+    }
+
+    /// <summary>Escape and a link in the same dialog, both before the question covers it.</summary>
+    [Fact]
+    public async Task Closing_an_editor_and_a_link_in_it_share_the_question()
+    {
+        var lab = new Lab();
+        var held = new Editor { HasUnsavedEdits = true };
+        var editor = lab.Open(held);
+        Assert.False(editor.Dismiss(DialogResult.Cancel()));
+
+        var left = UnsavedDialogs.MayLeaveAsync(lab.Dialogs, held, new LocationChangingContext { TargetLocation = "/admin/tabs?edit=7", IsNavigationIntercepted = true });
+        Assert.Single(lab.Questions).Close(DialogResult.Ok(true));
+
+        Assert.True(await left);
+        Assert.True(editor.Result.IsCompleted);
+    }
+
+    [Fact]
+    public async Task An_editor_that_couldnt_open_doesnt_keep_the_next_one_closed()
+    {
+        var lab = new Lab { Broken = new InvalidOperationException("No room") };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => lab.EditAsync<UserDialog>("Edit robin", 2));
+        Assert.Empty(lab.Questions);
+
+        lab.Broken = null;
+        var again = await lab.EditAsync<UserDialog>("Edit robin", 2);
+        Assert.Same(again, Assert.Single(lab.Questions));
+        Assert.False(again.Result.IsCompleted);
+    }
+
+    /// <summary>The save goes on when its window makes way: it was already asked for, and it says by itself how it went.</summary>
+    [Fact]
+    public async Task A_save_that_ends_after_its_editor_closed_leaves_the_next_one_open()
+    {
+        var lab = new Lab();
+        var robin = await lab.EditAsync<UserDialog>("Edit robin", 2);
+        var alex = await lab.EditAsync<UserDialog>("Edit alex", 3);
+
+        robin.Close(DialogResult.Ok(true));
+
+        Assert.False(alex.Result.IsCompleted);
+        Assert.True((await (await lab.EditAsync<UserDialog>("Edit alex", 3)).Result)!.Canceled);
+        Assert.Equal(2, lab.Questions.Count);
+    }
+
     private sealed class NoBrowser : IJSRuntime
     {
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => default;
@@ -252,6 +443,11 @@ public sealed class UnsavedDialogsTests
             _dialogs = new UnsavedDialogs(Navigation);
             _dialogs.DialogInstanceAddedAsync += question =>
             {
+                if (Broken is { } broken)
+                {
+                    throw broken;
+                }
+
                 Questions.Add(question);
                 question.RenderCompleteTaskCompletionSource.TrySetResult(true);
                 return Task.CompletedTask;
@@ -264,6 +460,15 @@ public sealed class UnsavedDialogsTests
         public IDialogService Dialogs => _dialogs;
 
         public List<IDialogReference> Questions { get; } = [];
+
+        public Task<IDialogReference> ShowAsync<T>(string title)
+            where T : IComponent => Dialogs.ShowAsync<T>(title, new DialogParameters(), new DialogOptions());
+
+        public Task<IDialogReference> EditAsync<T>(string title, int? id)
+            where T : IComponent, IUnsavedEdits => Dialogs.ShowAsync<T>(title, new EditorParameters<T>(id), new DialogOptions());
+
+        /// <summary>Stands in for a provider that can't show anything.</summary>
+        public Exception? Broken { get; set; }
 
         public IDialogReference Open(object dialog)
         {
@@ -283,6 +488,22 @@ public sealed class UnsavedDialogsTests
         {
             NavigateTo(uri);
             NotifyLocationChanged(isInterceptedLink: true);
+        }
+
+        protected override void SetNavigationLockState(bool value)
+        {
+        }
+
+        /// <summary>As a browser's click on a link, which the page may stop; true when it led there.</summary>
+        public async Task<bool> ClickAsync(string uri)
+        {
+            if (!await NotifyLocationChangingAsync(ToAbsoluteUri(uri).ToString(), null, isNavigationIntercepted: true))
+            {
+                return false;
+            }
+
+            Go(uri);
+            return true;
         }
     }
 }
