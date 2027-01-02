@@ -1591,7 +1591,10 @@ when the clock went more than two days further or less than HomePort was running
 gaps together and measured from where the clock was furthest back or ahead (so a step back doesn't hide later steps ahead), or nothing was known yet, nothing until HomePort has run for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
 evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
 at the first look after a start: when the clock jumps by more than two days in all while HomePort runs, or the server slept, it waits
-again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed. A new job that deletes by age asks it too.
+again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed.
+A clock that stays wrong for the whole 24 hours is believed afterwards. Entries written while the clock was far behind keep
+that date, so they go early once it's right again. A server that always restarts within its first hour never cleans up.
+A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its

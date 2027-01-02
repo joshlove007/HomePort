@@ -1288,14 +1288,50 @@ test('the status line says what the page says while the app signs in again', () 
   host.runAfter(1000);
   assert.equal(surface.said.textContent, 'Signing you in again');
 
-  // Signed in: the next page has the card.
+  // A second page for signing in, and then the one with the card: nothing new to say.
   host.receive(surfaceHello(), from);
-  assert.equal(surface.said.textContent, 'Getting your password');
+  host.receive(resize(25), from);
+  host.runAfter(80);
+  host.receive(surfaceHello(), from);
   host.receive(resize(25), from);
   host.receive(resize(300), from);
   host.runAfter(80);
-  same(surface.said.writes.filter(Boolean), ['Signing you in again', 'Getting your password', 'Signing you in again']);
+  same(surface.said.writes.filter(Boolean), ['Signing you in again']);
   assert.equal(surface.said.textContent, '');
+});
+
+test('the status line only changes to signing in once the card stays small', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.receive(surfaceHello(), from);
+  host.runAfter(1000);
+  host.receive(resize(25), from);
+  host.receive(surfaceHello(), from);
+  host.runAfter(80);
+  same(surface.said.writes.filter(Boolean), ['Getting your password']);
+
+  host.receive(resize(25), from);
+  host.runAfter(80);
+  same(surface.said.writes.filter(Boolean), ['Getting your password', 'Signing you in again']);
+  assert.equal(surface.dataset.small, '');
+
+  // The card that comes straight after its first small height takes the place of the words as they are.
+  const next = new FakeSurface('account.security');
+  next.waitsFor = 'Getting your password';
+  next.frame.src = `${APP}/card`;
+  const other = page(next);
+  other.appear();
+  other.receive(surfaceHello(), { source: next.frame.contentWindow });
+  other.runAfter(1000);
+  other.receive(resize(25), { source: next.frame.contentWindow });
+  other.receive(resize(300), { source: next.frame.contentWindow });
+  other.runAfter(80);
+  same(next.said.writes.filter(Boolean), ['Getting your password']);
+  assert.equal(next.said.textContent, '');
 });
 
 test('the words are said again when they come back after no answer, and read on the page until then', () => {
@@ -1353,10 +1389,31 @@ test('a drawn card that loads again says what it waits for, unless it is there w
   same(surface.said.writes.filter(Boolean), ['Getting your password']);
   host.receive(surfaceHello(), from);
   host.receive(resize(25), from);
+  host.runAfter(80);
   assert.equal(surface.said.textContent, 'Signing you in again');
   draw();
   assert.equal(surface.said.textContent, '');
   assert.ok(!surface.hidesLines);
+});
+
+test('a short card that loads again is not taken for signing in', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.load(surface);
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runAfter(4500);
+  assert.equal(surface.dataset.drawn, '');
+
+  host.load(surface);
+  host.load(surface);
+  assert.equal(surface.dataset.state, 'pending');
+  host.runAfter(1000);
+  same(surface.said.writes.filter(Boolean), ['Getting your password']);
 });
 
 test('a card loaded in advance says what it waits for once its window is open', () => {
