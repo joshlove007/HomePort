@@ -901,6 +901,98 @@ public sealed partial class ShipConnectTests
         Assert.Equal(listed is null, held.Unknown?.Contains("“Owners”", StringComparison.Ordinal) ?? false);
     }
 
+    /// <summary>C29 §6: a repair brings back the secret, never a decision, for exactly the saved SHIP and client.</summary>
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("same, names unknown", true)]
+    [InlineData("same, no people", true)]
+    [InlineData("rebuilt", true)]
+    [InlineData("held", false)]
+    [InlineData("another client", false)]
+    [InlineData("client in other letters", false)]
+    [InlineData("another address", false)]
+    [InlineData("worked", false)]
+    public async Task A_repair_brings_back_what_counted_and_says_so(string what, bool counts)
+    {
+        if (what != "same, names unknown")
+        {
+            SaysNames();
+        }
+
+        await BrokenAsync(s => (s.UpdateGroupsOnLogin, s.GroupMappings) = (true, new() { ["Crew"] = GroupLevels.Admin, ["Family"] = GroupLevels.PowerUser }), p =>
+        {
+            p.HeldGroups = what == "held" ? ["Crew"] : [];
+            (p.ClientId, p.DiscoveryUrl, p.Enabled) = (what switch
+            {
+                "another client" => "older-client",
+                "client in other letters" => FakeIdp.ClientId.ToUpperInvariant(),
+                _ => FakeIdp.ClientId,
+            }, what == "another address" ? string.Empty : p.DiscoveryUrl, what != "another address");
+        });
+        _ship.Change = answer =>
+        {
+            var client = (Dictionary<string, object?>)answer["client"]!;
+            (client["id"], client["secret"]) = (FakeIdp.ClientId, FakeIdp.ClientSecret);
+        };
+        var admin = await SignInAsync();
+        if (what == "worked")
+        {
+            // Connected for the people, with a secret that works: nothing stopped counting, so nothing counts "again".
+            await using var scope = _app.App.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(OidcPresets.Ship), FakeIdp.ClientSecret, Ct);
+            _app.Ship.Instead = request => request.RequestUri!.AbsolutePath.Contains("token", StringComparison.Ordinal)
+                ? FakeShipFeed.Json(new { error = "invalid_scope" }, HttpStatusCode.BadRequest) : null;
+        }
+
+        _ship.During = () =>
+        {
+            if (what == "rebuilt")
+            {
+                // The same address and client, and other people in the group: only SHIP itself can say that.
+                _app.Ship.Items.Clear();
+                _app.Ship.Group("Crew", [_app.Ship.Person("eve")]);
+            }
+            else if (what == "same, no people")
+            {
+                _app.Ship.Instead = _ => FakeShipFeed.Json(new { error = "insufficient_scope" }, HttpStatusCode.Forbidden);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var url = what == "worked"
+            ? (await Connect.StartAsync(admin.User, Current, new(FakeShip.Origin, true, true, true, ReplacesSignIn: true), Confirmed.Passed, Ct)).Url!
+            : await StartAsync(admin);
+        var attempt = await FinishAsync(admin, _ship.Allow(url));
+
+        Assert.True(attempt[ConnectPart.SignIn].State == ConnectState.Done, attempt[ConnectPart.SignIn].Message);
+        var held = (await ProviderAsync()).HeldGroups!;
+        var mapping = attempt.CountAgain?.SingleOrDefault();
+        Assert.Equal((counts, counts || what == "worked"), (mapping is { Group: "Crew", Level: GroupLevels.Admin, Updates: true }, held.Count == 0));
+        var audit = await _app.WithDbAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Action == OidcAdminActions.AdminGroupsAction && a.Detail!.Contains("count")).Select(a => a.Detail!).ToListAsync(Ct));
+        var html = await admin.Browser.GetStringAsync(new Uri(ShipConnect.PagePath + "?attempt=" + attempt.Id, UriKind.Relative), Ct);
+        Assert.Equal(counts, html.Contains("These group mappings count again", StringComparison.Ordinal));
+        if (!counts)
+        {
+            Assert.DoesNotContain(audit, a => a.Contains("again", StringComparison.Ordinal));
+            return;
+        }
+
+        Assert.Contains(audit, a => a.Contains("\"Crew\"", StringComparison.Ordinal) || a.Contains("again: Crew (level Admin)", StringComparison.Ordinal));
+        if (what is "same" or "rebuilt")
+        {
+            string[] names = what == "same" ? ["anna", "ben"] : ["eve"];
+            Assert.Equal(names, mapping!.People!.Values.Order(StringComparer.Ordinal));
+            Assert.Contains(audit, a => names.All(name => a.Contains(name, StringComparison.Ordinal)));
+            Assert.Contains($"{string.Join(", ", names)}. Whoever is in it becomes Admin", html, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(mapping!.People);
+            Assert.Contains("know who is in this group", html, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Docking_by_another_admin_meanwhile_counts_as_done()
     {

@@ -256,8 +256,12 @@ internal static partial class OidcAccounts
     }
 
     // Every level a sign-in saves goes through here, inside the write lock: a mapping held since the provider answered doesn't count.
-    private static async Task<MappedLevel> HoldingAsync(HomePortDb db, string providerId, MappedLevel mapped, CancellationToken cancellationToken) =>
-        mapped.Holding((await new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken)).Holds);
+    private static async Task<MappedLevel> HoldingAsync(HomePortDb db, string providerId, MappedLevel mapped, CancellationToken cancellationToken)
+    {
+        var store = new SettingsStore(db, TimeProvider.System);
+        var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken);
+        return mapped.Holding(provider.Holds, provider.MappingTable(await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken)));
+    }
 
     private static async Task<User?> FindOrLinkLockedAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, MappedLevel mappedGroup, bool updateGroups, bool linkAdmins,
