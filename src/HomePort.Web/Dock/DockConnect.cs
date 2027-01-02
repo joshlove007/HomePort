@@ -86,8 +86,9 @@ internal static class DockConnect
     /// Starts pairing (protocol §10.2): checks the tab as it would be saved, stores the pairing with a fresh
     /// <c>state</c>, and returns the app's approval page to open at the top level.
     /// </summary>
+    /// <param name="extra">Gets the <c>state</c> and says what else to ask for in the same start (<see cref="Connect.ShipConnect"/>).</param>
     public static async Task<(string? Url, string? Error)> StartAsync(IServiceProvider services, CurrentUser caller, Uri host, DockManifest manifest, DockRequest request,
-        Tab draft, Confirmation confirmation, CancellationToken cancellationToken)
+        Tab draft, Confirmation confirmation, CancellationToken cancellationToken, Func<string, IReadOnlyList<(string Name, string Value)>>? extra = null)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -153,7 +154,7 @@ internal static class DockConnect
         var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy);
         Audit(services, admin, "tab.dock.start", $"Started pairing tab {copy.Name} with {manifest.Origin}: {DockRules.Join(request.Capabilities)}");
         await db.SaveChangesAsync(cancellationToken);
-        return (DockPairing.PairingUrl(host, manifest, request, state), null);
+        return (DockPairing.PairingUrl(host, manifest, request, state, extra?.Invoke(state)), null);
     }
 
     /// <summary>

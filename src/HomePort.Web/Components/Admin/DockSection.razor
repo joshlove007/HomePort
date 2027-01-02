@@ -1,10 +1,12 @@
 @using HomePort.Web.Admin
+@using HomePort.Web.Connect
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
 @using HomePort.Web.Tabs
 @inject IServiceScopeFactory Scopes
 @inject NavigationManager Navigation
 @inject HomePortOptions Options
+@inject ShipExchange Exchange
 @inject IDialogService Dialogs
 @inject TimeProvider Time
 @inject HomePort.Web.Gate.Proxy.GateConfig Gate
@@ -142,6 +144,13 @@
                     <div class="mud-text-secondary">For automation: @string.Join(", ", new[] { agent.Mcp is { } mcp ? $"MCP at {mcp}" : null, agent.OpenApi is { } api ? $"OpenAPI at {api}" : null }.OfType<string>())</div>
                 }
             </div>
+            @if (_connects && !_reapproving && _dock is null)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2" data-hp-connect-offer="">
+                    <div>This SHIP can set up its tab, signing in and people together: one approval here and one in SHIP, with nothing to copy.</div>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Class="mt-2" Href="@($"{ShipConnect.PagePath}?address={Uri.EscapeDataString(manifest.Origin)}")">Connect SHIP</MudButton>
+                </MudAlert>
+            }
             @if (_reapproving)
             {
                 <p class="mt-2 mb-0">Tick what @manifest.Name may do from now on. Pairing again opens its own page for its admin, and the tab keeps what it has now until that's done.</p>
@@ -506,6 +515,9 @@
     private bool _acceptCookies;
     private bool _gatedAcknowledged;
     private DockGateInfo? _gate;
+
+    // It's a SHIP that said it can be connected in one go (C29): then that's offered first.
+    private bool _connects;
     private string? _gatePause;
     private string? _hostProblem;
 
@@ -817,6 +829,13 @@
             }
 
             await AdoptAsync(scope.ServiceProvider, manifest, address);
+            _connects = manifest.Id == ShipConnect.ShipAppId && manifest.PairingPath is not null && _site == DockSite.Same && _gate is not { Gated: true } && _hostProblem is null &&
+                await Exchange.IsSupportedAsync(manifest.Origin, superseded);
+            if (superseded.IsCancellationRequested)
+            {
+                return;
+            }
+
             if (_failed && !_undocked)
             {
                 // About an earlier look or address.

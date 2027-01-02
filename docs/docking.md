@@ -30,6 +30,10 @@ Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-D
 
 You need to be an Admin in HomePort, and an admin in the app.
 
+A SHIP that can set up its tab, signing in and people together says so once HomePort found it, and **Connect SHIP** does
+all three with one approval in each app ([how](sso.md#connect-ship-one-approval-in-each-app)). These are the steps for
+docking alone.
+
 1. Go to **Admin > Tabs** and press **Add tab** (or open the tab you already have for the app).
 2. Paste the app's address into **Address**, for example `https://ship.example.com`. HomePort looks for the app's Dock
    manifest (`/.well-known/dock-app.json`). Under **How should people open it?** the answer **Docked** is greyed out until

@@ -106,6 +106,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("/admin/oidc", "Single sign-on · Admin · HomePort")]
     [InlineData("/admin/oidc/keycloak", "Keycloak · Single sign-on · Admin · HomePort")]
     [InlineData("/admin/oidc/ship/setup", "Sign in with SHIP · Admin · HomePort")]
+    [InlineData("/admin/connect/ship", "Connect SHIP · Admin · HomePort")]
     public async Task Single_sign_on_pages_say_admin_in_their_title_like_the_other_admin_pages(string path, string title)
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-title{path.Replace('/', '-')}", GroupLevels.Admin));

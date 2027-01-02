@@ -19,10 +19,12 @@ namespace HomePort.Tests.Oidc;
 /// <summary>HomePort whose OIDC calls go to a <see cref="FakeIdp"/>, with helpers to configure a provider and sign in.</summary>
 internal sealed class OidcTestApp : IDisposable
 {
-    private readonly HomePortFactory _root = new();
+    private readonly HomePortFactory _root;
 
-    public OidcTestApp()
+    /// <param name="publicUrl">HomePort's public address (<c>HomePort:PublicUrl</c>), for what depends on it.</param>
+    public OidcTestApp(string? publicUrl = null)
     {
+        _root = publicUrl is null ? new() : new() { Settings = [("HomePort:PublicUrl", publicUrl)] };
         App = _root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);

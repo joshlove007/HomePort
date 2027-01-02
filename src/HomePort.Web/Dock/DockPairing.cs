@@ -166,7 +166,8 @@ internal sealed class DockPairing(TimeProvider time)
     /// The app's approval page with the parameters of protocol §10.2. <c>host_origin</c> is HomePort's origin and
     /// <c>return_uri</c> the fixed path on it; the capabilities and browser features are those ticked.
     /// </summary>
-    public static string PairingUrl(Uri host, DockManifest manifest, DockRequest request, string state)
+    /// <param name="extra">More to ask for in the same start (§10.2): another contract's parameters, or the app's own options.</param>
+    public static string PairingUrl(Uri host, DockManifest manifest, DockRequest request, string state, IReadOnlyList<(string Name, string Value)>? extra = null)
     {
         var origin = DockRules.Origin(host);
         var url = manifest.Origin + manifest.PairingPath;
@@ -196,6 +197,8 @@ internal sealed class DockPairing(TimeProvider time)
         {
             parameters = [.. parameters, ("gated", "1")];
         }
+
+        parameters = [.. parameters, .. extra ?? []];
 
         var query = string.Join('&', parameters.Select(p => $"{p.Name}={Uri.EscapeDataString(p.Value)}"));
         return url + (url.Contains('?', StringComparison.Ordinal) ? "&" : "?") + query;

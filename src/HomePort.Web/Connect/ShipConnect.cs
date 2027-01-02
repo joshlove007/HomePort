@@ -1,0 +1,904 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Components.Portal;
+using HomePort.Web.Dock;
+using HomePort.Web.Hosting;
+using HomePort.Web.Icons;
+using HomePort.Web.Tabs;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Connect;
+
+/// <summary>What the admin chose on the Connect SHIP page.</summary>
+internal sealed record ConnectRequest(string? Address, bool People, bool FullApp, bool CookiesAccepted);
+
+/// <summary>What HomePort knows about connecting to an address without asking anybody there.</summary>
+internal sealed record ConnectLook(string? Ship, string? Problem)
+{
+    /// <summary>HomePort sign-ins that SHIP's address would get too, because of the cookie domain. They need their own tick.</summary>
+    public IReadOnlyList<ReachingCookie> Cookies { get; init; } = [];
+
+    /// <summary>Other providers that come back on with single sign-on.</summary>
+    public IReadOnlyList<string> Resumes { get; init; } = [];
+
+    /// <summary>People sign in with this SHIP already.</summary>
+    public bool HasSignIn { get; init; }
+
+    /// <summary>HomePort takes its people from this SHIP already, so its feed is always asked for.</summary>
+    public bool Follows { get; init; }
+
+    public bool Docked { get; init; }
+
+    public string ProviderId { get; init; } = OidcPresets.Ship;
+}
+
+/// <summary>How a start went: SHIP's page to open, or why not. <see cref="Nothing"/>: all of it works already.</summary>
+internal sealed record ConnectStart(string? Url, AdminError? Error = null, bool Nothing = false);
+
+/// <summary>
+/// <b>Connect SHIP</b> (C29, docs/suite/connect-exchange.md in OwnWaters): docking, sign-in and people with one approval in
+/// HomePort and one in SHIP. <see cref="StartAsync"/> opens SHIP's pairing page with what's asked for, <see cref="Accept"/>
+/// takes what comes back, and the work after that (the exchange first) runs here on the server, whether or not the page is
+/// still open. Who may do it and whether they're still an Admin is asked again at every step.
+/// </summary>
+internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConnectAttempts attempts, ShipExchange exchange, TimeProvider time, ILogger<ShipConnect> logger)
+{
+    public const string PagePath = "/admin/connect/ship";
+
+    /// <summary>Where SHIP's own "Connect HomePort" leads (C29 §10).</summary>
+    public const string FromShipPath = "/connect/ship";
+
+    public const string StartAction = "oidc.connect-start";
+    public const string ReturnAction = "oidc.connect-return";
+
+    /// <summary>The return named another SHIP (it raises a security alert).</summary>
+    public const string OtherShipAction = "oidc.connect-other-ship";
+    public const string DoneAction = "oidc.connect-done";
+    public const string RefusedAction = "oidc.connect-refused";
+
+    /// <summary>SHIP says the code was used before (it raises a security alert).</summary>
+    public const string ReusedAction = "oidc.connect-reused";
+    public const string MismatchAction = "oidc.connect-mismatch";
+    public const string ExpiredAction = "oidc.connect-expired";
+
+    /// <summary>SHIP's id in its Dock manifest.</summary>
+    public const string ShipAppId = "io.github.joshlove007.ship";
+
+    public const string NotSupported =
+        "This SHIP can't be connected in one go yet: it's an older version, or it runs without its broker. Update SHIP and try again, or dock it under Tabs and set up sign-in by hand.";
+
+    /// <summary>How long a code lives at most.</summary>
+    private static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(2);
+
+    private static readonly TimeSpan UnreachableWait = TimeSpan.FromSeconds(5);
+
+    private const string ByHand = "You can still dock SHIP under Tabs and set up sign-in by hand.";
+
+    /// <summary>
+    /// SHIP's address from what somebody typed or a link carried: an https origin and nothing else, or null. A typed one may
+    /// leave out https://.
+    /// </summary>
+    public static string? AddressOf(string? text, bool typed)
+    {
+        text = text?.Trim() ?? string.Empty;
+        if (typed && text.Length > 0 && !text.Contains("://", StringComparison.Ordinal))
+        {
+            text = "https://" + text;
+        }
+
+        return text.Length is > 0 and <= 300 && !text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '\\' or '@' or '?' or '#') &&
+               Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 && uri.PathAndQuery == "/" && uri.Fragment.Length == 0
+            ? DockRules.Origin(uri)
+            : null;
+    }
+
+    /// <summary>What stands in the way, and what to say first. Contacts nothing.</summary>
+    /// <param name="current">HomePort's address in the admin's browser.</param>
+    public async Task<ConnectLook> LookAsync(string? address, Uri current, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        return await LookAsync(scope.ServiceProvider, address, current, cancellationToken);
+    }
+
+    private async Task<ConnectLook> LookAsync(IServiceProvider services, string? address, Uri current, CancellationToken cancellationToken)
+    {
+        if (AddressOf(address, typed: true) is not { } ship)
+        {
+            return new(null, "Enter SHIP's own https address, for example https://ship.example.com, with nothing after it.");
+        }
+
+        var options = services.GetRequiredService<HomePortOptions>();
+        var host = DockConnect.HostFor(options, current);
+        var app = new Uri(ship);
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        IReadOnlyList<string> addresses = [.. await ShipSignIn.AddressesAsync(db, store, cancellationToken), ship];
+        var directory = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        var found = ShipSignIn.Find(config, addresses);
+        var providerId = found is not null && OriginOf(found, config) == ship ? found.Id : OidcPresets.Ship;
+        var look = new ConnectLook(ship, null)
+        {
+            ProviderId = providerId,
+            HasSignIn = config.IsUsable(providerId) && OriginOf(OidcPresets.Find(providerId)!, config) == ship,
+            Follows = directory.On && directory.Issuer == ship,
+            Docked = await DockedAsync(db, store, ship, cancellationToken) is not null,
+            Resumes = config.Global.Enabled ? [] : [.. OidcPresets.All.Where(p => p.Id != providerId && config.GetProvider(p.Id).Enabled).Select(p => p.NameFor(config.GetProvider(p.Id)))],
+            Cookies = [.. (await DockSites.ReachingCookiesAsync(services, app.HostName(), cancellationToken)).Where(c => c.SignIn)],
+        };
+        var problem = DockRules.Origin(current) != DockRules.Origin(host)
+                ? $"You're using HomePort at {DockRules.Origin(current)}, but its public address is {DockRules.Origin(host)}. Open HomePort there to connect SHIP, so SHIP sends you back to the same place."
+            : await DockSites.RefusalAsync(services, app, host, cancellationToken) ?? SiteProblem(app, host)
+            ?? ((await DockGate.ReadAsync(services, app, host, cancellationToken)).Gated ? "HomePort's own gate serves SHIP's address, and SHIP can't be docked through a gate. Take it off the gate first." : null)
+            ?? (Paths(options, host, providerId) is null ? "HomePort's sign-in runs at another address than this page, so SHIP can't be connected from here. Check HomePort's public address." : null)
+            ?? (Other(config, directory, addresses, ship, providerId) is { } other ? OtherConnected(other) : null);
+        return look with { Problem = problem };
+    }
+
+    private string? SiteProblem(Uri ship, Uri host) =>
+        DockSites.ForDocking(ship, host, PublicSuffixList.Date, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime)) switch
+        {
+            DockSite.Same => null,
+            DockSite.NotHttps => "HomePort itself needs an https address before SHIP can be connected.",
+            DockSite.Unknown => "HomePort's list of shared domain names is out of date, so it can't tell whether the two addresses belong together. Updating HomePort brings a new list. " + ByHand,
+            _ => "HomePort and SHIP aren't on the same site. Connecting them needs two names under a domain of your own, for example https://home.example.com and https://ship.example.com. " + ByHand,
+        };
+
+    private static string OtherConnected(string other) => $"HomePort is connected to another SHIP already: {other}. It can only use one, so turn that one's sign-in and people off first.";
+
+    /// <summary>The address of another SHIP that's set up for sign-in or people, or null (C29 §8: one SHIP at a time).</summary>
+    private static string? Other(OidcConfig config, ShipDirectorySettings directory, IReadOnlyList<string> addresses, string ship, string providerId)
+    {
+        foreach (var preset in OidcPresets.All)
+        {
+            var provider = config.GetProvider(preset.Id);
+            // The provider Connect would write to counts too when it's off, unless it's SHIP's own: then it's something else's settings.
+            if (!(provider.Enabled || (preset.Id == providerId && preset.Id != OidcPresets.Ship)) || preset.DiscoveryUrlFor(provider) is not { } discovery)
+            {
+                continue;
+            }
+
+            var isShip = preset.Id == OidcPresets.Ship || preset.Id == providerId ||
+                         (!preset.IsEntra && preset.Id != "google" && ShipSignIn.PointsAtShip(provider.Name, discovery, addresses));
+            if (isShip && ShipSignIn.Origin(discovery) is { } origin && origin != ship)
+            {
+                return origin;
+            }
+        }
+
+        return directory is { On: true, Issuer: { Length: > 0 } issuer } && issuer != ship ? issuer : null;
+    }
+
+    private static string? OriginOf(OidcPreset preset, OidcConfig config) =>
+        preset.DiscoveryUrlFor(config.GetProvider(preset.Id)) is { } discovery ? ShipSignIn.Origin(discovery) : null;
+
+    /// <summary>The three addresses HomePort's own sign-in uses, when they're on <paramref name="host"/> and SHIP can take their paths (C29 §3).</summary>
+    private static (string RedirectUri, string SignedOut, string Logout)? Paths(HomePortOptions options, Uri host, string providerId)
+    {
+        var origin = DockRules.Origin(host);
+        var root = string.IsNullOrWhiteSpace(options.PublicUrl) ? origin : options.PublicUrl.Trim().TrimEnd('/');
+        var (redirect, signedOut, logout) = (OidcFlow.RedirectUri(root, providerId), OidcLogout.SignedOutUrl(root), root + OidcLogout.BackChannelPath(providerId));
+        return new[] { redirect, signedOut, logout }.All(url => url.StartsWith(origin + "/", StringComparison.Ordinal) && ConnectPath().IsMatch(url[origin.Length..]) &&
+                                                                !url[origin.Length..].Split('/').Any(part => part is "." or ".."))
+            ? (redirect, signedOut, logout)
+            : null;
+    }
+
+    /// <summary>The tab SHIP is docked in, or null.</summary>
+    private static async Task<(Tab Tab, DockApp Dock)?> DockedAsync(HomePortDb db, SettingsStore store, string ship, CancellationToken cancellationToken)
+    {
+        var apps = (await DockApps.LoadAsync(store, cancellationToken)).Apps.Where(a => a.Value.Origin == ship).ToDictionary();
+        var ids = apps.Keys.ToList();
+        return (await db.Tabs.AsNoTracking().Where(t => ids.Contains(t.Id)).OrderBy(t => t.Id).ToListAsync(cancellationToken))
+            .Where(t => DockApps.Applies(t, apps[t.Id])).Select(t => ((Tab, DockApp)?)(t, apps[t.Id])).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// <b>Continue to SHIP</b>: the admin confirms it's them, and only then HomePort asks SHIP anything. It works out what's
+    /// missing, asks for exactly that, and returns SHIP's page to open at the top level.
+    /// </summary>
+    public async Task<ConnectStart> StartAsync(CurrentUser caller, Uri current, ConnectRequest request, Confirmation confirmation, CancellationToken cancellationToken)
+    {
+        if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
+        {
+            return Refused("Only Admins can connect SHIP.", StatusCodes.Status403Forbidden);
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        var look = await LookAsync(services, request.Address, current, cancellationToken);
+        if (look.Problem is not null || look.Ship is not { } ship)
+        {
+            return Refused(look.Problem!);
+        }
+
+        if (look.Cookies.Count > 0 && !request.CookiesAccepted)
+        {
+            return Refused("Tick the box accepting that SHIP receives HomePort's sign-in first.");
+        }
+
+        var call = AdminCall.ForPage(services, caller) with { Confirmation = confirmation };
+        // The stricter one first: what passed for it passes for the other.
+        var confirms = await StepUp.SettingsAsync(services, cancellationToken);
+        foreach (var group in new[] { ConfirmGroup.SignIn, ConfirmGroup.Apps }.OrderByDescending(confirms.ChoiceFor))
+        {
+            if (await call.ConfirmAsync(group, cancellationToken) is { } unconfirmed)
+            {
+                return new(null, unconfirmed);
+            }
+        }
+
+        var stamp = await db.Users.AsNoTracking().Where(u => u.Id == caller.Id).Select(u => u.SecurityStamp).SingleAsync(cancellationToken);
+        var host = DockConnect.HostFor(services.GetRequiredService<HomePortOptions>(), current);
+        var manifest = await DockConnect.FindAsync(services, caller, ship, host, cancellationToken);
+        if (manifest.Value is not { } app)
+        {
+            return Refused(manifest.Error!);
+        }
+
+        if (app.Origin != ship || app.PairingPath is null || !await exchange.IsSupportedAsync(ship, cancellationToken))
+        {
+            return Refused(NotSupported);
+        }
+
+        var people = request.People || look.Follows;
+        var (signInWorks, peopleWork, unclear) = look.HasSignIn ? await WorksAsync(services, caller, ship, cancellationToken) : default;
+        if (unclear is not null)
+        {
+            return Refused(unclear);
+        }
+
+        var asksSignIn = !signInWorks || (people && !peopleWork);
+        var docked = await DockedAsync(db, store, ship, cancellationToken);
+        if (!asksSignIn && docked is not null)
+        {
+            return new(null, Nothing: true);
+        }
+
+        var draft = docked?.Tab ?? await DraftAsync(services, app, ship, host, cancellationToken);
+        var asks = Asks(app, docked?.Dock, host) with { WeakerIsolationAccepted = request.CookiesAccepted };
+        // On again-approving the wish would say nothing new: SHIP starts from what its admin chose before.
+        var fullApp = request.FullApp && docked is null;
+        var (redirect, signedOut, logout) = Paths(services.GetRequiredService<HomePortOptions>(), host, look.ProviderId)!.Value;
+        var (url, error) = await DockConnect.StartAsync(services, caller, host, app, asks, draft, confirmation, cancellationToken, state =>
+        {
+            var verifier = asksSignIn ? ShipConnectAttempts.NewVerifier() : null;
+            attempts.Add(new ShipConnectAttempt
+            {
+                Id = ShipConnectAttempts.NewId(),
+                Admin = caller,
+                Ship = ship,
+                Host = host,
+                State = state,
+                Created = time.GetUtcNow().UtcDateTime,
+                TabName = draft.Name.Trim(),
+                AsksSignIn = asksSignIn,
+                AsksPeople = asksSignIn && people,
+                AsksFullApp = fullApp,
+                ProviderId = look.ProviderId,
+                RedirectUri = redirect,
+                SignedOutUri = signedOut,
+                LogoutUri = logout,
+                Stamp = stamp,
+                HadSignIn = look.HasSignIn,
+                Verifier = verifier,
+            });
+            return Extra(host, draft.Name.Trim(), fullApp, verifier, people, redirect, signedOut, logout);
+        });
+        if (url is null)
+        {
+            return Refused(error!);
+        }
+
+        Audit(db, caller, StartAction, $"Asked {ship} for {(asksSignIn ? people ? "docking, sign-in and people" : "docking and sign-in" : "docking")}{(fullApp ? ", with everything inside HomePort" : null)}");
+        await db.SaveChangesAsync(cancellationToken);
+        return new(url);
+    }
+
+    private static ConnectStart Refused(string message, int status = StatusCodes.Status409Conflict) => new(null, new AdminError(status, message));
+
+    /// <summary>What goes along with the Dock pairing: Dock 1.7's wish and tab path, and C29 §3.</summary>
+    private static List<(string Name, string Value)> Extra(Uri host, string tab, bool fullApp, string? verifier, bool people, string redirect, string signedOut, string logout)
+    {
+        var extra = new List<(string, string)>();
+        if (fullApp)
+        {
+            extra.Add(("fullApp", "1"));
+        }
+
+        if (TabReference(tab) is { } reference)
+        {
+            extra.Add(("host_tab", reference));
+        }
+
+        if (verifier is not null)
+        {
+            var origin = DockRules.Origin(host).Length;
+            extra.AddRange(
+            [
+                ("connect_version", "1"),
+                ("connect_want", people ? "sign-in people" : "sign-in"),
+                ("connect_challenge", ShipConnectAttempts.Challenge(verifier)),
+                ("connect_callback", redirect[origin..]),
+                ("connect_signed_out", signedOut[origin..]),
+                ("connect_logout", logout[origin..]),
+            ]);
+        }
+
+        return extra;
+    }
+
+    /// <summary>The docked tab's own path as Dock §9.1 allows it, or null when its name doesn't fit that.</summary>
+    internal static string? TabReference(string name)
+    {
+        var path = TabLink.Href(name);
+        return path.Length <= 256 && !path.Contains("//", StringComparison.Ordinal) && !path.Contains("%5C", StringComparison.OrdinalIgnoreCase) && !EncodedControl().IsMatch(path) ? path : null;
+    }
+
+    /// <summary>
+    /// Whether SHIP sign-in and its people work now, asked with the secret HomePort has. One that works isn't replaced for
+    /// nothing, and not knowing is never "it doesn't".
+    /// </summary>
+    private async Task<(bool SignIn, bool People, string? Unclear)> WorksAsync(IServiceProvider services, CurrentUser caller, string ship, CancellationToken cancellationToken)
+    {
+        var (snapshot, _, problem, failure) = await ShipDirectoryAdmin.ReadShipAsync(scopes, caller, cancellationToken);
+        return snapshot is not null ? (true, true, null)
+            : failure switch
+            {
+                // No client, or no secret to ask with.
+                null or ShipFeedFailure.ClientRefused => (false, false, null),
+                // Also what it says while SHIP's provider is off, and then nobody can sign in either.
+                ShipFeedFailure.NotShared => (await ShipSignIn.CheckAsync(services.GetRequiredService<OidcHttp>(), ship, cancellationToken) is null, false, null),
+                _ => (false, false, $"HomePort couldn't tell whether SHIP sign-in works now, so nothing was changed. {problem}"),
+            };
+    }
+
+    /// <summary>The tab to dock SHIP in: one that shows it already, else a new one.</summary>
+    private static async Task<Tab> DraftAsync(IServiceProvider services, DockManifest app, string ship, Uri host, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var tabs = await db.Tabs.AsNoTracking().OrderBy(t => t.Id).ToListAsync(cancellationToken);
+        if (tabs.FirstOrDefault(t => t.Type == TabType.Iframe && Uri.TryCreate(t.Url?.Trim(), UriKind.Absolute, out var url) && DockRules.Origin(url) == ship) is { } shown)
+        {
+            return shown;
+        }
+
+        var name = app.Name.Length > TabRules.NameLimit - 3 ? app.Name[..(TabRules.NameLimit - 3)].Trim() : app.Name;
+        var free = name;
+        for (var i = 2; tabs.Any(t => t.Name.Equals(free, StringComparison.OrdinalIgnoreCase)); i++)
+        {
+            free = $"{name} {i.ToString(CultureInfo.InvariantCulture)}";
+        }
+
+        return new Tab
+        {
+            Name = free,
+            Type = TabType.Iframe,
+            Enabled = true,
+            GroupId = GroupLevels.User,
+            Image = await DockConnect.CopyIconAsync(services, app, host, cancellationToken) ?? (DashboardIcons.Suggest(free) is { } logo ? IconFiles.DashboardIconsPrefix + logo : TabIcon.FallbackUrl),
+        };
+    }
+
+    /// <summary>
+    /// What the docking asks for, as the tab's editor would: for a new one everything but search, which sends what people type
+    /// to the app (protocol §12.4); for a docked one what it has.
+    /// </summary>
+    private static DockRequest Asks(DockManifest app, DockApp? docked, Uri host)
+    {
+        bool Has(string? granted, string token) => docked is null || DockRules.Tokens(granted).Contains(token);
+        var surfaces = app.Capabilities.Contains("surfaces")
+            ? DockGrants.Known(app.Surfaces.Select(s => s.Name), DockGrants.Surfaces).Where(token => Has(docked?.Surfaces, token)).ToList()
+            : [];
+        return new(
+            [.. DockGrants.Known(app.Capabilities, DockGrants.Capabilities).Where(token => token switch
+            {
+                "surfaces" => surfaces.Count > 0,
+                "search" => docked is not null && Has(docked.Grants, token),
+                "status" => Has(docked?.Grants, token) && DockStatus.Possible(app, host),
+                _ => Has(docked?.Grants, token),
+            })],
+            [.. DockGrants.Known(app.Permissions, DockGrants.Permissions).Where(token => Has(docked?.Permissions, token))],
+            [.. DockGrants.Known(app.Sandbox, DockGrants.Sandbox).Where(token => Has(docked?.Sandbox, token))],
+            WeakerIsolationAccepted: false)
+        {
+            Surfaces = surfaces,
+        };
+    }
+
+    /// <summary>
+    /// Takes SHIP's return for one of <paramref name="caller"/>'s attempts and starts the work right away, because the code is
+    /// short-lived. Only the first return counts. Null when the <c>state</c> isn't one of theirs: then it's an ordinary pairing.
+    /// </summary>
+    public ShipConnectAttempt? Accept(string? state, CurrentUser caller, ConnectReturn values)
+    {
+        if (attempts.FindByState(state, caller) is not { } attempt)
+        {
+            return null;
+        }
+
+        if (time.GetUtcNow().UtcDateTime - attempt.Created > DockPairing.Lifetime && attempt.Return is null)
+        {
+            attempt.End("This took longer than 10 minutes, so it has expired. Nothing was changed.");
+        }
+        else if (attempt.Take(values, time.GetUtcNow().UtcDateTime))
+        {
+            Run(attempt);
+        }
+
+        return attempt;
+    }
+
+    /// <summary>Does what's left of an attempt, in the background. Nothing happens while it's being done already.</summary>
+    public void Run(ShipConnectAttempt attempt)
+    {
+        if (attempt.Return is null || !attempt.TryBegin())
+        {
+            return;
+        }
+
+        // Without the request it came from: that's over before this is.
+        using (ExecutionContext.SuppressFlow())
+        {
+            attempt.Work = Task.Run(async () =>
+            {
+                try
+                {
+                    await WorkAsync(attempt);
+                }
+                catch (Exception exception)
+                {
+                    // Only the kind: a message could quote what was being read.
+                    LogFailed(logger, exception.GetType().Name);
+                    Failed(attempt);
+                }
+                finally
+                {
+                    attempt.Finish();
+                }
+            });
+        }
+    }
+
+    // An error nobody thought of. A code that may have gone out isn't sent again.
+    private static void Failed(ShipConnectAttempt attempt)
+    {
+        foreach (var part in Enum.GetValues<ConnectPart>().Where(p => attempt[p].State is ConnectState.Working or ConnectState.Waiting))
+        {
+            var again = part != ConnectPart.SignIn || attempt.Registration is not null;
+            attempt[part] = new(ConnectState.Problem, "Something went wrong in HomePort.", again ? ConnectNext.TryAgain : ConnectNext.NewAllow);
+        }
+
+        if (attempt.Registration is null)
+        {
+            attempt.Forget();
+        }
+    }
+
+    private async Task WorkAsync(ShipConnectAttempt attempt)
+    {
+        if (!attempt.Sorted)
+        {
+            await SortAsync(attempt);
+            attempt.Sorted = true;
+        }
+
+        if (attempt.Ended is null && (attempt.Code is not null || attempt.Registration is not null))
+        {
+            await SignInAsync(attempt);
+        }
+
+        if (attempt.Ended is null && attempt[ConnectPart.Docking].State != ConnectState.Done)
+        {
+            await DockAsync(attempt);
+        }
+
+        if (attempt.Ended is null && attempt.AsksPeople && attempt[ConnectPart.People].State != ConnectState.Done)
+        {
+            await PeopleAsync(attempt);
+        }
+    }
+
+    /// <summary>What the return says, before anything is done with it: whose it is comes first (C29 §4).</summary>
+    private async Task SortAsync(ShipConnectAttempt attempt)
+    {
+        var values = attempt.Return!;
+        var named = values.ConnectResult.Count == 1 ? values.ConnectResult[0] : null;
+        await AuditAsync(attempt, ReturnAction, $"{attempt.Ship} answered {Said(values.Result)}" + (attempt.AsksSignIn ? $", sign-in {(values.ConnectResult.Count > 1 ? "twice" : Said(named))}" : null));
+        if (values.Result != "allowed")
+        {
+            await EndAsync(attempt, values.Result == "denied" ? "SHIP's admin said no. Nothing was changed." : "SHIP couldn't finish this. Nothing was changed.");
+            return;
+        }
+
+        attempt[ConnectPart.Docking] = new(ConnectState.Waiting);
+        if (!attempt.AsksSignIn)
+        {
+            return;
+        }
+
+        if (attempt.AsksPeople)
+        {
+            attempt[ConnectPart.People] = new(ConnectState.Waiting);
+        }
+
+        if (values.ConnectResult.Contains("allowed") && (values.Issuer.Count != 1 || values.Issuer[0] != attempt.Ship))
+        {
+            var other = values.Issuer.Count == 0 ? "no address" : string.Join(" and ", values.Issuer.Take(3).Select(Said));
+            await AuditAsync(attempt, OtherShipAction, $"Asked {attempt.Ship}, and the answer names {other}. Nothing was sent or saved");
+            await EndAsync(attempt, "The answer came from another SHIP. HomePort sent it nothing and saved nothing. Check the address, then start again.");
+            return;
+        }
+
+        if (named == "allowed" && values.Code.Count == 1 && Code().IsMatch(values.Code[0]))
+        {
+            attempt.Code = values.Code[0];
+            attempt[ConnectPart.SignIn] = new(ConnectState.Waiting);
+            return;
+        }
+
+        attempt.Forget();
+        attempt[ConnectPart.SignIn] = (values.ConnectResult.Count, named) switch
+        {
+            (0, _) => new(ConnectState.LeftOut, "Update SHIP to connect sign-in and people."),
+            (_, "declined") => new(ConnectState.LeftOut, "SHIP's admin left sign-in and people out.", ConnectNext.NewAllow),
+            (_, "no-broker") => new(ConnectState.LeftOut, "Sign-in and people need the SHIP broker."),
+            (_, "other-site") => new(ConnectState.LeftOut, "SHIP says the two addresses aren't on the same site."),
+            (_, "wrong-address") => new(ConnectState.LeftOut, "Use the address SHIP shows in its settings."),
+            (_, "unsupported") => new(ConnectState.LeftOut, "Update SHIP or HomePort: the two versions don't fit."),
+            _ => new(ConnectState.Problem, "SHIP couldn't set up sign-in.", ConnectNext.NewAllow),
+        };
+    }
+
+    // The word as it came, for the audit log: somebody else may have written it.
+    private static string Said(string? value) => DockRules.Text(value, 200) is { } text ? $"\"{text}\"" : value is null ? "nothing" : "something unreadable";
+
+    private async Task EndAsync(ShipConnectAttempt attempt, string why)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<DockPairing>().GiveUp(attempt.State, attempt.Admin, keep: false);
+        attempt.End(why);
+    }
+
+    /// <summary>The exchange, as often as the contract allows (§7), and saving what came of it.</summary>
+    private async Task SignInAsync(ShipConnectAttempt attempt)
+    {
+        while (true)
+        {
+            TimeSpan? again = null;
+            await attempts.OneAtATime.WaitAsync();
+            try
+            {
+                if (attempt.Ended is not null)
+                {
+                    return;
+                }
+
+                attempt[ConnectPart.SignIn] = new(ConnectState.Working);
+                if (attempt.Registration is null)
+                {
+                    again = await ExchangeAsync(attempt);
+                }
+
+                if (attempt.Registration is not null)
+                {
+                    await SaveAsync(attempt);
+                }
+            }
+            finally
+            {
+                attempts.OneAtATime.Release();
+            }
+
+            if (again is not { } wait)
+            {
+                return;
+            }
+
+            await Task.Delay(wait, time);
+        }
+    }
+
+    /// <summary>
+    /// Sends the code once. Returns how long to wait before it may be sent again, or null when it's spent: then there's a
+    /// registration on the attempt, or its step says why not.
+    /// </summary>
+    private async Task<TimeSpan?> ExchangeAsync(ShipConnectAttempt attempt)
+    {
+        if (!await OidcAdminActions.IsAdminAsync(scopes, attempt.Admin, CancellationToken.None))
+        {
+            await EndAsync(attempt, "Your session has ended, or you're not an Admin any more. Nothing was changed.");
+            return null;
+        }
+
+        if (await OtherNowAsync(attempt) is { } other)
+        {
+            await AuditAsync(attempt, RefusedAction, $"Not exchanged with {attempt.Ship}: HomePort is connected to {other}");
+            await EndAsync(attempt, OtherConnected(other) + " Nothing was changed.");
+            return null;
+        }
+
+        var left = attempt.Returned!.Value + CodeLifetime - time.GetUtcNow().UtcDateTime;
+        if (left <= TimeSpan.Zero)
+        {
+            await ExpiredAsync(attempt);
+            return null;
+        }
+
+        var answer = await exchange.SendAsync(new(attempt.Ship, DockRules.Origin(attempt.Host), attempt.Code!, attempt.Verifier!, attempt.AsksPeople,
+            attempt.RedirectUri, attempt.SignedOutUri, attempt.LogoutUri), CancellationToken.None);
+        if (answer.Result is ExchangeResult.NotReached or ExchangeResult.Busy)
+        {
+            var wait = answer.Result == ExchangeResult.Busy ? answer.RetryAfter : UnreachableWait;
+            if (wait >= attempt.Returned!.Value + CodeLifetime - time.GetUtcNow().UtcDateTime)
+            {
+                await ExpiredAsync(attempt);
+                return null;
+            }
+
+            attempt[ConnectPart.SignIn] = new(ConnectState.Working, answer.Result == ExchangeResult.Busy ? "SHIP is busy. HomePort tries again in a moment." : "HomePort's server can't reach SHIP yet. It tries again in a moment.");
+            return wait;
+        }
+
+        // Spent, whatever the answer was.
+        (attempt.Code, attempt.Verifier) = (null, null);
+        if (answer is { Result: ExchangeResult.Granted, Registration: { } registration })
+        {
+            attempt.Registration = registration;
+            attempts.Supersede(attempt, "SHIP was connected again meanwhile, so this one is out of date.");
+            return null;
+        }
+
+        var (action, step) = answer.Result switch
+        {
+            ExchangeResult.AlreadyUsed => (ReusedAction, new ConnectStep(ConnectState.Problem,
+                "SHIP says this approval was used before, so somebody else may have had it. SHIP ended the secret it gave. Connect again, and check the audit log in both apps.", ConnectNext.NewAllow)),
+            ExchangeResult.Mismatch => (MismatchAction, new(ConnectState.Problem, "SHIP's answer didn't match what HomePort asked for, so nothing was saved." + OldSecret(attempt), ConnectNext.NewAllow)),
+            ExchangeResult.Unfit => (RefusedAction, new(ConnectState.Problem, "The versions of SHIP and HomePort don't fit together. Update both, then connect again.", ConnectNext.NewAllow)),
+            ExchangeResult.Refused => (RefusedAction, new(ConnectState.Problem, "SHIP's approval has expired or something changed there meanwhile. It needs Allow once more.", ConnectNext.NewAllow)),
+            _ => (RefusedAction, new(ConnectState.Problem, "SHIP's answer got lost on the way, so it needs Allow once more." + OldSecret(attempt), ConnectNext.NewAllow)),
+        };
+        await AuditAsync(attempt, action, $"{attempt.Ship}: {answer.Word ?? "no answer"}");
+        attempt[ConnectPart.SignIn] = step;
+        return null;
+    }
+
+    private static string OldSecret(ShipConnectAttempt attempt) =>
+        attempt.HadSignIn ? " Signing in with SHIP may have stopped working until then. The Local account and other ways to sign in still work." : string.Empty;
+
+    private async Task ExpiredAsync(ShipConnectAttempt attempt)
+    {
+        attempt.Forget();
+        await AuditAsync(attempt, ExpiredAction, $"The approval from {attempt.Ship} ran out before HomePort could use it");
+        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, "HomePort's server couldn't reach SHIP in time, and the approval only holds for 2 minutes. Check that the server can open SHIP's address, then connect again.",
+            ConnectNext.NewAllow);
+    }
+
+    private async Task<string?> OtherNowAsync(ShipConnectAttempt attempt)
+    {
+        if (attempts.Claimed(attempt) is { } first)
+        {
+            return first;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        return await OtherNowAsync(scope.ServiceProvider, attempt, CancellationToken.None);
+    }
+
+    private static async Task<string?> OtherNowAsync(IServiceProvider services, ShipConnectAttempt attempt, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<SettingsStore>();
+        return Other(await OidcConfig.LoadAsync(store, cancellationToken), await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken),
+            [.. await ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken), attempt.Ship], attempt.Ship, attempt.ProviderId);
+    }
+
+    /// <summary>
+    /// Checks SHIP's discovery document and turns sign-in on. Until this worked the registration stays on the attempt, so
+    /// trying again asks nothing of SHIP's admin.
+    /// </summary>
+    private async Task SaveAsync(ShipConnectAttempt attempt)
+    {
+        var registration = attempt.Registration!;
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        try
+        {
+            var discovery = await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None);
+            if (discovery.Issuer != attempt.Ship || discovery.MissingField() is not null)
+            {
+                await MismatchAsync(attempt, "discovery");
+                return;
+            }
+        }
+        catch (OidcConfigurationException)
+        {
+            await MismatchAsync(attempt, "discovery");
+            return;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException or OperationCanceledException)
+        {
+            attempt[ConnectPart.SignIn] = new(ConnectState.Problem, "SHIP approved it, but HomePort couldn't read SHIP's sign-in details yet. Nothing was saved.", ConnectNext.TryAgain);
+            return;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        string? note = null;
+        var before = (await OidcConfig.LoadAsync(store, CancellationToken.None)).GetProvider(attempt.ProviderId);
+        var files = await SignInMethods.PrepareSaveAsync(services, CancellationToken.None, (attempt.ProviderId, Submitted(before, attempt, registration, registration.Scopes)));
+        var error = await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, files, async () =>
+        {
+            if (await OidcAdminActions.CurrentGroupAsync(db, attempt.Admin, time.GetUtcNow().UtcDateTime, CancellationToken.None) != GroupLevels.Admin)
+            {
+                return new AdminError(StatusCodes.Status403Forbidden, OidcAdminActions.NotAllowed);
+            }
+
+            if (await OtherNowAsync(services, attempt, CancellationToken.None) is { } other)
+            {
+                return new AdminError(StatusCodes.Status409Conflict, OtherConnected(other));
+            }
+
+            var config = await OidcConfig.LoadAsync(store, CancellationToken.None);
+            var stored = config.GetProvider(attempt.ProviderId);
+            var scopesAsked = registration.Scopes;
+            // Nobody becomes an Admin by connecting (C29 §6). With group mappings from before, SHIP's groups could do just that.
+            if (await QuestionAsync(scopesAsked) is not null)
+            {
+                scopesAsked = [.. scopesAsked.Where(s => s != "groups")];
+                note = " Your group mappings would make people Admins or Co-Admins, so HomePort doesn't ask SHIP for groups. You can turn that on in the detailed settings.";
+                if (await QuestionAsync(scopesAsked) is not null)
+                {
+                    return new AdminError(StatusCodes.Status409Conflict,
+                        "With HomePort's single sign-on settings as they are, this would make people Admins or Co-Admins. Change the group mappings or the group new accounts start in, under Single sign-on, then try again.");
+                }
+            }
+
+            var call = AdminCall.ForPage(services, attempt.Admin);
+            var confirmed = Confirmation.Checked(new Dictionary<ConfirmGroup, (string?, AdminError?)> { [ConfirmGroup.SignIn] = (attempt.Stamp, null) });
+            if (await OidcAdminActions.SaveProviderAsync(call, attempt.ProviderId, Submitted(stored, attempt, registration, scopesAsked), registration.Secret, confirmed, CancellationToken.None) is { } refused)
+            {
+                return refused;
+            }
+
+            if (!config.Global.Enabled)
+            {
+                var global = FormSnapshot.Copy(config.Global);
+                global.Enabled = true;
+                if (await OidcAdminActions.SaveGlobalAsync(call, config.Global, global, confirmed, CancellationToken.None) is { } globalRefused)
+                {
+                    return globalRefused;
+                }
+            }
+
+            Audit(db, attempt.Admin, DoneAction, $"Connected {attempt.Ship} as client {registration.ClientId}: sign-in on{(registration.People ? ", people shared" : null)}");
+            await db.SaveChangesAsync(CancellationToken.None);
+            return null;
+
+            Task<string?> QuestionAsync(IReadOnlyList<string> asked) => OidcAdminRights.QuestionAsync(db, store, now =>
+            {
+                var global = FormSnapshot.Copy(now.Global);
+                global.Enabled = true;
+                var was = now.GetProvider(attempt.ProviderId);
+                return (now with { Global = global }).With(attempt.ProviderId, OidcAdminRights.AsSaved(OidcPresets.Find(attempt.ProviderId)!, was, Submitted(was, attempt, registration, asked)));
+            }, CancellationToken.None);
+        }, CancellationToken.None), CancellationToken.None);
+        if (error is not null)
+        {
+            // Their account changed since they confirmed: only confirming again helps, and that starts anew.
+            var again = error.Code != "stepup.changed" && error.Status != StatusCodes.Status403Forbidden;
+            if (!again)
+            {
+                attempt.Forget();
+            }
+
+            attempt[ConnectPart.SignIn] = new(ConnectState.Problem, error.Message, again ? ConnectNext.TryAgain : ConnectNext.NewAllow);
+            return;
+        }
+
+        (attempt.PeopleShared, attempt.FullApp, attempt.Registration) = (registration.People, registration.FullApp, null);
+        attempt[ConnectPart.SignIn] = new(ConnectState.Done, "“Sign in with SHIP” is on. The other ways to sign in stay as they are." + note);
+    }
+
+    private async Task MismatchAsync(ShipConnectAttempt attempt, string part)
+    {
+        attempt.Forget();
+        await AuditAsync(attempt, MismatchAction, $"{attempt.Ship}: {part}");
+        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, "SHIP's answer didn't match what HomePort asked for, so nothing was saved." + OldSecret(attempt), ConnectNext.NewAllow);
+    }
+
+    /// <summary>
+    /// The provider's settings with the new registration. For a SHIP that's new here, what an Admin trusted an earlier one
+    /// with goes off (linking Admins, or by a user name alone); for the same SHIP, everything else stays as it is.
+    /// </summary>
+    private static OidcProviderSettings Submitted(OidcProviderSettings stored, ShipConnectAttempt attempt, ShipRegistration registration, IReadOnlyList<string> scopes)
+    {
+        var preset = OidcPresets.Find(attempt.ProviderId)!;
+        var provider = FormSnapshot.Copy(stored);
+        if (stored.ClientId.Trim().Length == 0 || preset.DiscoveryUrlFor(stored) is not { } discovery || ShipSignIn.Origin(discovery) != attempt.Ship)
+        {
+            provider.TrustUsernames = false;
+            provider.LinkAdmins = false;
+            // SHIP's signing out of both is on unless an Admin says otherwise, and nobody did for this one.
+            provider.SignOutChosen = false;
+            provider.BackChannelChosen = false;
+            provider.PinnedKeys = [];
+            provider.TwoFactor = provider.TwoFactor == OidcProviderSettings.TwoFactorEveryone ? provider.TwoFactor : OidcProviderSettings.TwoFactorAdmins;
+            provider.TwoFactorAcr = ShipMode.SecondStepAcr;
+        }
+
+        provider.Enabled = true;
+        provider.ClientId = registration.ClientId;
+        provider.DiscoveryUrl = ShipSignIn.DiscoveryUrl(attempt.Ship);
+        provider.ClientAuth = OidcProviderSettings.AuthSecret;
+        provider.ClientSecretFile = string.Empty;
+        provider.ClientSecretExpires = string.Empty;
+        provider.Scopes = [.. scopes];
+        return provider;
+    }
+
+    /// <summary>Dock's own check and saving the tab, exactly as without Connect.</summary>
+    private async Task DockAsync(ShipConnectAttempt attempt)
+    {
+        attempt[ConnectPart.Docking] = new(ConnectState.Working);
+        var values = attempt.Return!;
+        await using var scope = scopes.CreateAsyncScope();
+        var outcome = await DockConnect.FinishAsync(scope.ServiceProvider, attempt.Admin, attempt.State, values.Result, values.Capabilities, values.Surfaces, CancellationToken.None, values.Gated);
+        attempt[ConnectPart.Docking] = outcome.Succeeded ? new(ConnectState.Done, outcome.Message)
+            : new(ConnectState.Problem, outcome.Message, outcome.CanRetry ? ConnectNext.TryAgain : ConnectNext.NewAllow);
+    }
+
+    /// <summary>Reads the people once, to say how many there are. Following them is the admin's click on the page for it.</summary>
+    private async Task PeopleAsync(ShipConnectAttempt attempt)
+    {
+        if (attempt[ConnectPart.SignIn].State != ConnectState.Done)
+        {
+            attempt[ConnectPart.People] = new(ConnectState.LeftOut, "People come with sign-in, so that has to work first.");
+            return;
+        }
+
+        if (!attempt.PeopleShared)
+        {
+            attempt[ConnectPart.People] = new(ConnectState.LeftOut, "SHIP's admin didn't share people with HomePort.", ConnectNext.NewAllow);
+            return;
+        }
+
+        attempt[ConnectPart.People] = new(ConnectState.Working);
+        var (snapshot, _, problem, _) = await ShipDirectoryAdmin.ReadShipAsync(scopes, attempt.Admin, CancellationToken.None);
+        attempt[ConnectPart.People] = snapshot is null
+            ? new(ConnectState.Problem, problem ?? "HomePort couldn't read SHIP's people.", ConnectNext.TryAgain)
+            : new(ConnectState.Done, $"SHIP shares {Count(snapshot.People.Values.Count(p => !p.Removed), "person", "people")} and {Count(snapshot.Groups.Values.Count(g => !g.Hidden), "group", "groups")}. Nobody's access changed.");
+    }
+
+    private static string Count(int number, string one, string many) => $"{number.ToString("N0", CultureInfo.InvariantCulture)} {(number == 1 ? one : many)}";
+
+    private async Task AuditAsync(ShipConnectAttempt attempt, string action, string detail)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        Audit(db, attempt.Admin, action, detail);
+        await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    private void Audit(HomePortDb db, CurrentUser caller, string action, string detail) => AdminAudit.Add(db, caller, time, action, detail);
+
+    [GeneratedRegex(@"\A/(?!/)(?:[A-Za-z0-9\-._~]|/(?!/)){0,199}\z")]
+    private static partial Regex ConnectPath();
+
+    [GeneratedRegex(@"\A[A-Za-z0-9_-]{43}\z")]
+    private static partial Regex Code();
+
+    [GeneratedRegex("%(?:[01][0-9A-F]|7F)", RegexOptions.IgnoreCase)]
+    private static partial Regex EncodedControl();
+
+    [LoggerMessage(EventId = 1460, Level = LogLevel.Error, Message = "Connecting SHIP stopped with an error in HomePort ({Error})")]
+    private static partial void LogFailed(ILogger logger, string error);
+}

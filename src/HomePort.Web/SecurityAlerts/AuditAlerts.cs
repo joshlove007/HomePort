@@ -289,6 +289,20 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:oidc-admin-groups:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Connect.ShipConnect.OtherShipAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Another SHIP answered",
+                    $"{By(entry)} was connecting SHIP, and the answer came from another SHIP than the one HomePort asked. HomePort sent it nothing and saved nothing. " +
+                    "Somebody may have tried to trick them: the audit log names both addresses.",
+                    entry.Time, "protection-off:connect-other-ship:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Connect.ShipConnect.ReusedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "SHIP's approval was used twice",
+                    $"{By(entry)} was connecting SHIP, and SHIP says the one-time approval was used before. Somebody else may have had it, so SHIP ended the secret it gave. " +
+                    "Connect SHIP again, and check the audit log in both apps.",
+                    entry.Time, "protection-off:connect-reused:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case "config.update" when ConfigKeys(entry.Detail).Contains(ConfigUpdate.ApiKeyKey, StringComparer.OrdinalIgnoreCase):
                 ApiKey(scan, entry);
                 break;

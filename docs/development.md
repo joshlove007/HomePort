@@ -1215,6 +1215,22 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
 
+### Connect SHIP
+
+`Connect/` is HomePort's half of C29 (`docs/suite/connect-exchange.md` in the OwnWaters repo): `connect_*` parameters in
+an ordinary Dock pairing, and one call from server to server for the sign-in registration.
+
+- `ShipConnect` has the steps: `LookAsync` (contacts nobody), `StartAsync` (confirm, ask SHIP, work out what's missing),
+  `Accept` (the return) and `Run` (exchange, save, dock, read people, in the background). `ShipConnectAttempts` keeps
+  attempts in memory, each for one admin and session; there's no table for them, and a restart ends them.
+- `UseShipConnect` takes SHIP's return directly after `UseAuthentication`, before anything can copy the address with the
+  code into a `returnUrl`. It redirects to `/admin/connect/ship?attempt=<id>`.
+- `ShipExchange` sends the code. `ExchangeResult` says what the contract allows next: only `NotReached` and `Busy` may
+  send the same code again. Don't log an answer, a request or an attempt's values; their `ToString` leaves the secrets out.
+- SHIP says it has the exchange by answering an empty request with its own error word (`IsSupportedAsync`). Nothing offers
+  Connect SHIP before that.
+- `tests/HomePort.Tests/Connect/FakeShip.cs` is SHIP's half for tests.
+
 ### Using HomePort counts as using SHIP
 
 `ShipActivity` (`Auth/ShipDirectory`) is HomePort's side of the suite's contract C30. Once a minute it names the SHIP

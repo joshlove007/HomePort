@@ -280,6 +280,22 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_swapped_or_reused_ship_approval_alerts_whatever_the_switches_say()
+    {
+        await UseSettingsAsync(s => s.ProtectionOff = false);
+        var admin = await Factory.AddUserAsync("alerts-connect-admin", GroupLevels.Admin);
+        await ScanAsync();
+
+        await AuditAsync(HomePort.Web.Connect.ShipConnect.OtherShipAction, "Asked https://ship.example.test, and the answer names \"https://evil.example.test\"", admin);
+        await AuditAsync(HomePort.Web.Connect.ShipConnect.ReusedAction, "https://ship.example.test: already_used", admin);
+
+        var raised = await ScanAsync();
+        Assert.Equal(["Another SHIP answered", "SHIP's approval was used twice"], raised.Select(a => a.Title));
+        // What the other side wrote stays in the audit log.
+        Assert.All(raised, a => Assert.DoesNotContain("evil", a.Text, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_sign_in_linked_to_an_admin_alerts_and_to_someone_else_doesnt()
     {
         await UseSettingsAsync();

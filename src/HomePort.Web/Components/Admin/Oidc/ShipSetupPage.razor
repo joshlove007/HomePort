@@ -7,6 +7,7 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
+@inject HomePort.Web.Connect.ShipExchange Exchange
 
 <PageTitle>Sign in with SHIP · Admin · HomePort</PageTitle>
 
@@ -56,6 +57,13 @@ else
             @if (_check is { } check)
             {
                 <MudAlert Severity="@(check.Ok ? Severity.Success : Severity.Warning)" Class="mt-4">@check.Message</MudAlert>
+            }
+            @if (_connect is { } ship && ship == ShipSignIn.Origin(_address))
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-4" data-hp-connect-offer="">
+                    <div>This SHIP can set itself up with HomePort: one approval here and one in SHIP, with nothing to copy.</div>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Class="mt-2" Href="@($"{HomePort.Web.Connect.ShipConnect.PagePath}?address={Uri.EscapeDataString(ship)}")">Connect SHIP</MudButton>
+                </MudAlert>
             }
         </MudCardContent>
         <MudCardActions>
@@ -149,6 +157,9 @@ else
     private List<string> _resumes = [];
     private (bool Ok, string Message)? _check;
 
+    // The SHIP that said it can be connected in one go (C29); nobody is offered that before.
+    private string? _connect;
+
     private string BaseUrl => string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl;
 
     private string RedirectUri => OidcFlow.RedirectUri(BaseUrl, OidcPresets.Ship);
@@ -230,6 +241,7 @@ else
             }
 
             _address = origin;
+            _connect = HomePort.Web.Connect.ShipConnect.AddressOf(origin, typed: true) is { } ship && await Exchange.IsSupportedAsync(ship, CancellationToken.None) ? ship : null;
             _check = await ShipSignIn.CheckAsync(Oidc, origin, CancellationToken.None) is { } problem
                 ? (false, problem)
                 : (true, "SHIP's sign-in provider answers. Register HomePort in it below.");
