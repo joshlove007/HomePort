@@ -169,8 +169,9 @@ internal static partial class DirectoryGroupSync
     /// otherwise the sign-in is refused and nothing changes (<see cref="DirectoryRefusal.Denied"/>). The last active
     /// Admin is never locked out (<see cref="DirectoryRefusal.LastAdminKept"/>, audited): its sign-in goes on as usual.
     /// </summary>
+    /// <param name="keep">The mapping is what's left of one that couldn't be read (<see cref="DirectoryGroupSettings.Unreadable"/>), so nothing is taken from them over it.</param>
     public static async Task<DirectoryRefusal> RefuseAsync(
-        HomePortDb db, int userId, IdentityLink link, string? expectedStamp, string? expectedHash, DateTime now, ILogger logger, CancellationToken cancellationToken)
+        HomePortDb db, int userId, IdentityLink link, string? expectedStamp, string? expectedHash, DateTime now, ILogger logger, CancellationToken cancellationToken, bool keep = false)
     {
         await using var transaction = db.Database.CurrentTransaction is null
             ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
@@ -190,6 +191,11 @@ internal static partial class DirectoryGroupSync
         }
 
         var refused = !await IsLastActiveAdminAsync(db, user, cancellationToken);
+        if (refused && keep)
+        {
+            return DirectoryRefusal.Denied;
+        }
+
         if (refused)
         {
             ForgetLocalPassword(user);

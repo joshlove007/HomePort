@@ -44,12 +44,20 @@ internal static class SigninSettingsAdmin
     {
         var damaged = (await call.Services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Damaged;
         var error = await SignInMethods.KeepAnAdminWayInAsync(call.Services, files ?? SecretFiles.UnknownCount,
-            () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken, named: call.Allows(AgentScopes.Read));
+            async () => await SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken) is { } refused ? refused
+                // The directory would refuse its Admins at their next sign-in, so one of them has to have another way in.
+                : ldap is { UsedForSignIn: true, Groups.Unreadable: true } && !await SignInMethods.AnyAdminCanAsync(call.Services, files ?? SecretFiles.UnknownCount, cancellationToken) ? GroupsFirst
+                : null,
+            cancellationToken, named: call.Allows(AgentScopes.Read));
         // The form shows "directory only" then, without a directory: nobody can tell any more how it was.
         return damaged && error is { Code: SignInMethods.NoAdminLeftCode } && ldap is { Mode: LdapSettings.External, UsedForSignIn: false }
             ? error with { Message = ChooseAgain }
             : error;
     }
+
+    public static AdminError GroupsFirst { get; } = new(StatusCodes.Status409Conflict,
+        "Not saved: HomePort can't read the directory groups, so no Admin could sign in through the directory. First set them again under Admin > Sign-in > Directory groups, or set up the Local account under Admin > Single sign-on > Local account.",
+        Code: "signin.groups-first");
 
     public const string ChooseAgain =
         "Not saved: HomePort can't read how passwords were checked, and with only the directory and no server nobody could sign in. Choose how passwords are checked again, and set up the directory if you use one.";
@@ -153,8 +161,8 @@ internal static class SigninSettingsAdmin
             return SignInChanges.PersonOnly("Only a person lets HomePort talk to the directory without TLS, or without checking its certificate, on the Sign-in page.");
         }
 
-        // An import can leave it empty while no directory is used.
-        ldap.Mode = ldap.Mode is { Length: > 0 } mode ? mode : LdapSettings.Internal;
+        // An import can leave it empty, or as Organizr had it, while no directory is used.
+        ldap.Mode = ldap.ModeInUse;
         var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
         // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
         ldap.Attributes = storedLdap.Attributes;
@@ -165,10 +173,11 @@ internal static class SigninSettingsAdmin
             : call.Time.GetUtcNow().UtcDateTime;
         SettingsRepair.Audit(call.Db, call.Caller, call.Time, SigninSettings.Section, stored);
         SettingsRepair.Audit(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap,
-            storedLdap.GroupsLost ? "; nor could its directory groups, so nobody signs in through the directory until they're set again" : null);
+            (storedLdap.LdapsTurnedOn && ldap.UseSsl ? "; LDAPS switched on, since nobody can tell whether it was" : null) +
+            (storedLdap.GroupsLost ? "; until its directory groups are set again, nobody they don't name signs in through the directory" : null));
         await settings.SaveWholeAsync(SigninSettings.Section, form, cancellationToken);
         // Weaker TLS is audited on its own (no values), for the security alerts.
-        TlsChanges.AuditIfWeakened(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap, ldap);
+        TlsChanges.AuditIfWeakened(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap.TlsBefore(), ldap);
         await settings.SaveWholeAsync(LdapSettings.Section, ldap, cancellationToken);
         await secrets.ApplyAsync(LdapSettings.BindPasswordSecret, bindPassword, cancellationToken);
         moved(await DirectoryLinks.MoveToIssuerAsync(call.Db, oldIssuer, PasswordSignIn.DirectoryIssuer(ldap), call.Time.GetUtcNow().UtcDateTime, cancellationToken));

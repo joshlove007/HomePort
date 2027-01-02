@@ -110,28 +110,69 @@ internal sealed class LdapSettings : ReadableWhenDamaged
 
     /// <summary>
     /// The config API saves only what it was given, so without a mode nobody chose one yet. HomePort's own page always saves one,
-    /// next to a field nothing else has. Organizr had none at all only while it used no directory.
+    /// next to a field nothing else has. While the directory is off, a mode HomePort doesn't know only means that it checks its own
+    /// passwords: older versions, the import and the config API saved whatever Organizr had.
     /// </summary>
     protected override bool IsWhole(JsonElement stored) =>
-        (Mode is Internal or Both or External || (Mode.Length == 0 && !Enabled)) &&
-        (Has(stored, nameof(Mode)) || !Has(stored, nameof(VerifyCertificate)));
+        (KnowsMode || !Enabled) && (Has(stored, nameof(Mode)) || !Has(stored, nameof(VerifyCertificate)));
 
-    protected override void BeStrict() => (Mode, UseSsl, Groups) = (External, true, OnlyMapped());
+    private bool KnowsMode => Mode is Internal or Both or External;
+
+    /// <summary>The mode, for saving it again: one HomePort doesn't know checked its own passwords.</summary>
+    [JsonIgnore]
+    public string ModeInUse => KnowsMode ? Mode : Internal;
+
+    protected override void BeStrict() => (Mode, UseSsl, Groups, GroupsLost, LdapsTurnedOn) = (External, true, OnlyMapped(), true, true);
 
     protected override void StayStrict(IReadOnlySet<string> missing)
     {
-        if (Mode is not (Internal or Both or External) && (Mode.Length > 0 || Enabled))
+        if (!KnowsMode && (Enabled || missing.Contains(nameof(Enabled))))
         {
+            NotKnown(nameof(Mode));
             Mode = External;
         }
+        else if (missing.Contains(nameof(Mode)) && !missing.Contains(nameof(VerifyCertificate)))
+        {
+            NotKnown(nameof(Mode));
+        }
 
+        // What isn't stored was off. What can't be read may have been on.
+        _tlsBefore = new LdapSettings
+        {
+            Hosts = Hosts,
+            UseSsl = IsLost(nameof(UseSsl)) || (UseSsl && !missing.Contains(nameof(UseSsl))),
+            UseStartTls = UseStartTls || IsLost(nameof(UseStartTls)),
+            VerifyCertificate = VerifyCertificate,
+        };
         // Passwords never go to the directory unencrypted because nobody knows how they went before.
+        var ssl = UseSsl && !missing.Contains(nameof(UseSsl));
         UseSsl = missing.Contains(nameof(UseSsl)) ? !UseStartTls : UseSsl || missing.Contains(nameof(UseStartTls));
+        LdapsTurnedOn = UseSsl && !ssl;
+
+        // A section from before there were directory groups never had any.
+        if (missing.Contains(nameof(Groups)) && !IsLost(nameof(Groups)))
+        {
+            Groups = new();
+            return;
+        }
+
+        const string Part = nameof(Groups) + ".";
+        // Without one of these three it refuses more people than it was set to as well.
+        GroupsLost = IsLost(nameof(Groups)) || missing.Contains(Part + nameof(DirectoryGroupSettings.Enabled)) ||
+            missing.Contains(Part + nameof(DirectoryGroupSettings.Mappings)) || missing.Contains(Part + nameof(DirectoryGroupSettings.DenyWhenNoMatch));
+        Groups.Unreadable = GroupsLost || (Groups.Unreadable && !missing.Contains(Part + nameof(DirectoryGroupSettings.Unreadable)));
     }
 
-    /// <summary>The directory groups are gone as well, so nobody gets in through the directory until an Admin sets them again.</summary>
-    [JsonIgnore]
-    public bool GroupsLost => Damaged && Groups is { Enabled: true, DenyWhenNoMatch: true, Mappings.Count: 0 };
+    private LdapSettings? _tlsBefore;
 
-    private static DirectoryGroupSettings OnlyMapped() => new() { Enabled = true, DenyWhenNoMatch = true };
+    /// <summary>How passwords went to the directory before a repair, as far as that's stored: for telling whether a save makes it less safe.</summary>
+    internal LdapSettings TlsBefore() => _tlsBefore ?? this;
+
+    /// <summary>LDAPS is on in what the page shows although nothing that can be read says so.</summary>
+    internal bool LdapsTurnedOn { get; private set; }
+
+    /// <summary>The directory groups, or a part of them, are gone as well, so the directory lets in fewer people until an Admin sets them again.</summary>
+    internal bool GroupsLost { get; private set; }
+
+    private static DirectoryGroupSettings OnlyMapped() => new() { Enabled = true, DenyWhenNoMatch = true, Unreadable = true };
 }

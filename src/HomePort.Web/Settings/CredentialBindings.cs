@@ -106,6 +106,21 @@ internal static class CredentialBindings
         return next.Raw.Trim().Length > 0 && (!SameAddress(Target(binding, before), next) || (binding.Weakens ?? CertificateOptionsWeaken)(before, after));
     }
 
+    /// <summary>Whether one of <paramref name="fields"/> says where <paramref name="binding"/>'s secrets go, or how the certificate there is checked.</summary>
+    public static bool DependsOn(Binding binding, IReadOnlySet<string> fields)
+    {
+        var any = false;
+        JsonNode? Read(string property)
+        {
+            any |= fields.Contains(property);
+            return null;
+        }
+
+        _ = Target(binding, Read);
+        _ = (binding.Weakens ?? CertificateOptionsWeaken)(Read, Read);
+        return any;
+    }
+
     private static readonly JsonSerializerOptions StoredJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>

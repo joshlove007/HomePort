@@ -140,7 +140,7 @@
                     </MudPaper>
                 }
             </MudStack>
-            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings) || _pwaSaved.IsDirty(_pwa) || _mode != _savedMode" Repair="_damaged" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings) || _pwaSaved.IsDirty(_pwa) || _mode != _savedMode" Repair="_damaged" RepairNote="@_repairNote" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
         }
     </ChildContent>
 </AdminPageShell>
@@ -164,6 +164,7 @@
     private readonly FormSnapshot _pwaSaved = new();
     private bool _pwaOffered;
     private bool _damaged;
+    private string? _repairNote;
     private bool _busy;
     private bool _isAdmin;
     private string _mode = PortalMode.Full;
@@ -177,7 +178,7 @@
         settings.IconBackgrounds = settings.SubtleIconTiles ? "subtle" : "none";
         settings.FrameSources = settings.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
         _settings = settings;
-        _damaged = settings.Damaged;
+        (_damaged, _repairNote) = (settings.Damaged, HomePort.Web.Admin.SettingsRepair.Names(settings));
         _saved.Take(settings);
         _mode = _savedMode = settings.IsFrontDoor ? PortalMode.FrontDoor : PortalMode.Full;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;

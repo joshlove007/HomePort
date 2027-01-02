@@ -217,7 +217,7 @@ internal sealed partial class PasswordSignIn(
                     if (managed && groups!.Outcome == DirectoryGroupOutcome.Deny &&
                         await DirectoryGroupSync.RefuseAsync(
                             db, local.Id, new IdentityLink(LdapMethod, issuer, subject), readBeforeBind ? loadedStamp : null, readBeforeBind ? loadedHash : null,
-                            time.GetUtcNow().UtcDateTime, logger, cancellationToken) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
+                            time.GetUtcNow().UtcDateTime, logger, cancellationToken, keep: directory.Groups.Unreadable) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
                     {
                         return await DenyByGroupsAsync(local, groups.Outcome, cleared: refusal == DirectoryRefusal.Refused, cancellationToken);
                     }

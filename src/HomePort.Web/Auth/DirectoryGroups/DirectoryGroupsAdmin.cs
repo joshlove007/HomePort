@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Components.Admin.Oidc;
@@ -49,7 +50,7 @@ internal static class DirectoryGroupsAdmin
         }
 
         var store = services.GetRequiredService<SettingsStore>();
-        var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var ldap = await store.GetToRepairAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var before = ldap.Groups;
         var admins = NeedsConfirmation(before, submitted);
         if (admins && !adminConfirmed)
@@ -57,7 +58,8 @@ internal static class DirectoryGroupsAdmin
             return ConfirmAdmin;
         }
 
-        if ((admins || LetsMoreIn(before, submitted) || (call.IsToken && await TakesRightsAsync(db, before, submitted, cancellationToken))) && await SignInChanges.ConfirmAsync(call, confirmation, "directory-groups-code", cancellationToken) is { } refused)
+        // While the directory's settings can't be read nobody signs in there, and this may be all that was missing.
+        if ((ldap.Damaged || admins || LetsMoreIn(before, submitted) || (call.IsToken && await TakesRightsAsync(db, before, submitted, cancellationToken))) && await SignInChanges.ConfirmAsync(call, confirmation, "directory-groups-code", cancellationToken) is { } refused)
         {
             return refused;
         }
@@ -69,11 +71,67 @@ internal static class DirectoryGroupsAdmin
             NestedGroups = submitted.NestedGroups,
             DefaultGroupId = submitted.DefaultGroupId,
             DenyWhenNoMatch = submitted.DenyWhenNoMatch,
+            // Saved as it was shown, it's still only empty because it couldn't be read.
+            Unreadable = before.Unreadable && submitted is { Enabled: true, DenyWhenNoMatch: true, Mappings.Count: 0 },
         };
-        await store.SaveAsync(LdapSettings.Section, ldap, cancellationToken);
-        AdminAudit.Add(db, call.Caller, call.Time, "ldap.groups", Describe(ldap.Groups));
-        await db.SaveChangesAsync(cancellationToken);
-        return null;
+        return before.Unreadable || ldap.Damaged
+            ? await SignInMethods.KeepAnAdminWayInAsync(services, SecretFiles.UnknownCount, SaveAsync, cancellationToken, named: call.Allows(AdminApi.AgentScopes.Read))
+            : await SaveAsync();
+
+        async Task<AdminError?> SaveAsync()
+        {
+            if (ldap.Damaged)
+            {
+                await SaveOnlyGroupsAsync(store, ldap.Groups, cancellationToken);
+                AdminAudit.Add(db, call.Caller, call.Time, SettingsRepair.Action, $"Set the directory groups again; '{LdapSettings.Section}' couldn't be read{SettingsRepair.Listed(ldap)}");
+            }
+            else
+            {
+                await store.SaveAsync(LdapSettings.Section, ldap, cancellationToken);
+            }
+
+            AdminAudit.Add(db, call.Caller, call.Time, "ldap.groups", Describe(ldap.Groups));
+            await db.SaveChangesAsync(cancellationToken);
+            return await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken) is { UsedForSignIn: true, Groups.Unreadable: true } &&
+                !await SignInMethods.AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken) ? NobodyNamed : null;
+        }
+    }
+
+    public static readonly AdminError NobodyNamed = new(StatusCodes.Status409Conflict,
+        "Not saved: without a mapping the directory would refuse everybody, and no Admin has another way in. Add the groups again, with your Admins' group among them.");
+
+    // The rest of the section stays as it's stored: what can't be read there is still for the Sign-in page to repair, and until then
+    // nobody signs in by it.
+    private static async Task SaveOnlyGroupsAsync(SettingsStore store, DirectoryGroupSettings groups, CancellationToken cancellationToken)
+    {
+        JsonObject section = [];
+        if (await store.ReadAsync(LdapSettings.Section, cancellationToken) is { } stored)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(stored.Json);
+                foreach (var field in document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.EnumerateObject().ToList() : [])
+                {
+                    if (!field.Name.Equals(nameof(LdapSettings.Groups), StringComparison.OrdinalIgnoreCase))
+                    {
+                        section[field.Name] = JsonSerializer.SerializeToNode(field.Value);
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Nothing of it can be kept.
+            }
+        }
+
+        // Without a mode it would read as HomePort's own passwords only, which nobody chose.
+        if (!section.Any(field => field.Key.Equals(nameof(LdapSettings.Mode), StringComparison.OrdinalIgnoreCase)))
+        {
+            section["mode"] = null;
+        }
+
+        section["groups"] = JsonSerializer.SerializeToNode(groups, JsonSerializerOptions.Web);
+        await store.SaveWholeAsync(LdapSettings.Section, section, cancellationToken);
     }
 
     /// <summary>What's wrong with <paramref name="settings"/>, or null: blank, long or repeated keys, unknown groups, too many mappings.</summary>

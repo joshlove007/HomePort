@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Sso.Jellyfin;
 
@@ -7,7 +7,7 @@ namespace HomePort.Web.Sso.Jellyfin;
 /// Jellyfin single sign-on (settings section <c>sso.jellyfin</c>, property names from docs/import.md). The API key is
 /// the secret <see cref="ApiKeySecret"/>, or the file <see cref="ApiKeyFile"/> names.
 /// </summary>
-internal sealed class JellyfinSsoSettings
+internal sealed class JellyfinSsoSettings : ReadableWhenDamaged
 {
     public const string Section = "sso.jellyfin";
     public const string ApiKeySecret = "sso.jellyfin.apiKey";
@@ -54,9 +54,11 @@ internal sealed class JellyfinSsoSettings
     /// </summary>
     public int CookieMinutes { get; set; }
 
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
+    protected override void BeStrict() => (QuickConnectForOidc, CookieMinutes) = (false, 5);
+
+    // People's passwords go there, so it stays off until an Admin has looked where, and how that's checked.
+    protected override void StayStrict(IReadOnlySet<string> missing) =>
+        Enabled &= !IsLost(nameof(Url)) && !IsLost(nameof(DisableCertCheck)) && !IsLost(nameof(UseCustomCertificate));
 
     [JsonIgnore]
     public Uri? ApiUrl => SsoUrls.Parse(Url);

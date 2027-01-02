@@ -11,7 +11,10 @@ using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Backups;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
+using HomePort.Web.Sso;
+using HomePort.Web.Sso.Jellyfin;
 using HomePort.Web.Sso.Plex;
+using HomePort.Web.Sso.Seerr;
 using HomePort.Web.Tabs;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +41,8 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData("""{"mode":"","hosts":[],"enabled":false,"directoryType":"activeDirectory"}""", "")]
     [InlineData("""{"hosts":["ldap://dc.example.com"]}""", "internal")]
     [InlineData("""{"enabled":true,"hosts":["ldap://dc.example.com"]}""", "internal")]
+    [InlineData("""{"mode":"External","enabled":false}""", "External")]
+    [InlineData("""{"mode":"none","enabled":false,"verifyCertificate":true}""", "none")]
     public async Task What_HomePort_saved_for_the_directory_can_be_read(string json, string mode)
     {
         var ldap = await StoredAsync<LdapSettings>(LdapSettings.Section, json);
@@ -169,30 +174,29 @@ public sealed class RepairSettingsTests : IDisposable
         await StoreAsync(LdapSettings.Section, "{");
         foreach (var name in new[] { "nobody", "coadmin" })
         {
-            var refused = await FastestAsync(() => _fixture.WithScopeAsync(async services =>
+            var (refused, check) = await FastestAsync(() => _fixture.WithScopeAsync(async services =>
             {
                 var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
                 http.Connection.RemoteIpAddress = IPAddress.Parse(SigninFixture.NewIp());
                 var signIn = services.GetRequiredService<PasswordSignIn>();
                 Assert.Equal(SignInStatus.Failed, (await signIn.CheckPasswordAsync(http, new SigninSettings { MaxLoginAttempts = 100 }, name, "Wrong-horse-1", Ct)).Status);
                 return true;
-            }));
-            var check = await FastestAsync(() =>
-            {
-                LocalPasswords.SpendTimeAsIfVerifying("Wrong-horse-1");
-                return Task.CompletedTask;
-            });
+            }), () => LocalPasswords.SpendTimeAsIfVerifying("Wrong-horse-1"));
             Assert.True(refused > 0.8 * check, $"{name}: {refused} against {check}");
         }
 
-        static async Task<TimeSpan> FastestAsync(Func<Task> run)
+        // In turns, so a machine that's busy for a while slows both.
+        static async Task<(TimeSpan Refused, TimeSpan Check)> FastestAsync(Func<Task> refused, Action check)
         {
-            var fastest = TimeSpan.MaxValue;
-            for (var i = 0; i < 5; i++)
+            var fastest = (Refused: TimeSpan.MaxValue, Check: TimeSpan.MaxValue);
+            for (var i = 0; i < 8; i++)
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                await run();
-                fastest = clock.Elapsed < fastest ? clock.Elapsed : fastest;
+                await refused();
+                fastest.Refused = clock.Elapsed < fastest.Refused ? clock.Elapsed : fastest.Refused;
+                clock.Restart();
+                check();
+                fastest.Check = clock.Elapsed < fastest.Check ? clock.Elapsed : fastest.Check;
             }
 
             return fastest;
@@ -310,11 +314,12 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData("""{"enabled":true,"mode":"External","hosts":["ldap://dc.example.com"],"verifyCertificate":true,"groups":{"enabled":true,"mappings":{"Staff":2},"denyWhenNoMatch":true}}""", 1)]
     [InlineData("""{"enabled":true,"hosts":["ldap://dc.example.com"],"verifyCertificate":true,"groups":{"enabled":true,"mappings":{"Staff":2},"denyWhenNoMatch":true}}""", 1)]
     [InlineData("""{"enabled":true,"mode":"both","groups":{"enabled":true,"mappings":{"Staff":null},"denyWhenNoMatch":true}}""", 0)]
-    [InlineData("""{"enabled":true,"mode":"Both"}""", 0)]
+    [InlineData("""{"enabled":true,"mode":"Both","groups":[]}""", 0)]
     [InlineData("{", 0)]
     public async Task Repairing_the_directory_never_lets_in_more_people(string json, int mappings)
     {
         var caller = await AdminAsync();
+        await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => u.IsLocalAccount = true);
         await StoreAsync(LdapSettings.Section, json);
         Assert.Null(await SaveSigninAsync(caller, Code(), ldap => (ldap.Enabled, ldap.Mode, ldap.Hosts) = (true, LdapSettings.Both, ["ldap://dc.example.com"])));
         var ldap = await ReadAsync<LdapSettings>(LdapSettings.Section);
@@ -331,7 +336,8 @@ public sealed class RepairSettingsTests : IDisposable
         var section = OidcProviderSettings.SectionFor("generic");
         await StoreAsync(section, """{"enabled":true,"clientId":"homeport","twoFactor":"Everyone","trustProviderTwoFactor":true,"pinnedKeys":["abc"],"groupMappings":{},"newer":{"a":1}}""");
         var left = await ToRepairAsync<OidcProviderSettings>(section);
-        Assert.Equal((true, true, "homeport", OidcProviderSettings.TwoFactorEveryone, false), (left.Damaged, left.Enabled, left.ClientId, left.TwoFactor, left.TrustProviderTwoFactor));
+        Assert.Equal((true, false, "homeport", OidcProviderSettings.TwoFactorEveryone, false), (left.Damaged, left.Enabled, left.ClientId, left.TwoFactor, left.TrustProviderTwoFactor));
+        Assert.Equal(["twoFactor"], left.Lost);
         Assert.Equal(["abc"], left.PinnedKeys);
         var used = await ReadAsync<OidcProviderSettings>(section);
         Assert.Equal((true, false), (used.Damaged, used.Enabled));
@@ -399,14 +405,16 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData("mail", "/admin/security-alerts", null)]
     [InlineData(ShipDirectorySettings.Section, "/admin/oidc/ship/people", "hp-ship-unreadable")]
     [InlineData(LdapSettings.Section, "/admin/signin/directory-groups", "hp-dirgroups-unreadable")]
-    public async Task Admin_pages_open_and_say_what_cant_be_read(string section, string page, string? note)
+    public Task Admin_pages_open_and_say_what_cant_be_read(string section, string page, string? note) => PageSaysAsync(section, "{", page, note);
+
+    private async Task PageSaysAsync(string section, string json, string page, string? note)
     {
         await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin);
         var ip = SigninFixture.NewIp();
         using var client = _fixture.Factory.AnonymousClient();
         using var signedIn = await SigninFixture.PostSignInPageAsync(client, ip, "", "signin", ("Username", "alex"), ("Password", "Correct-horse-1"));
         var cookie = SigninFixture.FindCookie(signedIn, AuthSetup.CookieName)!.Value;
-        await StoreAsync(section, "{");
+        await StoreAsync(section, json);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(page, UriKind.Relative));
         request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
         request.Headers.Add("Cookie", $"{cookie.Name}={cookie.Value}");
@@ -414,6 +422,242 @@ public sealed class RepairSettingsTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains(note ?? "<html", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
+
+    /// <summary>While the directory is off, HomePort checks its own passwords whatever the mode says, so these are no damage.</summary>
+    [Theory]
+    [InlineData("""{"mode":"External","enabled":false}""")]
+    [InlineData("""{"mode":"none","enabled":false}""")]
+    public async Task A_mode_from_Organizr_stays_usable_while_the_directory_is_off(string json)
+    {
+        var caller = await AdminAsync();
+        var own = await _fixture.AddUserAsync("own", "Correct-horse-1");
+        await StoreAsync(LdapSettings.Section, json);
+        Assert.True(SettingsCheck.CanBeRead(LdapSettings.Section, json));
+        Assert.True(await _fixture.WithScopeAsync(async services =>
+        {
+            var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, Ct);
+            return await ldap.LocalPasswordWorksAsync(services.GetRequiredService<HomePortDb>(), own, Ct);
+        }));
+
+        // Switched on, by the config API or on the page, it's still HomePort's own.
+        Assert.Null(await ConfigAsync("authBackend", "ldap"));
+        Assert.Equal((false, LdapSettings.Internal), await ReadAsync<LdapSettings>(LdapSettings.Section) is var api ? (api.Damaged, api.Mode) : default);
+        await StoreAsync(LdapSettings.Section, json);
+        Assert.Null(await SaveSigninAsync(caller, Code(), ldap => ldap.Enabled = true));
+        Assert.Equal((false, LdapSettings.Internal), await ReadAsync<LdapSettings>(LdapSettings.Section) is var page ? (page.Damaged, page.Mode) : default);
+    }
+
+    [Theory]
+    [InlineData("groupMappings", """{"Staff":"User"}""")]
+    [InlineData("groupClaim", "5")]
+    [InlineData("recheckHours", "\"daily\"")]
+    [InlineData("twoFactorAcr", "5")]
+    [InlineData("updateGroupsOnLogin", "null")]
+    [InlineData("idTokenOnly", "\"yes\"")]
+    public async Task A_provider_stays_off_until_an_Admin_has_looked_at_what_is_lost(string field, string json)
+    {
+        var section = OidcProviderSettings.SectionFor("generic");
+        var stored = JsonSerializer.SerializeToNode(new OidcProviderSettings { Enabled = true, ClientId = "homeport" }, JsonSerializerOptions.Web)!;
+        stored[field] = JsonNode.Parse(json);
+        await StoreAsync(section, stored.ToJsonString());
+        var left = await ToRepairAsync<OidcProviderSettings>(section);
+        Assert.Equal((true, false), (left.Damaged, left.Enabled));
+        Assert.Equal([field], left.Lost);
+        Assert.Equal(field == "recheckHours" ? 24 : 0, left.RecheckHours);
+        Assert.Equal($"Not readable: {field}.", SettingsRepair.Names(left));
+    }
+
+    /// <summary>The audit log compares with what was stored: what was off already isn't weakened, what nobody can tell may be.</summary>
+    [Theory]
+    [InlineData("\"useSsl\":false,\"mode\":\"Both\"", "mode", false)]
+    [InlineData("\"useSsl\":true,\"mode\":\"Both\"", "mode", true)]
+    [InlineData("\"useSsl\":\"true\",\"mode\":\"both\"", "useSsl", true)]
+    public async Task Saving_the_directory_without_TLS_after_a_repair(string fields, string lost, bool weakened)
+    {
+        var caller = await AdminAsync();
+        await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => u.IsLocalAccount = true);
+        await StoreAsync(LdapSettings.Section, $$"""{"enabled":true,{{fields}},"hosts":["ldap://dc.example.com"],"verifyCertificate":true}""");
+        var left = await ToRepairAsync<LdapSettings>(LdapSettings.Section);
+        // Without groups there never were any.
+        Assert.Equal((true, !fields.Contains(":true", StringComparison.Ordinal), false), (left.UseSsl, left.LdapsTurnedOn, left.GroupsLost));
+        Assert.Null(await SaveSigninAsync(caller, Code(), ldap => (ldap.Mode, ldap.UseSsl) = (LdapSettings.Both, false)));
+        var audit = await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().AuditLog.Select(a => a.Action).ToListAsync(Ct));
+        Assert.Equal(weakened, audit.Contains(HomePort.Web.SecurityAlerts.TlsChanges.Action));
+        Assert.Contains($"({lost})", Assert.Single(await RepairsAsync()), StringComparison.Ordinal);
+    }
+
+    /// <summary>The directory's Admins keep a way in: their groups come first, on their own page, and nobody is signed out over what was lost.</summary>
+    [Fact]
+    public async Task Lost_directory_groups_are_set_again_before_the_directory()
+    {
+        const string Damaged = """{"enabled":true,"mode":"external","hosts":["ldap://dc.example.com"],"baseDn":"DC=example,DC=com","useSsl":true,"verifyCertificate":true,"groups":{"enabled":true,"mappings":null,"denyWhenNoMatch":true},"newer":1}""";
+        await StoreAsync(LdapSettings.Section, Damaged.Replace("null", """{"HP Admins":0}""", StringComparison.Ordinal));
+        foreach (var name in new[] { "ada", "abe" })
+        {
+            _fixture.Ldap.Accounts[name] = "Dir-pass-1";
+            _fixture.Ldap.People[name] = new($"{name}@example.com", name, null, Groups: new LdapGroups([new LdapGroup("CN=HP Admins,DC=example,DC=com", ["HP Admins"])]));
+            Assert.True(await SignsInAsync(name));
+        }
+
+        var admin = await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.Username == "ada", Ct));
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(admin.Id), Secret, Ct);
+            return true;
+        });
+        var caller = await SessionAsync(admin);
+        await StoreAsync(LdapSettings.Section, Damaged);
+
+        Assert.Equal(SigninSettingsAdmin.GroupsFirst, await SaveSigninAsync(caller, Code()));
+        Assert.Equal(Damaged, await JsonAsync(LdapSettings.Section));
+        await ForgetCodesAsync();
+        Assert.Equal(DirectoryGroupsAdmin.NobodyNamed, await SaveGroupsAsync([]));
+        Assert.Equal(Damaged, await JsonAsync(LdapSettings.Section));
+
+        // With a Local account the directory may wait: it refuses people, and takes nothing from them.
+        var local = await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => (u.IsLocalAccount, u.DirectorySignInDisabled) = (true, true));
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(local.Id), Secret, Ct);
+            return true;
+        });
+        await ForgetCodesAsync();
+        Assert.Null(await SaveSigninAsync(caller, Code()));
+        Assert.True((await ReadAsync<LdapSettings>(LdapSettings.Section)) is { Damaged: false, Groups.Unreadable: true });
+        Assert.False(await SignsInAsync("ada"));
+        Assert.True(await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Sessions.AnyAsync(s => s.Id == caller.SessionId && !s.Revoked, Ct)));
+
+        // Set again on their own page, also straight away.
+        await StoreAsync(LdapSettings.Section, Damaged);
+        await ForgetCodesAsync();
+        Assert.Null(await SaveGroupsAsync(new() { ["HP Admins"] = GroupLevels.Admin }));
+        var ldap = await ReadAsync<LdapSettings>(LdapSettings.Section);
+        Assert.Equal((false, LdapSettings.External, false), (ldap.Damaged, ldap.Mode, ldap.Groups.Unreadable));
+        Assert.Equal(1, (int?)JsonNode.Parse(await JsonAsync(LdapSettings.Section))!["newer"]);
+        await _fixture.Factory.UpdateAsync(db => db.Secrets.Where(s => s.Name == PasswordSignIn.TotpSecretName(admin.Id)).ExecuteDeleteAsync(Ct));
+        Assert.True(await SignsInAsync("ada"));
+        Assert.True(await SignsInAsync("abe"));
+
+        Task<AdminError?> SaveGroupsAsync(Dictionary<string, int> mappings) => AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) =>
+            DirectoryGroupsAdmin.SaveAsync(services, current, TimeProvider.System, new DirectoryGroupSettings { Enabled = true, DenyWhenNoMatch = true, Mappings = mappings }, true, Code(), Ct));
+    }
+
+    /// <summary>Saving the groups never makes a section whole that doesn't say how passwords are checked.</summary>
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("""{"enabled":true,"groups":null}""")]
+    public async Task Directory_groups_set_again_leave_the_rest_unreadable(string json)
+    {
+        var caller = await AdminAsync();
+        await StoreAsync(LdapSettings.Section, json);
+        Assert.Null(await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) =>
+            DirectoryGroupsAdmin.SaveAsync(services, current, TimeProvider.System, new DirectoryGroupSettings { Enabled = true, DenyWhenNoMatch = true, Mappings = new() { ["Staff"] = 2 } }, true, Code(), Ct)));
+        Assert.True((await ReadAsync<LdapSettings>(LdapSettings.Section)).Damaged);
+        var left = await ToRepairAsync<LdapSettings>(LdapSettings.Section);
+        Assert.Equal((LdapSettings.External, false, 1), (left.Mode, left.GroupsLost, left.Groups.Mappings.Count));
+        Assert.Single(await RepairsAsync());
+    }
+
+    [Fact]
+    public async Task Jellyfin_and_Seerr_are_set_up_again_from_what_is_left()
+    {
+        var caller = await AdminAsync();
+        var coAdmin = await SessionAsync(await _fixture.AddUserAsync("helper", "Correct-horse-1", GroupLevels.CoAdmin));
+        await StoreAsync(JellyfinSsoSettings.Section, """{"enabled":true,"url":["http://jellyfin.example.com"],"publicUrl":"https://watch.example.com","newer":1}""");
+        await StoreAsync(SeerrSsoSettings.Section, """{"enabled":true,"url":"http://seerr.example.com","fallbackUser":5}""");
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(JellyfinSsoSettings.ApiKeySecret, "before", Ct);
+            return true;
+        });
+        // Signing in goes on without it.
+        Assert.True(await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section) is { Damaged: true, Enabled: false });
+        Assert.Equal(AdminWrite.Damaged.Message, await SsoAdmin.SaveJellyfinAsync(Scopes, caller, new JellyfinSsoSettings(), SecretStore.Masked, new Confirmation(Code()), Ct));
+
+        Assert.Equal(403, (await SetUpAsync<JellyfinSsoSettings>(coAdmin, JellyfinSsoSettings.Section, null))?.Status);
+        Assert.Equal("stepup.code", (await SetUpAsync<JellyfinSsoSettings>(caller, JellyfinSsoSettings.Section, null))?.Code);
+        Assert.Null(await SetUpAsync<JellyfinSsoSettings>(caller, JellyfinSsoSettings.Section, Code()));
+        await ForgetCodesAsync();
+        Assert.Null(await SetUpAsync<SeerrSsoSettings>(caller, SeerrSsoSettings.Section, Code()));
+        Assert.Null(await SetUpAsync<SeerrSsoSettings>(caller, SeerrSsoSettings.Section, null));
+
+        var jellyfin = await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section);
+        Assert.Equal((false, false, "", "https://watch.example.com", false), (jellyfin.Damaged, jellyfin.Enabled, jellyfin.Url, jellyfin.PublicUrl, jellyfin.QuickConnectForOidc));
+        Assert.Equal(1, jellyfin.Other!["newer"].GetInt32());
+        Assert.True(await ReadAsync<SeerrSsoSettings>(SeerrSsoSettings.Section) is { Damaged: false, Enabled: true, Url: "http://seerr.example.com", FallbackUser: "" });
+        Assert.Equal(2, (await RepairsAsync()).Count);
+        Assert.Contains(await RepairsAsync(), detail => detail.Contains("'sso.jellyfin'", StringComparison.Ordinal) && detail.Contains("(url)", StringComparison.Ordinal));
+
+        // The key only goes to a new address when it's typed again.
+        await ForgetCodesAsync();
+        jellyfin.Url = "http://elsewhere.example.com";
+        Assert.StartsWith("Enter the API key again", await SsoAdmin.SaveJellyfinAsync(Scopes, caller, jellyfin, SecretStore.Masked, new Confirmation(Code()), Ct), StringComparison.Ordinal);
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, caller, jellyfin, "typed", new Confirmation(Code()), Ct));
+
+        Task<AdminError?> SetUpAsync<T>(CurrentUser who, string section, string? code)
+            where T : ReadableWhenDamaged, new() =>
+            AdminPage.RunAsCallerAsync(Scopes, who, TimeProvider.System, (services, current) =>
+                SettingsRepair.SetUpAgainAsync<T>(AdminCall.ForPage(services, current) with { Confirmation = new Confirmation(code) }, section, ConfirmGroup.Apps, Ct));
+    }
+
+    /// <summary>What doesn't decide who signs in can be repaired by key, and its secret doesn't go along to an address nobody can compare.</summary>
+    [Theory]
+    [InlineData("""{"url":["http://plex.example.com"]}""", "plexURL", "http://plex.example.com", null, 422)]
+    [InlineData("""{"url":["http://plex.example.com"]}""", "plexURL", "http://plex.example.com", "typed", null)]
+    [InlineData("""{"url":["http://plex.example.com"]}""", "plexURL", "", null, null)]
+    [InlineData("""{"url":"http://plex.example.com","disableCertCheck":"perhaps"}""", "plexDisableCertCheck", "false", null, 422)]
+    [InlineData("""{"url":"http://plex.example.com","disableCertCheck":"perhaps"}""", "plexDisableCertCheck", "false", "typed", null)]
+    [InlineData("""{"url":"http://plex.example.com","disableCertCheck":"perhaps"}""", "plexURL", "http://plex.example.com/", "typed", 409)]
+    [InlineData("""{"url":["http://plex.example.com"]}""", null, null, "typed", 409)]
+    [InlineData("{", "plexURL", "http://plex.example.com", "typed", null)]
+    public async Task The_config_API_repairs_a_homepage_section_when_all_of_it_can_be_read_afterwards(string json, string? key, string? value, string? token, int? refused)
+    {
+        const string Section = "homepage.plex";
+        await StoreAsync(Section, json);
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync("homepage.plex.token", "before", Ct);
+            return true;
+        });
+        var error = await ConfigAsync([.. new[] { (key, value), ("plexToken", token) }.Where(k => k.Item1 is not null && k.Item2 is not null).Select(k => (k.Item1!, k.Item2!))]);
+        Assert.Equal(refused, error?.Status);
+        Assert.Equal(refused is null, SettingsCheck.CanBeRead(Section, await JsonAsync(Section)));
+        Assert.Equal(refused is null && token is not null ? token : "before",
+            await _fixture.WithScopeAsync(services => services.GetRequiredService<SecretStore>().GetAsync("homepage.plex.token", Ct)));
+    }
+
+    [Theory]
+    [InlineData(SigninBackgroundSettings.Section, """{"file":null,"dim":"much"}""", "/admin/signin", "hp-background-damaged")]
+    [InlineData(LdapSettings.Section, """{"enabled":true,"mode":"both","useSsl":"true","groups":{"mappings":null}}""", "/admin/signin", "Not readable: groups.mappings, useSsl.")]
+    [InlineData(JellyfinSsoSettings.Section, """{"url":[]}""", "/admin/sso/apps", "hp-unreadable-sso-jellyfin")]
+    [InlineData(SeerrSsoSettings.Section, "{", "/admin/sso/apps", "hp-unreadable-sso-seerr")]
+    [InlineData(LdapSettings.Section, """{"enabled":true,"mode":"both","groups":{"mappings":null}}""", "/admin/signin/directory-groups", "hp-dirgroups-unreadable")]
+    public Task Pages_name_what_cant_be_read(string section, string json, string page, string note) => PageSaysAsync(section, json, page, note);
+
+    private async Task<bool> SignsInAsync(string name)
+    {
+        using var client = _fixture.Factory.AnonymousClient();
+        using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "", "signin", ("Username", name), ("Password", "Dir-pass-1"));
+        return SigninFixture.FindCookie(response, AuthSetup.CookieName) is not null;
+    }
+
+    private Task<AdminError?> ConfigAsync(string key, string value) => ConfigAsync((key, value));
+
+    private Task<AdminError?> ConfigAsync(params (string Key, string Value)[] changes) => _fixture.WithScopeAsync(async services =>
+    {
+        var plan = new ConfigPlan();
+        foreach (var (key, value) in changes)
+        {
+            if (plan.Add(key, JsonValue.Create(value)) is { } invalid)
+            {
+                return invalid;
+            }
+        }
+
+        return await plan.ApplyAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SecretStore>(), DateTime.UtcNow, Ct);
+    });
 
     private Task<List<string>> RepairsAsync() => _fixture.WithScopeAsync(services =>
         services.GetRequiredService<HomePortDb>().AuditLog.Where(a => a.Action == SettingsRepair.Action).Select(a => a.Detail!).ToListAsync(Ct));

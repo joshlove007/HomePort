@@ -172,7 +172,7 @@
             </MudStack>
         }
 
-        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Repair="@(_settings?.Damaged == true)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Repair="@(_settings?.Damaged == true)" RepairNote="@HomePort.Web.Admin.SettingsRepair.Names(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 

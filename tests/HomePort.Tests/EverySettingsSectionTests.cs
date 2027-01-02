@@ -38,7 +38,10 @@ public sealed class EverySettingsSectionTests : IDisposable
 
     private static JsonObject Defaults(Type type) => JsonSerializer.SerializeToNode(Activator.CreateInstance(type), type, JsonSerializerOptions.Web)!.AsObject();
 
-    /// <summary>A field that isn't there is as unknown as one that can't be read, and what HomePort doesn't know is kept.</summary>
+    /// <summary>
+    /// A field that isn't there is as unknown as one that can't be read, and what HomePort doesn't know is kept. Only the directory
+    /// groups are newer than the section they're in, so without them there never were any.
+    /// </summary>
     [Fact]
     public async Task What_is_missing_is_as_strict_as_when_nothing_can_be_read()
     {
@@ -49,7 +52,7 @@ public sealed class EverySettingsSectionTests : IDisposable
             foreach (var field in Fields(type))
             {
                 var repaired = await ToRepairAsync(section, type, $$$"""{"{{{field}}}":{{{Unreadable}}},"newer":{"a":1}}""");
-                wrong.AddRange(Fields(type).Where(f => !JsonNode.DeepEquals(strict[f], repaired[f])).Select(f => $"{section} without {field}: {f} is {repaired[f]?.ToJsonString()}"));
+                wrong.AddRange(Fields(type).Where(f => !JsonNode.DeepEquals(strict[f], repaired[f]) && ((section, f) != (LdapSettings.Section, "groups") || field == f)).Select(f => $"{section} without {field}: {f} is {repaired[f]?.ToJsonString()}"));
                 if (repaired["newer"]?["a"]?.GetValue<int>() != 1)
                 {
                     wrong.Add($"{section} without {field}: an unknown field is gone");
@@ -67,7 +70,12 @@ public sealed class EverySettingsSectionTests : IDisposable
         string[] together =
         [
             "ldap.useStartTls: useSsl", "oidc.defaultGroupId: autoCreateUsers", "oidc.groupMappings: autoCreateUsers",
-            "oidc.generic.twoFactor: trustProviderTwoFactor", "oidc.generic.pinnedKeys: enabled", "oidc.generic.groupMappings: enabled",
+            "oidc.generic.twoFactor: trustProviderTwoFactor",
+            "oidc.defaultGroupId: enabled", "oidc.groupMappings: enabled", "oidc.groupClaim: enabled", "oidc.groupMappingMode: enabled", "oidc.updateGroupsOnLogin: enabled",
+            "sso.jellyfin.url: enabled", "sso.jellyfin.disableCertCheck: enabled", "sso.jellyfin.useCustomCertificate: enabled",
+            "sso.seerr.url: enabled", "sso.seerr.authType: enabled", "sso.seerr.disableCertCheck: enabled", "sso.seerr.useCustomCertificate: enabled",
+            // A new setting of a provider counts as one that decides something, until it's said here and there that it doesn't.
+            .. Fields(typeof(OidcProviderSettings)).Except(["enabled", "name", "clientSecretExpires"]).Select(field => $"oidc.generic.{field}: enabled"),
         ];
         var changed = new List<string>();
         foreach (var (section, type) in Repairable())
@@ -126,9 +134,12 @@ public sealed class EverySettingsSectionTests : IDisposable
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 
-    /// <summary>Neither writes over what HomePort can't read, nor over the secrets that go with it, whatever class the section has.</summary>
+    /// <summary>
+    /// The import never writes over what HomePort can't read, nor over the secrets that go with it. The config API may repair what
+    /// doesn't decide who signs in, if all of it can be read afterwards.
+    /// </summary>
     [Fact]
-    public async Task The_import_and_the_config_API_leave_every_section_they_cant_read()
+    public async Task The_import_leaves_every_section_it_cant_read_and_the_config_API_only_repairs_whole_ones()
     {
         var damaged = SettingsMap.Settings.Select(rule => rule.Section).Distinct().ToDictionary(section => section, Damage);
         var secrets = SettingsMap.Secrets.Select(rule => rule.Name).Where(name => damaged.ContainsKey(SettingsMap.SectionOfSecret(name))).ToList();
@@ -149,7 +160,12 @@ public sealed class EverySettingsSectionTests : IDisposable
             return true;
         });
 
-        var written = new List<string>();
+        using var organizr = new OrganizrFixture();
+        var report = await OrganizrImportTests.RunAsync(_fixture.Factory, organizr, apply: true);
+        Assert.True(report.Applied);
+        await UnchangedAsync("the import", _ => true);
+        Assert.All(damaged.Keys, section => Assert.Single(report.Warnings, w => w.Message.StartsWith($"{section}: not imported", StringComparison.Ordinal)));
+
         foreach (var (key, name) in SettingsMap.Settings.Select(rule => (rule.Key, rule.Section)).Concat(SettingsMap.Secrets.Where(s => secrets.Contains(s.Name)).Select(s => (s.Key, s.Name))))
         {
             foreach (var value in new JsonNode[] { "made-up", 7, true })
@@ -159,28 +175,21 @@ public sealed class EverySettingsSectionTests : IDisposable
                     var plan = new ConfigPlan();
                     return plan.Add(key, value.DeepClone()) ?? await plan.ApplyAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SecretStore>(), DateTime.UtcNow, Ct);
                 });
-                // A value the section already has, or the key's default, changes nothing.
-                if (error is null)
-                {
-                    written.Add($"{key} ({name})");
-                }
+                Assert.False(error is null && secrets.Contains(name) && SettingsCheck.NeedsItsPage(SettingsMap.SectionOfSecret(name)), key);
             }
         }
 
-        await UnchangedAsync("the config API");
-        Assert.DoesNotContain(written, w => secrets.Any(s => w.EndsWith($"({s})", StringComparison.Ordinal)));
+        await UnchangedAsync("the config API", SettingsCheck.NeedsItsPage);
+        var repaired = await _fixture.WithScopeAsync(async services =>
+            (await services.GetRequiredService<HomePortDb>().Settings.AsNoTracking().ToListAsync(Ct)).Where(s => damaged.TryGetValue(s.Name, out var json) && s.Json != json).ToList());
+        Assert.NotEmpty(repaired);
+        Assert.All(repaired, s => Assert.True(SettingsCheck.CanBeRead(s.Name, s.Json), s.Name));
 
-        using var organizr = new OrganizrFixture();
-        var report = await OrganizrImportTests.RunAsync(_fixture.Factory, organizr, apply: true);
-        Assert.True(report.Applied);
-        await UnchangedAsync("the import");
-        Assert.All(damaged.Keys, section => Assert.Single(report.Warnings, w => w.Message.StartsWith($"{section}: not imported", StringComparison.Ordinal)));
-
-        Task<bool> UnchangedAsync(string who) => _fixture.WithScopeAsync(async services =>
+        Task<bool> UnchangedAsync(string who, Func<string, bool> looksAt) => _fixture.WithScopeAsync(async services =>
         {
             var stored = await services.GetRequiredService<HomePortDb>().Settings.AsNoTracking().ToDictionaryAsync(s => s.Name, s => s.Json, Ct);
-            var changed = damaged.Where(s => stored.GetValueOrDefault(s.Key) != s.Value).Select(s => s.Key).ToList();
-            foreach (var secret in secrets)
+            var changed = damaged.Where(s => looksAt(s.Key)).Where(s => stored.GetValueOrDefault(s.Key) != s.Value).Select(s => s.Key).ToList();
+            foreach (var secret in secrets.Where(s => looksAt(SettingsMap.SectionOfSecret(s))))
             {
                 if (await services.GetRequiredService<SecretStore>().GetAsync(secret, Ct) != "before")
                 {

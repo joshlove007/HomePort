@@ -98,8 +98,15 @@ internal sealed class StepUpSettings : ReadableWhenDamaged
 
     private static bool IsChoice(string name) => Enum.TryParse<ConfirmChoice>(name, out var choice) && Enum.IsDefined(choice);
 
-    protected override void StayStrict(IReadOnlySet<string> missing) =>
+    protected override void StayStrict(IReadOnlySet<string> missing)
+    {
+        if (!Groups.Values.All(IsChoice))
+        {
+            NotKnown(nameof(Groups));
+        }
+
         Groups = Groups.ToDictionary(group => group.Key, group => IsChoice(group.Value) ? group.Value : nameof(ConfirmChoice.EveryTime));
+    }
 
     protected override void BeStrict() =>
         (Hours, Groups) = (1, Enum.GetValues<ConfirmGroup>().ToDictionary(group => group.ToString(), _ => nameof(ConfirmChoice.EveryTime)));

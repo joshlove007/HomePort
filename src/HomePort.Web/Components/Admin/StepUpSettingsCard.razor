@@ -57,7 +57,7 @@
             @if (_stored is { Damaged: true })
             {
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="my-3" id="hp-stepup-damaged">
-                    The saved choices can't be read, so HomePort asks every time. Here's what's left of them, with the strict choice for the rest. Check them, also whether single sign-on's second step counts, and save.
+                    The saved choices can't be read, so HomePort asks every time. @HomePort.Web.Admin.SettingsRepair.Names(_stored) Here's what's left of them, with the strict choice for the rest. Check them, also whether single sign-on's second step counts, and save.
                 </MudAlert>
             }
             @if (Weakening)

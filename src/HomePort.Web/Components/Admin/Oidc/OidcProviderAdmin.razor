@@ -255,7 +255,7 @@ else if (_provider is not null)
             </tbody>
         </MudSimpleTable>
     }
-    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Repair="@(_isAdmin && _provider!.Damaged)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Repair="@(_isAdmin && _provider!.Damaged)" RepairNote="@RepairNote" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
     </ChildContent>
     </AdminPageShell>
 }
@@ -265,6 +265,9 @@ else if (_provider is not null)
     private readonly FormSnapshot _saved = new();
 
     // What the unsaved-changes bar compares (only Admins can save here); Discard reads the saved settings again.
+    // As loaded: the switch in the form may have been used since.
+    private string RepairNote => $"{HomePort.Web.Admin.SettingsRepair.Names(_provider)} {(_loaded is { Enabled: false } ? "It's off until you've checked it and switched it on." : null)}".Trim();
+
     private object Snapshot => new { _provider, _mappingRows, _secret, _scopes, _secretExpires };
 
     [Parameter]

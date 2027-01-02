@@ -106,7 +106,7 @@ public sealed class DamagedSettingsTests : IDisposable
     [InlineData("""{"enabled":true,"mode":"both","groups":null}""")]
     [InlineData("""{"enabled":true,"mode":"both","hosts":[null]}""")]
     [InlineData("""{"mode":null}""")]
-    [InlineData("""{"mode":"externl"}""")]
+    [InlineData("""{"enabled":true,"mode":"externl"}""")]
     public async Task While_the_directorys_settings_cant_be_read_one_way_in_stays(string damage)
     {
         await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin);

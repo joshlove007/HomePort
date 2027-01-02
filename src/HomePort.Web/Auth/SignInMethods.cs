@@ -64,10 +64,12 @@ internal static class SignInMethods
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var issuer = PasswordSignIn.DirectoryIssuer(ldap);
         var subject = PasswordSignIn.DirectorySubject(DirectoryIdentity.NormalizeName(user.Username));
-        var viaDirectory = !user.DirectorySignInDisabled && ldap.UsedForSignIn &&
+        // What's left of a mapping that couldn't be read may refuse anybody.
+        var asksDirectory = ldap is not { UsedForSignIn: true, Groups.Unreadable: true };
+        var viaDirectory = asksDirectory && !user.DirectorySignInDisabled && ldap.UsedForSignIn &&
                            (user.GroupId > GroupLevels.CoAdmin || user.AuthSource == DirectoryIdentity.Provider) &&
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
-        var viaPassword = await HasPasswordAsync(db, user, ldap, cancellationToken);
+        var viaPassword = (asksDirectory || user.IsLocalAccount || user.DirectorySignInDisabled || user.AuthSource != DirectoryIdentity.Provider) && await HasPasswordAsync(db, user, ldap, cancellationToken);
         // The Local account never signs in without its code.
         return (viaDirectory || viaPassword) &&
                await (user.IsLocalAccount ? CodeUsableAsync(secrets, user, cancellationToken) : TwoFactorUsableAsync(secrets, user, cancellationToken));
@@ -295,7 +297,8 @@ internal static class SignInMethods
     public const string NoAdminLeft =
         "Not saved: no Admin could sign in any more. First set up the Local account under Admin > Single sign-on > Local account, or give an Admin another way to sign in that stays on.";
 
-    private static async Task<bool> AnyAdminCanAsync(IServiceProvider services, SecretFiles files, CancellationToken cancellationToken)
+    /// <summary>Whether an active Admin could sign in with the settings as they are in this transaction.</summary>
+    internal static async Task<bool> AnyAdminCanAsync(IServiceProvider services, SecretFiles files, CancellationToken cancellationToken)
     {
         var admins = await services.GetRequiredService<HomePortDb>().Users.AsNoTracking()
             .Where(u => u.GroupId == GroupLevels.Admin && !u.Locked && !u.Disabled)

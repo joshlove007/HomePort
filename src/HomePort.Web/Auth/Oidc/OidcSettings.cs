@@ -72,6 +72,10 @@ internal sealed class OidcSettings : ReadableWhenDamaged
         {
             (AutoCreateUsers, UpdateGroupsOnLogin) = (false, false);
         }
+
+        // A provider can update the groups by these whatever is chosen here, so it waits until an Admin has looked at them.
+        Enabled &= !IsLost(nameof(DefaultGroupId)) && !IsLost(nameof(GroupMappings)) && !IsLost(nameof(GroupClaim)) &&
+            !IsLost(nameof(GroupMappingMode)) && !IsLost(nameof(UpdateGroupsOnLogin));
     }
 }
 
@@ -221,17 +225,25 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
 
     private bool KnowsTwoFactor => TwoFactor is TwoFactorNone or TwoFactorAdmins or TwoFactorEveryone;
 
-    protected override void BeStrict() => (TwoFactor, TrustProviderTwoFactor) = (TwoFactorEveryone, false);
+    // 0 hours never checks again.
+    protected override void BeStrict() => (TwoFactor, TrustProviderTwoFactor, RecheckHours) = (TwoFactorEveryone, false, 24);
 
     protected override void StayStrict(IReadOnlySet<string> missing)
     {
-        if (!KnowsTwoFactor || missing.Contains(nameof(TwoFactor)))
+        if (!KnowsTwoFactor)
         {
-            BeStrict();
+            NotKnown(nameof(TwoFactor));
         }
 
-        // No pinned keys means any key and no groups means the ones for all providers, and nobody can tell which were there.
-        Enabled &= !missing.Contains(nameof(PinnedKeys)) && !missing.Contains(nameof(GroupMappings));
+        if (!KnowsTwoFactor || missing.Contains(nameof(TwoFactor)))
+        {
+            (TwoFactor, TrustProviderTwoFactor) = (TwoFactorEveryone, false);
+        }
+
+        // No pinned keys means any key and no groups means the ones for all providers, and nobody can tell which were there. Nearly
+        // all of the rest decides who gets in, as what, or how often that's checked, and empty often allows more there too.
+        Enabled &= !missing.Contains(nameof(PinnedKeys)) && !missing.Contains(nameof(GroupMappings)) &&
+            Lost!.All(name => name.Equals(nameof(Name), StringComparison.OrdinalIgnoreCase) || name.Equals(nameof(ClientSecretExpires), StringComparison.OrdinalIgnoreCase));
     }
 
     [JsonIgnore]

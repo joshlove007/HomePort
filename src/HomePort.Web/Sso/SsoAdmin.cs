@@ -26,6 +26,9 @@ internal static class SsoAdmin
     public const string NotAllowed = "Your session has ended or you may no longer do this. Reload the page.";
     public const string AdminOnly = "Only Admins can change single sign-on into other apps: it decides where people's passwords are sent.";
 
+    /// <summary>What the box that asks to confirm it's you says about them.</summary>
+    public const string Why = "These settings decide where people's passwords are sent when they sign in.";
+
     /// <summary>True when the caller is, right now, an Admin with an active session.</summary>
     public static async Task<bool> IsAdminAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken)
     {
@@ -66,7 +69,7 @@ internal static class SsoAdmin
             : SaveAndReloadGateAsync(scopes, caller, confirmation, "sso.jellyfin.update", async services =>
             {
                 var saved = await services.GetRequiredService<SettingsStore>().GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
-                return services.GetRequiredService<SecretFileRule>().ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile)
+                return saved.Damaged ? AdminWrite.Damaged.Message : services.GetRequiredService<SecretFileRule>().ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile)
                     ?? await MovedAsync(services, JellyfinSsoSettings.Section, saved, submitted, cancellationToken, (JellyfinSsoSettings.ApiKeySecret, apiKey, "API key"));
             }, async (services, current) =>
             {
@@ -91,10 +94,15 @@ internal static class SsoAdmin
             return refused;
         }
 
-        // Saved: reload even if the caller has gone, or the gate keeps the old Jellyfin settings until the next change.
+        await ReloadGateAsync(scopes);
+        return null;
+    }
+
+    /// <summary>After a save, even if the caller has gone: the gate keeps the old Jellyfin settings until the next change otherwise.</summary>
+    public static async Task ReloadGateAsync(IServiceScopeFactory scopes)
+    {
         await using var scope = scopes.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(CancellationToken.None);
-        return null;
     }
 
     public static Task<string?> SaveSeerrAsync(
@@ -115,7 +123,7 @@ internal static class SsoAdmin
             {
                 var saved = await services.GetRequiredService<SettingsStore>().GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken);
                 var files = services.GetRequiredService<SecretFileRule>();
-                return files.ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile)
+                return saved.Damaged ? AdminWrite.Damaged.Message : files.ProblemWithChange(saved.ApiKeyFile, submitted.ApiKeyFile)
                     ?? files.ProblemWithChange(saved.FallbackPasswordFile, submitted.FallbackPasswordFile)
                     ?? await MovedAsync(services, SeerrSsoSettings.Section, saved, submitted, cancellationToken,
                         (SeerrSsoSettings.ApiKeySecret, apiKey, "API key"), (SeerrSsoSettings.FallbackPasswordSecret, fallbackPassword, "fallback password"));

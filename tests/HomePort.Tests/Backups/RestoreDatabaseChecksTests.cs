@@ -222,7 +222,7 @@ public sealed class RestoreDatabaseChecksTests
     [InlineData("gate", """{"lanNetworks":[null]}""", "LanNetworks[0]")]
     [InlineData("gate", """{"hosts":["portal.example.test",null]}""", "Hosts[1]")]
     [InlineData("securityAlerts", """{"email":null}""", "Email")]
-    [InlineData("sso.jellyfin", """{"url":null}""", "Url")]
+    [InlineData("homepage.plex", """{"url":null}""", "Url")]
     public void Settings_with_nulls_where_a_value_is_needed_are_refused_naming_where(string section, string json, string where)
     {
         using var temp = new TempDirectory();

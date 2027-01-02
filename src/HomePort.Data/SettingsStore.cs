@@ -53,7 +53,9 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             }
         }
 
-        (settings as ReadableWhenDamaged)!.StandIn();
+        var strict = (settings as ReadableWhenDamaged)!;
+        strict.StandIn();
+        strict.NameLost(PutTogether(stored.Json, strict));
         return settings;
     }
 
@@ -79,9 +81,9 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             }
 
             var type = Whole.GetTypeInfo(strict.GetType());
-            var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var settings = (ReadableWhenDamaged)Filled(document.RootElement, JsonSerializer.SerializeToNode(strict, type)!.AsObject(), type, missing).Deserialize(type)!;
-            settings.PutTogether(missing);
+            HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase), lost = new(StringComparer.OrdinalIgnoreCase);
+            var settings = (ReadableWhenDamaged)Filled(document.RootElement, JsonSerializer.SerializeToNode(strict, type)!.AsObject(), type, missing, lost).Deserialize(type)!;
+            settings.PutTogether(missing, lost);
             return settings;
         }
         catch (JsonException)
@@ -90,31 +92,60 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         }
     }
 
+    /// <summary>
+    /// The stored fields of a section read as <paramref name="type"/>, whatever class that is, that can't be read
+    /// (<see cref="ReadableWhenDamaged.Lost"/>). Null when none of it can.
+    /// </summary>
+    public static IReadOnlySet<string>? LostFields(string json, Type type)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase), lost = new(StringComparer.OrdinalIgnoreCase);
+            Filled(document.RootElement, JsonSerializer.SerializeToNode(Activator.CreateInstance(type), type, Json)!.AsObject(), Whole.GetTypeInfo(type), missing, lost);
+            return lost;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     // What can be read of stored, also fields the class doesn't have, and strict's for every other field. One that isn't there is as
     // unknown as one that can't be read: its default may allow more.
-    private static JsonObject Filled(JsonElement stored, JsonObject strict, JsonTypeInfo type, HashSet<string>? missing = null)
+    private static JsonObject Filled(JsonElement stored, JsonObject strict, JsonTypeInfo type, HashSet<string> missing, HashSet<string> lost, string path = "")
     {
         JsonObject filled = [];
         foreach (var field in stored.EnumerateObject())
         {
             var property = PropertyOf(type, field.Name);
             var name = property?.Name ?? field.Name;
-            if (property is not null && !CanBeRead(field.Value, property, type.Type))
+            if (property is not null && field.Value.ValueKind == JsonValueKind.Object && strict[name] is JsonObject inner &&
+                Whole.GetTypeInfo(property.PropertyType) is { Kind: JsonTypeInfoKind.Object } nested)
             {
-                filled.Remove(name);
+                filled[name] = Filled(field.Value, inner, nested, missing, lost, $"{path}{name}.");
                 continue;
             }
 
-            filled[name] = property is not null && field.Value.ValueKind == JsonValueKind.Object && strict[name] is JsonObject inner &&
-                Whole.GetTypeInfo(property.PropertyType) is { Kind: JsonTypeInfoKind.Object } nested
-                    ? Filled(field.Value, inner, nested)
-                    : JsonSerializer.SerializeToNode(field.Value);
+            if (property is not null && !CanBeRead(field.Value, property, type.Type))
+            {
+                filled.Remove(name);
+                lost.Add(path + name);
+                continue;
+            }
+
+            filled[name] = JsonSerializer.SerializeToNode(field.Value);
         }
 
         foreach (var property in type.Properties.Where(p => p is { IsExtensionData: false, Get: not null, Set: not null } && !filled.ContainsKey(p.Name)))
         {
             filled[property.Name] = strict[property.Name]?.DeepClone();
-            missing?.Add(property.Name);
+            missing.Add(path + property.Name);
         }
 
         return filled;

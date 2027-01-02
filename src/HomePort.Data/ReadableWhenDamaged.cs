@@ -31,6 +31,22 @@ public abstract class ReadableWhenDamaged : CheckedSettings
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
 
+    /// <summary>
+    /// Which stored fields can't be read, for example <c>useSsl</c> or <c>groups.mappings</c>: their names, never what's in them.
+    /// Null when they all can, or nothing can.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyCollection<string>? Lost => _lost;
+
+    private HashSet<string>? _lost;
+
+    /// <summary>Whether <paramref name="property"/>, or a part of it, is stored and can't be read. Unlike a missing one, it was set to something.</summary>
+    protected bool IsLost(string property) =>
+        _lost?.Any(name => name.Equals(property, StringComparison.OrdinalIgnoreCase) || name.StartsWith(property + ".", StringComparison.OrdinalIgnoreCase)) == true;
+
+    /// <summary>For <see cref="StayStrict"/>: what's stored in <paramref name="property"/> is no value HomePort knows.</summary>
+    protected void NotKnown(string property) => _lost!.Add(JsonNamingPolicy.CamelCase.ConvertName(property));
+
     /// <summary>Sets what can't be known to what lets in less and asks for more. The defaults are often the looser ones.</summary>
     protected virtual void BeStrict()
     {
@@ -40,7 +56,7 @@ public abstract class ReadableWhenDamaged : CheckedSettings
     /// For the page that repairs them, which starts from what could still be read and has <see cref="BeStrict"/>'s for the rest: what
     /// isn't a value HomePort knows, or only makes sense with something that's missing, becomes strict too.
     /// </summary>
-    /// <param name="missing">The fields that aren't stored or can't be read.</param>
+    /// <param name="missing">The fields that aren't stored or can't be read (<see cref="IsLost"/>), <c>groups.mappings</c> for one inside another.</param>
     protected virtual void StayStrict(IReadOnlySet<string> missing)
     {
     }
@@ -51,9 +67,13 @@ public abstract class ReadableWhenDamaged : CheckedSettings
         BeStrict();
     }
 
-    internal void PutTogether(IReadOnlySet<string> missing)
+    /// <summary>So that the ones that stand in can say it too.</summary>
+    internal void NameLost(ReadableWhenDamaged left) => _lost = left._lost;
+
+    internal void PutTogether(IReadOnlySet<string> missing, HashSet<string> lost)
     {
         Damaged = true;
+        _lost = lost;
         StayStrict(missing);
     }
 }

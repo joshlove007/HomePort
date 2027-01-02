@@ -72,6 +72,10 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
     public Task<SigninBackgroundSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
         settings.GetAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
 
+    /// <summary>For the page that repairs them (<see cref="SettingsStore.GetToRepairAsync{T}"/>).</summary>
+    public Task<SigninBackgroundSettings> GetToRepairAsync(CancellationToken cancellationToken) =>
+        settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
+
     /// <summary>Where the current photo is served, or null when there is none (or its file has gone).</summary>
     public string? UrlFor(SigninBackgroundSettings current) =>
         current.File is { } file && IsFileName(file) && System.IO.File.Exists(Path.Combine(Folder, file)) ? UrlPrefix + file : null;

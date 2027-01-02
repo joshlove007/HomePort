@@ -43,6 +43,13 @@ internal static class SettingsCheck
         }
     }
 
+    /// <summary>
+    /// Whether only the whole form of its page, or a backup, may repair <paramref name="section"/>: what it's read as decides who
+    /// signs in, and can't be read a bit at a time. The app sign-on sections only follow a sign-in.
+    /// </summary>
+    public static bool NeedsItsPage(string section) =>
+        section is not (Sso.Jellyfin.JellyfinSsoSettings.Section or Sso.Seerr.SeerrSsoSettings.Section) && TypesOf(section).Any(IsChecked);
+
     // Their own rules say what has to be there, and read a null text as empty.
     private static bool IsChecked(Type type) => type.IsSubclassOf(typeof(CheckedSettings));
 

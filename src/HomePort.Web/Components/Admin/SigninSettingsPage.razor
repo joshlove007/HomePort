@@ -128,6 +128,12 @@
                         A photo behind the sign-in card: JPEG, PNG or WebP, at most 8 MB. Everyone sees it, also before
                         signing in. Without one, the page shows a quiet brand gradient.
                     </MudText>
+                    @if (_backgroundDamaged)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3" id="hp-background-damaged">
+                            The saved background can't be read, so the sign-in page shows the default one. Here's what's left of it: Save puts it back.
+                        </MudAlert>
+                    }
                     @* A small picture of the sign-in page: the photo (or the default), the dim overlay and the frosted card. *@
                     <div role="img" aria-label="@(_backgroundUrl is null ? "Preview: the default background" : "Preview: the uploaded photo behind the sign-in card")"
                          style="@PreviewStyle">
@@ -313,7 +319,7 @@
         </MudCard>
 
     </MudStack>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Repair="@(_isAdmin && _damaged)" RepairNote="@(_groupsLost ? GroupsLost : null)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Repair="@(_isAdmin && (_damaged || _backgroundDamaged))" RepairNote="@_repairNote" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 
@@ -411,7 +417,9 @@
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
         _hasDirectoryLinks = await Db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider);
-        (_damaged, _groupsLost) = (_signin.Damaged || _ldap.Damaged, _ldap.GroupsLost);
+        // Saving turns a mode HomePort doesn't know into the one it stood for.
+        _ldap.Mode = _ldap.ModeInUse;
+        _damaged = _signin.Damaged || _ldap.Damaged;
         _storedLdap = FormSnapshot.Copy(_ldap);
         _storedSignin = FormSnapshot.Copy(_signin);
         _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
@@ -422,14 +430,20 @@
         _ldapCa = LdapCa.GetConnectionTrust();
         _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).HostName());
         await LoadBackgroundAsync();
+        _repairNote = string.Join(' ', new[]
+        {
+            SettingsRepair.Names(_signin, _ldap, _background),
+            _ldap.LdapsTurnedOn ? LdapsTurnedOn : null,
+            _ldap.GroupsLost ? GroupsLost : null,
+        }.OfType<string>());
         _saved.Take(CurrentForm!);
     }
 
     private async Task LoadBackgroundAsync()
     {
-        var background = await Background.GetSettingsAsync(CancellationToken.None);
-        _backgroundUrl = Background.UrlFor(background);
-        _dim = background.EffectiveDim;
+        _background = await Background.GetToRepairAsync(CancellationToken.None);
+        _backgroundUrl = Background.UrlFor(_background);
+        _dim = _background.EffectiveDim;
     }
 
     internal enum SettingsAccess
@@ -457,10 +471,18 @@
 
     private const string SavedMessage = "Sign-in settings saved";
 
-    private bool _groupsLost;
+    private SigninBackgroundSettings? _background;
+
+    // Only an Admin's save repairs it.
+    private bool _backgroundDamaged => _isAdmin && _background is { Damaged: true };
+
+    private string? _repairNote;
+
+    internal const string LdapsTurnedOn =
+        "HomePort can't tell whether the connection to the directory was encrypted, so LDAPS is switched on here: check that your directory has it.";
 
     internal const string GroupsLost =
-        "The directory groups can't be read either: once you save, nobody can sign in through the directory until you've set them again on Directory groups.";
+        "The directory groups can't be read either. Set them again on Directory groups first: until then nobody they don't name can sign in through the directory.";
 
     private async Task SaveAsync()
     {
@@ -520,11 +542,12 @@
 
             _signin!.OrganizrCookieHostOnlySince = form.Signin.OrganizrCookieHostOnlySince;
             _storedSignin = FormSnapshot.Copy(form.Signin);
-            (_damaged, _groupsLost) = (false, false);
+            _damaged = false;
 
-            if (_backgroundUrl is not null)
+            if (_backgroundUrl is not null || _backgroundDamaged)
             {
                 await SaveBackgroundDimAsync(Db, _caller, Time, Background, form.Dim, CancellationToken.None);
+                _background = await Background.GetToRepairAsync(CancellationToken.None);
             }
 
             // Where the Organizr cookie goes decides which gated apps sign in with the handshake.

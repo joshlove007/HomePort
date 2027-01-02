@@ -59,6 +59,9 @@
     /// <summary>What's stored can't be read: the page's bar offers to save it as it is.</summary>
     public bool NeedsRepair => _isAdmin && _settings is { Damaged: true };
 
+    /// <summary>Which ones, for that bar.</summary>
+    public string? RepairNote => SettingsRepair.Names(_settings);
+
     /// <summary>Renders the card again after the page saved or discarded it through its reference.</summary>
     public void Render() => StateHasChanged();
 
