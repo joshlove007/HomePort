@@ -10,6 +10,7 @@ internal static class MailSetup
     {
         builder.Services.AddScoped<Mailer>();
         builder.Services.AddSingleton<MailOutbox>();
+        builder.Services.AddSingleton<HomePort.Data.IAdminEmailNotice, AdminEmailNotice>();
         builder.Services.AddHostedService(provider => provider.GetRequiredService<MailOutbox>());
     }
 }

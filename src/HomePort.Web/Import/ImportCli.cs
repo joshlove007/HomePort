@@ -1,6 +1,10 @@
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Integrations;
+using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
+using HomePort.Web.Mail;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace HomePort.Web.Import;
 
@@ -60,6 +64,10 @@ internal static class ImportCli
             configure?.Invoke(builder);
             var options = builder.AddHomePortHosting();
             builder.AddHomePortData(options.ResolvedDataPath, options.SecretFileFolder);
+            builder.AddHomePortMail();
+            // A mail server can be checked against the uploaded CA, as in the web app.
+            builder.Services.TryAddSingleton<CustomCertificateAuthority>();
+            builder.Services.Configure<IntegrationHttpOptions>(http => http.CustomCaPath = HomepageSetup.CustomCaPath(options));
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             var since = AccessGeneration.Current;
@@ -70,6 +78,17 @@ internal static class ImportCli
             if (command.Apply && exitCode == 0)
             {
                 await AccessGeneration.PublishAsync(app.Services.GetRequiredService<IAccessGenerationStore>(), since, CancellationToken.None);
+                // Nothing runs in the background here: the messages to Admins' old addresses go out now.
+                var outbox = app.Services.GetRequiredService<MailOutbox>();
+                if (outbox.Queued > 0)
+                {
+                    await output.WriteLineAsync("Telling the old email addresses of Admins that they were changed...");
+                    await outbox.SendQueuedAsync(CancellationToken.None);
+                    if (outbox.ServerSilent)
+                    {
+                        await output.WriteLineAsync("The mail server didn't answer, so not all of those messages were sent. The import itself is done.");
+                    }
+                }
             }
 
             return exitCode;

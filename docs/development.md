@@ -1591,7 +1591,10 @@ when the clock went more than two days further or less than HomePort was running
 gaps together and measured from where the clock was furthest back or ahead (so a step back doesn't hide later steps ahead), or nothing was known yet, nothing until HomePort has run for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
 evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
 at the first look after a start: when the clock jumps by more than two days in all while HomePort runs, or the server slept, it waits
-again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed. A new job that deletes by age asks it too.
+again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed.
+A clock that stays wrong for the whole 24 hours is believed afterwards. Entries written while the clock was far behind keep
+that date, so they go early once it's right again. A server that always restarts within its first hour never cleans up.
+A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
@@ -1643,14 +1646,15 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
   again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
   throttle's windows end by the time of the entries read so far, and by the clock once caught up.
-- **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
+- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in or a deleted account of the same name from the last 30 days: `AdminHistory`); N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
   entry names it and says `locked=account`, an address's names no account and says `locked=address`, and is alerted
   and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the built-in gate switched
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), a new email address of an
+  Admin or Co-Admin, also one from the last 30 days (`user.admin-email`, which `HomePortDb` writes with any save that changes one; those of one sync are one alert), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import

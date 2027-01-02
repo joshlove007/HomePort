@@ -194,8 +194,8 @@ internal static class UserFormSave
             }
 
             identifierChanged |= !UserRules.SameIdentifier(email, user.Email);
-            await UserRules.SetEmailAsync(db, user, email, cancellationToken);
-            changed.Add("email");
+            changed.Add(AdminEmailChanges.InEntry(user.Email, email));
+            await UserRules.SetEmailAsync(db, user, email, caller, cancellationToken);
         }
 
         if (identifierChanged)
