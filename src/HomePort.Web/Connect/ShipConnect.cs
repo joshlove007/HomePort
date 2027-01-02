@@ -393,7 +393,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 null when !await IsPublicAsync() => (false, false, null),
                 // NotShared is also what SHIP says
                 // while its provider is off, and then nobody can sign in either.
-                null or ShipFeedFailure.NotShared => (await ShipSignIn.CheckAsync(services.GetRequiredService<OidcHttp>(), ship, cancellationToken) is null, false, null),
+                null or ShipFeedFailure.NotShared => (await ShipSignIn.CheckAsync(services.GetRequiredService<OidcHttp>(), ship, cancellationToken, ShipConnectDiscovery.Reader(services)) is null, false, null),
                 _ => (false, false, $"HomePort couldn't tell whether SHIP sign-in works now, so nothing was changed. {problem}"),
             };
 
@@ -942,7 +942,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         {
             // Checked once: the tab may be saved since, so a later try only repeats the saving.
             var discovery = attempt.IssuerMatched ? null : await services.GetRequiredService<OidcHttp>()
-                .GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None, issuer: attempt.Ship);
+                .GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None, issuer: attempt.Ship, read: ShipConnectDiscovery.Reader(services));
             attempt.IssuerMatched = true;
             if (discovery?.MissingField() is not null)
             {
@@ -1004,7 +1004,8 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             {
                 // Only another issuer is an answer here. A SHIP that gives none may still be setting its sign-in up, and the read
                 // after the exchange decides.
-                await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None, issuer: attempt.Ship);
+                await services.GetRequiredService<OidcHttp>()
+                    .GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None, issuer: attempt.Ship, read: ShipConnectDiscovery.Reader(services));
             }
             catch (OidcOtherIssuerException)
             {

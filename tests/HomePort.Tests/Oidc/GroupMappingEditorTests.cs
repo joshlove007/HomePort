@@ -179,6 +179,11 @@ public sealed class GroupMappingEditorTests
         Assert.DoesNotContain("of &quot;Crew&quot; join", own, StringComparison.Ordinal);
         Assert.Contains("&quot;Crew&quot; waits for an Admin for people signing in with", await client.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct), StringComparison.Ordinal);
 
+        // Another way to write it, for an ordinary group: saved without a question, and the page says why it gives nobody that group.
+        await test.ConfigureAsync(global: g => g.GroupMappings = new() { ["/Crew"] = GroupLevels.User }, provider: p => p.HeldGroups = ["Crew", "/Crew"]);
+        Assert.Contains("&quot;/Crew&quot; waits for an Admin together with &quot;Crew&quot;, the same name written another way: it gives nobody its level yet",
+            await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct), StringComparison.Ordinal);
+
 #pragma warning disable BL0005 // Not rendered: only what it says is looked at.
         var editor = new GroupMappingEditor
         {
@@ -191,6 +196,12 @@ public sealed class GroupMappingEditorTests
         Assert.Equal("\"Crew\" waits for an Admin and gives nothing yet. A new account would join Power User. An account they already have loses nothing.", editor.SampleResult);
         editor.HeldAt = "SHIP";
         Assert.EndsWith("Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult, StringComparison.Ordinal);
+        editor.HeldAt = null;
+        editor.Rows.Add(new() { Source = "Owners", GroupId = GroupLevels.User });
+        editor.Sample = "Crew@example.test/Owners";
+        Assert.StartsWith("\"Crew\" waits for an Admin and gives nothing yet.", editor.SampleResult, StringComparison.Ordinal);
+        editor.Rows.RemoveAt(2);
+        editor.HeldAt = "SHIP";
 #pragma warning restore BL0005
         editor.Sample = "Family";
         Assert.Equal("They'd join Power User, also if they already have an account.", editor.SampleResult);

@@ -752,6 +752,155 @@ public sealed partial class ShipConnectTests
         Assert.Equal(level, (await _app.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Username == "alice", Ct))).GroupId);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task A_group_that_matches_a_waiting_mapping_gives_nothing_through_another_one(bool shared, bool without)
+    {
+        // Sign-in looks this one up as "Owners" before "Crew".
+        const string Sent = "Crew@example.test/Owners";
+        var admin = await SignInAsync();
+        await _app.ConfigureAsync(OidcPresets.Ship, s =>
+        {
+            s.UpdateGroupsOnLogin = true;
+            s.GroupMappings = new() { ["Crew"] = GroupLevels.Admin };
+        }, p => p.HeldGroups = ["Crew"]);
+        using var browser = await BrowserAsync(null);
+        _app.Idp.Claims["amr"] = new[] { "mfa" };
+        async Task<int> LevelAsync(string sent)
+        {
+            _app.Idp.Claims["groups"] = new[] { sent };
+            using (await _app.SignInAsync(browser, OidcPresets.Ship))
+            {
+            }
+
+            return (await _app.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Username == "alice", Ct))).GroupId;
+        }
+
+        var before = await LevelAsync(Sent);
+        Assert.NotEqual(GroupLevels.Admin, before);
+        Dictionary<string, int> mappings = without ? new() { ["Owners"] = GroupLevels.Admin } : new() { ["Crew"] = GroupLevels.Admin, ["Owners"] = GroupLevels.Admin };
+        if (shared)
+        {
+            var settings = FormSnapshot.Copy((await ConfigAsync()).Global);
+            settings.GroupMappings = mappings;
+            Assert.Null(await SaveSharedAsync(admin, settings, await AskSharedAsync(settings)));
+        }
+        else
+        {
+            var form = FormSnapshot.Copy(await ProviderAsync());
+            form.GroupMappings = mappings;
+            Assert.Null(await OidcAdminActions.SaveProviderAsync(
+                _app.Scopes, admin.User, OidcPresets.Ship, form, SecretStore.Masked, Confirmed.Passed, Ct, agreed: await AskAsync(form)));
+        }
+
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        // A mapping that's gone holds nobody back: nothing would say so, and the Admin said yes to "Owners" by name.
+        Assert.Equal(without ? GroupLevels.Admin : before, await LevelAsync(Sent));
+
+        // Once the waiting one is let go, and for anybody it has nothing to do with, the new one counts.
+        await ChangeAsync(p => p.HeldGroups = []);
+        Assert.Equal(GroupLevels.Admin, await LevelAsync(Sent));
+        await _app.WithDbAsync(db => db.Users.Where(u => u.Username == "alice").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, before), Ct));
+        await ChangeAsync(p => p.HeldGroups = ["Crew"]);
+        Assert.Equal(GroupLevels.Admin, await LevelAsync("staff/Owners"));
+    }
+
+    [Fact]
+    public async Task A_held_name_nobody_maps_any_more_doesnt_stand_in_the_way_at_another_address()
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await ChangeAsync(p => p.GroupMappings = new() { ["Family"] = GroupLevels.User });
+        var form = await FormElsewhereAsync();
+        form.GroupMappings = new() { ["/Crew"] = GroupLevels.Admin, ["Boss"] = GroupLevels.Admin };
+        var asked = (await AskAsync(form))!;
+        Assert.Contains("\"/Crew\"", asked.Text, StringComparison.Ordinal);
+
+        Assert.Null(await SaveFormAsync(admin, form, asked));
+
+        // As the question said: both count.
+        var saved = await ProviderAsync();
+        Assert.Equal((0, null), (saved.HeldGroups!.Count, saved.HeldFor));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task A_save_with_the_yes_it_asked_for_goes_through_and_does_what_was_asked(int seed)
+    {
+        // Whatever is stored and whatever is on the form: with nobody else around, the write finds the question the page asked.
+        string[] names = ["Crew", "/Crew", "crew@y", "x/Crew", "Boss", "Family"];
+        string[] addresses = [FakeShip.Origin + "/.well-known/openid-configuration", Elsewhere, "https://third.example.test/.well-known/openid-configuration"];
+        int[] levels = [GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.PowerUser, GroupLevels.User];
+        var random = new Random(seed);
+        var admin = await SignInAsync();
+        bool Coin(int of = 2) => random.Next(of) == 0;
+        Dictionary<string, int> Mappings() => names.Where(_ => Coin()).ToDictionary(n => n, _ => levels[random.Next(levels.Length)]);
+        string Address() => addresses[random.Next(addresses.Length)];
+        for (var i = 0; i < 150; i++)
+        {
+            await _app.ConfigureAsync(OidcPresets.Ship, s =>
+            {
+                (s.Enabled, s.UpdateGroupsOnLogin, s.AutoCreateUsers, s.LinkExistingUsers) = (!Coin(5), Coin(), Coin(), Coin());
+                s.GroupMappings = Mappings();
+            }, p =>
+            {
+                (p.Enabled, p.DiscoveryUrl, p.LinkAdmins) = (!Coin(5), Address(), Coin(4));
+                p.GroupMappings = Coin() ? Mappings() : [];
+                p.HeldGroups = [.. names.Where(_ => Coin(3))];
+                p.HeldFor = p.HeldGroups.Count == 0 ? null : OidcAdminRights.AddressText(Ship, new() { DiscoveryUrl = Address() });
+            });
+            var was = (await ConfigAsync()).GetProvider(OidcPresets.Ship);
+            string what;
+            if (Coin(3))
+            {
+                var form = FormSnapshot.Copy((await ConfigAsync()).Global);
+                (form.Enabled, form.UpdateGroupsOnLogin, form.GroupMappings) = (!Coin(5), Coin(), Mappings());
+                what = $"{seed}/{i} shared {Text(was)} -> {System.Text.Json.JsonSerializer.Serialize(form)}";
+                var asked = await AskSharedAsync(form);
+                Assert.True(await SaveSharedAsync(admin, form, asked) is null, what);
+                Assert.True(asked is null or { LetGo.Count: 0 }, what);
+                continue;
+            }
+
+            var next = FormSnapshot.Copy(was);
+            (next.Enabled, next.DiscoveryUrl, next.LinkAdmins) = (!Coin(5), Address(), Coin(4));
+            next.GroupMappings = Coin() ? Mappings() : [];
+            what = $"{seed}/{i} provider {Text(was)} -> {Text(next)}";
+            var question = await AskAsync(next);
+            var global = (await ConfigAsync()).Global;
+            Assert.True(await SaveFormAsync(admin, next, question) is null, what);
+            var saved = await ProviderAsync();
+            // Everything that stopped waiting was named, and everything named stopped waiting.
+            var freed = saved.MappingTable(global).Keys.Where(k => was.Holds(k) && !saved.Holds(k)).Order(StringComparer.Ordinal).ToList();
+            Assert.True(freed.SequenceEqual((question?.LetGo ?? []).Select(m => m.Group).Order(StringComparer.Ordinal)), what);
+        }
+
+        static string Text(OidcProviderSettings p) => System.Text.Json.JsonSerializer.Serialize(new { p.Enabled, p.DiscoveryUrl, p.LinkAdmins, p.GroupMappings, p.HeldGroups, p.HeldFor });
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, true)]
+    [InlineData(GroupLevels.CoAdmin, null)]
+    [InlineData(GroupLevels.User, false)]
+    public async Task The_list_counts_who_gets_a_level_through_another_mapping_once_this_one_is_let_go(int other, bool? listed)
+    {
+        _app.Ship.Group("Visitors", [_app.Ship.Person("eve")]);
+        var admin = await ConnectedWithLeftoversAsync();
+        _app.ClaimValues.Says = group => [group.Name == "Visitors" ? "Crew@example.test/Owners" : group.Name!];
+        var table = (await ProviderAsync()).MappingTable((await ConfigAsync()).Global);
+        await ChangeAsync(p => p.GroupMappings = new(table) { ["Owners"] = other });
+
+        var held = await HeldAsync(admin);
+
+        Assert.Equal(listed, held.People?.Values.Contains("eve"));
+        Assert.Equal(listed is null, held.Unknown?.Contains("“Owners”", StringComparison.Ordinal) ?? false);
+    }
+
     [Fact]
     public async Task Docking_by_another_admin_meanwhile_counts_as_done()
     {

@@ -188,7 +188,8 @@ HomePort open at its public address. HomePort connects to one SHIP at a time. No
 connecting: group mappings that would do that are held back. HomePort shows each one with the people in the group, on the
 result page, under Groups and on the SHIP and single sign-on pages, and it counts only once you tick it and choose **Allow**.
 Changing the mapping or saving the provider doesn't let it go, and a new mapping for the same group written another way
-(`/Crew` next to `Crew`) is held back too. Until then it gives nobody its level, and whoever is an
+(`/Crew` next to `Crew`) is held back too. Someone whose group both the held-back mapping and another one find gets nothing
+through the other one either until you allow it. Until then it gives nobody its level, and whoever is an
 Admin or Co-Admin already stays what they are. HomePort needs SHIP's people for that list, so connect with **People and
 groups**. Your other ways to sign in stay as they are.
 
@@ -199,14 +200,15 @@ there. It also stays held back when HomePort reads groups from another claim tha
 
 A held-back mapping belongs to the SHIP you connected. It stays with a new client at the same SHIP. When you
 point the provider at another address, HomePort names the groups and the level each gives, and asks whether they may count
-there. Only what it named counts after your yes. If the address was changed another way, the button next to the mapping asks.
+there. Only what it named counts after your yes. A held-back name that no mapping uses any more is forgotten then. If the address was changed another way, the button next to the mapping asks.
 If someone changes the settings behind that question before your yes, such as whether people's groups are updated at
 sign-in, nothing is saved and HomePort asks again.
 
 When HomePort is shown inside another page, **Connect SHIP** goes on in a tab of its own, because SHIP's approval has to be
 there.
 
-The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When another
+The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address, on your
+home network or outside, and not through a redirect to another address. When another
 SHIP answers, when SHIP's answer doesn't match what HomePort asked for, or when SHIP says the approval was used before,
 HomePort connects nothing, docking included. Start again then. A SHIP tab you had before stays. The first and the last
 also raise a security alert. An answer HomePort can't read in full counts as one that doesn't match. After another refusal,

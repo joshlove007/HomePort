@@ -80,7 +80,7 @@
             }
             @foreach (var source in Effective.Keys.Where(IsHeld))
             {
-                <li>"@source" waits for an Admin@(AtHeld): it gives nobody its level yet</li>
+                <li>"@source" waits for an Admin@(WaitsWith(source))@(AtHeld): it gives nobody its level yet</li>
             }
             <li>Everyone else: @Fallback</li>
         </ul>
@@ -175,6 +175,11 @@
 
     private bool IsHeld(string key) => Held?.Contains(key.Trim(), StringComparer.OrdinalIgnoreCase) == true;
 
+    // A new mapping for an ordinary group asks nothing when it's saved, so this says why it gives nobody that group.
+    private string? WaitsWith(string source) =>
+        Held?.FirstOrDefault(name => !name.Equals(source.Trim(), StringComparison.OrdinalIgnoreCase) && HomePort.Web.Auth.Oidc.GroupMapper.CanMatchTheSame(name, source)) is { } other
+            ? $" together with \"{other}\", the same name written another way" : null;
+
     private string? AtHeld => HeldAt is null ? null : $" for people signing in with {HeldAt}";
 
     private bool UsesInherited => Inherited is { Count: > 0 } inherited && ReferenceEquals(Effective, inherited);
@@ -187,11 +192,11 @@
         {
             var groups = (Sample ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var table = HomePort.Web.Auth.Oidc.GroupMapper.Table(Effective);
-            var matches = groups.Select(group => HomePort.Web.Auth.Oidc.GroupMapper.Find(table, group)).OfType<(string Key, int Id)>().ToList();
-            if (matches.Where(m => IsHeld(m.Key)).Select(m => $"\"{m.Key}\"").Distinct().ToList() is { Count: > 0 } held)
+            var matches = groups.Select(group => HomePort.Web.Auth.Oidc.GroupMapper.Keys(table, group)).Where(keys => keys.Count > 0).ToList();
+            if (matches.SelectMany(keys => keys.Where(IsHeld)).Select(key => $"\"{key}\"").Distinct().ToList() is { Count: > 0 } held)
             {
                 // As at sign-in: MappedLevel leaves them out, and nobody who has an account loses anything by it.
-                var now = HomePort.Web.Auth.Oidc.MappedLevel.Of(matches.Select(m => (m.Id, IsHeld(m.Key))), Mode).Group;
+                var now = HomePort.Web.Auth.Oidc.MappedLevel.Of(matches.Select(keys => (table[keys[0]], keys.Exists(IsHeld))), Mode).Group;
                 var waits = $"{string.Join(", ", held)} {(held.Count == 1 ? "waits" : "wait")} for an Admin and {(held.Count == 1 ? "gives" : "give")} nothing yet";
                 var account = now is { } other ? $"A new account would join {GroupName(GroupMappingRows.GroupSignInGives(other, DefaultGroupId, Groups))}" : $"For a new account no other mapping matches: {Fallback}";
                 return HeldAt is null

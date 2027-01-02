@@ -177,8 +177,8 @@ internal static class HeldMappings
             }
 
             var provider = FormSnapshot.Copy(stored);
-            provider.HeldGroups = [.. (provider.HeldGroups ?? []).Where(g => !named.Exists(m => m.Is(providerId, g)))];
-            provider.HeldFor = provider.HeldGroups.Count == 0 ? null : provider.HeldFor;
+            var hold = OidcAdminRights.HoldAfter(OidcPresets.Find(providerId)!, stored, stored, config.Global, g => named.Exists(m => m.Is(providerId, g)));
+            (provider.HeldGroups, provider.HeldFor) = ([.. hold.Groups], hold.For);
             await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), provider, cancellationToken);
             AdminAudit.Add(db, caller, call.Time, OidcAdminActions.AdminGroupsAction,
                 $"{providerId}: group mappings that waited count at the new address: {string.Join(", ", named.Select(m => $"{m.Group} (level {m.Level})"))}");
@@ -253,10 +253,29 @@ internal static class HeldMappings
             };
         }
 
-        // As sign-in finds it (OidcFlow), so nobody gets the level who isn't on the list.
+        // As sign-in finds it (OidcFlow), so nobody gets the level who isn't on the list. Somebody whose group another mapping finds
+        // first waits for this one as well, and gets what that other one gives once this is let go.
         var table = GroupMapper.Table(mappings);
-        var groups = all.Where(g => g.Values!.Any(value => GroupMapper.Find(table, value) is { } found && found.Key.Equals(held.Group, StringComparison.OrdinalIgnoreCase)))
-            .Select(g => g.Group).ToList();
+        bool IsThis(string key) => key.Equals(held.Group, StringComparison.OrdinalIgnoreCase);
+        var own = table[held.Group];
+        var groups = new List<ShipGroup>();
+        foreach (var (group, sent) in all)
+        {
+            var found = sent!.Select(value => GroupMapper.Keys(table, value)).Where(keys => keys.Exists(IsThis)).Select(keys => keys[0]).ToList();
+            if (found.Find(key => table[key] is var id && id != own && (id <= GroupLevels.CoAdmin || id < own)) is { } other)
+            {
+                return held with
+                {
+                    Unknown = $"SHIP sends a group that both this mapping and “{DockRules.Text(other, 100)}” find, and they give different levels. Give both the same level, or take one of them away.",
+                };
+            }
+
+            if (found.Exists(key => table[key] == own))
+            {
+                groups.Add(group);
+            }
+        }
+
         if (groups.Count == 0)
         {
             return held with { Unknown = "SHIP doesn't show HomePort a group with this name, so HomePort can't say who is in it." };

@@ -28,6 +28,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     public ShipConnectTests()
     {
         _app.DockApp = _ship;
+        _ship.SignIn = _app.Idp;
         _app.Idp.Others.Add(FakeShip.Origin);
         _app.Ship.Group("Crew", [_app.Ship.Person("anna"), _app.Ship.Person("ben")]);
     }
@@ -814,6 +815,55 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         await RunAsync(attempt);
         Assert.True(await DockedAsync());
         await NothingSavedAsync();
+    }
+
+    [Theory]
+    [InlineData("https://other.example.test/.well-known/openid-configuration", false)]
+    [InlineData("http://ship.example.test/elsewhere/.well-known/openid-configuration", false)]
+    [InlineData("https://ship.example.test:8443/.well-known/openid-configuration", false)]
+    [InlineData("/elsewhere/.well-known/openid-configuration", true)]
+    public async Task Sign_in_details_are_read_by_docks_rules(string to, bool followed)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        var moved = true;
+        _ship.SignInDetails = path =>
+        {
+            if (!moved || path.Contains("elsewhere", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new(to, UriKind.RelativeOrAbsolute);
+            return response;
+        };
+
+        var attempt = await FinishAsync(admin, back);
+
+        // Every read went through the handler that checks the address it dials, and none to another origin.
+        Assert.NotEmpty(_ship.SignInReads);
+        Assert.All(_ship.SignInReads, url => Assert.StartsWith(FakeShip.Origin + "/", url, StringComparison.Ordinal));
+        Assert.Equal(_ship.SignInReads.Count(url => !moved || followed && url.Contains("elsewhere", StringComparison.Ordinal)), _app.Idp.DiscoveryRequests);
+        Assert.Equal(followed ? (ConnectState.Done, ConnectNext.None) : (ConnectState.Problem, ConnectNext.TryAgain), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.SignIn].Next));
+        if (followed)
+        {
+            return;
+        }
+
+        await NothingSavedAsync();
+        moved = false;
+        await RunAsync(attempt);
+        Assert.Equal(ConnectState.Done, attempt[ConnectPart.SignIn].State);
+    }
+
+    [Fact]
+    public async Task Sign_in_details_at_an_address_dock_refuses_are_not_read()
+    {
+        // The real handler, on an address it may not dial.
+        var read = ShipConnectDiscovery.ReadAsync(DockFetchSettings.Default, "https://127.0.0.1:9/.well-known/openid-configuration", Ct);
+
+        Assert.True(HomePort.Web.Tabs.FrameCheck.IsBlockedAddress(await Assert.ThrowsAsync<HttpRequestException>(() => read)));
     }
 
     [Theory]
