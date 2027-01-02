@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http;
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Plugins.HealthChecks;
@@ -71,10 +72,12 @@ internal sealed partial class HealthChecksRunner(PluginHttp http, HomePortDb db,
     }
 
     /// <summary>Deletes results older than a month, counted from <paramref name="from"/>: checks that are no longer configured fade out.</summary>
-    internal static Task<int> PruneAsync(HomePortDb db, DateTime from, CancellationToken cancellationToken)
+    internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, DateTime from, CancellationToken cancellationToken)
     {
-        var month = from.AddDays(-30);
-        return db.HealthCheckResults.Where(r => r.Time < month).ExecuteDeleteAsync(cancellationToken);
+        var keep = TimeSpan.FromDays(30);
+        var cutoff = from - keep;
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "healthchecks", db.HealthCheckResults.Where(r => r.Time < UndatedEntries.First).Select(r => r.Id), keep, cancellationToken);
+        return await db.HealthCheckResults.Where(r => r.Time < cutoff && (r.Time >= UndatedEntries.First || r.Id <= undatedUpTo)).ExecuteDeleteAsync(cancellationToken);
     }
 
     private async Task<HealthCheckResult> CheckAsync(HealthCheckItem item, HealthChecksPluginSettings settings, Uri pingBase, CancellationToken cancellationToken)
