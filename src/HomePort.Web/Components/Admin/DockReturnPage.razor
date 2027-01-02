@@ -39,6 +39,11 @@
         }
         <MudButton Class="mt-3" Variant="Variant.Text" Href="/admin/tabs">Back to Tabs</MudButton>
     }
+    else if (pending.Connect)
+    {
+        <MudAlert Severity="Severity.Info">@DockConnect.ConnectsElsewhere</MudAlert>
+        <MudButton Class="mt-3" Variant="Variant.Filled" Color="Color.Primary" Href="@HomePort.Web.Connect.ShipConnect.PagePath">Go to Connect</MudButton>
+    }
     else if (Result != "allowed" || _turn == DockTurn.Over)
     {
         <MudAlert Severity="Severity.Warning">

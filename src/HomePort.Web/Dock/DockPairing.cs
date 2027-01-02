@@ -18,7 +18,11 @@ public sealed record DockRequest(IReadOnlyList<string> Capabilities, IReadOnlyLi
 }
 
 /// <summary>A pairing on its way through the app's approval page (protocol §10.2), bound to the admin and their session.</summary>
-public sealed record PendingDock(byte[] StateHash, int UserId, string SessionId, Uri Host, DockManifest Manifest, DockRequest Request, Tab Draft, DateTime Created);
+public sealed record PendingDock(byte[] StateHash, int UserId, string SessionId, Uri Host, DockManifest Manifest, DockRequest Request, Tab Draft, DateTime Created)
+{
+    /// <summary>It belongs to connecting an app with everything (Connect), which decides when it may be finished: the docking page can't.</summary>
+    public bool Connect { get; init; }
+}
 
 /// <summary>Where a pairing stands for the admin and session that started it.</summary>
 internal enum DockTurn
@@ -73,12 +77,12 @@ internal sealed class DockPairing(TimeProvider time)
     }
 
     /// <summary>Stores a pairing for <paramref name="admin"/> and returns its <c>state</c>.</summary>
-    public string Start(CurrentUser admin, Uri host, DockManifest manifest, DockRequest request, Tab draft)
+    public string Start(CurrentUser admin, Uri host, DockManifest manifest, DockRequest request, Tab draft, bool connect = false)
     {
         Sweep();
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         var hash = SHA256.HashData(Encoding.ASCII.GetBytes(state));
-        _pending[Convert.ToHexString(hash)] = new Entry(new PendingDock(hash, admin.Id!.Value, admin.SessionId!, host, manifest, request, draft, Now));
+        _pending[Convert.ToHexString(hash)] = new Entry(new PendingDock(hash, admin.Id!.Value, admin.SessionId!, host, manifest, request, draft, Now) { Connect = connect });
         return state;
     }
 

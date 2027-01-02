@@ -599,7 +599,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     /// <summary>A mismatch ended all of it: no sign-in, no secret and no tab, and trying again does nothing.</summary>
     private async Task EndedAsync(ShipConnectAttempt attempt, string part)
     {
-        Assert.Contains("SHIP's answer didn't match", attempt.Ended, StringComparison.Ordinal);
+        Assert.Contains(part == ShipExchange.Unreadable ? "couldn't read all of SHIP's answer" : "SHIP's answer didn't match", attempt.Ended, StringComparison.Ordinal);
         Assert.Equal(ConnectState.Problem, attempt[ConnectPart.SignIn].State);
         Connect.Run(attempt);
         await attempt.Work;
@@ -610,17 +610,314 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     }
 
     [Theory]
-    [InlineData("text/html", "{}")]
-    [InlineData("application/json", "{\"version\":1,")]
-    [InlineData("application/json", "[]")]
-    [InlineData("application/json", "")]
-    public async Task A_complete_200_that_isnt_the_json_it_should_be_ends_it(string type, string body)
+    [InlineData("text/html", "{}", "type")]
+    [InlineData("text/html", "<p>A proxy's page</p>", "type")]
+    [InlineData("application/json", "{\"version\":1,", ShipExchange.Unreadable)]
+    [InlineData("application/json", "[]", "type")]
+    [InlineData("application/json", "", ShipExchange.Unreadable)]
+    public async Task A_complete_200_that_isnt_the_json_it_should_be_ends_it(string type, string body, string part)
     {
         _ship.Instead = _ => new(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, type) };
 
         var admin = await SignInAsync();
 
-        await EndedAsync(await FinishAsync(admin, _ship.Allow(await StartAsync(admin))), "type");
+        await EndedAsync(await FinishAsync(admin, _ship.Allow(await StartAsync(admin))), part);
+    }
+
+    // A member that wouldn't matter is enough, and more so in its name.
+    [Theory]
+    [InlineData(""" "\ud800": 1, """)]
+    [InlineData(""" "more": "\ud800", """)]
+    [InlineData(""" "more": [{ "\udc00": 1 }], """)]
+    [InlineData(""" "issuer": "https://ship.example.test", """)]
+    [InlineData(""" "more": [[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]], """)]
+    public async Task A_good_200_with_a_part_that_cant_be_read_ends_it(string member)
+    {
+        _ship.Rewrite = json => "{" + member + json[1..];
+        var admin = await SignInAsync();
+
+        await EndedAsync(await FinishAsync(admin, _ship.Allow(await StartAsync(admin))), ShipExchange.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("""{"error":"invalid_grant","error":"invalid_grant"}""")]
+    [InlineData("""{"error":"invalid_grant","\ud800":1}""")]
+    [InlineData("""{"error":"\ud800"}""")]
+    [InlineData("""{"error":"invalid_grant","more":[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]}""")]
+    [InlineData("""{"error":"inval""")]
+    [InlineData("""{"more":{"error":"already_used"},"error":1,"error":2}""")]
+    [InlineData("")]
+    public async Task A_400_in_json_that_cant_be_read_in_full_ends_it(string body)
+    {
+        _ship.Instead = _ => Json(HttpStatusCode.BadRequest, body);
+        var admin = await SignInAsync();
+
+        await EndedAsync(await FinishAsync(admin, _ship.Allow(await StartAsync(admin))), ShipExchange.Unreadable);
+        Assert.Single(_ship.Exchanges);
+    }
+
+    [Theory]
+    [InlineData("""{"error":"already_used","error":"invalid_grant"}""")]
+    [InlineData("""{"error":"invalid_grant","error":"already_used"}""")]
+    [InlineData("""{"\ud800":1,"error":"already_used"}""")]
+    [InlineData("""{"more":[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]],"error":"already_used"}""")]
+    [InlineData("""{"error":"already_used","more":""")]
+    public async Task Used_before_counts_in_an_answer_that_cant_be_read_in_full(string body)
+    {
+        _ship.Instead = _ => Json(HttpStatusCode.BadRequest, body);
+        var admin = await SignInAsync();
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+
+        Assert.Contains("used before", attempt.Ended, StringComparison.Ordinal);
+        await NothingDockedAsync(attempt);
+        Assert.Single(await AuditAsync(), a => a.Action == ShipConnect.ReusedAction);
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode status, string body, string type = "application/json") =>
+        new(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, type) };
+
+    [Theory]
+    [InlineData(400, "text/html", "<p>A proxy's page</p>")]
+    [InlineData(503, "text/html", "<p>A proxy's page</p>")]
+    [InlineData(500, "text/html", "<p>A proxy's page</p>")]
+    [InlineData(500, "application/json", "")]
+    [InlineData(503, "application/json", """{"error":"temporarily_unavailable","error":"temporarily_unavailable"}""")]
+    [InlineData(429, "application/json", """{"error":"rate_lim""")]
+    [InlineData(409, "application/json", """{"error":"changed","\ud800":1}""")]
+    [InlineData(200, "application/json", null)]
+    [InlineData(400, "application/json", null)]
+    [InlineData(503, "application/json", null)]
+    public async Task Any_other_broken_answer_and_one_over_64_kib_keep_the_docking(int status, string type, string? body)
+    {
+        _ship.Instead = _ => Json((HttpStatusCode)status, body ?? $$"""{"error":"already_used","more":"{{new string('x', 64 * 1024)}}"}""", type);
+        var admin = await SignInAsync();
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        await RunAsync(attempt);
+
+        Assert.Null(attempt.Ended);
+        Assert.Equal((ConnectState.Problem, ConnectNext.NewAllow), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.SignIn].Next));
+        Assert.Equal(ConnectState.Done, attempt[ConnectPart.Docking].State);
+        Assert.Single(_ship.Exchanges);
+        await NothingSavedAsync();
+    }
+
+    [Theory]
+    [InlineData("/admin/dock/return/")]
+    [InlineData("/Admin/Dock/RETURN")]
+    [InlineData("/ADMIN/dock/return/")]
+    public async Task The_return_belongs_to_connect_however_its_address_is_written(string path)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+
+        using var response = await admin.Browser.GetAsync(new Uri(QueryHelpers.AddQueryString(path, back), UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith(ShipConnect.PagePath, response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.DoesNotContain("connect_code", response.Headers.Location.OriginalString, StringComparison.Ordinal);
+        await Find(admin, response)!.Work.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+    }
+
+    [Fact]
+    public async Task The_docking_page_cant_finish_what_belongs_to_connect()
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        await using var scope = _app.App.Services.CreateAsyncScope();
+
+        var outcome = await DockConnect.FinishAsync(scope.ServiceProvider, admin.User, back["state"], back["result"], back["capabilities"], null, Ct);
+
+        Assert.Equal((false, DockConnect.ConnectsElsewhere), (outcome.Succeeded, outcome.Message));
+        Assert.False(await DockedAsync());
+        // And Connect still can.
+        Assert.Equal(ConnectState.Done, (await FinishAsync(admin, back))[ConnectPart.Docking].State);
+    }
+
+    [Theory]
+    [InlineData("\"groups\"]")]
+    [InlineData("\"issuer\":\"")]
+    [InlineData("\"portal\":\"")]
+    [InlineData("\"id\":\"")]
+    [InlineData("\"secret\":\"")]
+    [InlineData("\"redirectUri\":\"")]
+    public async Task Half_a_character_anywhere_in_a_200_ends_it(string where)
+    {
+        _ship.Rewrite = json => json.Replace(where, where.EndsWith(']') ? "\"groups\",\"\\ud800\"]" : where + "\\ud800", StringComparison.Ordinal);
+        var admin = await SignInAsync();
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+
+        Assert.Contains("couldn't read all of SHIP's answer", attempt.Ended, StringComparison.Ordinal);
+        await NothingDockedAsync(attempt);
+    }
+
+    /// <summary>Also not after Try again.</summary>
+    private async Task NothingDockedAsync(ShipConnectAttempt attempt)
+    {
+        Assert.NotNull(attempt.Ended);
+        await RunAsync(attempt);
+        Assert.Equal((false, 0), (await DockedAsync(), await _app.WithDbAsync(db => db.Tabs.CountAsync(t => t.Url!.StartsWith(FakeShip.Origin), Ct))));
+        await NothingSavedAsync();
+    }
+
+    private async Task BreakAuditAsync(string action)
+    {
+        // SQLite takes no parameters in a trigger.
+        var sql = "CREATE TRIGGER broken BEFORE INSERT ON AuditLog WHEN NEW.Action = '" + action + "' BEGIN SELECT RAISE(ABORT, 'broken'); END";
+        await _app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(sql, Ct));
+    }
+
+    private Task<int> MendAsync() => _app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("DROP TRIGGER broken", Ct));
+
+    [Theory]
+    [InlineData("mismatch")]
+    [InlineData("used before")]
+    [InlineData("another ship")]
+    [InlineData("another issuer")]
+    public async Task An_ending_holds_when_it_cant_be_written_to_the_audit_log(string what)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        switch (what)
+        {
+            case "mismatch": _ship.Change = answer => answer["version"] = 2; break;
+            case "used before": _ship.Instead = _ => FakeShip.Error(HttpStatusCode.BadRequest, "already_used"); break;
+            case "another ship": back["connect_issuer"] = "https://other.example.test"; break;
+            default: _app.Idp.Others.Clear(); break;
+        }
+
+        await BreakAuditAsync(what switch { "used before" => ShipConnect.ReusedAction, "another ship" => ShipConnect.OtherShipAction, _ => ShipConnect.MismatchAction });
+        var attempt = await FinishAsync(admin, back);
+        await MendAsync();
+
+        Assert.DoesNotContain("went wrong in HomePort", attempt.Ended, StringComparison.Ordinal);
+        await NothingDockedAsync(attempt);
+    }
+
+    [Theory]
+    [InlineData(400, "invalid_grant")]
+    [InlineData(500, "server_error")]
+    public async Task A_refusal_that_keeps_the_docking_keeps_it_when_the_audit_log_fails(int status, string error)
+    {
+        _ship.Instead = _ => FakeShip.Error((HttpStatusCode)status, error);
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        await BreakAuditAsync(ShipConnect.RefusedAction);
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal((null, ConnectNext.NewAllow, ConnectNext.TryAgain, false), (attempt.Ended, attempt[ConnectPart.SignIn].Next, attempt[ConnectPart.Docking].Next, await DockedAsync()));
+        Assert.DoesNotContain("went wrong in HomePort", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        await MendAsync();
+        await RunAsync(attempt);
+        Assert.True(await DockedAsync());
+        await NothingSavedAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Another_issuer_counts_before_an_address_that_isnt_https(bool afterwards)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        void Other()
+        {
+            _app.Idp.Others.Clear();
+            _app.Idp.PlainHttpTokenEndpoint = true;
+        }
+
+        if (afterwards)
+        {
+            _ship.During = () =>
+            {
+                Other();
+                return Task.CompletedTask;
+            };
+        }
+        else
+        {
+            Other();
+        }
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal(afterwards ? 1 : 0, _ship.Exchanges.Count);
+        await EndedAsync(attempt, "discovery issuer");
+    }
+
+    /// <summary>Fails one database step after SHIP's good answer, then the next one, until none is left to fail.</summary>
+    [Theory]
+    [InlineData("read")]
+    [InlineData("lock")]
+    [InlineData("save")]
+    public async Task HomePort_failing_at_any_step_after_a_good_answer_docks_nothing_by_itself(string kind)
+    {
+        var (ended, kept) = (0, 0);
+        // Once sign-in is saved the steps after it are the docking's and the people's: a few of those are enough.
+        for (var fail = 1; kept < 3; fail++)
+        {
+            Assert.True(fail < 1000);
+            var admin = await SignInAsync();
+            var back = _ship.Allow(await StartAsync(admin));
+            var (count, failed) = (0, false);
+            Task StepAsync()
+            {
+                if (Interlocked.Increment(ref count) == fail)
+                {
+                    failed = true;
+                    throw new TimeoutException("Made up.");
+                }
+
+                return Task.CompletedTask;
+            }
+
+            _ship.During = () =>
+            {
+                _app.Reads.Before = kind == "read" ? _ => StepAsync() : null;
+                _app.Writes.Before = kind == "lock" ? StepAsync : null;
+                _app.Saves.Before = kind == "save" ? _ => StepAsync() : null;
+                return Task.CompletedTask;
+            };
+            var attempt = await FinishAsync(admin, back);
+            (_app.Reads.Before, _app.Writes.Before, _app.Saves.Before) = (null, null, null);
+
+            if (attempt.Outcome is null)
+            {
+                Assert.Contains("went wrong in HomePort", attempt.Ended, StringComparison.Ordinal);
+                Assert.Contains("you can connect again right away", attempt.Ended, StringComparison.Ordinal);
+                await NothingDockedAsync(attempt);
+                ended++;
+                kept = 0;
+            }
+            else
+            {
+                // Sign-in was saved before the step that failed, so the docking may be finished.
+                Assert.Equal((ConnectOutcome.Granted, null, true), (attempt.Outcome, attempt.Ended, (await ConfigAsync()).GetProvider(OidcPresets.Ship).Enabled));
+                await RunAsync(attempt);
+                Assert.True(await DockedAsync());
+                kept = failed ? kept + 1 : 3;
+            }
+
+            await StartOverAsync();
+            // HomePort reads more for every Admin there is, so without this the last step would never come.
+            await _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.User), Ct));
+        }
+
+        Assert.True(ended > 0);
+    }
+
+    private async Task StartOverAsync()
+    {
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(DockApps.Section, new DockApps(), Ct);
+        await store.SaveAsync(OidcSettings.Section, new OidcSettings(), Ct);
+        await store.SaveAsync(OidcProviderSettings.SectionFor(OidcPresets.Ship), new OidcProviderSettings(), Ct);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(OidcPresets.Ship), string.Empty, Ct);
+        await _app.WithDbAsync(db => db.Tabs.Where(t => t.Url!.StartsWith(FakeShip.Origin)).ExecuteDeleteAsync(Ct));
     }
 
     [Theory]

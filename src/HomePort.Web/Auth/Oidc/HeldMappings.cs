@@ -139,12 +139,12 @@ internal static class HeldMappings
     public static Task<RightsQuestion?> QuestionAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken)
     {
         var preset = OidcPresets.Find(providerId)!;
-        return OidcAdminRights.QuestionAsync(scopes, now => now.GetProvider(providerId) is var stored ? now.With(providerId, OidcAdminRights.AsSaved(preset, stored, stored)) : now, cancellationToken);
+        return OidcAdminRights.QuestionAsync(scopes, now => now.GetProvider(providerId) is var stored ? now.With(providerId, OidcAdminRights.AsSaved(preset, stored, stored, now.Global)) : now, cancellationToken);
     }
 
     /// <summary>
     /// Lets go of what <paramref name="question"/> named, after its yes: for when the address was changed without the provider's
-    /// page, where there's nothing to save. Nothing changes when that would do anything else by now (<see cref="OidcAdminRights.StillMeans"/>).
+    /// page, where there's nothing to save. Nothing changes when that would do anything else by now (<see cref="OidcAdminRights.NeedsAnotherYesAsync"/>).
     /// </summary>
     public static async Task<AdminError?> LetGoAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, RightsQuestion question, Confirmation confirmation, CancellationToken cancellationToken)
@@ -165,8 +165,8 @@ internal static class HeldMappings
             var config = await OidcConfig.LoadAsync(store, cancellationToken);
             var stored = config.GetProvider(providerId);
             var named = question.LetGo.Where(m => m.ProviderId == providerId).ToList();
-            if (named.Count == 0 || !OidcAdminRights.StillMeans(question, config, config.With(providerId, OidcAdminRights.AsSaved(OidcPresets.Find(providerId)!, stored, stored)),
-                    await db.Groups.AsNoTracking().ToListAsync(cancellationToken)))
+            if (named.Count == 0 || await OidcAdminRights.NeedsAnotherYesAsync(
+                    db, store, now => now.With(providerId, OidcAdminRights.AsSaved(OidcPresets.Find(providerId)!, stored, stored, now.Global)), question, cancellationToken))
             {
                 return new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.HeldChanged);
             }

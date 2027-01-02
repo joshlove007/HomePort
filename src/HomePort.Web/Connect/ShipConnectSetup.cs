@@ -25,7 +25,7 @@ internal static class ShipConnectSetup
     public static IApplicationBuilder UseShipConnect(this IApplicationBuilder app) => app.Use((http, next) =>
     {
         var request = http.Request;
-        if (!HttpMethods.IsGet(request.Method) || !request.Path.Equals(DockPairing.ReturnPath, StringComparison.OrdinalIgnoreCase))
+        if (!HttpMethods.IsGet(request.Method) || !IsReturn(request.Path))
         {
             return next(http);
         }
@@ -58,6 +58,9 @@ internal static class ShipConnectSetup
         http.Response.Redirect(target);
         return Task.CompletedTask;
     });
+
+    // As the docking page itself answers: in any case, and with a slash at the end too.
+    private static bool IsReturn(PathString path) => DockPairing.ReturnPath.Equals(path.Value?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Only fills in the address on the Connect page; anything that isn't a plain https address leaves it empty (C29 §10).</summary>
     public static IEndpointRouteBuilder MapShipConnect(this IEndpointRouteBuilder app)

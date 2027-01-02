@@ -65,17 +65,19 @@ public sealed class StepUpGapsTests : IDisposable
         }
         global.GroupMappings = new() { ["Everyone"] = GroupLevels.Admin };
 
-        Assert.StartsWith("That code didn't work", await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, global, new Confirmation(null), Ct), StringComparison.Ordinal);
+        Assert.StartsWith("That code didn't work", await SaveAsync(new Confirmation(null)), StringComparison.Ordinal);
 
         // Setting up SHIP saves a provider and the global settings: one code (it works once) covers both.
         var confirmation = new Confirmation(Code());
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, global, confirmation, Ct));
+        Assert.Null(await SaveAsync(confirmation));
         global.UpdateGroupsOnLogin = !global.UpdateGroupsOnLogin;
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, global, confirmation, Ct));
+        Assert.Null(await SaveAsync(confirmation));
 
         var actions = await ActionsAsync();
         Assert.Contains(OidcAdminActions.GlobalAction, actions);
         Assert.Contains(OidcAdminActions.AdminGroupsAction, actions);
+
+        Task<string?> SaveAsync(Confirmation confirmation) => Asked.SaveGlobalAsync(_test.Scopes, caller, global, confirmation, Ct);
     }
 
     [Fact]

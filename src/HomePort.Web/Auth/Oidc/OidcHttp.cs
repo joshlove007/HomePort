@@ -53,11 +53,14 @@ internal sealed record OidcDiscovery(
 }
 
 /// <summary>A provider set up in a way HomePort refuses to use. The message says what to fix.</summary>
-internal sealed class OidcConfigurationException(string message) : InvalidOperationException(message)
+internal class OidcConfigurationException(string message) : InvalidOperationException(message)
 {
     /// <summary>The provider answers, but its discovery document has no <paramref name="field"/>.</summary>
     public static OidcConfigurationException Missing(string field) => new($"The provider's discovery document is missing {field}.");
 }
+
+/// <summary>The discovery document names another issuer than the one that was asked for.</summary>
+internal sealed class OidcOtherIssuerException() : OidcConfigurationException("The discovery document is another provider's.");
 
 /// <summary>What the token endpoint returned. Never log it.</summary>
 internal sealed record OidcTokens(string IdToken, string? AccessToken)
@@ -96,7 +99,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     /// Throws <see cref="OidcConfigurationException"/> when the URL or an endpoint the document names isn't HTTPS, and
     /// <see cref="HttpRequestException"/> or <see cref="JsonException"/> when the document can't be read.
     /// </summary>
-    public async Task<OidcDiscovery> GetDiscoveryAsync(string url, bool fresh, CancellationToken cancellationToken)
+    public async Task<OidcDiscovery> GetDiscoveryAsync(string url, bool fresh, CancellationToken cancellationToken, string? issuer = null)
     {
         if (!IsSecureUrl(url))
         {
@@ -111,6 +114,12 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
         var discovery = await FetchAsync(url, fresh, () => http.GetFromJsonAsync<OidcDiscovery>(url, cancellationToken), cancellationToken)
             ?? throw new JsonException("The discovery document is empty.");
+        // Before anything else about it: whose it is counts more than what's wrong with it.
+        if (issuer is not null && discovery.Issuer != issuer)
+        {
+            throw new OidcOtherIssuerException();
+        }
+
         if (discovery.InsecureField() is { } insecure)
         {
             throw new OidcConfigurationException($"The discovery document's {insecure} must be an https address {HttpsOnly}.");
