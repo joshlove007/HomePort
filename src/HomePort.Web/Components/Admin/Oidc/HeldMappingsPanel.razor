@@ -21,6 +21,10 @@
                 @if (held.People is not { } people)
                 {
                     <div><strong>@Shown(held.Group) → @role.</strong> @held.Unknown It stays held back.</div>
+                    @if (held.Elsewhere)
+                    {
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Class="mt-1" Disabled="_busy" OnClick="() => DecideAsync(held)">Decide whether it counts now</MudButton>
+                    }
                 }
                 else
                 {
@@ -85,6 +89,45 @@
         else
         {
             _ticked.Remove((held.ProviderId, held.Group));
+        }
+    }
+
+    // The address was changed without the provider's page, so there's nothing to save there that would ask.
+    private async Task DecideAsync(HeldMapping held)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        (_busy, _error, _allowed) = (true, null, null);
+        try
+        {
+            if (await HeldMappings.QuestionAsync(Scopes, held.ProviderId, CancellationToken.None) is not { } question)
+            {
+                _error = "This provider isn't on, so nobody can sign in with it. Turn it on first, then decide.";
+                return;
+            }
+
+            if (!await UserConfirmDialog.AskAsync(Dialogs, new("Let these mappings count?", question.Text, "Confirm")))
+            {
+                return;
+            }
+
+            var caller = await CallerAsync();
+            var done = false;
+            _error = (await ConfirmBox.RunAsync(Dialogs, async () =>
+                {
+                    var error = await HeldMappings.LetGoAsync(Scopes, caller, held, question, new Confirmation(null), CancellationToken.None);
+                    done = error is null;
+                    return error;
+                }, "This lets group mappings count."))?.Message;
+            _allowed = done ? "Done: these mappings count now." : null;
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
         }
     }
 

@@ -1234,8 +1234,9 @@ an ordinary Dock pairing, and one call from server to server for the sign-in reg
 - Group mappings that would make Admins or Co-Admins go into the provider's `heldGroups` and count for nothing until an
   Admin allows each (`Auth/Oidc/HeldMappings`). Sign-in applies that to whatever groups SHIP
   sends, asked for or not, and neither saving the provider nor removing the mapping lets one go. While one matches somebody,
-  sign-in lowers nobody and makes no change to an Admin or Co-Admin (`MappedLevel`). `heldFor` is the address and client they
-  were held for. At any other, the ordinary question about Admin rights names them, and its yes lets them go.
+  sign-in lowers nobody and makes no change to an Admin or Co-Admin (`MappedLevel`). `heldFor` is the address they were held
+  for, whatever the client. At any other, the ordinary question names each with its level (`RightsQuestion.LetGo`). The save
+  lets go of exactly those, and of none when a level changed meanwhile.
 - `Auth/Oidc/ShipClaimValues` is the only place that says which texts SHIP's `groups` claim sends for a group of its feed.
   The feed doesn't have them yet, so it answers null and nothing can be allowed. Never compare names instead.
   The list of people uses the same matching as sign-in (`GroupMapper.Find`).

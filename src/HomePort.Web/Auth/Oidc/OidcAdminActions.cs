@@ -150,7 +150,7 @@ internal static class OidcAdminActions
     /// <param name="agreed">As the other overload takes it.</param>
     public static async Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
-        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, IReadOnlyList<string>? agreed = null)
+        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, IReadOnlyList<LetGoMapping>? agreed = null)
     {
         IReadOnlyList<string> off = [];
         var error = await InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
@@ -178,10 +178,10 @@ internal static class OidcAdminActions
     /// <param name="loaded">As the other overload takes it.</param>
     /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
     /// <param name="hold">Mapped groups to hold back from now on, besides those held already (<see cref="OidcProviderSettings.HeldGroups"/>).</param>
-    /// <param name="agreed">The held groups (<see cref="OidcAdminRights.LetGo"/>) the Admin was asked about and said yes to; null when nothing was asked. Without it none that makes an Admin or Co-Admin goes.</param>
+    /// <param name="agreed">The mappings the question named and the Admin said yes to (<see cref="RightsQuestion.LetGo"/>). No other stops waiting.</param>
     public static async Task<AdminError?> SaveProviderAsync(
         AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
-        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, IReadOnlyList<string>? agreed = null)
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, IReadOnlyList<LetGoMapping>? agreed = null)
     {
         if (!KnownClientAuth(providerId, submitted.ClientAuth))
         {
@@ -240,27 +240,22 @@ internal static class OidcAdminActions
         submitted = FormSnapshot.Copy(submitted);
         // The form doesn't say what's held: one from before a connect would let it all go. A name stays held without its
         // mapping too, so taking the mapping away and adding it again isn't a way around HeldMappings.
-        // Pointed at something else than the SHIP they were held for, the yes to the ordinary question lets them go. Without a
-        // question they only go when none of them makes an Admin or Co-Admin: the question comes with the change that would.
+        // Pointed at something else than the SHIP they were held for, a yes lets go of those its question named, with the level it
+        // named. Any other goes on waiting.
         var preset = OidcPresets.Find(providerId)!;
-        var letGo = hold is null ? OidcAdminRights.LetGo(preset, stored, submitted) : [];
+        var letGo = hold is null ? OidcAdminRights.LetGo(preset, stored, submitted).Where(g => agreed?.Any(a => a.Is(providerId, g)) == true).ToList() : [];
         if (letGo.Count > 0)
         {
-            var rights = OidcAdminRights.AdminMappings((await OidcConfig.LoadAsync(store, cancellationToken)).With(providerId, submitted), providerId,
-                await call.Db.Groups.AsNoTracking().ToListAsync(cancellationToken)).Select(m => m.Group);
-            if (letGo.Intersect(rights, StringComparer.OrdinalIgnoreCase).Except(agreed ?? [], StringComparer.OrdinalIgnoreCase).Any())
+            var levels = OidcAdminRights.AllMappings((await OidcConfig.LoadAsync(store, cancellationToken)).With(providerId, submitted), providerId,
+                await call.Db.Groups.AsNoTracking().ToListAsync(cancellationToken));
+            if (!letGo.All(g => levels.Any(m => agreed!.Contains(new(providerId, m.Group, m.Level)) && m.Group.Equals(g, StringComparison.OrdinalIgnoreCase))))
             {
-                if (agreed is not null)
-                {
-                    return new(StatusCodes.Status409Conflict, HeldChanged);
-                }
-
-                letGo = [];
+                return new(StatusCodes.Status409Conflict, HeldChanged);
             }
         }
 
-        submitted.HeldGroups = letGo.Count > 0 ? [] : [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
-        submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? stored.HeldFor : OidcAdminRights.TargetText(preset, submitted);
+        submitted.HeldGroups = [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Except(letGo).Distinct(StringComparer.OrdinalIgnoreCase)];
+        submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? stored.HeldFor : OidcAdminRights.AddressText(preset, submitted);
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
             await ProviderConnection.ChangedAtAsync(call.Db, section, call.Time.GetUtcNow().UtcDateTime, cancellationToken), loaded);
         secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
@@ -282,7 +277,7 @@ internal static class OidcAdminActions
             (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
         if (letGo.Count > 0)
         {
-            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: group mappings that waited count with the new address or client: {string.Join(", ", letGo)}");
+            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: group mappings that waited count at the new address: {string.Join(", ", letGo.Select(g => $"{g} (level {agreed!.First(a => a.Is(providerId, g)).Level})"))}");
         }
 
         if (submitted.LinkAdmins && !stored.LinkAdmins)

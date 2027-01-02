@@ -990,7 +990,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             await db.SaveChangesAsync(CancellationToken.None);
             return null;
 
-            Task<string?> QuestionAsync(IReadOnlyList<string> held, bool whileFollowing) =>
+            Task<RightsQuestion?> QuestionAsync(IReadOnlyList<string> held, bool whileFollowing) =>
                 OidcAdminRights.QuestionAsync(db, store, now => After(now, held), CancellationToken.None, whileFollowing);
 
             OidcConfig After(OidcConfig now, IReadOnlyList<string> held)

@@ -416,12 +416,12 @@ internal static partial class SettingsApiEndpoints
         // The save itself switches off what was trusted at another address, and records it.
         var kept = OidcAdminRights.AsSaved(preset, stored, saved);
         return await SaveSsoAsync(call, now => now.With(preset.Id, kept), body, files,
-            asked => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken, agreed: asked ? OidcAdminRights.LetGo(preset, stored, saved) : null), cancellationToken);
+            asked => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken, agreed: asked?.LetGo), cancellationToken);
     }
 
     /// <summary>What both single sign-on areas check around their save: what it does to who gets in, and what else needs it.</summary>
     private static async Task<AdminError?> SaveSsoAsync<TBody>(
-        AdminCall call, Func<OidcConfig, OidcConfig> change, TBody body, SecretFiles files, Func<bool, Task<AdminError?>> save, CancellationToken cancellationToken)
+        AdminCall call, Func<OidcConfig, OidcConfig> change, TBody body, SecretFiles files, Func<RightsQuestion?, Task<AdminError?>> save, CancellationToken cancellationToken)
         where TBody : IGivesAdminRights, IChangesWhoSignsIn
     {
         var before = await OidcConfig.LoadAsync(Store(call), cancellationToken);
@@ -432,12 +432,12 @@ internal static partial class SettingsApiEndpoints
         }
 
         var question = await OidcAdminRights.QuestionAsync(call.Db, Store(call), change, cancellationToken, whileFollowing: call.IsToken);
-        if (AdminRights(call, question, body) is { } rights)
+        if (AdminRights(call, question?.Text, body) is { } rights)
         {
             return rights;
         }
 
-        return await SignInMethods.KeepAnAdminWayInAsync(call.Services, files, () => save(question is not null), cancellationToken, named: call.Allows(AgentScopes.Read));
+        return await SignInMethods.KeepAnAdminWayInAsync(call.Services, files, () => save(question), cancellationToken, named: call.Allows(AgentScopes.Read));
     }
 
     /// <summary>The mappings to store, checked as the page checks them: only what's new or different.</summary>

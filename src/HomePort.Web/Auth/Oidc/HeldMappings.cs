@@ -13,8 +13,9 @@ namespace HomePort.Web.Auth.Oidc;
 /// <param name="Mappings">All the provider's mappings: which one counts for a group depends on the others.</param>
 /// <param name="Role">The name of the HomePort group it stands for.</param>
 /// <param name="Updates">People who have an account get the level too, at their next sign-in. Otherwise only new accounts do.</param>
+/// <param name="Elsewhere">It was held for another address than the provider has now, so there's no list and a question decides (<see cref="HeldMappings.LetGoAsync"/>).</param>
 /// <param name="People">Everyone in the group now, by SHIP's ids; null when HomePort can't tell (<paramref name="Unknown"/> says why), and then it can't be allowed.</param>
-internal sealed record HeldMapping(string ProviderId, string At, string Mappings, string Group, int Level, string Role, bool Updates, IReadOnlyDictionary<Guid, string>? People, string? Unknown);
+internal sealed record HeldMapping(string ProviderId, string At, string Mappings, string Group, int Level, string Role, bool Updates, IReadOnlyDictionary<Guid, string>? People, string? Unknown, bool Elsewhere = false);
 
 /// <summary>
 /// The group mappings that would make people Admins or Co-Admins through a SHIP that was just connected (C29 §6). They count
@@ -58,7 +59,7 @@ internal static class HeldMappings
 
         if (held.Count == 0 || following)
         {
-            return [.. held.Select(h => h with { Unknown = "While HomePort takes its people from SHIP, the groups linked there decide, and no mapping counts." })];
+            return [.. held.Select(h => h with { Elsewhere = false, Unknown = "While HomePort takes its people from SHIP, the groups linked there decide, and no mapping counts." })];
         }
 
         ShipClaimValues values;
@@ -134,6 +135,58 @@ internal static class HeldMappings
         }, cancellationToken), cancellationToken);
     }
 
+    /// <summary>What an Admin is asked about the mappings that wait at another address, with the provider as it's saved now; null when the provider isn't on.</summary>
+    public static Task<RightsQuestion?> QuestionAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken)
+    {
+        var preset = OidcPresets.Find(providerId)!;
+        return OidcAdminRights.QuestionAsync(scopes, now => now.GetProvider(providerId) is var stored ? now.With(providerId, OidcAdminRights.AsSaved(preset, stored, stored)) : now, cancellationToken);
+    }
+
+    /// <summary>
+    /// Lets go of what <paramref name="question"/> named, after its yes: for when the address was changed without the provider's
+    /// page, where there's nothing to save. Nothing changes when one of them or the provider isn't as in <paramref name="seen"/> any more.
+    /// </summary>
+    public static async Task<AdminError?> LetGoAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, HeldMapping seen, RightsQuestion question, Confirmation confirmation, CancellationToken cancellationToken)
+    {
+        var providerId = seen.ProviderId;
+        var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        return await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, files, async () =>
+        {
+            var call = AdminCall.ForPage(services, caller) with { Confirmation = confirmation };
+            if (await OidcAdminActions.CurrentGroupAsync(db, caller, call.Time.GetUtcNow().UtcDateTime, cancellationToken) != GroupLevels.Admin)
+            {
+                return new AdminError(StatusCodes.Status403Forbidden, OidcAdminActions.AdminOnly);
+            }
+
+            var config = await OidcConfig.LoadAsync(store, cancellationToken);
+            var held = await HeldAsync(db, config, providerId, cancellationToken);
+            var named = question.LetGo.Where(m => m.ProviderId == providerId).ToList();
+            if (named.Count == 0 || !named.All(m => held.Any(h => h.Elsewhere && m.Is(h.ProviderId, h.Group) && h.Level == m.Level && (h.At, h.Mappings) == (seen.At, seen.Mappings))))
+            {
+                return new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.HeldChanged);
+            }
+
+            if (await call.ConfirmAsync(ConfirmGroup.SignIn, cancellationToken) is { } unconfirmed)
+            {
+                return unconfirmed;
+            }
+
+            var provider = FormSnapshot.Copy(config.GetProvider(providerId));
+            provider.HeldGroups = [.. (provider.HeldGroups ?? []).Where(g => !named.Exists(m => m.Is(providerId, g)))];
+            provider.HeldFor = provider.HeldGroups.Count == 0 ? null : provider.HeldFor;
+            await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), provider, cancellationToken);
+            AdminAudit.Add(db, caller, call.Time, OidcAdminActions.AdminGroupsAction,
+                $"{providerId}: group mappings that waited count at the new address: {string.Join(", ", named.Select(m => $"{m.Group} (level {m.Level})"))}");
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken), cancellationToken);
+    }
+
     /// <summary>Whether both say the same about the same people, by their names too: an Admin allows what they read.</summary>
     public static bool Same(HeldMapping a, HeldMapping b) =>
         a with { People = null } == b with { People = null } && a.People is not null && b.People is not null && a.People.Count == b.People.Count &&
@@ -172,14 +225,15 @@ internal static class HeldMappings
         var preset = OidcPresets.Find(providerId)!;
         var at = OidcAdminRights.TargetText(preset, provider);
         // The list comes from SHIP's groups, so it says nothing about a level somebody gets from another claim.
-        var unknown = provider.HeldFor is { } from && from != at
-                ? "It was held back for the SHIP this provider pointed at before. Save the provider on its page: HomePort asks there whether it may count now."
+        var elsewhere = OidcAdminRights.LetGo(preset, provider, provider).Count > 0;
+        var unknown = elsewhere
+                ? "It was held back for a SHIP at another address than this provider has now."
             : preset.GroupClaimFor(provider, config.Global) is var claim && claim != "groups"
                 ? $"HomePort reads people's groups from “{DockRules.Text(claim, 100)}” here and not from SHIP's groups, so it can't say who gets this. Set the group claim to “groups” on the provider's page."
             : null;
         var mappings = GroupMapper.Format(provider.MappingTable(config.Global).OrderBy(m => m.Key, StringComparer.Ordinal).ToDictionary());
         return [.. OidcAdminRights.AllMappings(config, providerId, groups)
-            .Where(m => provider.Holds(m.Group)).Select(m => new HeldMapping(providerId, at, mappings, m.Group, m.Level, GroupLabels.Name(m.Level, groups), provider.ShouldUpdateGroups(config.Global), null, unknown))];
+            .Where(m => provider.Holds(m.Group)).Select(m => new HeldMapping(providerId, at, mappings, m.Group, m.Level, GroupLabels.Name(m.Level, groups), provider.ShouldUpdateGroups(config.Global), null, unknown, elsewhere))];
     }
 
     private static string? AddressOf(OidcConfig config, string providerId) =>

@@ -678,7 +678,7 @@ public sealed partial class SettingsApiTests
     public async Task A_held_mapping_goes_with_another_address_only_when_the_token_says_yes()
     {
         await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappings":{"owners":0}}""");
-        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","heldGroups":["owners"],"heldFor":"https://ship.example.com/ homeport"}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","heldGroups":["owners"],"heldFor":"https://ship.example.com/.well-known/openid-configuration"}""");
         var (token, _, _) = await SignInTokenAsync(high: true);
         var etag = (await GetAsync(Generic, token)).ETag;
 
