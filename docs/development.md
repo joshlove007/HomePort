@@ -1585,7 +1585,9 @@ the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/Clea
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
 when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
 nothing for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
-evening a week, say) cleans up at its next start, with ages counted from the start before. A new job that deletes by age asks it too.
+evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
+at the first look after a start: when the clock jumps by more than two days while HomePort runs, or the server slept, it waits
+again. Two starts with a clock that's far ahead, also days apart, can still delete too early. A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
