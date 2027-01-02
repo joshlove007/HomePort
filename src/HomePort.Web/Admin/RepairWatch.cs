@@ -46,6 +46,34 @@ internal sealed class RepairWatch : IDisposable
         }
     }
 
+    /// <summary>Whether a change on <paramref name="db"/> is watched already.</summary>
+    public static bool IsOpen(HomePortDb db) => Open.TryGetValue(db, out _);
+
+    /// <summary>
+    /// The sections written over so far that <paramref name="caller"/> may not, or that still can't be read, so a plan is refused at the
+    /// step that does it. <see cref="SettleAsync"/> looks again.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> RefusedAsync(HomePortDb db, CurrentUser caller, CancellationToken cancellationToken)
+    {
+        var refused = new List<string>();
+        if (Open.TryGetValue(db, out var watch))
+        {
+            foreach (var section in watch._unreadable.Keys.Order(StringComparer.Ordinal))
+            {
+                if (!SettingsRepair.MayRepair(caller) || (!watch._noted.Contains(section) && !await watch.CanBeReadNowAsync(section, cancellationToken)))
+                {
+                    refused.Add(section);
+                }
+            }
+        }
+
+        return refused;
+    }
+
+    private async Task<bool> CanBeReadNowAsync(string section, CancellationToken cancellationToken) =>
+        await _db.Settings.AsNoTracking().Where(s => s.Name == section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken) is not { } json ||
+        SettingsCheck.CanBeRead(section, json);
+
     /// <summary>
     /// Before the commit: a <see cref="DamagedSettingsException"/> when something unreadable was written over by anybody but an Admin, or
     /// when nobody knows by whom, or when it still can't be read and the page didn't say so itself; else the audit entries that are missing.
@@ -66,8 +94,7 @@ internal sealed class RepairWatch : IDisposable
         var (caller, time, via) = _callers[^1];
         foreach (var (section, json) in _unreadable.Where(one => !_noted.Contains(one.Key)).OrderBy(one => one.Key, StringComparer.Ordinal))
         {
-            var now = await _db.Settings.AsNoTracking().Where(s => s.Name == section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-            if (now is not null && !SettingsCheck.CanBeRead(section, now))
+            if (!await CanBeReadNowAsync(section, cancellationToken))
             {
                 throw new DamagedSettingsException($"'{section}' can't be read after this change either.");
             }
