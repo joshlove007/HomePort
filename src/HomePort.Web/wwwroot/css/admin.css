@@ -406,7 +406,7 @@
 
   .ow-status:has(.ow-status-detail)::before {
     display: inline-block;
-    margin-right: 6px;
+    margin-inline-end: 6px;
   }
 }
 

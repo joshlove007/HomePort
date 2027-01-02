@@ -286,10 +286,12 @@
 
 .hp-gate-table .ow-status::before {
   display: inline-block;
-  margin-right: 6px;
+  margin-inline-end: 6px;
 }
 
-.hp-gate-table code {
+.hp-gate-table code,
+.hp-gate-table .mud-table-cell[data-label="Web address"],
+.hp-gate-note .mud-alert-message {
   overflow-wrap: anywhere;
 }
 
@@ -297,6 +299,10 @@
 @media (min-width: 960.02px) {
   .hp-gate-table .mud-table-root .mud-table-row .mud-table-cell {
     padding-inline: 8px;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Web address"] {
+    min-width: 10rem;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Sign-in"] {
@@ -316,7 +322,6 @@
 @media (min-width: 960.02px) and (max-width: 1279.98px) {
   .hp-gate-table .mud-table-cell[data-label="Web address"] {
     min-width: 8rem;
-    overflow-wrap: anywhere;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Where the app listens"],
@@ -335,10 +340,6 @@
   .hp-gate-table .mud-table-cell[data-label="Status"]::before,
   .hp-gate-table .mud-table-cell[data-label="Who gets in"]::before {
     flex-shrink: 0;
-  }
-
-  .hp-gate-table .mud-table-cell[data-label="Web address"] {
-    overflow-wrap: anywhere;
   }
 
   .hp-gate-table .mud-table-cell:is([data-label="Web address"], [data-label="Where the app listens"])::before {
