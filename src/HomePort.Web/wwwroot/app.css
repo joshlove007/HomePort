@@ -470,12 +470,13 @@ h1:focus {
 }
 
 /* About as tall as SHIP's, until this browser has seen how tall it really is (js/dock-host.js). The room goes once the card
-   has come to rest, or when HomePort stops trying: a slow app may still come. */
-.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-state="nohello"]:not([data-dock-trying])) {
+   has come to rest, or when HomePort stops trying: a slow app may still come. None for an app that no longer knew HomePort
+   last time (data-dock-away). */
+.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-dock-away], [data-state="nohello"]:not([data-dock-trying])) {
   min-height: var(--hp-account-profile-height, 350px);
 }
 
-.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-state="nohello"]:not([data-dock-trying])) {
+.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-dock-away], [data-state="nohello"]:not([data-dock-trying])) {
   min-height: var(--hp-account-security-height, 780px);
 }
 
@@ -519,13 +520,13 @@ h1:focus {
 }
 
 /* Out of the way but not gone: the app inside is loaded again and draws itself before it's shown. */
-.hp-dock-surface[data-state="nohello"] {
+.hp-dock-surface:is([data-state="nohello"], [data-dock-away]) {
   position: relative;
   overflow: clip;
   overflow-clip-margin: 6px;
 }
 
-.hp-dock-surface[data-state="nohello"] .hp-dock-surface-frame {
+.hp-dock-surface:is([data-state="nohello"], [data-dock-away]) .hp-dock-surface-frame {
   position: absolute;
   top: 0;
   left: 0;
