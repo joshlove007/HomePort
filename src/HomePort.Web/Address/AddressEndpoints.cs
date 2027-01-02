@@ -6,7 +6,6 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
-using HomePort.Web.Backups;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
@@ -121,7 +120,7 @@ internal static class AddressEndpoints
         }
 
         var id = (await http.Request.ReadFormAsync(http.RequestAborted))[IdField].ToString();
-        var (settings, _) = await changes.ReadAsync(db, http.RequestAborted);
+        var settings = (await changes.ReadAsync(db, http.RequestAborted)).Settings;
         var problem = settings.Pending is { } pending && pending.Id == id
             ? Problem(http, options, pending) ?? SectionProblem(http, http.RequestServices.GetServices<ITriedSetting>(), pending)
             : null;
@@ -355,12 +354,12 @@ internal static class AddressEndpoints
         static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message, Code: "validation");
     }
 
-    /// <exception cref="JsonException">What's saved can't be read (<see cref="SettingsCheck.CanBeRead"/>).</exception>
+    /// <exception cref="JsonException">What's saved can't be read (<see cref="AddressRowState"/>).</exception>
     internal static async Task<AddressView> ViewAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var compose = call.Services.GetRequiredService<HomePortOptions>().Compose;
-        var (settings, json, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
-        if (json is not null && !SettingsCheck.CanBeRead(AddressSettings.Section, json))
+        var (settings, _, state) = await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken);
+        if (state != AddressRowState.Readable)
         {
             throw new JsonException("The address settings can't be read.");
         }

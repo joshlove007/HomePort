@@ -154,14 +154,13 @@ internal static class AddressRules
     /// </summary>
     /// <param name="requestHost">The host the Admin is on now; null for the API.</param>
     /// <param name="clientAddress">The Admin's own address, when it's known.</param>
-    /// <param name="inUse">What to compare with, when that isn't what HomePort runs on now: a token's change that gives way.</param>
+    /// <param name="now">What to compare with, from the same transaction as the change: what HomePort runs on can be a few seconds behind.</param>
     public static async Task<AddressCheck> CheckAsync(
-        IServiceProvider services, HomePortOptions options, AddressValues next, string? requestHost, string? clientAddress, CancellationToken cancellationToken,
-        AddressSnapshot? inUse = null, bool byToken = false)
+        IServiceProvider services, HomePortOptions options, AddressValues next, string? requestHost, string? clientAddress, AddressSnapshot now,
+        CancellationToken cancellationToken, bool byToken = false)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var now = inUse ?? options.Address;
         var errors = new Dictionary<string, string>(StringComparer.Ordinal);
         List<string> warnings = [], notes = [];
 

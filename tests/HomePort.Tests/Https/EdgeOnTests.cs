@@ -319,7 +319,8 @@ public sealed partial class EdgeTests
         async Task<bool> RefusedAsync(string url)
         {
             await using var scope = _factory.Services.CreateAsyncScope();
-            var check = await AddressRules.CheckAsync(scope.ServiceProvider, _factory.Services.GetRequiredService<HomePortOptions>(), new AddressValues { PublicUrl = url }, Portal, null, Ct);
+            var check = await AddressRules.CheckAsync(scope.ServiceProvider, _factory.Services.GetRequiredService<HomePortOptions>(), new AddressValues { PublicUrl = url }, Portal, null,
+                _factory.Services.GetRequiredService<HomePortOptions>().Address, Ct);
             return check.Errors.TryGetValue(AddressRules.PublicUrlField, out var error) && error.Contains("Turn HTTPS off first", StringComparison.Ordinal);
         }
 
@@ -396,7 +397,8 @@ public sealed partial class EdgeTests
         async Task<bool> WarnsAsync(string url)
         {
             await using var scope = _factory.Services.CreateAsyncScope();
-            var check = await AddressRules.CheckAsync(scope.ServiceProvider, _factory.Services.GetRequiredService<HomePortOptions>(), new AddressValues { PublicUrl = url }, Portal, null, Ct);
+            var check = await AddressRules.CheckAsync(scope.ServiceProvider, _factory.Services.GetRequiredService<HomePortOptions>(), new AddressValues { PublicUrl = url }, Portal, null,
+                _factory.Services.GetRequiredService<HomePortOptions>().Address, Ct);
             Assert.Empty(check.Errors);
             return check.Warnings.Exists(text => text.Contains("HomePort's own HTTPS", StringComparison.Ordinal));
         }

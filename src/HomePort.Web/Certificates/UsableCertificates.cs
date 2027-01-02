@@ -28,7 +28,7 @@ internal sealed class UsableCertificates(CertificateFiles files, CertificateRoot
     /// </summary>
     public static async Task<IReadOnlyList<string>> PublicNamesAsync(HomePortDb db, HomePortOptions options, AddressChanges changes, CancellationToken cancellationToken)
     {
-        var (settings, _) = await changes.ReadAsync(db, cancellationToken);
+        var settings = (await changes.ReadAsync(db, cancellationToken)).Settings;
         return [.. new[] { settings.Pending?.OldPublicUrl, AddressSnapshot.From(options.Compose, settings).Snapshot.PublicUrl }
             .Select(url => Uri.TryCreate(url, UriKind.Absolute, out var portal) ? CertificateNames.Normalize(portal.HostName()) : null).OfType<string>().Distinct(StringComparer.Ordinal)];
     }

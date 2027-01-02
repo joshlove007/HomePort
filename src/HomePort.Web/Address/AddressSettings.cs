@@ -98,6 +98,22 @@ internal sealed class PendingAddress
 /// <summary>A public host HomePort used over plain http until it moved to https, which was confirmed at <see cref="Until"/>.</summary>
 internal sealed record FormerHttpHost(string Host, DateTime Until);
 
+/// <summary>What the stored address section is good for (<see cref="AddressSettings.ReadAsync"/>).</summary>
+internal enum AddressRowState
+{
+    /// <summary>It's whole, or there is none.</summary>
+    Readable,
+
+    /// <summary>It can't be read, and a change is known to be waiting: the settings are what HomePort last read.</summary>
+    DamagedWhileWaiting,
+
+    /// <summary>Some or all of it can't be read: the settings are what's left.</summary>
+    Damaged,
+}
+
+/// <param name="Json">As stored; null when there is no row.</param>
+internal sealed record AddressRow(AddressSettings Settings, string? Json, AddressRowState State);
+
 /// <summary>
 /// Settings section <c>address</c> (Admin &gt; Address and network, docs/deploy.md "Address and network"): one row, so the
 /// values and the change waiting to be confirmed are always saved together. Fields this version doesn't know are kept.
@@ -190,14 +206,17 @@ internal sealed class AddressSettings
     }
 
     /// <summary>
-    /// The saved section and its JSON, or an empty one (all Compose values) when there is none or it can't be read:
-    /// a damaged row must never keep HomePort from starting.
+    /// The saved section, or an empty one (all Compose values) when there is none or nothing of it can be read: a damaged row
+    /// must never keep HomePort from starting. While HomePort runs, <see cref="AddressChanges.ReadAsync"/> is the one to ask.
     /// </summary>
-    public static async Task<(AddressSettings Settings, string? Json, bool Readable)> ReadAsync(HomePortDb db, CancellationToken cancellationToken)
+    /// <param name="waiting">The section as it was last read with a change waiting in it, when there is one.</param>
+    public static async Task<AddressRow> ReadAsync(HomePortDb db, CancellationToken cancellationToken, string? waiting = null)
     {
         var json = await db.Settings.AsNoTracking().Where(s => s.Name == Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-        var (settings, readable) = Parse(json);
-        return (settings, json, readable);
+        var settings = Parse(json).Settings;
+        return json is null ? new(settings, json, AddressRowState.Readable)
+            : waiting is not null && EndsNoWait(json) ? new(FromKnown(waiting, json), json, AddressRowState.DamagedWhileWaiting)
+            : new(settings, json, SettingsCheck.CanBeRead(Section, json) ? AddressRowState.Readable : AddressRowState.Damaged);
     }
 
     internal static (AddressSettings Settings, bool Readable) Parse(string? json)
@@ -230,18 +249,16 @@ internal sealed class AddressSettings
         }
     }
 
-    /// <summary>
-    /// Whether the stored section can't be read, for a HomePort that knows a change is waiting: what's gone from it, or can't be
-    /// read, never ends that change. HomePort itself always writes <see cref="Saved"/>, and an id for <see cref="Pending"/>.
-    /// </summary>
-    internal static bool IsDamaged(string json) =>
-        !SettingsCheck.CanBeRead(Section, json) || SettingsJson.ParseObject(json) is not { Count: > 0 } || Parse(json).Settings.Pending is { Id.Length: 0 };
+    // A change that waits only ends with a whole row that says so. HomePort itself always writes Saved, and an id for Pending.
+    private static bool EndsNoWait(string json) =>
+        !SettingsCheck.CanBeRead(Section, json) || SettingsJson.ParseObject(json)?.Any(field => field.Key.Equals(nameof(Saved), StringComparison.OrdinalIgnoreCase)) != true ||
+        Parse(json).Settings.Pending is { Id.Length: 0 };
 
     /// <summary>
     /// The section as it was last read (<paramref name="known"/>), for when it's <paramref name="damaged"/> while a change waits. The
     /// values and the change come from there, and so does whatever can't be read any more; the rest stays as it's stored now.
     /// </summary>
-    internal static AddressSettings FromKnown(string known, string damaged)
+    private static AddressSettings FromKnown(string known, string damaged)
     {
         var settings = Parse(known).Settings;
         if (SettingsJson.ParseObject(damaged) is not { } stored || SettingsCheck.LostFields(Section, damaged) is not { } lost)

@@ -237,7 +237,7 @@ internal static class PlanSnapshots
     // The values in use, with the page's labels.
     private static async Task<List<(string, string)>> AddressFieldsAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var settings = (await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken)).Settings;
         var values = AddressSnapshot.From(call.Services.GetRequiredService<HomePortOptions>().Compose, settings).Snapshot;
         var saved = settings.Saved;
         return
@@ -272,7 +272,7 @@ internal static class PlanSnapshots
     /// <param name="settled">Without a change that's waiting, which isn't what a plan starts from.</param>
     public static async Task<string> AddressIdentityAsync(AdminCall call, bool settled, CancellationToken cancellationToken)
     {
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var settings = (await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken)).Settings;
         return AdminApi.ETags.For(new { saved = settled ? settings.Settled : settings.Saved, compose = call.Services.GetRequiredService<HomePortOptions>().Compose });
     }
 

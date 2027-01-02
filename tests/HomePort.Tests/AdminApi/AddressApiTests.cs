@@ -558,6 +558,59 @@ public sealed class AddressApiTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
     }
 
+    /// <summary>The same answer as for every other reader, so a waiting change never looks like none.</summary>
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"formerCookieDomains":[]}""")]
+    [InlineData("""{"pending":{}}""")]
+    [InlineData("""{"saved":7}""")]
+    public async Task While_a_change_waits_a_row_without_it_is_answered_as_unreadable(string damaged)
+    {
+        var owner = await OwnerAsync();
+        var (token, _) = await TokenAsync(owner, ApiToken.KindScript, Direct);
+        var (agent, _) = await TokenAsync(owner, ApiToken.KindAgent, [AgentScopes.Read, AgentScopes.ConfigPlan]);
+        using var tried = await PatchAsync(token, Frames);
+        Assert.Equal(HttpStatusCode.OK, tried.StatusCode);
+        await StoreAsync(damaged);
+
+        using var read = await SendAsync(HttpMethod.Get, token);
+        using var change = await SendAsync(HttpMethod.Patch, token, OtherFrames, tried.Headers.ETag!.ToString());
+        using var planned = await PlanAsync(agent, OtherFrames);
+        foreach (var response in new[] { read, change, planned })
+        {
+            Assert.Equal((HttpStatusCode.Conflict, "settings.unreadable"), (response.StatusCode, await CodeAsync(response)));
+        }
+    }
+
+    /// <summary>HomePort can run on older values for a few seconds after the row changed, by the admin command for example.</summary>
+    [Theory]
+    [InlineData("""{"publicUrl":"https://moved.example.com"}""")]
+    [InlineData("""{"trustedProxyNetworks":["10.9.0.1/32","10.0.0.0/8"]}""")]
+    public async Task A_change_is_compared_with_what_is_saved_not_with_what_still_runs(string values)
+    {
+        var (token, _) = await TokenAsync(await OwnerAsync(), ApiToken.KindScript, Direct);
+        await StoreAsync($$"""{"saved":{{values}}}""");
+        await _factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+        await StoreAsync("""{"saved":{}}""");
+
+        using var change = await PatchAsync(token, values);
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "address.warnings"), (change.StatusCode, await CodeAsync(change)));
+        Assert.Null((await RowAsync()).Pending);
+    }
+
+    [Fact]
+    public async Task A_plan_that_only_saves_today_s_values_is_tried_too()
+    {
+        var done = await ApproveNewAsync(await OwnerAsync(), """{"trustedProxyNetworks":["10.9.0.1/32"]}""", "portal.example.com");
+        Assert.True(done.Applied, done.Error?.Message);
+        Assert.True(done.TriesAddress);
+        var pending = (await RowAsync()).Pending!;
+        Assert.Null(pending.TokenId);
+        Clock.Advance(AddressSettings.ConfirmWithin);
+        await TickAsync();
+        Assert.Null((await RowAsync()).Saved.TrustedProxyNetworks);
+    }
+
     [Fact]
     public async Task A_plan_changes_the_address_alone_and_only_for_an_admin_s_token_that_reads()
     {

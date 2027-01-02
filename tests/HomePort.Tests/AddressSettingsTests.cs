@@ -457,6 +457,7 @@ public sealed class AddressSettingsTests : IDisposable
     public static TheoryData<string> Damages =>
     [
         "not json", "7", "null", "[]", "{}", """{"saved":7}""", """{"pending":7}""", """{"pending":{}}""",
+        """{"formerCookieDomains":[]}""", """{"other":1}""",
         """{"saved":{"publicUrl":"https://bad.example.com","frameAncestors":[null]},"pending":{"previous":null}}""",
     ];
 

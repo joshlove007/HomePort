@@ -474,7 +474,7 @@ internal static class PlansAdmin
             AdminAudit.Add(ApplyCall(call, plan, maker), "plan.apply", string.Create(CultureInfo.InvariantCulture,
                 $"Plan {plan.Id}: {results.Count} step(s) applied, {plan.Risk} risk; approved by {call.Caller.Username}"));
             await db.SaveChangesAsync(cancellationToken);
-            var tries = address && (await Address.AddressSettings.ReadAsync(db, cancellationToken)).Settings.Pending is not null;
+            var tries = address && (await call.Services.GetRequiredService<Address.AddressChanges>().ReadAsync(db, cancellationToken)).Settings.Pending is not null;
             done = new Outcome(true, tries ? "HomePort uses the new settings now. Keep them, or it goes back in two minutes." : results.Count == 1 ? "Applied the plan's change." : $"Applied the plan's {results.Count} changes.", null)
             {
                 ReloadsGate = results.Any(r => r.ReloadsGate),
