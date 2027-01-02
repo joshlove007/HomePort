@@ -22,9 +22,10 @@ internal sealed record SecurityAlertRetry(IReadOnlyList<TimeSpan> Delays)
 /// <para>
 /// An alert keeps its place among the <see cref="Capacity"/> until every channel is done with it, and urgent ones have
 /// <see cref="Reserved"/> places a flood of anything else can't take. Those no switch turns off
-/// (<see cref="SecurityAlert.Always"/>) have <see cref="AlwaysCapacity"/> more places of their own, so they're in every
-/// channel's line at once, however much one channel has left to do. An alert that doesn't fit is counted, never
-/// anyone held up, and the count goes out as one summary as soon as there's room again.
+/// (<see cref="SecurityAlert.Always"/>), protection turned off and backup restores have <see cref="OwnCapacity"/> more
+/// places of their own, and new admins <see cref="NewAdminCapacity"/>, so they're in every channel's line at once, however
+/// much one channel has left to do. An alert that doesn't fit is counted, never anyone held up, and the count goes out as
+/// one summary as soon as there's room again.
 /// </para>
 /// <para>
 /// When its turn comes, a channel reads the settings and secrets once (<see cref="SecurityAlertConfig"/>) and every retry
@@ -46,13 +47,23 @@ internal sealed partial class SecurityAlertSender(
     public const int Reserved = 20;
 
     /// <summary>
-    /// Places on top of <see cref="Capacity"/> that only <see cref="SecurityAlert.Always"/> alerts take. They use these
-    /// first and the others once these are full.
+    /// Places on top of <see cref="Capacity"/> for <see cref="SecurityAlert.Always"/> alerts, protection turned off and
+    /// backup restores. They use these first and the others once these are full. An app made public isn't among them: one
+    /// import can make any number of apps public, which would leave no place for the rest.
     /// </summary>
-    public const int AlwaysCapacity = 50;
+    public const int OwnCapacity = 50;
 
-    /// <summary>How many of the <see cref="AlwaysCapacity"/> only urgent ones may take.</summary>
-    public const int AlwaysReserved = 20;
+    /// <summary>How many of the <see cref="OwnCapacity"/> only urgent ones may take.</summary>
+    public const int OwnReserved = 20;
+
+    /// <summary>
+    /// Places on top of those for new admins alone, used before the shared ones. An admin can repeat many of the alerts in
+    /// the <see cref="OwnCapacity"/> places (new recovery codes, tokens), and one group mapping can make many admins, so
+    /// neither may take the other's.
+    /// </summary>
+    public const int NewAdminCapacity = 20;
+
+    private const string HeldBackKey = "held-back";
 
     public const string FailedAction = "alerts.delivery-failed";
 
@@ -203,6 +214,7 @@ internal sealed partial class SecurityAlertSender(
     /// <summary>
     /// Takes up what a previous run left unfinished (from the watcher's checkpoint). The alerts come before the held-back
     /// summary: each had a place, so all of them fit again, and the summary only goes in if there's still room after them.
+    /// One that doesn't fit, because others were queued before this, is counted, unless the Logbook sends it again itself.
     /// </summary>
     public void Restore(IEnumerable<SecurityAlert> pending, IReadOnlyDictionary<SecurityEvent, int> heldBack)
     {
@@ -217,12 +229,12 @@ internal sealed partial class SecurityAlertSender(
             foreach (var alert in pending.OrderByDescending(IsUrgent).Where(alert => !_open.ContainsKey(alert.Id)))
             {
                 // Urgent ones come first here, so the others may find more than their share taken: only the total counts.
-                var own = HasOwnPlace(alert);
-                if (own || SharedPlacesTaken() < Capacity)
+                var place = PlaceFor(alert);
+                if (place != Place.Shared || Taken(Place.Shared) < Capacity)
                 {
-                    Enqueue(alert, own);
+                    Enqueue(alert, place);
                 }
-                else
+                else if (!Logbook.LogbookNotifier.SendsAgain(alert))
                 {
                     HoldBack(alert);
                 }
@@ -242,13 +254,13 @@ internal sealed partial class SecurityAlertSender(
 
         // Every alert not finished counts, queued, being sent or waiting to retry, so a receiver that fails fast can't let
         // pending work grow without bound.
-        var own = HasOwnPlace(alert);
-        if (!own && SharedPlacesTaken() >= (IsUrgent(alert) ? Capacity : Capacity - Reserved))
+        var place = PlaceFor(alert);
+        if (place == Place.Shared && Taken(Place.Shared) >= (IsUrgent(alert) ? Capacity : Capacity - Reserved))
         {
             return false;
         }
 
-        Enqueue(alert, own);
+        Enqueue(alert, place);
         return true;
     }
 
@@ -264,18 +276,33 @@ internal sealed partial class SecurityAlertSender(
         _version++;
     }
 
-    // Under _lock.
-    private bool HasOwnPlace(SecurityAlert alert) =>
-        alert.Always && _open.Values.Count(open => open.OwnPlace) < AlwaysCapacity &&
-        (IsUrgent(alert) || _open.Values.Count(open => open.OwnPlace && !IsUrgent(open.Alert)) < AlwaysCapacity - AlwaysReserved);
-
-    // Under _lock.
-    private int SharedPlacesTaken() => _open.Values.Count(open => !open.OwnPlace);
-
-    // Under _lock.
-    private void Enqueue(SecurityAlert alert, bool ownPlace)
+    // The place it takes: one kept for its sort while there is one, else a shared one (which may be full). The held-back
+    // summary has the event of what it counts, but only ever takes a shared place. Under _lock.
+    private Place PlaceFor(SecurityAlert alert)
     {
-        var open = _open[alert.Id] = new Open(alert) { OwnPlace = ownPlace };
+        if (alert.ThrottleKey == HeldBackKey)
+        {
+            return Place.Shared;
+        }
+
+        if (alert.Event == SecurityEvent.NewAdmin)
+        {
+            return Taken(Place.NewAdmin) < NewAdminCapacity ? Place.NewAdmin : Place.Shared;
+        }
+
+        return (alert.Always || alert.Event is SecurityEvent.ProtectionOff or SecurityEvent.BackupRestore) && Taken(Place.Own) < OwnCapacity &&
+            (IsUrgent(alert) || _open.Values.Count(open => open.Place == Place.Own && !IsUrgent(open.Alert)) < OwnCapacity - OwnReserved)
+                ? Place.Own
+                : Place.Shared;
+    }
+
+    // Under _lock.
+    private int Taken(Place place) => _open.Values.Count(open => open.Place == place);
+
+    // Under _lock.
+    private void Enqueue(SecurityAlert alert, Place place)
+    {
+        var open = _open[alert.Id] = new Open(alert) { Place = place };
         _version++;
         foreach (var (channel, line) in _lines)
         {
@@ -287,7 +314,7 @@ internal sealed partial class SecurityAlertSender(
     // Under _lock.
     private void FlushHeldBack()
     {
-        if (_heldBack.Count == 0 || SharedPlacesTaken() >= Capacity - Reserved)
+        if (_heldBack.Count == 0 || Taken(Place.Shared) >= Capacity - Reserved)
         {
             return;
         }
@@ -299,7 +326,7 @@ internal sealed partial class SecurityAlertSender(
             : _heldBack.Keys.Min();
         var summary = new SecurityAlert(kind, $"{total} security alerts held back",
             $"Too many alerts came at once, so these weren't sent one by one: {kinds}. The audit log has each event.",
-            time.GetUtcNow().UtcDateTime, "held-back") { Count = total };
+            time.GetUtcNow().UtcDateTime, HeldBackKey) { Count = total };
         if (TryEnqueue(summary))
         {
             _heldBack.Clear();
@@ -668,13 +695,24 @@ internal sealed partial class SecurityAlertSender(
         }
     }
 
+    private enum Place
+    {
+        /// <summary>One of the <see cref="Capacity"/>.</summary>
+        Shared,
+
+        /// <summary>One of the <see cref="OwnCapacity"/>.</summary>
+        Own,
+
+        /// <summary>One of the <see cref="NewAdminCapacity"/>.</summary>
+        NewAdmin,
+    }
+
     // An alert between being queued and every channel being done with it.
     private sealed class Open(SecurityAlert alert)
     {
         public SecurityAlert Alert { get; } = alert;
 
-        /// <summary>It took one of the <see cref="AlwaysCapacity"/> places.</summary>
-        public bool OwnPlace { get; init; }
+        public Place Place { get; init; }
 
         /// <summary>What isn't done yet: every channel until its jobs are made, then those jobs.</summary>
         public int Left { get; set; } = Enum.GetValues<AlertChannel>().Length;

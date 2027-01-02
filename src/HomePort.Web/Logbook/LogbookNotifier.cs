@@ -22,6 +22,8 @@ internal sealed partial class LogbookNotifier(
     public const int HourlyLimit = 10;
     public const int CriticalHourlyLimit = 30;
     private const int Batch = 200;
+    private const string EntryKey = "logbook:";
+    private const string SummaryKey = "logbook:critical-summary:";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -254,7 +256,7 @@ internal sealed partial class LogbookNotifier(
         var kind = KindOf(source);
         return new SecurityAlert(EventOf(kind), $"{AppName(kind)}: {Count(entries.Count)} critical alert(s) not sent",
             $"{AppName(kind)} ({Install(source)}) reported more than {Count(CriticalHourlyLimit)} critical alerts in an hour; {Count(entries.Count)} weren't sent " +
-            $"one by one. {Where()}", now, "logbook:critical-summary:" + source) { Id = IdOf(entries.Min(e => e.Id), summary: true), Privileged = true, Count = entries.Count };
+            $"one by one. {Where()}", now, SummaryKey + source) { Id = IdOf(entries.Min(e => e.Id), summary: true), Privileged = true, Count = entries.Count };
     }
 
     // "Critical backlog full", once each time a source's reserve fills (§7.2).
@@ -306,8 +308,16 @@ internal sealed partial class LogbookNotifier(
         return new(EventOf(kind), $"{AppName(kind)} reported {(critical ? "a critical " : "an ")}alert",
             $"{AppName(kind)} ({Install(entry.Source)}) reported {(critical ? "a critical " : "an ")}alert of type {entry.Type} at " +
             $"{entry.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC.{more} {Where(entry.Id)}",
-            now, "logbook:" + entry.Id.ToString(CultureInfo.InvariantCulture)) { Id = IdOf(entry.Id, summary: false), Privileged = critical };
+            now, EntryKey + entry.Id.ToString(CultureInfo.InvariantCulture)) { Id = IdOf(entry.Id, summary: false), Privileged = critical };
     }
+
+    /// <summary>
+    /// An alert or critical summary this sends again by itself after a restart (<see cref="FinishAsync"/>), since its
+    /// entries say it isn't finished. Alert delivery never counts one it has no place for, or it would be counted and sent.
+    /// </summary>
+    internal static bool SendsAgain(SecurityAlert alert) =>
+        alert.ThrottleKey.StartsWith(SummaryKey, StringComparison.Ordinal) ||
+        (alert.ThrottleKey.StartsWith(EntryKey, StringComparison.Ordinal) && long.TryParse(alert.ThrottleKey.AsSpan(EntryKey.Length), NumberStyles.None, CultureInfo.InvariantCulture, out _));
 
     // The same id every time for the same alert, so delivery knows one it already has.
     private static Guid IdOf(long entry, bool summary) => new(0x4C6F6762, (short)(summary ? 1 : 0), 0, BitConverter.GetBytes(entry));

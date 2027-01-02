@@ -277,6 +277,64 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task An_alert_a_full_queue_leaves_out_after_a_restart_is_sent_later_and_never_counted()
+    {
+        await ChannelAsync();
+        var source = Source();
+        var ordinary = await AddAsync(source, "host/a");
+        var critical = new List<long>();
+        for (var i = 0; i <= LogbookNotifier.CriticalHourlyLimit; i++)
+        {
+            critical.Add(await AddAsync(source, "c" + i, critical: "tier0"));
+        }
+
+        // Not started: nothing leaves the queue unless the test delivers it.
+        using var stopped = ActivatorUtilities.CreateInstance<SecurityAlertSender>(_factory.Services);
+        using (var before = ActivatorUtilities.CreateInstance<LogbookNotifier>(_factory.Services, stopped))
+        {
+            await before.ScanAsync(Cancel);
+        }
+
+        string[] keys = ["logbook:" + ordinary, .. critical.Take(LogbookNotifier.CriticalHourlyLimit).Select(id => "logbook:" + id), "logbook:critical-summary:" + source];
+        var saved = stopped.Checkpoint().Pending.Where(a => keys.Contains(a.ThrottleKey)).ToList();
+        Assert.Equal(keys.Order(), saved.Select(a => a.ThrottleKey).Order());
+
+        // The next run's queue is full before it takes the saved ones up. The one nobody sends again is counted.
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(_factory.Services);
+        using var notifier = ActivatorUtilities.CreateInstance<LogbookNotifier>(_factory.Services, sender);
+        var full = Enumerable.Range(0, SecurityAlertSender.Capacity)
+            .Select(i => new SecurityAlert(SecurityEvent.AppPublic, $"Logbook restart check {i}", "Synthetic", Now, $"logbook-restart:{i}")).ToList();
+        Assert.All(full, alert => Assert.True(sender.TryQueue(alert)));
+        var other = new SecurityAlert(SecurityEvent.RiggingAlert, "Reserve", "Synthetic", Now, "logbook:critical-full:" + source) { Privileged = true };
+        sender.Restore([.. saved, other], new Dictionary<SecurityEvent, int>());
+        await notifier.ScanAsync(Cancel);
+
+        Assert.Equal(full.Select(a => a.Id).Order(), sender.Pending().Select(a => a.Id).Order());
+        Assert.Equal(new Dictionary<SecurityEvent, int> { [SecurityEvent.RiggingAlert] = 1 }, sender.Checkpoint().HeldBack);
+        Assert.Equal((LogbookNotify.Queued, LogbookNotify.Queued, LogbookNotify.Reporting), (await StateAsync(ordinary), await StateAsync(critical[0]), await StateAsync(critical[^1])));
+
+        // Once there's room, each is sent, once and under its own id, and the count is still only the other one.
+        foreach (var alert in full)
+        {
+            await sender.DeliverAsync(alert, Cancel);
+        }
+
+        await notifier.ScanAsync(Cancel);
+        var pending = sender.Pending();
+        Assert.Equal(saved.Select(a => a.Id).Order(), pending.Where(a => keys.Contains(a.ThrottleKey)).Select(a => a.Id).Order());
+        Assert.Equal(1, Assert.Single(pending, a => a.ThrottleKey == "held-back").Count);
+
+        foreach (var alert in pending)
+        {
+            await sender.DeliverAsync(alert, Cancel);
+        }
+
+        await notifier.ScanAsync(Cancel);
+        Assert.Equal((LogbookNotify.Sent, LogbookNotify.Sent, LogbookNotify.Reported), (await StateAsync(ordinary), await StateAsync(critical[0]), await StateAsync(critical[^1])));
+        Assert.Empty(sender.Checkpoint().HeldBack);
+    }
+
+    [Fact]
     public void A_data_link_only_ever_points_into_the_source()
     {
         static byte[] Body(string link) => Encoding.UTF8.GetBytes("{\"data\":{\"link\":\"" + link + "\"}}");
