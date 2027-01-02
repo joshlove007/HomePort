@@ -710,11 +710,20 @@ internal static class SignInProof
     public static async Task<bool> StaysSignedInAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
         await FindUserAsync(services, caller, cancellationToken) is { } user && await StaysSignedInAsync(services, user, cancellationToken);
 
-    private static async Task<bool> StaysSignedInAsync(IServiceProvider services, User user, CancellationToken cancellationToken) =>
-        await StepUp.IsUnreadableAsync(services, user.Id, cancellationToken) ||
-        ((await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Damaged &&
-         (user.AuthSource == DirectoryIdentity.Provider ||
-          await services.GetRequiredService<HomePortDb>().ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken)));
+    private static async Task<bool> StaysSignedInAsync(IServiceProvider services, User user, CancellationToken cancellationToken)
+    {
+        if (await StepUp.IsUnreadableAsync(services, user.Id, cancellationToken))
+        {
+            return true;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        // With a password of HomePort's own, signing in asks the same: it may not count either while the directory's settings are lost.
+        return ldap.Damaged && (user.AuthSource == DirectoryIdentity.Provider ||
+            (!string.IsNullOrEmpty(user.PasswordHash) && !await ldap.LocalPasswordWorksAsync(db, user, cancellationToken)) ||
+            await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken));
+    }
 
     // Sign-in set to the directory only makes every account look like a directory one, also those that never used it.
     private static async Task<bool> HasPasswordAsync(IServiceProvider services, User user, CancellationToken cancellationToken)

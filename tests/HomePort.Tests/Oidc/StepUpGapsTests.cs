@@ -90,6 +90,43 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.Equal(section is not null, await SignInProof.StaysSignedInAsync(scope.ServiceProvider, caller, Ct));
     }
 
+    /// <summary>Nor for somebody whose HomePort password doesn't count while the directory's settings can't be read.</summary>
+    [Theory]
+    [InlineData(GroupLevels.User, true, false, true)]
+    [InlineData(GroupLevels.User, false, false, false)]
+    [InlineData(GroupLevels.Admin, true, false, false)]
+    [InlineData(GroupLevels.Admin, true, true, true)]
+    public async Task Nobody_is_told_to_sign_out_while_their_own_password_is_refused(int group, bool damaged, bool localAccount, bool stay)
+    {
+        await _test.ConfigureAsync();
+        var person = await _test.AddUserAsync("robin", group);
+        using var client = await _test.SignedInClientAsync(person);
+        await _test.WithDbAsync(async db =>
+        {
+            await db.Users.Where(u => u.Id == person.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, "synthetic-hash"), Ct);
+            await db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Ct);
+            if (localAccount)
+            {
+                db.Users.Add(new User { Username = "local", GroupId = GroupLevels.Admin, IsLocalAccount = true, SecurityStamp = "local" });
+            }
+
+            if (damaged)
+            {
+                await db.Settings.Where(s => s.Name == "ldap").ExecuteDeleteAsync(Ct);
+                db.Settings.Add(new SettingsSection { Name = "ldap", Json = "{", Updated = DateTime.UtcNow });
+            }
+
+            return await db.SaveChangesAsync(Ct);
+        });
+        var caller = await CallerAsync(person);
+
+        await using var scope = _test.Scopes.CreateAsyncScope();
+        var offer = await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        // Where the password counts, it's what they confirm with.
+        Assert.Equal((stay, !stay), (offer.StaySignedIn, offer.Password));
+        Assert.Equal(stay, await SignInProof.StaysSignedInAsync(scope.ServiceProvider, caller, Ct));
+    }
+
     [Fact]
     public async Task Letting_more_people_in_needs_a_second_factor_and_one_confirmation_covers_the_whole_save()
     {

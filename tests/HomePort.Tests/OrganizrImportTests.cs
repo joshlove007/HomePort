@@ -1760,6 +1760,8 @@ public sealed class OrganizrImportTests
     [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":null}""")]
     [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":{"tabs":"x"}}""")]
     [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":{"tabs":null}}""")]
+    [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":{"groups":{"10":10},"groupNames":null}}""")]
+    [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":{"groups":{"10":10},"groupNames":{"10":null}}}""")]
     public async Task A_damaged_record_stops_the_import_before_it_changes_anything(string damaged)
     {
         using var factory = new HomePortFactory();
@@ -1788,6 +1790,26 @@ public sealed class OrganizrImportTests
             (await db.Settings.AsNoTracking().OrderBy(s => s.Name).ToListAsync(Cancel)).Select(s => $"{s.Name} {s.Json} {s.Updated:O}")
                 .Concat((await db.Tabs.AsNoTracking().OrderBy(t => t.Id).ToListAsync(Cancel)).Select(t => $"{t.Id} {t.Name} {t.Url}"))
                 .Append($"{await db.Users.CountAsync(Cancel)} {await db.Categories.CountAsync(Cancel)} {await db.Bookmarks.CountAsync(Cancel)} {await db.AuditLog.CountAsync(Cancel)}")));
+    }
+
+    /// <summary>An earlier version kept no names.</summary>
+    [Fact]
+    public async Task A_record_without_group_names_still_imports()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            var row = await db.Settings.SingleAsync(s => s.Name == OrganizrImport.MadeSection, Cancel);
+            var record = JsonNode.Parse(row.Json)!.AsObject();
+            Assert.True(Assert.Single(record).Value!.AsObject().Remove("groupNames"));
+            row.Json = record.ToJsonString();
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+        Assert.True(Assert.Single(await SectionAsync(factory, OrganizrImport.MadeSection)).Value!.AsObject().ContainsKey("groupNames"));
     }
 
     [Fact]

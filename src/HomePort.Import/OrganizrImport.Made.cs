@@ -118,7 +118,9 @@ public sealed partial class OrganizrImport
                 try
                 {
                     var install = entry as JsonObject ?? throw new JsonException("The record of an install has no fields.");
-                    var names = install[MadeGroupNames]?.Deserialize<Dictionary<int, string>>() ?? [];
+                    // A version before it kept them has no names. A null is damage: every group would count as not the import's.
+                    var names = install.TryGetPropertyValue(MadeGroupNames, out var named)
+                        ? named?.Deserialize<Dictionary<int, string>>() ?? throw new JsonException("The names of the groups are null.") : [];
                     install.Remove(MadeGroupNames);
                     var kinds = install.Deserialize<Dictionary<string, Dictionary<int, int>>>()!;
                     return kinds.ContainsValue(null!) || names.ContainsValue(null!)
