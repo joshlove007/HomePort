@@ -799,8 +799,8 @@ you" asks for less, or more proxies are trusted.
   `data.setting`.
 - So each setting is notified on its own, within two limits of [section 9](#9-what-homeport-shows-and-does):
   - the same setting again, from the same source within an hour, is held, and the next one sent mentions it;
-  - after 10 alert notifications in an hour from one source, over all its types and settings, further ones aren't sent.
-    HomePort doesn't know a sender's list of settings, so this is also what bounds made-up ones.
+  - after 10 ordinary alert notifications in an hour from one source, over all its types and settings, further ones
+    aren't sent. HomePort doesn't know a sender's list of settings, so this is also what bounds made-up ones.
 
   Either way, every event is in the Logbook.
 
@@ -860,7 +860,7 @@ its schema is refused with `invalid-envelope`.
 | Requests per token, before parsing | about 300 a minute (HomePort may tune it; senders stay far below) | `429 rate-limited` |
 | Events (not heartbeats) | 60 a minute and 600 an hour | `429 rate-limited` |
 | Heartbeats | 2 a minute | `429 rate-limited` |
-| Alert notifications | 10 an hour | not sent; the tenth says so, and the next one after the hour counts them |
+| Ordinary alert notifications | 10 an hour | not sent; the tenth says so, and the next one after the hour counts them |
 | Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; the thirtieth says so, and one summary an hour, through every channel, has the count |
 | Acceptance records in the 7-day window (not heartbeats) | 100,000 without `critical`, plus a reserve of 1,000 with it | `503 store-full` / `503 critical-store-full` |
 
