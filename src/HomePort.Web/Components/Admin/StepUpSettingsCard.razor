@@ -54,6 +54,12 @@
                     HomePort never asks. Anybody using a browser where an Admin is signed in can then change everything, including making new Admins.
                 </MudAlert>
             }
+            @if (_stored is { Damaged: true })
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="my-3" id="hp-stepup-damaged">
+                    The saved choices can't be read, so HomePort asks every time. Check them and save.
+                </MudAlert>
+            }
             @if (Weakening)
             {
                 <MudText Typo="Typo.body2" Class="mt-3">This can ask for less than before, so you confirm it's you once. It's recorded and raises a security alert.</MudText>
@@ -68,9 +74,9 @@
     private StepUpSettings? _form;
     private bool _busy;
 
-    private bool Dirty => _stored is { } stored && _form is { } form && !stored.Same(form);
+    private bool Dirty => _stored is { } stored && _form is { } form && (stored.Damaged || !stored.Same(form));
 
-    private bool Weakening => Dirty && _stored!.IsWeakenedBy(_form!);
+    private bool Weakening => Dirty && (_stored!.Damaged || _stored.IsWeakenedBy(_form!));
 
     private protected override async Task LoadAsync()
     {

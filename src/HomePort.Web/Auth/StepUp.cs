@@ -216,13 +216,14 @@ internal static class StepUp
         var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => s.Updated, cancellationToken);
         var accepted = !secondStep || (await SettingsAsync(services, cancellationToken)).AcceptSso;
         bool SavedSinceThen(string section) => saved.GetValueOrDefault(section) > sessionCreated;
-        // Whether it's on can't be told from damaged settings; that they can't be read decides below.
-        var enabled = config.Global.Enabled || config.Global.Damaged;
+        // Whether it's on can't be told then; that it can't decides below.
+        var unknown = config.Global.Damaged || config.Global.EnabledUnknown;
+        var enabled = config.Global.Enabled || unknown;
         var sso = (enabled, accepted) is (true, true) ? SsoCounts.Yes
             : (enabled || SavedSinceThen(OidcSettings.Section)) && (accepted || SavedSinceThen(StepUpSettings.Section)) ? SsoCounts.SwitchedOffSince
             : SsoCounts.NotAllAlong;
         var found = new List<(OidcPreset Preset, OidcProviderSettings Provider, string Issuer, bool SinceSaved, DateTime Saved, SecondStepFacts Facts)>();
-        var readable = !config.Global.Damaged && (!following || address is not null);
+        var readable = !unknown && (!following || address is not null);
         foreach (var preset in OidcPresets.All)
         {
             if (linked.FirstOrDefault(l => l.Provider == preset.Id) is not { } link)
@@ -275,12 +276,11 @@ internal static class StepUp
         var db = services.GetRequiredService<HomePortDb>();
         var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
         var linked = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).Select(l => l.Provider).ToListAsync(cancellationToken);
-        return linked.Count > 0 && (config.Global.Damaged || linked.Any(id => !IsReadable(config.GetProvider(id))) ||
+        return linked.Count > 0 && (config.Global.Damaged || config.Global.EnabledUnknown || linked.Any(id => !IsReadable(config.GetProvider(id))) ||
             (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && await ShipDirectory.ShipMode.IsUnreadableAsync(db, cancellationToken)));
     }
 
-    // Without a client ID nobody signs in there, and a null one is from an edit by hand.
-    private static bool IsReadable(OidcProviderSettings provider) => !provider.Damaged && provider.ClientId is not null;
+    private static bool IsReadable(OidcProviderSettings provider) => !provider.Damaged && !provider.EnabledUnknown;
 
     /// <summary>For all the providers together: one that answers does so well within this, and nobody is kept waiting for those that don't.</summary>
     internal static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(3);

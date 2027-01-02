@@ -20,7 +20,7 @@
             <SeerrSsoCard @ref="_seerr" DirtyChanged="StateHasChanged" />
         </div>
 
-        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="Dirty" Repair="@(_plex?.NeedsRepair == true)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 
@@ -38,7 +38,7 @@
         _busy = true;
         try
         {
-            if (_plex?.IsDirty == true)
+            if (_plex?.IsDirty == true || _plex?.NeedsRepair == true)
             {
                 await _plex.SaveAsync();
             }

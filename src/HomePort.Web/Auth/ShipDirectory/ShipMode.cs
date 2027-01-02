@@ -44,18 +44,24 @@ internal static class ShipMode
     /// <summary>Whether what's stored about it can't be read.</summary>
     public static async Task<bool> IsUnreadableAsync(HomePortDb db, CancellationToken cancellationToken) => await SettingsAsync(db, cancellationToken) is null;
 
+    /// <summary>
+    /// What's stored about it. A <see cref="System.Text.Json.JsonException"/> when that can't be read, also when it doesn't say
+    /// whether HomePort follows SHIP while there's a copy of one.
+    /// </summary>
+    public static async Task<ShipDirectorySettings> StoredAsync(SettingsStore store, CancellationToken cancellationToken)
+    {
+        var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        return settings.OnUnknown && (await store.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken)).Issuer is not null
+            ? throw new System.Text.Json.JsonException("It isn't known whether HomePort follows SHIP.")
+            : settings;
+    }
+
     // Null when what's stored can't be read.
     private static async Task<ShipDirectorySettings?> SettingsAsync(HomePortDb db, CancellationToken cancellationToken)
     {
-        // Stored as null, it reads like settings nobody ever saved. Not in SQL: SQLite's trim() only takes spaces away.
-        if ((await db.Settings.Where(s => s.Name == ShipDirectorySettings.Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken))?.Trim() == "null")
-        {
-            return null;
-        }
-
         try
         {
-            return await new SettingsStore(db, TimeProvider.System).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+            return await StoredAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
         }
         catch (System.Text.Json.JsonException)
         {

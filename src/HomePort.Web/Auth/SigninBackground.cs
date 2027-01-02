@@ -93,7 +93,7 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
             var current = await GetSettingsAsync(cancellationToken);
             var previous = current.File;
             current.File = name;
-            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
             if (previous != name)
             {
                 Delete(previous);
@@ -116,7 +116,7 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
             var current = await GetSettingsAsync(cancellationToken);
             var previous = current.File;
             current.File = null;
-            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
             Delete(previous);
         }
         finally
@@ -137,13 +137,13 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         {
             var current = await GetSettingsAsync(cancellationToken);
             var previous = current.EffectiveDim;
-            if (current.Dim == dim)
+            if (!current.Damaged && current.Dim == dim)
             {
                 return null;
             }
 
             current.Dim = dim;
-            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
             return (previous, dim);
         }
         finally

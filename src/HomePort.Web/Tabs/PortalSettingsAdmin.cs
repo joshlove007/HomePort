@@ -23,8 +23,9 @@ internal static class PortalSettingsAdmin
         }
 
         var store = call.Services.GetRequiredService<SettingsStore>();
-        var stored = await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         var before = await store.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        // What can't be read is replaced, since any of it may be why.
+        var stored = before.Damaged ? [] : await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;

@@ -87,7 +87,7 @@ internal static class OidcAdminActions
             var stored = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
             if (current == GroupLevels.Admin)
             {
-                if (loaded is not null && !PrivilegeChanged(loaded, submitted))
+                if (loaded is not null && !stored.Damaged && !PrivilegeChanged(loaded, submitted))
                 {
                     KeepAccess(stored, submitted);
                 }
@@ -118,7 +118,8 @@ internal static class OidcAdminActions
     public static async Task<AdminError?> SaveGlobalAsync(
         AdminCall call, OidcSettings stored, OidcSettings submitted, Confirmation? confirmation, CancellationToken cancellationToken)
     {
-        var privileged = PrivilegeChanged(stored, submitted);
+        // What can't be read may have let in fewer.
+        var privileged = stored.Damaged || PrivilegeChanged(stored, submitted);
         if (privileged && await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
         {
             return refused;
@@ -239,7 +240,7 @@ internal static class OidcAdminActions
             await ProviderConnection.ChangedAtAsync(call.Db, section, call.Time.GetUtcNow().UtcDateTime, cancellationToken), loaded);
         secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
         var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
-        if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
+        if (!stored.Damaged && !secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
         {
             return null;
         }
@@ -249,7 +250,7 @@ internal static class OidcAdminActions
             return refused;
         }
 
-        await store.SaveAsync(section, submitted, cancellationToken);
+        await store.SaveWholeAsync(section, submitted, cancellationToken);
         await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
             CredentialBindings.AuditWords(section, stored, submitted) +
@@ -387,13 +388,20 @@ internal static class OidcAdminActions
     private static async Task<string?> InWriteLockAsync(HomePortDb db, Func<Task<string?>> change, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var error = await change();
-        if (error is null)
+        try
         {
-            await transaction.CommitAsync(cancellationToken);
-        }
+            var error = await change();
+            if (error is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
 
-        return error;
+            return error;
+        }
+        catch (DamagedSettingsException)
+        {
+            return AdminWrite.Damaged.Message;
+        }
     }
 
     // As above, and refused when it would leave no Admin a way to sign in, or stop a provider people are sent to.

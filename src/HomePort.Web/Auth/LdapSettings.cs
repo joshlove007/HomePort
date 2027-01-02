@@ -25,6 +25,7 @@ internal sealed class LdapSettings : ReadableWhenDamaged
     public bool Enabled { get; set; }
 
     /// <summary><c>authType</c>: <c>internal</c> (local accounts only), <c>external</c> (the directory only) or <c>both</c> (directory first, then local).</summary>
+    [Decides]
     public string Mode { get; set; } = Internal;
 
     /// <summary><c>authBackendHost</c>: <c>ldap://host[:port]</c> or <c>ldaps://host[:port]</c> entries.</summary>
@@ -111,8 +112,13 @@ internal sealed class LdapSettings : ReadableWhenDamaged
             (user.DirectorySignInDisabled || (user.AuthSource != DirectoryIdentity.Provider && user.PasswordFromDirectory != true)) &&
             !await db.Users.AnyAsync(u => u.IsLocalAccount, cancellationToken));
 
-    // Organizr's own were only these, or none.
-    protected override bool IsWhole() => Mode is Internal or Both or External or "";
+    /// <summary>
+    /// The config API saves only what it was given, so without a mode nobody chose one yet. HomePort's own page always saves one,
+    /// next to a field nothing else has. Organizr had none at all only while it used no directory.
+    /// </summary>
+    protected override bool IsWhole(JsonElement stored) =>
+        (Mode is Internal or Both or External || (Mode.Length == 0 && !Enabled)) &&
+        (Has(stored, nameof(Mode)) || !Has(stored, nameof(VerifyCertificate)));
 
     protected override void BeStrict() => Mode = External;
 }

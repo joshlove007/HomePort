@@ -76,7 +76,7 @@ internal static class ShipFollower
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-        async Task<bool> IsOnAsync() => (await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
+        async Task<bool> IsOnAsync() => (await ShipMode.StoredAsync(store, cancellationToken)).On;
         var now = time.GetUtcNow().UtcDateTime;
         if (!await IsOnAsync() || await LookAsync(db, store, now, ShipApproval.None, cancellationToken) is { Work.Count: 0, HeldChanged: false })
         {
@@ -99,7 +99,7 @@ internal static class ShipFollower
     private static async Task<(ShipDirectorySettings Settings, ShipDirectoryState State, ShipSnapshot Copy, ShipLocalState Local)> KnownAsync(
         HomePortDb db, SettingsStore store, DateTime now, CancellationToken cancellationToken)
     {
-        var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        var settings = await ShipMode.StoredAsync(store, cancellationToken);
         var state = await store.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
         var groups = await db.Groups.Select(g => g.Id).ToListAsync(cancellationToken);
         if (settings.Links.Any(l => !groups.Contains(l.GroupId)))

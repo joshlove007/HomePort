@@ -286,9 +286,11 @@ internal static class SignInMethods
         // mustn't make the last way in look lost already.
         var (could, couldWithFiles) = (await AnyAdminCanAsync(services, files, cancellationToken), await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken));
         return await save() is { } refused ? refused
-            : (could && !await AnyAdminCanAsync(services, files, cancellationToken)) || (couldWithFiles && !await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken)) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: "signin.no-admin-left")
+            : (could && !await AnyAdminCanAsync(services, files, cancellationToken)) || (couldWithFiles && !await AnyAdminCanAsync(services, SecretFiles.UnknownCount, cancellationToken)) ? new(StatusCodes.Status409Conflict, NoAdminLeft, Code: NoAdminLeftCode)
             : SignInDependence.Problem(before, await SignInDependence.LoadAsync(services, files, named, cancellationToken));
     }
+
+    public const string NoAdminLeftCode = "signin.no-admin-left";
 
     public const string NoAdminLeft =
         "Not saved: no Admin could sign in any more. First set up the Local account under Admin > Single sign-on > Local account, or give an Admin another way to sign in that stays on.";

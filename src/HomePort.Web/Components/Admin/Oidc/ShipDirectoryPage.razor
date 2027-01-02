@@ -275,7 +275,7 @@
     private protected override async Task LoadAsync()
     {
         (_stored, _groups, _hasLocalAccount) = await ReadAsync(async db =>
-            (await new SettingsStore(db, Time).GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+            (await ShipMode.StoredAsync(new SettingsStore(db, Time), CancellationToken.None), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
                 await db.Users.AnyAsync(u => u.IsLocalAccount)));
         _callerIsLocal = await ReadAsync(db => db.Users.AnyAsync(u => u.Id == Caller.Id && u.IsLocalAccount));
         _dockedAt = await ReadAsync(async db => (await DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None)).Apps.Values.Select(app => app.Origin).ToHashSet(StringComparer.OrdinalIgnoreCase));

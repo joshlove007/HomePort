@@ -313,7 +313,7 @@
         </MudCard>
 
     </MudStack>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Repair="@(_isAdmin && _damaged)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 
@@ -346,6 +346,7 @@
     private int _dim = SigninBackgroundSettings.DefaultDim;
     private readonly FormSnapshot _saved = new();
     private LdapSettings? _storedLdap;
+    private bool _damaged;
     private bool _hasBindPassword;
     private SigninSettings? _storedSignin;
 
@@ -410,6 +411,7 @@
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
         _hasDirectoryLinks = await Db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider);
+        _damaged = _signin.Damaged || _ldap.Damaged;
         _storedLdap = FormSnapshot.Copy(_ldap);
         _storedSignin = FormSnapshot.Copy(_signin);
         _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
@@ -513,6 +515,7 @@
 
             _signin!.OrganizrCookieHostOnlySince = form.Signin.OrganizrCookieHostOnlySince;
             _storedSignin = FormSnapshot.Copy(form.Signin);
+            _damaged = false;
 
             if (_backgroundUrl is not null)
             {

@@ -7,6 +7,11 @@ namespace HomePort.Web.Admin;
 /// <summary>Runs an admin change (its checks and its writes) as one database transaction.</summary>
 internal static class AdminWrite
 {
+    /// <summary>Instead of changing a bit of settings that can't be read (<see cref="SettingsStore.SaveAsync"/>).</summary>
+    public static AdminError Damaged { get; } = new(StatusCodes.Status409Conflict,
+        "Not saved: the settings this belongs to can't be read right now. An Admin has to repair them first: open their own page, check everything and save it.",
+        Code: "settings.unreadable");
+
     /// <summary>
     /// <see cref="RunAsync(HomePortDb, Func{Task{AdminError}}, CancellationToken)"/> for a change a trusted token may
     /// make: its "apply without approval" is checked again under the write lock.
@@ -35,7 +40,16 @@ internal static class AdminWrite
     private static async Task<AdminError?> RunAsync(HomePortDb db, Func<Task<AdminError?>> change, bool upkeep, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var error = await change();
+        AdminError? error;
+        try
+        {
+            error = await change();
+        }
+        catch (DamagedSettingsException) when (!upkeep)
+        {
+            return Damaged;
+        }
+
         if (error is null)
         {
             if (!upkeep)

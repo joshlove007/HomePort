@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 
@@ -42,9 +43,23 @@ internal sealed class OidcSettings : ReadableWhenDamaged
     public Dictionary<string, int>? GroupMappings { get; set; } = [];
 
     /// <summary><see cref="ModeFirst"/>, <see cref="ModeHighest"/> or <see cref="ModeLowest"/>.</summary>
+    [Decides]
     public string GroupMappingMode { get; set; } = ModeFirst;
 
     public bool UpdateGroupsOnLogin { get; set; }
+
+    /// <summary>
+    /// What's stored doesn't say whether it's on. From the config API, which saves only what it was given, that's off. But
+    /// nobody is linked to a provider then, so for somebody who is, it can't be told (<see cref="StepUp"/>).
+    /// </summary>
+    [JsonIgnore]
+    public bool EnabledUnknown { get; private set; }
+
+    protected override bool IsWhole(JsonElement stored)
+    {
+        EnabledUnknown = !Has(stored, nameof(Enabled));
+        return true;
+    }
 }
 
 /// <summary>One provider's settings, section <c>oidc.&lt;provider&gt;</c> (<c>oidc.entra</c>, <c>oidc.synology</c>, ...).</summary>
@@ -67,6 +82,7 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     /// <summary>Entra only: tenant id or primary domain, used to build the discovery URL when <see cref="DiscoveryUrl"/> is empty.</summary>
     public string TenantId { get; set; } = string.Empty;
 
+    [Decides]
     public string ClientId { get; set; } = string.Empty;
 
     /// <summary>When the client secret expires, <c>YYYY-MM-DD</c> or empty, as Organizr stores it. Admins are warned 30 days before.</summary>
@@ -84,6 +100,7 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     public Dictionary<string, int>? GroupMappings { get; set; } = [];
 
     /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
+    [Decides]
     public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
 
     /// <summary>
@@ -131,6 +148,7 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     public bool IdTokenOnly { get; set; }
 
     /// <summary>HomePort's own: who must have done a second step at this provider, <see cref="TwoFactorNone"/>, <see cref="TwoFactorAdmins"/> or <see cref="TwoFactorEveryone"/>.</summary>
+    [Decides]
     public string TwoFactor { get; set; } = TwoFactorNone;
 
     /// <summary>
@@ -175,6 +193,16 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
 
     /// <summary>The longest re-check interval accepted, a year.</summary>
     public const int MaxRecheckHours = 24 * 365;
+
+    /// <summary>As <see cref="OidcSettings.EnabledUnknown"/>.</summary>
+    [JsonIgnore]
+    public bool EnabledUnknown { get; private set; }
+
+    protected override bool IsWhole(JsonElement stored)
+    {
+        EnabledUnknown = !Has(stored, nameof(Enabled));
+        return TwoFactor is TwoFactorNone or TwoFactorAdmins or TwoFactorEveryone;
+    }
 
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;
@@ -227,6 +255,8 @@ internal sealed class OidcSignInPageSettings : ReadableWhenDamaged
 
     [JsonIgnore]
     public TimeSpan SessionLifetime => TimeSpan.FromDays(Math.Clamp(RememberMeDays, 1, 365));
+
+    protected override void BeStrict() => Layout = LayoutClassic;
 }
 
 /// <summary>The global OIDC settings and every known provider's, read together.</summary>

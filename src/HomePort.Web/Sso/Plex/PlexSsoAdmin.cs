@@ -26,14 +26,14 @@ internal static class PlexSsoAdmin
 
         var store = new SettingsStore(db, time);
         var settings = await store.GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, cancellationToken);
-        if (settings.Enabled == enabled)
+        if (!settings.Damaged && settings.Enabled == enabled)
         {
             return null;
         }
 
         settings.Enabled = enabled;
         AdminAudit.Add(db, caller, time, "sso.plex.update", enabled ? "Plex single sign-on on" : "Plex single sign-on off");
-        await store.SaveAsync(PlexSsoSettings.Section, settings, cancellationToken);
+        await store.SaveWholeAsync(PlexSsoSettings.Section, settings, cancellationToken);
         return null;
     }
 

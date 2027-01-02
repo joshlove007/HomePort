@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -13,6 +14,13 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    // For a CheckedSettings.
+    private static readonly JsonSerializerOptions Whole = new(JsonSerializerDefaults.Web)
+    {
+        RespectNullableAnnotations = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { EmptyForNull } },
+    };
+
     /// <summary>
     /// The saved settings, or a new <typeparamref name="T"/> (its defaults) when the section was never saved. What can't be read is a
     /// <see cref="JsonException"/>, except for a <see cref="ReadableWhenDamaged"/>.
@@ -20,8 +28,8 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     public async Task<T> GetAsync<T>(string section, CancellationToken cancellationToken = default)
         where T : class, new()
     {
-        var strict = new T();
-        if (strict is not ReadableWhenDamaged damaged)
+        var settings = new T();
+        if (settings is not CheckedSettings)
         {
             return (await IdentitySettings.GetAsync<T>(this, section, cancellationToken)).Value;
         }
@@ -29,29 +37,85 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         // Not through the shared code, which doesn't say that what's stored is null.
         if (await ReadAsync(section, cancellationToken) is not { } stored)
         {
-            return strict;
+            return settings;
         }
 
-        JsonException? problem = null;
         try
         {
-            if (Deserialize(stored.Json, typeof(T)) is T read && (read as ReadableWhenDamaged)!.IsWhole())
+            return (T)(object)Check(stored.Json, typeof(T));
+        }
+        catch (JsonException exception) when (settings is ReadableWhenDamaged)
+        {
+            if (logger is not null)
             {
-                return read;
+                LogDamaged(logger, exception, section);
             }
         }
-        catch (JsonException exception)
+
+        (settings as ReadableWhenDamaged)!.StandIn();
+        return settings;
+    }
+
+    /// <summary>Whether <paramref name="json"/>, stored for a section read as <paramref name="type"/>, can't be read. Only a <see cref="CheckedSettings"/> is looked at.</summary>
+    public static bool IsDamaged(string json, Type type)
+    {
+        if (!type.IsSubclassOf(typeof(CheckedSettings)))
         {
-            problem = exception;
+            return false;
         }
 
-        damaged.StandIn();
-        if (logger is not null)
+        try
         {
-            LogDamaged(logger, problem, section);
+            Check(json, type);
+            return false;
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
+    }
+
+    // What's stored as a CheckedSettings, or a JsonException.
+    private static CheckedSettings Check(string json, Type type)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any() || HasNullEntry(root))
+        {
+            throw new JsonException("There's nothing in it, or nothing where a value has to be.");
         }
 
-        return strict;
+        try
+        {
+            return root.Deserialize(type, Whole) is CheckedSettings read && read.IsWhole(root)
+                ? read
+                : throw new JsonException("A value is missing, or not one HomePort knows.");
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new JsonException("A value doesn't fit.", exception);
+        }
+    }
+
+    // A null in a list: what's declared about a list's entries isn't checked when it's read.
+    private static bool HasNullEntry(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Array => value.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.Null || HasNullEntry(entry)),
+        JsonValueKind.Object => value.EnumerateObject().Any(field => HasNullEntry(field.Value)),
+        _ => false,
+    };
+
+    private static void EmptyForNull(JsonTypeInfo type)
+    {
+        foreach (var property in type.Properties)
+        {
+            if (property is { IsSetNullable: false, Set: { } set } && property.PropertyType == typeof(string) &&
+                property.AttributeProvider?.IsDefined(typeof(DecidesAttribute), inherit: false) != true)
+            {
+                property.IsSetNullable = true;
+                property.Set = (target, value) => set(target, value ?? string.Empty);
+            }
+        }
     }
 
     /// <summary>
@@ -59,8 +123,15 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     /// <see cref="JsonException"/> too.
     /// </summary>
     public async Task<T> GetCheckedAsync<T>(string section, CancellationToken cancellationToken = default)
-        where T : class, new() =>
-        (await IdentitySettings.GetCheckedAsync<T>(this, section, cancellationToken)).Value;
+        where T : class, new()
+    {
+        if (typeof(T).IsSubclassOf(typeof(CheckedSettings)) && await ReadAsync(section, cancellationToken) is { } stored)
+        {
+            Check(stored.Json, typeof(T));
+        }
+
+        return (await IdentitySettings.GetCheckedAsync<T>(this, section, cancellationToken)).Value;
+    }
 
     /// <summary>
     /// Reads a section's JSON as <paramref name="type"/> exactly as <see cref="GetAsync{T}"/> does (the restore checks an
@@ -70,12 +141,12 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
 
     /// <summary>
     /// Saves settings. Changing a bit of what stands in for some that can't be read (<see cref="ReadableWhenDamaged"/>) is a
-    /// <see cref="JsonException"/>, so nothing that may be repaired gets lost.
+    /// <see cref="DamagedSettingsException"/>, so nothing that may be repaired gets lost.
     /// </summary>
     public Task SaveAsync<T>(string section, T value, CancellationToken cancellationToken = default)
         where T : class =>
         value is ReadableWhenDamaged { Damaged: true }
-            ? throw new JsonException($"The stored settings '{section}' can't be read, so they can't be changed a bit at a time.")
+            ? throw new DamagedSettingsException($"The stored settings '{section}' can't be read, so they can't be changed a bit at a time.")
             : SaveWholeAsync(section, value, cancellationToken);
 
     /// <summary>As <see cref="SaveAsync{T}"/>, for a page's whole form: it replaces what's stored also when that can't be read.</summary>

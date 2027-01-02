@@ -1,16 +1,19 @@
 @* The admin form save model (docs/development.md, "Settings forms"): a sticky bar at the bottom of the page, shown
-   only while the form has unsaved changes, with Discard and Save. Leaving the page with changes asks first. *@
+   only while the form has unsaved changes (or has to be repaired), with Discard and Save. Leaving the page with changes asks first. *@
 @inject IDialogService Dialogs
 
-@if (Dirty)
+@if (Dirty || Repair)
 {
-    <div class="hp-unsaved" role="region" aria-label="Unsaved changes">
+    <div class="hp-unsaved" role="region" aria-label="@(Repair ? "Settings to repair" : "Unsaved changes")">
         <span class="hp-unsaved-text" role="status">
             <MudIcon Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-hidden="true" />
-            @(CanSave ? "Unsaved changes" : Waiting)
+            @(!CanSave ? Waiting : Repair ? RepairText : "Unsaved changes")
         </span>
         <span class="hp-unsaved-actions">
-            <MudButton Variant="Variant.Text" OnClick="OnDiscard" Disabled="Busy" Class="hp-unsaved-discard">Discard</MudButton>
+            @if (Dirty)
+            {
+                <MudButton Variant="Variant.Text" OnClick="OnDiscard" Disabled="Busy" Class="hp-unsaved-discard">Discard</MudButton>
+            }
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OnSave" Disabled="@(Busy || !CanSave)" Class="hp-unsaved-save">
                 @(Busy ? "Saving…" : "Save")
             </MudButton>
@@ -23,6 +26,16 @@
     /// <summary>Whether the form differs from what was saved (<see cref="FormSnapshot.IsDirty"/>).</summary>
     [Parameter]
     public bool Dirty { get; set; }
+
+    internal const string RepairText =
+        "Some saved settings on this page can't be read, so it shows safe ones instead. Restore a backup from before, or check everything and save.";
+
+    /// <summary>
+    /// What's stored can't be read (<see cref="HomePort.Data.ReadableWhenDamaged.Damaged"/>): the bar says so and Save works
+    /// without a change. Leaving the page doesn't ask for it, since nothing was typed.
+    /// </summary>
+    [Parameter]
+    public bool Repair { get; set; }
 
     /// <summary>
     /// Other unsaved edits on the page that this bar doesn't save (an open editor panel with its own Save): leaving still

@@ -30,7 +30,7 @@ internal static class SigninSettingsAdmin
         // Those two have pages of their own.
         var directory = Copy(ldap);
         (directory.Attributes, directory.Groups) = (storedLdap.Attributes, storedLdap.Groups);
-        return !Same(wording, form) || !Same(directory, storedLdap) || ChangesSecret(bindPassword, hasBindPassword);
+        return stored.Damaged || storedLdap.Damaged || !Same(wording, form) || !Same(directory, storedLdap) || ChangesSecret(bindPassword, hasBindPassword);
     }
 
     private static bool ChangesSecret(string? submitted, bool stored) =>
@@ -39,10 +39,20 @@ internal static class SigninSettingsAdmin
     /// <summary>Saves the page's form. <paramref name="moved"/> hears how many directory accounts went to the new address.</summary>
     /// <param name="files">From <see cref="SignInMethods.PrepareSaveAsync"/>, before the write lock.</param>
     /// <param name="reenter">What to say when the stored lookup password may not go to the new servers.</param>
-    public static Task<AdminError?> SaveAsync(
-        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken, SecretFiles? files = null) =>
-        SignInMethods.KeepAnAdminWayInAsync(call.Services, files ?? SecretFiles.UnknownCount,
+    public static async Task<AdminError?> SaveAsync(
+        AdminCall call, SigninSettings form, LdapSettings ldap, string? bindPassword, string? code, string reenter, Action<int> moved, CancellationToken cancellationToken, SecretFiles? files = null)
+    {
+        var damaged = (await call.Services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Damaged;
+        var error = await SignInMethods.KeepAnAdminWayInAsync(call.Services, files ?? SecretFiles.UnknownCount,
             () => SaveFormAsync(call, form, ldap, bindPassword, code, reenter, moved, cancellationToken), cancellationToken, named: call.Allows(AgentScopes.Read));
+        // The form shows "directory only" then, without a directory: nobody can tell any more how it was.
+        return damaged && error is { Code: SignInMethods.NoAdminLeftCode } && ldap is { Mode: LdapSettings.External, UsedForSignIn: false }
+            ? error with { Message = ChooseAgain }
+            : error;
+    }
+
+    public const string ChooseAgain =
+        "Not saved: HomePort can't read how passwords were checked, and with only the directory and no server nobody could sign in. Choose how passwords are checked again, and set up the directory if you use one.";
 
     /// <summary>Saves only what the sign-in page says, which a Co-Admin may change too.</summary>
     public static Task<AdminError?> SavePageTextAsync(IServiceProvider services, SigninSettings form, SecretFiles files, CancellationToken cancellationToken) =>
@@ -135,6 +145,8 @@ internal static class SigninSettingsAdmin
             return SignInChanges.PersonOnly("Only a person lets HomePort talk to the directory without TLS, or without checking its certificate, on the Sign-in page.");
         }
 
+        // An import can leave it empty while no directory is used.
+        ldap.Mode = ldap.Mode is { Length: > 0 } mode ? mode : LdapSettings.Internal;
         var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
         // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
         ldap.Attributes = storedLdap.Attributes;

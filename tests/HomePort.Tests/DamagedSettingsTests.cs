@@ -25,6 +25,7 @@ public sealed class DamagedSettingsTests : IDisposable
     [InlineData("{")]
     [InlineData("[]")]
     [InlineData("null")]
+    [InlineData("{}")]
     [InlineData("every text and list null")]
     [InlineData("every value an object")]
     public async Task Signing_in_with_a_password_works_whatever_is_damaged(string damage)
@@ -99,6 +100,10 @@ public sealed class DamagedSettingsTests : IDisposable
     [Theory]
     [InlineData("{")]
     [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"enabled":true,"mode":""}""")]
+    [InlineData("""{"enabled":true,"mode":"both","groups":null}""")]
+    [InlineData("""{"enabled":true,"mode":"both","hosts":[null]}""")]
     [InlineData("""{"mode":null}""")]
     [InlineData("""{"mode":"externl"}""")]
     public async Task While_the_directorys_settings_cant_be_read_one_way_in_stays(string damage)
@@ -154,7 +159,7 @@ public sealed class DamagedSettingsTests : IDisposable
             Assert.All(Enum.GetValues<ConfirmGroup>(), group => Assert.Equal(ConfirmChoice.EveryTime, stepUp.ChoiceFor(group)));
             Assert.Equal(LdapSettings.External, (await store.GetAsync<LdapSettings>(LdapSettings.Section, Ct)).Mode);
 
-            await Assert.ThrowsAsync<JsonException>(() => store.SaveAsync(SigninSettings.Section, signin, Ct));
+            await Assert.ThrowsAsync<DamagedSettingsException>(() => store.SaveAsync(SigninSettings.Section, signin, Ct));
             Assert.Equal("{", await services.GetRequiredService<HomePortDb>().Settings.Where(s => s.Name == SigninSettings.Section).Select(s => s.Json).SingleAsync(Ct));
 
             // A page's whole form puts it right.

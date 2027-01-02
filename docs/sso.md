@@ -489,18 +489,20 @@ It also can't see a wrong address or client id: test those before you turn the o
 
 #### When stored settings can't be read
 
-After an edit of the database by hand, say. HomePort then uses strict settings for that part and writes which one to its log. Who still gets in depends on the part:
+After an edit of the database by hand, say. Text that isn't JSON can't be read, and neither can an empty value (`null` or `{}`), a `null` where a value must be, or a word HomePort doesn't know for how passwords are checked or who needs a second step. Settings from an older HomePort, an import or the config API may lack fields; those have their defaults.
+
+HomePort then uses strict settings for that part and writes which one to its log. Who still gets in depends on the part:
 
 | Settings that can't be read | Who still gets in |
 | --- | --- |
-| The directory (`ldap`) | With a password one way only: the [Local account](#the-local-account), at `/signin/local`. Without one, the Admins with a HomePort password of their own, so not one that may be the directory's. Everybody else reads that an admin has to repair the settings. Single sign-on goes on working. |
+| The directory (`ldap`) | With a password one way only: the [Local account](#the-local-account), at `/signin/local`. Without one, the Admins with a HomePort password of their own, so not one known to be the directory's. Everybody else reads that an admin has to repair the settings. Single sign-on goes on working. |
 | Taking people from SHIP (`shipDirectory`) | Only the Local account. Without one, HomePort can't have followed SHIP, so everybody signs in as usual. |
-| Single sign-on, or one provider (`oidc`, `oidc.<provider>`) | Everybody with a HomePort or directory password. That provider is off, and still counts as the second step of the people linked to it. |
-| "Confirm it's you" (`stepup`) | Everybody. Every sensitive change asks. |
+| Single sign-on, or one provider (`oidc`, `oidc.<provider>`) | Everybody with a HomePort or directory password. That provider is off, and still counts as the second step of the people linked to it, also when only whether it's on is missing. |
+| "Confirm it's you" (`stepup`) | Everybody. Every sensitive change asks, and single sign-on's second step counts. |
 | Password reset and registration (`signin.selfservice`), email (`mail`) | Everybody. Reset by email and registration are off. |
 | The Sign-in page's other settings, the portal, Plex sign-on | Everybody. |
 
-**To repair them**, sign in and save that settings page again: Sign-in (the directory is there too), Single sign-on, the provider's page, Email or Password reset. Set up
+**To repair them**, sign in and open that settings page: Sign-in (the directory is there too), Single sign-on, the provider's page, Email, Password reset, Portal settings or App sign-on. A bar says that they can't be read, and **Save** works without changing anything. Check everything first, since the page shows strict settings and not what you had. On the Sign-in page, choose again how passwords are checked if there's no Local account: with "directory only" and no server nobody could sign in, so that isn't saved. Until an Admin has done this, a Co-Admin's changes there and the config API's are refused. Set up
 directory groups and user attributes again after that, if you use them. For any of them, and for the parts without a page here, restoring a backup from before works too and keeps everything.
 When nobody can sign in, [`admin local-account`](admin-cli.md#commands) on the server makes the Local account.
 

@@ -258,6 +258,9 @@ internal sealed class ConfigPlan
         return value.DeepClone();
     }
 
+    private static IEnumerable<Type> CheckedTypes(string section) =>
+        section.StartsWith(OidcSettings.Section + ".", StringComparison.Ordinal) ? [typeof(OidcProviderSettings)] : Backups.SettingsCheck.KnownSections[section];
+
     /// <summary>
     /// Writes the planned changes that differ from what HomePort runs with now (inside the caller's transaction), so a
     /// row is only rewritten when its value really changes. A secret that's sent, not masked, always is. Returns an error when the uuid was changed.
@@ -324,6 +327,12 @@ internal sealed class ConfigPlan
                     }
                 }
 
+                // Any other word, or none, would leave it open who may sign in.
+                if (rule is { Section: SettingsMap.LdapSection, Property: "mode" } && ConfigUpdate.Text(value) is not (LdapSettings.Internal or LdapSettings.Both or LdapSettings.External))
+                {
+                    return AdminError.Invalid(rule.Key);
+                }
+
                 Change(rule.Section)[rule.Property] = value;
                 Changed.Add(rule.Key);
             }
@@ -352,6 +361,18 @@ internal sealed class ConfigPlan
         {
             Set(SettingsMap.LdapSection, "directoryType", SettingsMap.DirectoryTypeFor(_ldapType));
             Changed.Add(SettingsMap.LdapTypeKey);
+        }
+
+        // An import can leave the mode empty while the directory is off. Switched on, it checks nothing until somebody chooses.
+        if (touched.Contains(SettingsMap.LdapSection) && Section(SettingsMap.LdapSection) is var directory && SettingsMap.Scalar(directory["enabled"]) is true && SettingsMap.Scalar(directory["mode"]) is "")
+        {
+            Set(SettingsMap.LdapSection, "mode", LdapSettings.Internal);
+        }
+
+        // A few keys written over settings that can't be read would pass for all of them. Their page saves them whole.
+        if (touched.Any(name => rows.TryGetValue(name, out var row) && CheckedTypes(name).Any(type => SettingsStore.IsDamaged(row.Json, type))))
+        {
+            return AdminWrite.Damaged;
         }
 
         var secretNames = _secrets.Select(s => s.Name).Concat(_unmapped.Keys.Select(SettingsMap.UnmappedSecretName)).ToList();
@@ -531,7 +552,7 @@ internal sealed class ConfigPlan
     }
 
     private static string Issuer(JsonObject ldap) =>
-        PasswordSignIn.DirectoryIssuer(ldap.Deserialize<LdapSettings>(JsonSerializerOptions.Web) ?? new LdapSettings());
+        PasswordSignIn.DirectoryIssuer((SettingsStore.IsDamaged(ldap.ToJsonString(), typeof(LdapSettings)) ? null : ldap.Deserialize<LdapSettings>(JsonSerializerOptions.Web)) ?? new LdapSettings());
 
     private sealed class WidgetChange
     {
