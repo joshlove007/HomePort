@@ -130,6 +130,54 @@ public sealed class ShipCheckTests : IDisposable
     }
 
     [Fact]
+    public void Another_problem_starts_short_again()
+    {
+        (_answer, _problem) = (() => Task.FromResult(false), "SHIP can't be reached.");
+        _ = _check.CameBackAsync();
+        _clock.Advance(60);
+        _check.ToggleWhole();
+        Assert.True(_check.IsWhole);
+
+        _answer = () => throw new InvalidOperationException("database is locked");
+        _ = _check.CameBackAsync();
+
+        Assert.Equal(ShipCheck.Busy, _check.Problem);
+        Assert.False(_check.IsWhole);
+    }
+
+    /// <summary>Somebody may be reading it, also when SHIP took long enough for "Checking for changes" to show.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void The_same_problem_again_stays_open(double after)
+    {
+        (_answer, _problem) = (() => Task.FromResult(false), "SHIP can't be reached.");
+        _ = _check.CameBackAsync();
+        _clock.Advance(60);
+        _check.ToggleWhole();
+
+        var answer = new TaskCompletionSource<bool>();
+        _answer = () => answer.Task;
+        _ = _check.CameBackAsync();
+        _clock.Advance(after);
+        Assert.Equal(after > 0, _check.IsSlow);
+        answer.SetResult(false);
+        _clock.Advance(60);
+
+        Assert.Equal("SHIP can't be reached.", _check.Problem);
+        Assert.True(_check.IsWhole);
+
+        // Gone, and back later: a new one.
+        _answer = () => Task.FromResult(true);
+        _ = _check.CameBackAsync();
+        _clock.Advance(60);
+        _answer = () => Task.FromResult(false);
+        _ = _check.CameBackAsync();
+        Assert.Equal("SHIP can't be reached.", _check.Problem);
+        Assert.False(_check.IsWhole);
+    }
+
+    [Fact]
     public void A_read_that_worked_by_itself_takes_a_problem_away_once()
     {
         Assert.False(_check.Worked());
