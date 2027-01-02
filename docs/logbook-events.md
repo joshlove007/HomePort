@@ -774,14 +774,15 @@ you" asks for less, or more proxies are trusted.
 | Member | Exact form |
 | --- | --- |
 | `setting` | The setting's fixed name, from the list in the sender's docs |
-| `by` | Who changed it: a name the source owns ([2.5](#25-names-and-untrusted-text)), 1 to 64 code points. Required whenever a person made the change, also through a token or a command line (below). Left out only when no person did, such as a change in a configuration file, and never because the sender doesn't know who did. |
+| `by` | Who changed it: a name the source owns ([2.5](#25-names-and-untrusted-text)), 1 to 64 code points. Required whenever someone made the change through the sender: its pages, its API or its command line (below). Left out only when the sender read the change from its configuration (a file or the environment) or made it automatically, since it sees no person acting there. |
 | `before`, `after` | What the setting was and what it is now, each a fixed word from the sender's docs |
 
 - `setting`, `before` and `after` are 1 to 64 characters: words of letters `a-z`, joined by single hyphens, such as
   `trusted-proxies`, `none` and `any`. They never hold free text, an address or a value someone typed. `before` and
   `after` may be the same word, when a change weakens a setting within what one word covers (one more proxy on a list,
   `listed` to `listed`).
-- A sender that sends this type keeps track of who changes these settings, so it can always fill in `by`:
+- What decides about `by` is how the change reached the sender. A sender that sends this type keeps track of who changes
+  these settings through it, and never leaves `by` out for a change that came through its own pages, API or commands:
   - a change with an API token names the person or key that owns the token;
   - a change from a command line names the account it runs as, if the sender knows it, else a fixed name the sender
     documents;
@@ -1168,7 +1169,8 @@ that:
 - a banner alone, a failed or late delivery, or a restart during the hold-back never leads to `delivered`;
 - with its "deliver routine alerts myself as well" setting on, routine alerts are delivered by the sender too and
   marked `delivered` only when that delivery counts; with it off (the default once paired), they are left to HomePort;
-- if it sends `io.logbook.security.weakened.v1`, `by` is there for every change a person made.
+- if it sends `io.logbook.security.weakened.v1`, `by` is there for every change made through its own pages,
+  API or command line, and left out only for one it read from its configuration or made automatically.
 
 ## 12. Versions
 
