@@ -12,6 +12,7 @@ using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Pihole;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Homepage.Widgets.Calendar;
+using HomePort.Web.Mail;
 using HomePort.Web.Plugins.HealthChecks;
 using HomePort.Web.Sso;
 
@@ -88,6 +89,15 @@ internal static class CredentialBindings
             Resolve: read => OidcTarget(preset, read), Weakens: static (_, _) => false, Identity: ["clientId", "tenantId"])),
     ];
 
+    /// <summary>
+    /// The mail server: its password goes to that host and port, as the kind of connection that's set. On its own, since the config
+    /// API has no keys for it and the import keeps the saved server by itself.
+    /// </summary>
+    private static readonly Binding Mail = new(
+        MailSettings.Section, [MailSettings.PasswordSecret], ["passwordFile"], static _ => null, Resolve: MailTarget);
+
+    private static Binding Of(string section) => section == Mail.Section ? Mail : All.Single(b => b.Section == section);
+
     public static string Message(string key) =>
         $"Send {key} again: with these changes it would go to another address or with a weaker certificate check.";
 
@@ -100,10 +110,27 @@ internal static class CredentialBindings
     /// Whether moving <paramref name="binding"/>'s settings from <paramref name="before"/> to <paramref name="after"/>
     /// (property name to the value as the config reads it) needs its secrets sent again. Clearing the URL doesn't.
     /// </summary>
-    public static bool NeedsSecretsAgain(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after)
+    /// <param name="before">Null when nobody can tell where the secrets went or how: then no address is the same one.</param>
+    public static bool NeedsSecretsAgain(Binding binding, Func<string, JsonNode?>? before, Func<string, JsonNode?> after)
     {
         var next = Target(binding, after);
-        return next.Raw.Trim().Length > 0 && (!SameAddress(Target(binding, before), next) || (binding.Weakens ?? CertificateOptionsWeaken)(before, after));
+        return next.Raw.Trim().Length > 0 &&
+            (before is null || !SameAddress(Target(binding, before), next) || (binding.Weakens ?? CertificateOptionsWeaken)(before, after));
+    }
+
+    /// <summary>Whether one of <paramref name="fields"/> says where <paramref name="binding"/>'s secrets go, or how the certificate there is checked.</summary>
+    public static bool DependsOn(Binding binding, IReadOnlySet<string> fields)
+    {
+        var any = false;
+        JsonNode? Read(string property)
+        {
+            any |= fields.Contains(property);
+            return null;
+        }
+
+        _ = Target(binding, Read);
+        _ = (binding.Weakens ?? CertificateOptionsWeaken)(Read, Read);
+        return any;
     }
 
     private static readonly JsonSerializerOptions StoredJson = new(JsonSerializerDefaults.Web);
@@ -111,12 +138,62 @@ internal static class CredentialBindings
     /// <summary>
     /// The admin pages' side of the rule: whether saving <paramref name="after"/> over <paramref name="before"/> (the
     /// section's settings class, compared as <see cref="SettingsStore"/> stores it) needs <paramref name="section"/>'s
-    /// stored secrets again. The page then refuses to keep a masked secret until it's typed again or cleared.
+    /// stored secrets again. The page then refuses to keep a masked secret until it's typed again or cleared. While
+    /// <paramref name="before"/> can't be read (<see cref="ReadableWhenDamaged.Damaged"/>), it has to be as it was read, not a copy:
+    /// a field that says where the secrets went, or how, and can't be read makes every address another one.
     /// </summary>
     public static bool NeedsSecretsAgain(string section, object before, object after)
     {
-        var (old, next) = (Stored(before), Stored(after));
-        return NeedsSecretsAgain(All.Single(b => b.Section == section), property => old[property], property => next[property]);
+        var binding = Of(section);
+        var (old, next) = (Before(binding, before), Stored(after));
+        return NeedsSecretsAgain(binding, old is null ? null : property => old[property], property => next[property]);
+    }
+
+    /// <summary>Whether nobody can tell any more where <paramref name="section"/>'s secrets went, or how. False for a section without any.</summary>
+    public static bool IsUnknown(string section, ReadableWhenDamaged before) =>
+        (section == Mail.Section ? Mail : All.FirstOrDefault(b => b.Section == section)) is { } binding && Before(binding, before) is null;
+
+    /// <summary>A copy of <paramref name="settings"/> without the address of <paramref name="section"/>'s secrets, so whoever sets one again sends them again too.</summary>
+    public static T WithoutAddress<T>(string section, T settings)
+        where T : class, new()
+    {
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        _ = Target(Of(section), property =>
+        {
+            read.Add(property);
+            return null;
+        });
+        var (copy, defaults) = (Stored(settings), Stored(new T()));
+        foreach (var property in read)
+        {
+            copy[property] = defaults[property]?.DeepClone();
+        }
+
+        return copy.Deserialize<T>(StoredJson)!;
+    }
+
+    // What was stored, as far as it says where the secrets went and how; null when that can't be told. What a page shows for a field
+    // that isn't stored is the strict choice, and the secrets went by the default.
+    private static JsonObject? Before(Binding binding, object before)
+    {
+        var old = Stored(before);
+        if (before is not ReadableWhenDamaged { Damaged: true } damaged)
+        {
+            return old;
+        }
+
+        if (damaged is not { Missing: { } missing, Lost: { } lost } || DependsOn(binding, lost.ToHashSet(StringComparer.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var defaults = Stored(Activator.CreateInstance(before.GetType())!);
+        foreach (var property in defaults.Select(field => field.Key).Where(missing.Contains).ToList())
+        {
+            old[property] = defaults[property]?.DeepClone();
+        }
+
+        return old;
     }
 
     /// <summary>
@@ -126,16 +203,17 @@ internal static class CredentialBindings
     /// </summary>
     public static string? FileProblem(string section, object before, object after)
     {
-        var binding = All.Single(b => b.Section == section);
+        var binding = Of(section);
         var (old, next) = (Stored(before), Stored(after));
         return Array.Find(binding.Files, file => FileOf(old, file).Length > 0 && FileOf(old, file) == FileOf(next, file)) is { } kept &&
-               NeedsSecretsAgain(binding, property => old[property], property => next[property])
+               NeedsSecretsAgain(section, before, after)
             ? ReenterFile(FileWords(kept))
             : null;
     }
 
     public static string ReenterFile(string what) =>
-        $"The {what} is read from a file. To send it to another address (or with a weaker certificate check), clear the file reference and save, then set it again.";
+        $"The {what} is read from a file. To send it to another address (or with a weaker certificate check), clear the file reference and save, then set it again. " +
+        "That's also needed when HomePort can't read any more where it was sent.";
 
     /// <summary>
     /// What an audit entry adds about where <paramref name="section"/>'s credentials go and which file they're read from,
@@ -178,6 +256,7 @@ internal static class CredentialBindings
         "apiKeyFile" => "API key",
         "fallbackPasswordFile" => "fallback password",
         "clientSecretFile" => "client secret",
+        "passwordFile" => "password",
         _ => property,
     };
 
@@ -425,6 +504,12 @@ internal static class CredentialBindings
     {
         var url = preset.DiscoveryUrlFor(new OidcProviderSettings { DiscoveryUrl = Text(read("discoveryUrl")), TenantId = Text(read("tenantId")) }) ?? string.Empty;
         return (url, Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : null);
+    }
+
+    private static (string Raw, string? Address) MailTarget(Func<string, JsonNode?> read)
+    {
+        var (host, port, security) = (Text(read("host")).Trim(), read("port")?.ToString(), Text(read("security")));
+        return (host, host.Length == 0 ? null : $"{host.ToLowerInvariant()}:{port} ({security})");
     }
 
     /// <summary>A list setting as stored (an array) or as the config reads it (comma separated).</summary>

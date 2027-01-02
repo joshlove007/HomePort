@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Compat;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Settings;
@@ -188,6 +189,112 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         // Password-type keys are stored as given, not encrypted Organizr-style.
         (await PutAsync(client, "/api/v2/config", new { qBittorrentPassword = "synthetic-plain" })).AssertSuccess("Config items updated");
         Assert.Equal("synthetic-plain", await SecretAsync("homepage.qbittorrent.password"));
+    }
+
+    /// <summary>Half a character in a name or a text is refused, sent or stored, and nothing stored next to it is lost.</summary>
+    [Theory]
+    [InlineData("""{"\ud800":"1"}""")]
+    [InlineData("""{"rememberMe":true,"nested":{"\ud800":1}}""")]
+    [InlineData("""{"rememberMe":true,"nested":["\udc00"]}""")]
+    public async Task Half_a_character_is_refused(string broken)
+    {
+        // Its own HomePort: what can't be read would stay so for the other tests.
+        using var factory = new HomePortFactory();
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var content = new StringContent(broken, System.Text.Encoding.UTF8, "application/json");
+        var sent = await CompatCalls.SendAsync(client, new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative)) { Content = content });
+        sent.AssertError(HttpStatusCode.BadRequest, CompatBody.UnreadableMessage);
+
+        await factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == SettingsMap.UnmappedSection).ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+            db.Settings.Add(new SettingsSection { Name = SettingsMap.UnmappedSection, Json = broken, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        });
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(client, "/api/v2/config")).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(client, "/api/v2/config", new { examplePluginURL = "https://plugin.example.test" })).Status);
+        Assert.Equal(broken, await factory.QueryAsync(db => db.Settings.Where(s => s.Name == SettingsMap.UnmappedSection).Select(s => s.Json).SingleAsync(Cancel)));
+    }
+
+    /// <summary>The app sign-ons only follow a sign-in, so an Admin may repair each of them by its key, and the audit log says so.</summary>
+    [Theory]
+    [InlineData("sso.jellyfin", "ssoJellyfin")]
+    [InlineData("sso.plex", "ssoPlex")]
+    [InlineData("sso.seerr", "ssoOverseerr")]
+    public async Task An_app_sign_on_that_cant_be_read_is_repaired_by_its_key(string section, string key)
+    {
+        using var factory = new HomePortFactory();
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = section, Json = """{"enabled":null}""", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        (await PutAsync(client, "/api/v2/config", new Dictionary<string, object> { [key] = true })).AssertSuccess("Config items updated");
+
+        var (json, repairs) = await factory.QueryAsync(async db => (
+            await db.Settings.Where(s => s.Name == section).Select(s => s.Json).SingleAsync(Cancel),
+            await db.AuditLog.CountAsync(a => a.Action == "settings.repair", Cancel)));
+        Assert.True(JsonElement.Parse(json).GetProperty("enabled").GetBoolean());
+        Assert.Equal(1, repairs);
+    }
+
+    [Fact]
+    public void Every_app_sign_on_follows_the_same_rule()
+    {
+        var apps = HomePort.Web.Backups.SettingsCheck.KnownSections.Where(s => s.Any(type => type.Namespace!.StartsWith("HomePort.Web.Sso.", StringComparison.Ordinal))).Select(s => s.Key).ToList();
+        Assert.Equal(["sso.jellyfin", "sso.plex", "sso.seerr"], apps.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(apps, HomePort.Web.Backups.SettingsCheck.NeedsItsPage);
+    }
+
+    /// <summary>The keys that end up in the unmapped section and the directory's, whatever is stored there already.</summary>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("{}", """{"mode":"internal","hosts":[],"enabled":false,"directoryType":"activeDirectory"}""")]
+    [InlineData("""{"PHPMAILER-emailTemplateReset":"","installedPlugins":{"0":"x"},"authBackend":"plex"}""", """{"enabled":false,"mode":"","hosts":[],"userPrefix":null,"verifyCertificate":true}""")]
+    public async Task A_fresh_install_and_rows_of_an_older_version_can_be_saved(string? unmapped, string? ldap)
+    {
+        using var factory = new HomePortFactory();
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            foreach (var (name, json) in new[] { (SettingsMap.UnmappedSection, unmapped), (LdapSettings.Section, ldap) })
+            {
+                await db.Settings.Where(s => s.Name == name).ExecuteDeleteAsync(Cancel);
+                if (json is not null)
+                {
+                    db.Settings.Add(new SettingsSection { Name = name, Json = json, Updated = DateTime.UtcNow.AddYears(-1) });
+                }
+            }
+
+            db.Secrets.Add(new Secret { Name = SettingsMap.UnmappedSecretName("plugin.apiKey"), ProtectedValue = "synthetic", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        (await PutAsync(client, "/api/v2/config", new { authBackend = "ldap", authType = "both", ldapType = "2", authBackendHost = "ldaps://dc.example.test" })).AssertSuccess("Config items updated");
+        (await PutAsync(client, "/api/v2/config", new { examplePluginURL = "https://plugin.example.test", examplePluginToken = "synthetic-token" })).AssertSuccess("Config items updated");
+        (await PutAsync(client, "/api/v2/config", new { authBackend = "plex" })).AssertSuccess("Config items updated");
+        Assert.Equal("https://plugin.example.test", (await GetAsync(client, "/api/v2/config/examplePluginURL")).Data.GetString());
+    }
+
+    /// <summary>A key may have a dot in it. Its secret still belongs to the unmapped section, which can't be read here.</summary>
+    [Fact]
+    public async Task An_unknown_secret_with_a_dot_in_its_name_belongs_to_the_unmapped_section()
+    {
+        Assert.Equal(SettingsMap.UnmappedSection, SettingsMap.SectionOfSecret(SettingsMap.UnmappedSecretName("plugin.apiKey")));
+        Assert.Equal("homepage.plex", SettingsMap.SectionOfSecret("homepage.plex.token"));
+
+        using var factory = new HomePortFactory();
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = SettingsMap.UnmappedSection, Json = "{", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var body = new Dictionary<string, string> { ["plugin.apiKey"] = "synthetic" };
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(client, "/api/v2/config", body)).Status);
+        Assert.False(await factory.QueryAsync(db => db.Secrets.AnyAsync(s => s.Name == SettingsMap.UnmappedSecretName("plugin.apiKey"), Cancel)));
     }
 
     [Fact]

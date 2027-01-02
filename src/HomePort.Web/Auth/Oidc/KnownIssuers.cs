@@ -12,7 +12,7 @@ internal static class KnownIssuers
     // Not under "oidc.": nobody sets this, and the config API has no key for it.
     private static string Section(OidcPreset preset) => "known-issuer." + preset.Id;
 
-    internal sealed class Known
+    internal sealed class Known : ReadableWhenDamaged
     {
         public string? Address { get; set; }
 
@@ -21,7 +21,7 @@ internal static class KnownIssuers
         public string? Issuer { get; set; }
     }
 
-    /// <summary>The issuer, or null when this address and client haven't answered yet.</summary>
+    /// <summary>The issuer, or null when this address and client haven't answered yet, or what was kept can't be read.</summary>
     public static async Task<string?> FindAsync(IServiceProvider services, OidcPreset preset, OidcProviderSettings provider, CancellationToken cancellationToken)
     {
         var known = await services.GetRequiredService<SettingsStore>().GetAsync<Known>(Section(preset), cancellationToken);

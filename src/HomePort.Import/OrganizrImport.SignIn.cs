@@ -22,7 +22,7 @@ public sealed partial class OrganizrImport
     {
         var rows = await db.Settings.AsNoTracking()
             .Where(s => s.Name == OidcSection || s.Name.StartsWith(OidcPrefix))
-            .ToDictionaryAsync(s => s.Name, s => ParseObject(s.Json), StringComparer.Ordinal, cancellationToken);
+            .ToDictionaryAsync(s => s.Name, s => Readable(s.Name, s.Json), StringComparer.Ordinal, cancellationToken);
         var on = rows.TryGetValue(OidcSection, out var global) && IsOn(global);
         var stored = await db.Secrets.Where(s => s.Name.StartsWith(OidcPrefix)).Select(s => s.Name).ToHashSetAsync(StringComparer.Ordinal, cancellationToken);
         return rows.Where(row => row.Key != OidcSection).ToDictionary(
@@ -133,7 +133,10 @@ public sealed partial class OrganizrImport
     }
 
     private async Task<JsonObject> ReadSectionAsync(string name, CancellationToken cancellationToken) =>
-        await db.Settings.AsNoTracking().Where(s => s.Name == name).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken) is { } json ? ParseObject(json) : [];
+        await db.Settings.AsNoTracking().Where(s => s.Name == name).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken) is { } json ? Readable(name, json) : [];
+
+    // What HomePort can't read doesn't sign anybody in.
+    private JsonObject Readable(string name, string json) => canRead(name, json) ? ParseObject(json) : [];
 
     private const string BindPassword = "ldap.bindPassword";
 

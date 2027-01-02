@@ -12,7 +12,7 @@
 {
     <MudProgressLinear Indeterminate="true" />
 }
-else if (_cards.Count == 0)
+else if (_cards.Count == 0 && _unreadable.Count == 0)
 {
     <MudAlert Severity="Severity.Info">
         Nothing to map yet: set up the directory on <MudLink Href="/admin/signin">Sign-in</MudLink> or a provider on
@@ -22,6 +22,12 @@ else if (_cards.Count == 0)
 else
 {
     <MudStack Spacing="4">
+        @foreach (var (title, href) in _unreadable)
+        {
+            <MudAlert Severity="Severity.Warning" @key="href">
+                The saved settings of @title can't be read, and its mapping is part of them. Check and save <MudLink Href="@href">its page</MudLink> first, or restore a backup from before.
+            </MudAlert>
+        }
         @foreach (var card in _cards)
         {
             <MudCard Outlined="true" @key="card.Key">
@@ -82,7 +88,7 @@ else
                             for admins only). At sign-in, long sign-in names and addresses are only taken when the provider vouches
                             for them@(card.Defaults.CanUseGraph ? ", and Graph's otherMails aren't part of the preview" : string.Empty).
                         </MudText>
-                        <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewClaims(card))" Disabled="_busy">Preview with my last sign-in</MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewClaimsAsync(card))" Disabled="_busy">Preview with my last sign-in</MudButton>
                     }
                     @if (card.PreviewMessage is { } message)
                     {
@@ -180,6 +186,8 @@ else
 
     private static readonly AdminError OnlyAdmins = new(StatusCodes.Status403Forbidden, "Only admins can change user attributes.");
 
+    private List<(string Title, string Href)> _unreadable = [];
+
     private protected override async Task LoadAsync()
     {
         _cards = await ReadAsync(async db =>
@@ -187,6 +195,7 @@ else
             var store = new SettingsStore(db, Time);
             var cards = new List<Card>();
             var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
+            _unreadable = ldap.Damaged ? [("the directory", "/admin/signin")] : [];
             if (ldap.IsConfigured)
             {
                 cards.Add(Card.From(DirectoryIdentity.Provider, $"{ldap.Label} (LDAP)", ldap.Enabled, ldap.Attributes, ldap.AttributeDefaults));
@@ -196,6 +205,11 @@ else
             foreach (var preset in OidcPresets.All)
             {
                 var provider = oidc.GetProvider(preset.Id);
+                if (provider.Damaged)
+                {
+                    _unreadable.Add((preset.DefaultName, $"/admin/oidc/{preset.Id}"));
+                }
+
                 if (provider.Enabled || !string.IsNullOrWhiteSpace(provider.ClientId))
                 {
                     cards.Add(Card.From(preset.Id, IdentitySources.Label(preset, provider), oidc.IsUsable(preset.Id), provider.Attributes, IdentitySources.Defaults(preset, provider)));
@@ -373,7 +387,7 @@ else
         }
     }
 
-    private void PreviewClaims(Card card)
+    private async Task PreviewClaimsAsync(Card card)
     {
         var mapping = card.ToMapping();
         card.Preview = null;
@@ -386,7 +400,9 @@ else
 
         if (Caller.Id is not { } id || Previews.LastClaims(id, card.Key) is not { } last)
         {
-            card.Show($"HomePort has no recent sign-in of yours with {card.Title}. Sign out, sign in with it once, and come back.", Severity.Info);
+            await using var scope = Scopes.CreateAsyncScope();
+            card.Show($"HomePort has no recent sign-in of yours with {card.Title}. " +
+                (await SignInProof.StaysSignedInAsync(scope.ServiceProvider, Caller, CancellationToken.None) ? SignInProof.StaySignedInWords : "Sign out, sign in with it once, and come back."), Severity.Info);
             return;
         }
 

@@ -126,10 +126,11 @@ Restoring one takes three steps on the page and a restart:
    archive without `Sessions`, say, would let nobody sign in), reads the main tables and the sign-in tables it clears
    through its own model (row by row, so a big table is never held in memory; a missing column such as
    `Sessions.Method` fails it), checks that the
-   settings sections are valid JSON and that every known section fits the class HomePort reads it as (the settings
+   settings sections are valid JSON with fields (an object, not `null` or a list) and that every known section fits the class HomePort reads it as (the settings
    classes' `Section` constants; one that doesn't, like `gate` with `"proxyEnabled": "bad"`, or that has `null` where
    the class always has a value (a string, a list, a list entry or a nested object, like `"lanNetworks": [null]` or
-   `mail` with `"host": null`), would stop HomePort or a feature after the restore, so the
+   `homepage.plex` with `"url": null`; the sign-in and app sign-on settings, email and the portal read a `null` text as empty, so there
+   only one that decides something counts; one that is empty, `{}`, only gets a note: HomePort restores it and goes by strict choices until an Admin sets it up again), would stop HomePort or a feature after the restore, so the
    rehearsal names it and where, and staging checks it again), clears the sign-in tables and recovery codes the way
    the restore will (triggers dropped first), and checks that every stored secret (and the Entra certificate, which has
    to be a PKCS#12 file with an RSA private key) can be read, with this

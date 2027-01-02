@@ -58,6 +58,12 @@ internal sealed class SmtpConnection : IAsyncDisposable
 
     private async Task RunAsync(SmtpTarget target, OutgoingMail mail, DateTimeOffset now, TimeProvider time, CancellationToken cancellationToken)
     {
+        // Whoever asks: what isn't one of the three would otherwise go out without TLS, the password too.
+        if (!MailSettings.KnowsSecurity(target.Security))
+        {
+            throw new MailException(MailFailure.UnknownSecurity);
+        }
+
         var signIn = !string.IsNullOrEmpty(target.Username);
         if (signIn && target.Security == MailSettings.SecurityNone)
         {

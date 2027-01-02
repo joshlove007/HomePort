@@ -273,7 +273,7 @@
             }
             <form method="post" @formname="totp-start" @onsubmit="StartAsync" class="hp-account-form">
                 <AntiforgeryToken />
-                @if (_proof.NotNow.Count > 0)
+                @if (_proof.NotNow.Count > 0 || _proof.StaySignedIn)
                 {
                     <p>Confirm it's you first. @_proof.Missing</p>
                 }

@@ -202,7 +202,7 @@ internal static class RestoreChecks
                     await CheckTablesAsync(db, problems, cancellationToken);
                     await CheckReadableAsync(db, problems, cancellationToken);
                     await CheckIdentifiersFillAsync(db, problems, cancellationToken);
-                    problems.AddRange(SettingsCheck.Problems(path));
+                    problems.AddRange(SettingsCheck.Problems(path, notes));
                     if (problems.Count == 0 && !await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin && !u.Disabled, cancellationToken))
                     {
                         notes.Add("The archive has no enabled Admin account. Use the admin command to make one after the restore.");

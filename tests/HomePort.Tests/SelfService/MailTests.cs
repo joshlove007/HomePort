@@ -104,6 +104,32 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
         }
     }
 
+    /// <summary>Whatever asks for it, a kind of connection HomePort doesn't know never becomes one without TLS.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("STARTTLS")]
+    [InlineData("tls ")]
+    [InlineData("ssl")]
+    [InlineData("None")]
+    public async Task An_unknown_kind_of_connection_is_refused_before_connecting(string? security)
+    {
+        using var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        var port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        foreach (var user in new[] { "mailer@example.test", null })
+        {
+            var target = new SmtpTarget("127.0.0.1", port, security!, user, user is null ? null : SmtpPassword, "homeport@example.test", "HomePort");
+            var refused = await Assert.ThrowsAsync<MailException>(() =>
+                SmtpConnection.SendAsync(target, new OutgoingMail("inbox@example.test", "Hello", "Body"), TimeProvider.System, Cancel));
+            Assert.Equal(MailFailure.UnknownSecurity, refused.Failure);
+        }
+
+        Assert.False(server.Pending());
+        var json = System.Text.Json.JsonSerializer.Serialize(new { host = "127.0.0.1", port, security, username = "mailer@example.test", fromAddress = "homeport@example.test" });
+        Assert.False(HomePort.Web.Backups.SettingsCheck.CanBeRead(MailSettings.Section, json));
+    }
+
     [Fact]
     public async Task The_mail_password_is_write_only_and_never_sent_unencrypted()
     {

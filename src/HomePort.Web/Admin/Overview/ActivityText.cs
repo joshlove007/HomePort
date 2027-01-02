@@ -53,6 +53,7 @@ internal static partial class ActivityText
         ["oidc.link-start"] = "confirmed linking a single sign-on account to an admin",
         ["stepup.update"] = "changed how sensitive actions are confirmed",
         ["stepup.weaken"] = "loosened how sensitive actions are confirmed",
+        ["settings.repair"] = "saved settings again that couldn't be read",
         ["stepup.confirm"] = "confirmed it was them with single sign-on",
         ["https.update"] = "changed HomePort's own https",
         ["https.reset"] = "turned HomePort's own https off",

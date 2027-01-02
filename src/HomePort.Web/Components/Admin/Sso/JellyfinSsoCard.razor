@@ -25,6 +25,11 @@
     {
         <MudProgressLinear Indeterminate="true" />
     }
+    else if (_settings.Damaged)
+    {
+        <SetUpAgain TSettings="JellyfinSsoSettings" Name="Jellyfin sign-on" Section="@JellyfinSsoSettings.Section" Settings="_settings"
+                    Why="@SsoAdmin.Why" Done="OnSetUpAgainAsync" />
+    }
     else
     {
         @if (!_isAdmin)
@@ -154,10 +159,17 @@
         await using var scope = Scopes.CreateAsyncScope();
         _settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section);
         _apiKey = await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(JellyfinSsoSettings.ApiKeySecret) ? SecretStore.Masked : string.Empty;
-        _status = !_settings.Enabled ? AdminStatus.Off
+        _status = _settings.Damaged ? AdminStatus.NeedsSetup
+            : !_settings.Enabled ? AdminStatus.Off
             : string.IsNullOrWhiteSpace(_settings.Url) || string.IsNullOrWhiteSpace(Options.CookieDomain) ? AdminStatus.NeedsSetup
             : AdminStatus.Ok;
         _saved.Take(Snapshot);
+    }
+
+    private async Task OnSetUpAgainAsync()
+    {
+        await SsoAdmin.ReloadGateAsync(Scopes);
+        await LoadAsync();
     }
 
     /// <param name="confirmation">Shared by the cards the page saves together.</param>

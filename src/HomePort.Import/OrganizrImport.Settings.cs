@@ -94,6 +94,14 @@ public sealed partial class OrganizrImport
             }
         }
 
+        foreach (var row in await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Json }).ToListAsync(cancellationToken))
+        {
+            if (!canRead(row.Name, row.Json))
+            {
+                run.Unreadable.Add(row.Name);
+            }
+        }
+
         MapLdapBackend(run, sections["ldap"]);
         MapSelfService(run, sections);
         if (SettingsMap.MapRTorrentEndpoint(sections["homepage.rtorrent"]) is { } rtorrentNote)
@@ -102,6 +110,7 @@ public sealed partial class OrganizrImport
         }
         await MapMailAsync(run, sections, cancellationToken);
         await KeepSignInMethodsAsync(run, sections, cancellationToken);
+        LeaveUnreadable(run, sections);
         WarnAboutWeakSettings(run, sections);
         ReportIgnoredSettings(run);
 
@@ -122,6 +131,43 @@ public sealed partial class OrganizrImport
             {
                 count.Updated++;
             }
+        }
+    }
+
+    /// <summary>
+    /// Settings HomePort can't read stay exactly as they're stored, and so do their secrets: written over, what an Admin had made
+    /// stricter than Organizr would be gone.
+    /// </summary>
+    private static void LeaveUnreadable(Run run, Dictionary<string, JsonObject> sections)
+    {
+        foreach (var name in run.Unreadable.Where(sections.ContainsKey).Order(StringComparer.Ordinal).ToList())
+        {
+            sections.Remove(name);
+            run.HeldSecrets.UnionWith(SettingsMap.Secrets.Select(rule => rule.Name).Where(secret => SettingsMap.SectionOfSecret(secret) == name));
+            WarnUnreadable(run, name);
+            // Nobody knows which directory it is, so nobody the import brings over is linked to it.
+            run.KeptOtherDirectory |= name == SettingsMap.LdapSection;
+        }
+    }
+
+    private static void WarnUnreadable(Run run, string section)
+    {
+        if (run.UnreadableNamed.Add(section))
+        {
+            run.Report.Warn($"{section}: not imported. HomePort can't read the settings saved for it, so they stay as they are. Repair them on their page or restore a backup, and import again.");
+        }
+    }
+
+    /// <summary>The settings HomePort can't read that nothing above has named: the import has nothing for them, and leaves them too.</summary>
+    private static void ReportUnreadable(Run run)
+    {
+        foreach (var name in run.Unreadable.Where(run.UnreadableNamed.Add).Order(StringComparer.Ordinal).ToList())
+        {
+            run.Report.Warn(name switch
+            {
+                DockSection => $"{name}: HomePort can't read which tabs are docked, so this stays as it is and no tab that was already there was changed. Repair it or restore a backup, and import again.",
+                _ => $"{name}: HomePort can't read what's saved there. The import changes nothing there, so it stays as it is. Repair it on its page or restore a backup.",
+            });
         }
     }
 
@@ -171,13 +217,12 @@ public sealed partial class OrganizrImport
             }
         }
 
-        var signin = sections["signin"];
-        if (signin["rememberMeDays"]!.GetValue<int>() > 30)
+        if (sections.TryGetValue("signin", out var signin) && signin["rememberMeDays"]!.GetValue<int>() > 30)
         {
             run.Report.Warn($"signin: \"remember me\" keeps people signed in for {signin["rememberMeDays"]} days; HomePort suggests 30 at most.");
         }
 
-        if (signin["maxLoginAttempts"]!.GetValue<int>() is <= 0 or > 10)
+        if (signin is not null && signin["maxLoginAttempts"]!.GetValue<int>() is <= 0 or > 10)
         {
             run.Report.Warn($"signin: {signin["maxLoginAttempts"]} failed sign-ins are allowed before a lockout; HomePort suggests 5.");
         }
@@ -276,17 +321,7 @@ public sealed partial class OrganizrImport
         }
     }
 
-    private static JsonObject ParseObject(string json)
-    {
-        try
-        {
-            return JsonNode.Parse(json) as JsonObject ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
+    private static JsonObject ParseObject(string json) => SettingsJson.ParseObject(json) ?? [];
 
     private async Task ImportSecretsAsync(Run run, CancellationToken cancellationToken)
     {
@@ -322,6 +357,13 @@ public sealed partial class OrganizrImport
     /// <summary>Keeps every config key the importer didn't use; secrets among them go to the secret store, never into settings.</summary>
     private async Task ImportUnmappedAsync(Run run, CancellationToken cancellationToken)
     {
+        if (run.Unreadable.Contains(UnmappedSection))
+        {
+            // Its secrets too: what they belong to is in there.
+            WarnUnreadable(run, UnmappedSection);
+            return;
+        }
+
         var bag = new JsonObject();
         var stored = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (key, value) in run.Config.Values)

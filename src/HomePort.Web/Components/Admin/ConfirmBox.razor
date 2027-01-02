@@ -37,7 +37,8 @@
                         <MudLink Href="@OidcConfirm.SignInsPage[1..]" Target="_blank">Account › Security</MudLink>@(offer.Password ? "." : ", then enter its code here.")
                     </MudText>
                 }
-                @foreach (var other in offer.NotNow)
+                @* Signing out is no advice while they may not get back in, and there's another way here. *@
+                @foreach (var other in offer.NotNow.Where(other => !offer.StaySignedIn || other is { Setting: false, Changed: false }))
                 {
                     <MudText Typo="Typo.body2">@SignInProof.Words(other)</MudText>
                 }

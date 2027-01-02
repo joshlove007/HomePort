@@ -116,6 +116,14 @@ public sealed partial class SigninLookTests
             await SigninSettingsPage.RemoveBackgroundAsync(db, await CallerAsync(db, coAdmin), TimeProvider.System, background, Cancel)));
         Assert.NotNull(await StoredFileAsync(factory));
 
+        // Nor does anybody else repair its settings.
+        const string Broken = """{"file":7}""";
+        await factory.UpdateAsync(db => db.Settings.Where(s => s.Name == SigninBackgroundSettings.Section).ExecuteUpdateAsync(s => s.SetProperty(x => x.Json, Broken), Cancel));
+        Assert.Equal("Only admins can do that.", await UploadAsync(factory, coAdmin, TestImages.Png));
+        Assert.Equal("Only admins can do that.", await WithScopeAsync(factory, async (db, background) =>
+            await SigninSettingsPage.SaveBackgroundDimAsync(db, await CallerAsync(db, coAdmin), TimeProvider.System, background, 50, Cancel)));
+        Assert.Equal(Broken, await WithScopeAsync(factory, (db, _) => db.Settings.Where(s => s.Name == SigninBackgroundSettings.Section).Select(s => s.Json).SingleAsync(Cancel)));
+
         // Demoted since the page opened: refused too.
         await factory.UpdateAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Cancel));
         Assert.Equal("Only admins can do that.", await UploadAsync(factory, admin, TestImages.Png));

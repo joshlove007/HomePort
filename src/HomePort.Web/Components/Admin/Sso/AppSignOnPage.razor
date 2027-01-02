@@ -20,7 +20,7 @@
             <SeerrSsoCard @ref="_seerr" DirtyChanged="StateHasChanged" />
         </div>
 
-        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="Dirty" Repair="@(_plex?.NeedsRepair == true)" RepairNote="@_plex?.RepairNote" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 
@@ -38,7 +38,7 @@
         _busy = true;
         try
         {
-            if (_plex?.IsDirty == true)
+            if (_plex?.IsDirty == true || _plex?.NeedsRepair == true)
             {
                 await _plex.SaveAsync();
             }
@@ -56,7 +56,7 @@
                 }
 
                 return confirmation.Asked is null;
-            }, "These settings decide where people's passwords are sent when they sign in.");
+            }, HomePort.Web.Sso.SsoAdmin.Why);
             if (!confirmed)
             {
                 Snackbar.Add(ConfirmBox.Cancelled, Severity.Error);

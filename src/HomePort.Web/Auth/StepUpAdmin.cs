@@ -25,19 +25,21 @@ internal static class StepUpAdmin
         }
 
         var current = await StepUp.SettingsAsync(call.Services, cancellationToken);
-        if (current.Same(next))
+        if (!current.Damaged && current.Same(next))
         {
             return null;
         }
 
         // Asks whatever the settings say, also while nothing else does.
-        var weaker = current.IsWeakenedBy(next);
+        // What can't be read may have asked for more.
+        var weaker = current.Damaged || current.IsWeakenedBy(next);
         if (weaker && await SignInProof.RequireToWeakenAsync(call, code, cancellationToken) is { } refused)
         {
             return refused;
         }
 
-        await call.Services.GetRequiredService<SettingsStore>().SaveAsync(StepUpSettings.Section, next.Copy(), cancellationToken);
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, StepUpSettings.Section, current);
+        await call.Services.GetRequiredService<SettingsStore>().SaveWholeAsync(StepUpSettings.Section, next.Copy(), cancellationToken);
         AdminAudit.Add(call, weaker ? WeakenAction : UpdateAction, Words(next));
         await call.Db.SaveChangesAsync(cancellationToken);
         return null;

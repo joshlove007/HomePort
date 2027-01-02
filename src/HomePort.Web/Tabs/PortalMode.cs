@@ -28,6 +28,12 @@ internal static class PortalMode
     /// <summary>Saves <paramref name="mode"/> (one <see cref="Parse"/> accepted), keeping the rest of the section as stored.</summary>
     public static async Task SaveAsync(SettingsStore settings, string mode, CancellationToken cancellationToken)
     {
+        // The mode may be just what can't be read, and its page repairs the whole section.
+        if ((await settings.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken)).Damaged)
+        {
+            throw new DamagedSettingsException("The stored portal settings can't be read.");
+        }
+
         var stored = await settings.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         stored["mode"] = mode;
         await settings.SaveAsync(PortalSettings.Section, stored, cancellationToken);
