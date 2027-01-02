@@ -443,7 +443,7 @@ else could tell the app's host who you are. A browser without the app's own cook
    the app's host.
 2. HomePort (signing the person in first if needed) issues a code that is good once, for 60 seconds, for this app,
    this session and that state, and redirects to `/.homeport/handshake?code=..&rd=<path>` on the app's host,
-   always on HomePort's scheme and that scheme's default port (443 for https; 80 only when HomePort itself is http).
+   always on the scheme and port of HomePort's public URL.
 3. The gate redeems the code (only one request can), checks the state cookie, sets the host cookie (`HttpOnly`,
    `Secure`, `SameSite=Lax`, this host only, at most 8 hours and never past the session) and returns to the page.
 
@@ -453,10 +453,10 @@ subdomain can't plant one, and a cookie under the plain name is ignored. The gat
 (case-sensitive, so a planted `__HOST-homeport_gate` doesn't count), and treats two cookies whose names differ only in
 case as no cookie at all. Only an http public URL uses the plain names.
 
-**Host-only cookie apps must be reachable on the default port.** The code always goes back to
-`https://<app host>/` (no port), whatever port the browser used or a link names, so no other service on the same host
+**Host-only cookie apps must be reachable on HomePort's public port.** The code always goes back to the app's host on
+the port `HomePort__PublicUrl` names (none for 443, `:8443` when it says so), whatever port the browser used or a link names, so no other service on the same host
 can receive it (cookies aren't port-scoped). Behind the reverse proxy, the usual setup, that is already the case;
-Admin > Gate warns if such an app's host names a port.
+Admin > Gate warns if such an app's host names a port. With HomePort on another port, [gated docking](https://github.com/joshlove007/OwnWaters-Dock) doesn't work: it's only for the default port.
 
 **Apps on another site open in their own window.** The handshake cookies are `SameSite=Lax`, which browsers don't send
 inside a frame whose page is on another site. So a host-only cookie app on another registrable domain than HomePort
@@ -503,7 +503,7 @@ host, so behind the gate Jellyfin's host gets that cookie through a round trip l
    they aren't sent anywhere until the next sign-in. Anyone else (not signed in, or their sign-in didn't reach
    Jellyfin) goes back without a code, and a copy an earlier round trip set is deleted. HomePort never asks anyone to
    sign in here.
-3. Back on Jellyfin's host, `/.homeport/jellyfin?code=..&rd=<path>` (always on HomePort's scheme and default port)
+3. Back on Jellyfin's host, `/.homeport/jellyfin?code=..&rd=<path>` (always on the scheme and port of HomePort's public URL)
    redeems the code, checks the state cookie, sets a host-only `jellyfin_credentials` (script-readable, `SameSite=Lax`,
    `Secure` on https, ending with the session) and `__Host-homeport_jellyfin` (HttpOnly, naming the session it came
    from), and returns to the page. The plugin does the rest.
@@ -535,7 +535,7 @@ parent-domain copy is gone, so a short *Shared cookie lifetime* on the Jellyfin 
 the parent domain at no cost there ([forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)).
 Scripts on Jellyfin's own host can read the token, as they can read the one Jellyfin keeps in its own storage.
 
-Jellyfin's address must be its own host on the default port (Admin > Single sign-on > Jellyfin, the public URL), and
+Jellyfin's address must be its own host on HomePort's public port (Admin > Single sign-on > Jellyfin, the public URL), and
 that host a gated app. Saving the Jellyfin settings, on the admin page or through `PUT /api/v2/config` (`ssoJellyfin`,
 `jellyfinURL`, `jellyfinSSOURL`), reloads the gate. Sessions signed in before this version have no copy on HomePort's
 host. Where Jellyfin was reached directly they keep working through the parent-domain cookie; where it was already
@@ -754,8 +754,8 @@ Then **Save**. HomePort (only for an Admin, since it changes the gate):
   allowed is the tab's** (so the same people see the tab and get through; a tab for guests lets anyone signed in
   through), and the bar is the one chosen in the editor (it starts at the default on **Admin > Gate > App addresses**,
   the pill unless you change it). A subdomain signs people in with the [host-only cookie](#host-only-cookie) handshake,
-  since HomePort's session cookie stays on HomePort's own host; that handshake comes back on the default port, so with a
-  `HomePort__PublicUrl` that names another port (`:8443`) apps get a path instead, and a new-window tab's editor says why. A backend on this computer or a link-local address
+  since HomePort's session cookie stays on HomePort's own host; that handshake comes back on the port
+  `HomePort__PublicUrl` names, and so do the addresses (`https://jellyfin.example.com:8443/`). A backend on this computer or a link-local address
   (HomePort's own container) needs **Allow a local backend**, which the editor offers right under the message.
 - **Keeps it in step with the tab**: change the tab's group and the app's follows; switch between **New window** and
   **This window** and the app stays; choose **Inside HomePort** or **HomePort page** (or give the address back) and the

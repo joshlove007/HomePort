@@ -44,6 +44,6 @@
 
     /// <summary>What an Admin can change about a loop on <paramref name="host"/> (also the tab editor's sign-in check).</summary>
     internal static string AdminHintFor(string host, bool usesHandshake) => usesHandshake
-        ? $"{host} signs in with a quick handshake, and its cookie didn't stick. Open it in its own window rather than inside a HomePort tab on another site, and give it an address without a port number through your reverse proxy."
+        ? $"{host} signs in with a quick handshake, and its cookie didn't stick. Open it in its own window rather than inside a HomePort tab on another site, and open it on the same port as HomePort's public address."
         : $"{host} reads HomePort's shared cookie, and it didn't arrive. In the app's settings, under Advanced, turn on \"Use a cookie of this host only\" so it signs in with a quick handshake instead.";
 }

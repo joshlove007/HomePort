@@ -100,7 +100,7 @@ reads on Jellyfin's own host with `document.cookie` (Jellyfin keeps its session 
 plugin needs a script-readable value; the cookie can't be HttpOnly). Like every cookie HomePort shares, it needs
 `HomePort__CookieDomain`.
 
-- **Jellyfin behind the built-in gate** (its public address is a gated app on the default port, usually in open mode):
+- **Jellyfin behind the built-in gate** (its public address is a gated app on HomePort's public port, usually in open mode):
   HomePort's session never goes to Jellyfin's host. When a browser opens Jellyfin's web page without
   `jellyfin_credentials`, the gate makes a quick round trip to HomePort, which hands back the credentials of the
   person's sign-in (kept encrypted on HomePort's own host) as a host-only `jellyfin_credentials` on Jellyfin's host.

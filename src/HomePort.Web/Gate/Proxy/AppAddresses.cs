@@ -116,7 +116,7 @@ public sealed record AppAddressPlan
     /// <summary>Subdomain mode: another free name to offer, should this one be taken or go elsewhere on the network.</summary>
     public string? Alternative { get; init; }
 
-    /// <summary>Apps get subdomains: the wildcard for the app domain reaches HomePort (its last test) on the default port.</summary>
+    /// <summary>Apps get subdomains: the wildcard for the app domain reaches HomePort (its last test) on its public port.</summary>
     public bool Subdomains { get; init; }
 
     /// <summary>Without <see cref="Subdomains"/>: why, in words (what the wildcard test found, or HomePort's port).</summary>
@@ -177,15 +177,10 @@ internal static class AppAddresses
         var portalHost = GateSettings.NormalizeHostName(portal.HostName());
         var domain = WildcardProbe.AppDomain(settings, options.PublicUrl);
         var wildcard = settings.Wildcard is { } check && check.Domain == domain ? check : null;
-        // A subdomain signs people in through the host cookie handshake, which always comes back on the scheme's default
-        // port (GateHandshake): behind a port only HomePort's own address has, apps get a path instead.
-        var subdomains = wildcard is { Works: true } && domain is not null && portal.IsDefaultPort;
+        // On HomePort's own port, which the wildcard was tested on and the sign-in comes back to (GateHandshake.AppOrigin).
+        var subdomains = wildcard is { Works: true } && domain is not null;
         var noSubdomains = subdomains ? null
-            : wildcard is { Works: true } && !portal.IsDefaultPort
-                ? $"HomePort's address uses port {portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}, but apps on subdomains sign people in on the " +
-                  $"default port ({(portal.Scheme == "https" ? 443 : 80).ToString(System.Globalization.CultureInfo.InvariantCulture)}). Send that port to HomePort too and set " +
-                  "HomePort__PublicUrl without a port."
-                : wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.";
+            : wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.";
         var plan = new AppAddressPlan
         {
             Wanted = true,

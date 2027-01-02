@@ -697,7 +697,7 @@ internal static class GateApiEndpoints
 
         var store = new SettingsStore(call.Db, call.Time);
         var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
+        var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, call.Services.GetRequiredService<HomePortOptions>().PublicUrl, cancellationToken);
         var docked = (await Dock.DockApps.LoadAsync(store, cancellationToken)).Apps.Values
             .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.HostName()) : null)
             .ToHashSet();

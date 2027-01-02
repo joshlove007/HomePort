@@ -898,12 +898,12 @@ internal static partial class GateAdmin
     }
 
     /// <summary>
-    /// A warning when a host-only cookie app's host names a port: its handshake always returns to the default port of
-    /// HomePort's scheme (443 for https), so the app has to be reachable there. Null when nothing is wrong.
+    /// A warning when a host-only cookie app's host names a port: its handshake always returns to the port of HomePort's
+    /// public address (<see cref="GateHandshake.AppOrigin"/>), so the app has to be reachable there. Null when nothing is wrong.
     /// </summary>
     public static string? PortWarning(string? host, bool hostOnlyCookie) =>
         hostOnlyCookie && host?.Trim().Contains(':', StringComparison.Ordinal) == true
-            ? $"{host.Trim()} names a port, but host-only cookie apps are reached on the default port only (443 for https). Leave the port out and serve the app there through your reverse proxy."
+            ? $"{host.Trim()} names a port, but host-only cookie apps are reached on the port of HomePort's public address only (443 for https when it names none). Leave the port out and serve the app there through your reverse proxy."
             : null;
 
     /// <summary>

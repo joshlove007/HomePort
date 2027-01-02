@@ -1135,7 +1135,7 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
     }
 
     [Fact]
-    public async Task Subdomains_need_homeport_on_the_default_port_for_the_sign_in_handshake()
+    public async Task Subdomains_are_on_the_port_of_homeports_public_address()
     {
         await using var odd = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com:8443")] };
         await odd.UpdateAsync(async db =>
@@ -1152,20 +1152,10 @@ public sealed class AppAddressSyncTests(PortalFactoryFixture fixture) : IClassFi
             plan = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, tab, new AppAddressRequest { OwnAddress = true }, Cancel);
         }
 
-        Assert.Null(plan.Host);
-        Assert.Contains("uses port 8443", plan.Problem, StringComparison.Ordinal);
-        Assert.Contains("default port (443)", plan.Problem, StringComparison.Ordinal);
-
-        // A full-page tab still gets HomePort's own address, which needs no handshake.
-        tab.SameWindow = true;
-        await using (var scope = odd.Services.CreateAsyncScope())
-        {
-            plan = await AppAddresses.PlanAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider, tab, new AppAddressRequest(), Cancel);
-        }
-
-        Assert.Equal("/odd-port", plan.Prefix);
-        Assert.False(plan.Subdomains);
-        Assert.StartsWith("HomePort's address uses port 8443", plan.NoSubdomains, StringComparison.Ordinal);
+        Assert.Null(plan.Problem);
+        Assert.Equal("odd-port.portal.example.com", plan.Host);
+        Assert.True(plan.Subdomains);
+        Assert.Equal("https://odd-port.portal.example.com:8443/", AppAddresses.HostAddress(new Uri("https://portal.example.com:8443"), plan.Host!));
     }
 
     [Fact]

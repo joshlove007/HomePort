@@ -555,7 +555,7 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
-    public async Task The_handshake_always_returns_to_the_default_port()
+    public async Task The_handshake_always_returns_to_homeports_own_port()
     {
         var session = await SessionCookieAsync(await AddUserAsync("port", GroupLevels.User));
 

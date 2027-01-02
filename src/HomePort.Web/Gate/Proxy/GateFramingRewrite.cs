@@ -140,10 +140,11 @@ internal static class GateFramingRewrite
     }
 
     /// <summary>
-    /// Turns <c>Location: http://&lt;host&gt;[:80]/...</c> into <c>https://&lt;host&gt;/...</c>; any other location is left
-    /// alone. Only call it for https requests: an http redirect inside an https frame is blocked as mixed content.
+    /// Turns <c>Location: http://&lt;host&gt;[:80]/...</c> into <paramref name="origin"/>, the app's own https one
+    /// (<see cref="GateHandshake.AppOrigin"/>), also when it names that one's port; any other location is left alone.
+    /// Only call it for https requests: an http redirect inside an https frame is blocked as mixed content.
     /// </summary>
-    public static bool FixHttpRedirect(IHeaderDictionary headers, string host)
+    public static bool FixHttpRedirect(IHeaderDictionary headers, string host, string origin)
     {
         if (headers.Location is not [{ } location] || !location.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
         {
@@ -151,14 +152,17 @@ internal static class GateFramingRewrite
         }
 
         var rest = location["http://".Length..];
+        // An http origin is HomePort's address at home, and this request came over https all the same.
+        var app = origin.StartsWith("https://", StringComparison.Ordinal) ? origin : "https://" + host;
         var end = rest.IndexOfAny(['/', '?', '#']);
         var authority = end < 0 ? rest : rest[..end];
-        if (!authority.Equals(host, StringComparison.OrdinalIgnoreCase) && !authority.Equals(host + ":80", StringComparison.OrdinalIgnoreCase))
+        if (!authority.Equals(host, StringComparison.OrdinalIgnoreCase) && !authority.Equals(host + ":80", StringComparison.OrdinalIgnoreCase) &&
+            !authority.Equals(app["https://".Length..], StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        headers.Location = "https://" + host + (end < 0 ? "/" : rest[end..]);
+        headers.Location = app + (end < 0 ? "/" : rest[end..]);
         return true;
     }
 

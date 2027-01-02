@@ -43,10 +43,9 @@ internal static class GateDockSignin
         var rd = http.Request.Query["rd"].ToString();
         var state = http.Request.Query["state"].ToString();
         var looping = false;
-        if (CurrentUser.From(http) is { IsSignedIn: true, SessionId: { } sessionId } && IsFrameOnThisSite(http.Request) &&
-            Uri.TryCreate(SignInLinks.PortalBase(http), UriKind.Absolute, out var portal))
+        if (CurrentUser.From(http) is { IsSignedIn: true, SessionId: { } sessionId } && IsFrameOnThisSite(http.Request))
         {
-            if (await GateHandshake.CallbackUrlAsync(http, route, portal, sessionId, state, rd, null, http.RequestAborted) is { } callback)
+            if (await GateHandshake.CallbackUrlAsync(http, route, sessionId, state, rd, null, http.RequestAborted) is { } callback)
             {
                 return Results.Redirect(callback);
             }

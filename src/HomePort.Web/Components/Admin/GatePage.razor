@@ -406,7 +406,7 @@
     private string LoopTitle(GatedApp app, DateTimeOffset loopedAt) =>
         $"A signed-in browser kept being sent back to sign in ({HomePort.Web.Admin.Overview.HumanText.Ago(loopedAt.UtcDateTime, Time.GetUtcNow().UtcDateTime)}). " +
         (Config.UsesHandshake(app)
-            ? "Its handshake cookie didn't stick: open it in its own window, not in a HomePort tab on another site, at an address without a port."
+            ? "Its handshake cookie didn't stick: open it in its own window, not in a HomePort tab on another site, on the port of HomePort's public address."
             : "HomePort's shared cookie didn't arrive: turn on \"Use a cookie of this host only\" under Advanced.");
 
     private (AdminStatus Status, string? Detail)? GateStatus(GatedApp app)

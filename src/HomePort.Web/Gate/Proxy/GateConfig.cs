@@ -452,7 +452,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     {
         try
         {
-            return await Sso.Jellyfin.JellyfinHandoff.HostAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+            return await Sso.Jellyfin.JellyfinHandoff.HostAsync(services.GetRequiredService<SettingsStore>(), options.PublicUrl, cancellationToken);
         }
         catch (System.Text.Json.JsonException)
         {

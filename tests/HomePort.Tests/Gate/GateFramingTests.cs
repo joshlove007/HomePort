@@ -225,7 +225,22 @@ public sealed class GateFramingRewriteTests
     {
         IHeaderDictionary headers = new HeaderDictionary { ["Location"] = location };
 
-        Assert.Equal(expected is not null, GateFramingRewrite.FixHttpRedirect(headers, "sonarr.example.com"));
+        Assert.Equal(expected is not null, GateFramingRewrite.FixHttpRedirect(headers, "sonarr.example.com", "https://sonarr.example.com"));
+        Assert.Equal(expected ?? location, headers.Location.ToString());
+    }
+
+    [Theory]
+    [InlineData("http://sonarr.example.com/login?x", "https://sonarr.example.com:8443/login?x")]
+    [InlineData("http://sonarr.example.com:80", "https://sonarr.example.com:8443/")]
+    [InlineData("http://sonarr.example.com:8443/", "https://sonarr.example.com:8443/")]
+    [InlineData("http://sonarr.example.com:8989/", null)]
+    [InlineData("http://sonarr.example.com:84430/", null)]
+    [InlineData("http://sonarr.example.com:9999@evil.example/", null)]
+    public void They_get_the_port_of_homeports_public_address(string location, string? expected)
+    {
+        IHeaderDictionary headers = new HeaderDictionary { ["Location"] = location };
+
+        Assert.Equal(expected is not null, GateFramingRewrite.FixHttpRedirect(headers, "sonarr.example.com", "https://sonarr.example.com:8443"));
         Assert.Equal(expected ?? location, headers.Location.ToString());
     }
 

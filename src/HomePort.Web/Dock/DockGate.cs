@@ -107,6 +107,11 @@ internal static class DockGate
         {
             problem = "Gated docking needs HomePort and the app on the same site, both over https, at exactly the gate host on the default port.";
         }
+        else if (active && !host.IsDefaultPort)
+        {
+            // Apps behind the gate sign in on HomePort's own port (GateHandshake.AppOrigin), and a gated dock has none.
+            problem = $"Gated docking needs HomePort's public address on the default port too; it names port {host.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}.";
+        }
         else if (active && found is not null)
         {
             // Every setting that's in the way, so "Fix it" says and changes them in one go.
