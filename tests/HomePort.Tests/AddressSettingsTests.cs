@@ -11,6 +11,7 @@ using HomePort.Web.Https;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace HomePort.Tests;
 
@@ -570,6 +571,119 @@ public sealed class AddressSettingsTests : IDisposable
             await using var scope = factory.Services.CreateAsyncScope();
             return await HttpsSettings.IsOnAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), factory.Services.GetRequiredService<AddressChanges>(), Ct);
         }
+    }
+
+    // What HomePort's own https took over, in order.
+    private sealed class RecordedHttps(EdgeListeners edge) : ITriedSetting
+    {
+        public List<HttpsState> Taken { get; } = [];
+
+        public string Section => HttpsSettings.Section;
+
+        public Task ApplyAsync(string? json, CancellationToken cancellationToken)
+        {
+            Taken.Add(HttpsSettings.Parse(json)!.State);
+            return edge.ApplyAsync(json, cancellationToken);
+        }
+    }
+
+    /// <summary>What's in use all along, not only what's saved in the end: https mustn't come back for a moment either.</summary>
+    /// <param name="seen">HomePort read the rows again after the command.</param>
+    [Theory]
+    [InlineData("time", true, true)]
+    [InlineData("time", false, true)]
+    [InlineData("time", false, false)]
+    [InlineData("by hand", true, true)]
+    [InlineData("by hand", false, true)]
+    [InlineData("failing write", true, true)]
+    [InlineData("failing write", false, true)]
+    [InlineData("failing read", true, true)]
+    [InlineData("failing read", false, true)]
+    public async Task Https_stays_off_after_its_reset_however_a_waiting_change_ends(string end, bool seen, bool damaged)
+    {
+        using var factory = new HomePortFactory
+        {
+            DataFolder = _data.Path,
+            Settings = Compose,
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+        };
+        var admin = await AdminAsync(factory);
+        var changes = factory.Services.GetRequiredService<AddressChanges>();
+        var https = factory.Services.GetRequiredService<RecordedHttps>();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = HttpsSettings.Section, Json = """{"state":"On","port":5862,"address":"127.0.0.1"}""", Updated = Start.UtcDateTime });
+            await db.SaveChangesAsync(Ct);
+        });
+        await TickAsync(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => changes.TryAsync(AdminCall.ForPage(scope.ServiceProvider, admin),
+                HttpsSettings.Section, new HttpsSettings { State = HttpsState.Testing, Port = 5862, Address = "127.0.0.1" }, "https.update", "testing", "old.example.com", null, checksConnection: false, Ct), Ct));
+        }
+
+        await TickAsync(factory);
+        var id = (await RowAsync(factory)).Pending!.Id;
+        if (damaged)
+        {
+            await DamageAsync(factory, "not json");
+            await TickAsync(factory);
+        }
+
+        Assert.Equal(HttpsState.Testing, https.Taken[^1]);
+        https.Taken.Clear();
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-https"])!, factory.Services, TextReader.Null, TextWriter.Null));
+        if (seen)
+        {
+            await TickAsync(factory);
+            Assert.Equal([HttpsState.Off], https.Taken);
+        }
+
+        const string Refuse = "CREATE TRIGGER refuse BEFORE UPDATE ON Settings BEGIN SELECT RAISE(ABORT, 'no'); END";
+        if (end == "by hand")
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => AddressChanges.UndoAsync(AdminCall.ForPage(scope.ServiceProvider, admin), id, Ct), Ct));
+            await changes.RefreshAsync(Ct);
+        }
+        else
+        {
+            Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        }
+
+        if (end == "failing read")
+        {
+            await SqlAsync("ALTER TABLE Settings RENAME TO Away");
+            await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+            await SqlAsync("ALTER TABLE Away RENAME TO Settings");
+            if (!seen)
+            {
+                // Nobody could know of the reset then. It wins as soon as the row can be read, whether or not it can be written.
+                https.Taken.Clear();
+                await SqlAsync(Refuse);
+                await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+                Assert.Equal([HttpsState.Off], https.Taken);
+                await SqlAsync("DROP TRIGGER refuse");
+            }
+        }
+        else if (end == "failing write")
+        {
+            await SqlAsync(Refuse);
+            await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+            await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+            Assert.Equal([HttpsState.Off], https.Taken);
+            await SqlAsync("DROP TRIGGER refuse");
+        }
+
+        await TickAsync(factory);
+        await TickAsync(factory);
+        Assert.Equal([HttpsState.Off], https.Taken.Distinct());
+        Assert.Equal(HttpsState.Off, factory.Services.GetRequiredService<EdgeListeners>().Settings.State);
+        Assert.Null((await RowAsync(factory)).Pending);
+        Assert.Equal(HttpsState.Off, HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State);
+
+        Task SqlAsync(string sql) => factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync(sql, Ct));
     }
 
     [Fact]

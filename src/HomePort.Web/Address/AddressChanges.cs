@@ -33,6 +33,9 @@ internal sealed partial class AddressChanges(
     /// <summary>Seconds between looks at the row when nothing is waiting.</summary>
     public const int ReadEvery = 5;
 
+    // How long an undo waits for the database before it goes by what was read last.
+    private static readonly TimeSpan LookFor = TimeSpan.FromSeconds(3);
+
     private readonly SemaphoreSlim _refreshing = new(1, 1);
     private string? _appliedJson;
     private bool _loaded;
@@ -363,15 +366,12 @@ internal sealed partial class AddressChanges(
             string? json;
             AddressRowState state;
             var waiting = _pending;
-            var sections = new List<SectionBefore>();
+            List<SectionBefore> sections;
             await using (var scope = scopes.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
                 (settings, json, state) = await AddressSettings.ReadAsync(db, cancellationToken, waiting?.Known);
-                foreach (var setting in tried)
-                {
-                    sections.Add(new SectionBefore { Section = setting.Section, Json = await JsonAsync(db, setting.Section, cancellationToken) });
-                }
+                sections = await SectionsAsync(db, cancellationToken);
             }
 
             await ApplySectionsAsync(settings.Pending is { } change && (change.Id == _undone || Expired(change))
@@ -380,6 +380,12 @@ internal sealed partial class AddressChanges(
             SeeTokenTrial(settings.TokenTrialEnded);
             if (_loaded && json == _appliedJson)
             {
+                // The row of another section can have changed by itself, and then that isn't put back any more.
+                if (settings.Pending is { } same && waiting?.Change.Id == same.Id && ReferenceEquals(_pending, waiting))
+                {
+                    Wait(waiting with { Change = same });
+                }
+
                 await ReloadGateAsync();
                 return;
             }
@@ -477,11 +483,25 @@ internal sealed partial class AddressChanges(
         var pending = waiting.Change;
         if (_undone != pending.Id)
         {
+            // What the rows say now decides, and what was read last only when they can't be read.
+            var sections = pending.Sections;
+            if (await LookAsync(waiting.Known, cancellationToken) is { } look)
+            {
+                if (look.Change?.Id != pending.Id)
+                {
+                    // Kept or undone already, by the admin command for example.
+                    await RefreshAsync(cancellationToken);
+                    return;
+                }
+
+                sections = [.. look.Change.Sections, .. look.Sections.Where(section => !look.Change.Sections.Exists(before => before.Section == section.Section))];
+            }
+
             _undone = pending.Id;
             await _refreshing.WaitAsync(cancellationToken);
             try
             {
-                await ApplySectionsAsync(pending.Sections);
+                await ApplySectionsAsync(sections);
                 await ApplyAsync(new AddressSettings { Saved = pending.Previous, FormerCookieDomains = [.. options.Address.FormerCookieDomains], FormerHttp = [.. options.Address.FormerHttp] });
                 _appliedJson = null;
                 _loaded = false;
@@ -495,14 +515,65 @@ internal sealed partial class AddressChanges(
             Changed?.Invoke();
         }
 
-        await using (var scope = scopes.CreateAsyncScope())
+        try
         {
+            await using var scope = scopes.CreateAsyncScope();
             await UndoExpiredAsync(scope.ServiceProvider, pending.Id, time.GetUtcNow().UtcDateTime, cancellationToken, waiting.Known);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // It can't be written, but perhaps read: by now a row may say something else than when it was undone in memory.
+            await TryRefreshAsync(cancellationToken);
+            throw;
         }
 
         // Also puts a confirmation back that won the race for the row.
         Wait(null);
         await RefreshAsync(cancellationToken);
+    }
+
+    private async Task TryRefreshAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RefreshAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogFailed(logger, exception);
+        }
+    }
+
+    /// <summary>What the rows say now: the change that waits, if one still does, and the other sections. Null when they can't be read, or not soon.</summary>
+    private async Task<(PendingAddress? Change, List<SectionBefore> Sections)?> LookAsync(KnownTrial known, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Task.Run(ReadAsync, cancellationToken).WaitAsync(LookFor, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return null;
+        }
+
+        async Task<(PendingAddress?, List<SectionBefore>)> ReadAsync()
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var settings = (await AddressSettings.ReadAsync(db, cancellationToken, known)).Settings;
+            return (settings.Pending, await SectionsAsync(db, cancellationToken));
+        }
+    }
+
+    private async Task<List<SectionBefore>> SectionsAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var sections = new List<SectionBefore>();
+        foreach (var setting in tried)
+        {
+            sections.Add(new SectionBefore { Section = setting.Section, Json = await JsonAsync(db, setting.Section, cancellationToken) });
+        }
+
+        return sections;
     }
 
     /// <summary>Writes down that the change <paramref name="id"/> ran out of time, unless it's gone already.</summary>
