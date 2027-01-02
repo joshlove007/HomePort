@@ -185,16 +185,32 @@ public sealed class SecondStepNotNowTests : IDisposable
 
         // Each was asked once, by the first look only.
         Assert.Equal(3, _test.Idp.DiscoveryRequests);
-        Assert.Equal(3, NotedAsSilent());
+        AssertSilent(3);
 
-        // A save asks again at once. Here every section is saved again with it. All three are asked before any of them answers:
-        // one after the other, the first would be noted as silent again.
+        // A save asks again at once. Here every section is saved again with it. None of them answers before all three are asked.
         _test.Idp.DiscoveryHangs = false;
         _test.Idp.AnswerDiscoveryTogether(3);
         await SaveAsync("generic", p => p.DiscoveryUrl = "https://generic.example.com/.well-known/openid-configuration", DateTime.UtcNow.AddMinutes(-30));
         await OffersAsync(user, session);
+        AssertAskedTogether();
         Assert.Equal(6, _test.Idp.DiscoveryRequests);
-        Assert.Equal(3, NotedAsSilent());
+        AssertSilent(3);
+    }
+
+    // One after the other, the last one waits for the limit of each before it. Together they're milliseconds apart, also on a
+    // busy machine. The half second is for a timer that's a little early.
+    private void AssertAskedTogether()
+    {
+        var apart = _test.Idp.DiscoveryApart;
+        Assert.True(apart is not null, $"The providers weren't all asked: the fake provider got {_test.Idp.DiscoveryRequests} requests for a discovery document in this test.");
+        Assert.True(apart < StepUp.AskLimit - TimeSpan.FromSeconds(0.5),
+            $"The providers were asked one after the other: the last one {apart.Value.TotalSeconds:0.0} s after the first, and the limit for all of them together is {StepUp.AskLimit.TotalSeconds:0} s.");
+    }
+
+    private void AssertSilent(int expected)
+    {
+        var silent = NotedAsSilent();
+        Assert.True(silent == expected, $"{silent} times a provider was noted as not having answered in time, and it should be {expected}.");
     }
 
     // How many providers the cache has as not having answered in time.
@@ -302,11 +318,12 @@ public sealed class SecondStepNotNowTests : IDisposable
         await using var scope = _test.App.Services.CreateAsyncScope();
         var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
 
-        // Neither answers before both are asked: with a wait for each, the first would be noted as silent.
+        // Neither answers before both are asked.
         _test.Idp.AnswerDiscoveryTogether(2);
         await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        AssertAskedTogether();
         Assert.Equal(2, _test.Idp.DiscoveryRequests);
-        Assert.Equal(0, NotedAsSilent());
+        AssertSilent(0);
 
         // Now that they answer, the one without a second step still isn't one.
         foreach (var provider in providers)
