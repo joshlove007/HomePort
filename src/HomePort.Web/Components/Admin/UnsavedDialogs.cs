@@ -16,6 +16,21 @@ internal interface IUnsavedEdits
 }
 
 /// <summary>
+/// The parameters of an editor, with the id of what it edits (null for a new one). Two people or bookmarks can have the same
+/// title, and a name can change, so the id is what tells <see cref="UnsavedDialogs"/> whether it's the same one again.
+/// </summary>
+internal sealed class EditorParameters<T>(int? about) : DialogParameters<T>, IEditorParameters
+    where T : IComponent, IUnsavedEdits
+{
+    public int? About => about;
+}
+
+internal interface IEditorParameters
+{
+    int? About { get; }
+}
+
+/// <summary>
 /// MudBlazor's dialogs, except that Escape, the X, Cancel or a click beside a dialog with unsaved edits
 /// (<see cref="IUnsavedEdits"/>) first asks whether to discard them, like <see cref="UnsavedChangesBar"/> does for a page.
 /// And only one of each kind is open at a time: a double-click or a held Enter gets here again before the first one covers
@@ -24,11 +39,14 @@ internal interface IUnsavedEdits
 internal sealed class UnsavedDialogs(NavigationManager navigation) : DialogService, IDialogService
 {
     private readonly List<Reference> _open = [];
-    private (Type Kind, string? Title)? _opening;
+    private Asked? _opening;
+
+    /// <summary>What a dialog is about: an editor's item, or the question's words.</summary>
+    private sealed record Asked(Type Kind, object? About);
 
     public override IDialogReference CreateReference()
     {
-        var reference = new Reference(this, navigation, _opening?.Kind, _opening?.Title);
+        var reference = new Reference(this, navigation, _opening);
         if (_opening is not null)
         {
             _open.Add(reference);
@@ -40,69 +58,110 @@ internal sealed class UnsavedDialogs(NavigationManager navigation) : DialogServi
     // MudBlazor's own can't be overridden, so the ways HomePort opens dialogs are its interface's again. Its other overloads
     // don't come past here.
     Task<IDialogReference> IDialogService.ShowAsync<TComponent>(string? title, DialogParameters parameters, DialogOptions? options) =>
-        InsteadOf(typeof(TComponent), title) is { } instead
-            ? Task.FromResult<IDialogReference>(instead)
-            : OpenAsync(typeof(TComponent), title, () => base.ShowAsync<TComponent>(title, parameters, options));
+        ShowOnceAsync(
+            new Asked(typeof(TComponent), parameters is IEditorParameters editor ? editor.About
+                : typeof(TComponent) == typeof(MudMessageBox) ? (title, parameters.TryGet<string>(nameof(MudMessageBox.Message))) : title),
+            () => base.ShowAsync<TComponent>(title, parameters, options));
 
-    Task<bool?> IDialogService.ShowMessageBoxAsync(string? title, string message, string yesText, string? noText, string? cancelText, DialogOptions? options) =>
-        InsteadOf(typeof(MudMessageBox), title) is not null
-            ? Task.FromResult<bool?>(null)
-            : OpenAsync(typeof(MudMessageBox), title, () => base.ShowMessageBoxAsync(title, message, yesText, noText, cancelText, options));
-
-    private T OpenAsync<T>(Type kind, string? title, Func<T> show)
+    async Task<bool?> IDialogService.ShowMessageBoxAsync(string? title, string message, string yesText, string? noText, string? cancelText, DialogOptions? options)
     {
-        _opening = (kind, title);
+        var parameters = new DialogParameters<MudMessageBox>
+        {
+            { box => box.Title, title },
+            { box => box.Message, message },
+            { box => box.YesText, yesText },
+            { box => box.NoText, noText },
+            { box => box.CancelText, cancelText },
+        };
+        var box = await ((IDialogService)this).ShowAsync<MudMessageBox>(title, parameters, options);
+        return await box.Result is { Canceled: false, Data: bool yes } ? yes : null;
+    }
+
+    private async Task<IDialogReference> ShowOnceAsync(Asked asked, Func<Task<IDialogReference>> show)
+    {
+        if (InsteadOf(asked) is { } instead)
+        {
+            return instead;
+        }
+
+        Task<IDialogReference> showing;
+        Reference? opened;
+        _opening = asked;
+        var before = _open.Count;
         try
         {
-            return show();
+            showing = show();
         }
         finally
         {
             _opening = null;
+            opened = _open.Count > before ? _open[^1] : null;
+        }
+
+        try
+        {
+            return await showing;
+        }
+        catch when (opened is not null)
+        {
+            // Nothing is on screen, so it mustn't keep the next one from opening.
+            _open.Remove(opened);
+            throw;
         }
     }
 
     /// <summary>
-    /// What to answer with when a dialog of this kind is open on this page, or null to open the new one. The same one again
-    /// counts as cancelled, and so does a question over another one. An editor without edits makes way for the one that was
-    /// picked last, like SHIP's window.
+    /// What to answer with when a dialog of this kind is open on this page, or null to open the new one. An editor without
+    /// edits makes way for another one of its kind, like SHIP's window. Otherwise the one that's open stays, and the new one
+    /// counts as cancelled: whoever asked goes on after a yes, so one yes for two would delete, restart or install twice.
+    /// Only where that does no harm do both get the same answer.
     /// </summary>
-    private Reference? InsteadOf(Type kind, string? title)
+    private Reference? InsteadOf(Asked asked)
     {
         _open.RemoveAll(dialog => !dialog.IsOpen);
         // A message box is for any question, so only the same question counts there.
-        if (_open.Find(dialog => dialog.Kind == kind && (kind != typeof(MudMessageBox) || dialog.Title == title)) is not { } open)
+        if (_open.Find(dialog => dialog.Asked!.Kind == asked.Kind && (asked.Kind != typeof(MudMessageBox) || dialog.Asked == asked)) is not { } open)
         {
             return null;
         }
 
-        if (kind == typeof(ConfirmBox))
+        // "Confirm it's you": each change tries again after the answer, and asks for itself if it still has to. "Discard?": of two
+        // clicks on a link only the last still leads anywhere, and that isn't the one that opened the question.
+        if (asked.Kind == typeof(ConfirmBox) || asked.About is (DiscardTitle, _))
         {
-            // Two changes that wait for the same person: each tries again after the answer, and asks for itself if it still has to.
             return open;
         }
 
-        if (open.Title != title && open.MakesWay)
+        if (open.Asked != asked && open.MakesWay)
         {
             _open.Remove(open);
             open.Close(DialogResult.Cancel());
             return null;
         }
 
-        var ignored = new Reference(this, navigation, kind, title);
+        var ignored = new Reference(this, navigation, asked);
         ignored.Dismiss(DialogResult.Cancel());
         return ignored;
     }
 
-    private const string Title = "Discard unsaved changes?";
+    private const string DiscardTitle = "Discard unsaved changes?";
 
-    private static DialogParameters<MudMessageBox> Question() => new()
-    {
-        { box => box.Title, Title },
-        { box => box.Message, "You changed something here without saving." },
-        { box => box.YesText, "Discard" },
-        { box => box.CancelText, "Keep editing" },
-    };
+    /// <summary>Asks before unsaved changes go; true for Discard. However often it's asked while it's open, everybody gets the one answer.</summary>
+    public static async Task<bool> MayDiscardAsync(IDialogService dialogs, string message) =>
+        await dialogs.ShowMessageBoxAsync(DiscardTitle, message, yesText: "Discard", cancelText: "Keep editing") == true;
+
+    private static Task<IDialogReference> AskToDiscardAsync(IDialogService dialogs, string message) => dialogs.ShowAsync<MudMessageBox>(
+        DiscardTitle,
+        new DialogParameters<MudMessageBox>
+        {
+            { box => box.Title, DiscardTitle },
+            { box => box.Message, message },
+            { box => box.YesText, "Discard" },
+            { box => box.CancelText, "Keep editing" },
+        },
+        new DialogOptions());
+
+    private const string InDialog = "You changed something here without saving.";
 
     /// <summary>
     /// For a link inside an editor dialog, such as a docked card's "Pair again": with unsaved edits it asks, and Keep
@@ -110,29 +169,23 @@ internal sealed class UnsavedDialogs(NavigationManager navigation) : DialogServi
     /// </summary>
     public static async Task<bool> MayLeaveAsync(IDialogService dialogs, IUnsavedEdits editor, LocationChangingContext context)
     {
-        if (context.IsNavigationIntercepted && editor.HasUnsavedEdits)
+        if (context.IsNavigationIntercepted && editor.HasUnsavedEdits && !await MayDiscardAsync(dialogs, InDialog))
         {
-            var question = await dialogs.ShowAsync<MudMessageBox>(Title, Question());
-            if (await question.Result is not { Canceled: false })
-            {
-                context.PreventNavigation();
-                return false;
-            }
+            context.PreventNavigation();
+            return false;
         }
 
         return true;
     }
 
-    private sealed class Reference(UnsavedDialogs dialogs, NavigationManager navigation, Type? kind, string? title) : DialogReference(Guid.NewGuid(), dialogs)
+    private sealed class Reference(UnsavedDialogs dialogs, NavigationManager navigation, Asked? asked) : DialogReference(Guid.NewGuid(), dialogs)
     {
-        public Type? Kind => kind;
-
-        public string? Title => title;
+        public Asked? Asked => asked;
 
         // Another page has nothing under this dialog any more, whether or not it was closed.
         public bool IsOpen => !Result.IsCompleted && Path(navigation) == _page;
 
-        public bool MakesWay => typeof(IUnsavedEdits).IsAssignableFrom(kind) && Dialog is not IUnsavedEdits { HasUnsavedEdits: true };
+        public bool MakesWay => typeof(IUnsavedEdits).IsAssignableFrom(asked?.Kind) && Dialog is not IUnsavedEdits { HasUnsavedEdits: true };
 
         private readonly string _page = Path(navigation);
         private bool _discard;
@@ -169,7 +222,7 @@ internal sealed class UnsavedDialogs(NavigationManager navigation) : DialogServi
             _asking = true;
             try
             {
-                _question = await dialogs.ShowAsync<MudMessageBox>(Title, Question());
+                _question = await AskToDiscardAsync(dialogs, InDialog);
                 if (await _question.Result is { Canceled: false } && !_discard)
                 {
                     _discard = true;

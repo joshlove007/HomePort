@@ -322,7 +322,7 @@
 
     private async Task OpenCategoryAsync(BookmarkCategory? category)
     {
-        var parameters = new DialogParameters<BookmarkCategoryDialog>
+        var parameters = new EditorParameters<BookmarkCategoryDialog>(category?.Id)
         {
             { d => d.Name, category?.Name ?? string.Empty },
             { d => d.IsDefault, category?.IsDefault ?? _categories.Count == 0 },
@@ -432,7 +432,7 @@
 
     private async Task OpenBookmarkAsync(Bookmark bookmark, bool isNew)
     {
-        var parameters = new DialogParameters<BookmarkDialog>
+        var parameters = new EditorParameters<BookmarkDialog>(isNew ? null : bookmark.Id)
         {
             { d => d.Bookmark, bookmark },
             { d => d.IsNew, isNew },
