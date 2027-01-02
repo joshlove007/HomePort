@@ -266,6 +266,15 @@
   min-width: min(12rem, 100%);
 }
 
+/* Dialogs are outside the page, and a question names what it is about, which can be long. */
+.mud-dialog :is(.mud-dialog-title, .mud-dialog-content) {
+  overflow-wrap: anywhere;
+}
+
+.mud-dialog .mud-dialog-actions {
+  flex-wrap: wrap;
+}
+
 /* About 300px of room at 100%, or 600px at 200%: a table shown as cards puts each label above its value. */
 @media (max-width: 19rem) {
   #hp-admin-main .mud-table-body .mud-table-cell {

@@ -265,6 +265,7 @@
 
 .hp-overview-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
@@ -381,8 +382,10 @@
   list-style: none;
 }
 
+/* The time goes below the text when there's no room for both, as with large text on a phone. */
 .hp-activity li {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
   padding: 10px 0;
@@ -406,7 +409,7 @@
 
 .hp-activity-text {
   display: flex;
-  flex: 1;
+  flex: 1 1 min(7rem, 100% - 1.25rem - 12px);
   flex-direction: column;
   min-width: 0;
 }
@@ -425,6 +428,7 @@
 
 .hp-activity time {
   flex-shrink: 0;
+  margin-left: auto;
   color: var(--mud-palette-text-secondary);
   font-size: .8125rem;
   white-space: nowrap;
@@ -446,6 +450,13 @@
 .hp-health-row:first-child {
   border-top: 0;
   padding-top: 0;
+}
+
+/* Large text on a phone: one under the other. */
+@media (max-width: 19rem) {
+  .hp-health-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .hp-health-list dt {
@@ -519,6 +530,12 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+@media (max-width: 19rem) {
+  .hp-quicklinks {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .hp-quicklinks a {
