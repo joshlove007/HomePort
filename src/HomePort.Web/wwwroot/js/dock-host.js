@@ -387,16 +387,31 @@
     }
   });
   // An app that no longer knows HomePort has no card to keep room for. That's remembered as well, so from the next page on
-  // nothing jumps when it turns out again. Once the app says hello, the room is back.
+  // nothing jumps when it turns out again. Once the app says hello, the room is back. Per app, with the pairing it was
+  // (data-dock-paired): Profile and Security can come from different ones, and one that's paired again starts anew.
   const AWAY = 'hp-dock-away';
+  const AWAY_MAX = 8;
+  const awayApps = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(AWAY));
+      return Array.isArray(saved) ? saved.filter(app => typeof app?.origin === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
   const setAway = (pane, isAway) => {
     if (!REMEMBERED.includes(pane.dataset.dockSurface)) {
       return;
     }
     pane.toggleAttribute('data-dock-away', isAway);
+    const { dockOrigin: origin, dockPaired: paired = '' } = pane.dataset;
+    const apps = awayApps().filter(app => app.origin !== origin);
+    if (isAway) {
+      apps.unshift({ origin, paired });
+    }
     try {
-      if (isAway) {
-        localStorage.setItem(AWAY, '1');
+      if (apps.length > 0) {
+        localStorage.setItem(AWAY, JSON.stringify(apps.slice(0, AWAY_MAX)));
       } else {
         localStorage.removeItem(AWAY);
       }
@@ -404,13 +419,8 @@
       // As above.
     }
   };
-  const wasAway = pane => {
-    try {
-      return REMEMBERED.includes(pane.dataset.dockSurface) && localStorage.getItem(AWAY) !== null;
-    } catch {
-      return false;
-    }
-  };
+  const wasAway = pane => REMEMBERED.includes(pane.dataset.dockSurface) &&
+    awayApps().some(app => app.origin === pane.dataset.dockOrigin && app.paired === (pane.dataset.dockPaired ?? ''));
   const expectDrawing = (pane, wait = DRAWN_MS) => {
     const s = state(pane);
     clearTimeout(s.drawing);

@@ -9,7 +9,7 @@
    people see Meanwhile in its place. *@
 <div class="hp-dock-surface" data-dock-origin="@View.Origin" data-dock-grants="@View.Grants" data-dock-surface="@View.Name"
      data-dock-min-height="@View.MinHeight" data-dock-subject="@CheckedSubject" data-dock-subject-kind="@(CheckedSubject is null ? null : SubjectKind)" data-dock-subjects="@string.Join(' ', View.Subjects)"
-     data-tab="@View.TabName" data-tab-id="@(View.TabId == 0 ? null : View.TabId)" data-dock-back="@Back" data-state="pending">
+     data-tab="@View.TabName" data-tab-id="@(View.TabId == 0 ? null : View.TabId)" data-dock-paired="@View.Pairing" data-dock-back="@Back" data-state="pending">
     <iframe class="hp-dock-surface-frame" title="@Title" src="@View.Src" name="dock-v1" sandbox="@View.Sandbox" allow="@View.Allow"
             referrerpolicy="@View.ReferrerPolicy" style="height: @(View.MinHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))px"></iframe>
     @if (Meanwhile is not null)

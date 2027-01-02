@@ -1104,6 +1104,54 @@ test('the page keeps no room for a card whose app no longer knew HomePort last t
   assert.equal(stored.size, 0);
 });
 
+test('each app is remembered by itself, and one that is paired again starts anew', async () => {
+  const stored = new Map();
+  const OTHER = 'https://other.example.com';
+  const visitWith = (profilePairing = '1') => {
+    const profile = new FakeSurface('account.profile');
+    Object.assign(profile.dataset, { tabId: '8', dockOrigin: OTHER, dockPaired: profilePairing });
+    const security = new FakeSurface('account.security');
+    Object.assign(security.dataset, { tabId: '7', dockPaired: '5' });
+    const host = pageWith({ stored, answers: { '/api/dock/8/known': () => knownAnswer('forgotten'), '/api/dock/7/known': () => knownAnswer('known') } }, profile, security);
+    host.appear();
+    return { profile, security, host, away: () => [profile, security].map(pane => pane.attributes.has('data-dock-away')) };
+  };
+
+  const first = visitWith();
+  first.host.load(first.profile);
+  first.host.runAfter(4000);
+  await settle();
+  assert.deepEqual(first.away(), [true, false]);
+
+  // The healthy app keeps its room, and its hello leaves the other's absence.
+  const next = visitWith();
+  assert.deepEqual(next.away(), [true, false]);
+  next.host.receive(surfaceHello(), { source: next.security.frame.contentWindow });
+  assert.deepEqual(visitWith().away(), [true, false]);
+
+  // Paired again: its room is there before it says anything.
+  assert.deepEqual(visitWith('2').away(), [false, false]);
+
+  // One entry per app, and never many.
+  for (let app = 0; app < 20; app++) {
+    const surface = new FakeSurface('account.security');
+    Object.assign(surface.dataset, { tabId: '7', dockOrigin: `https://app${app}.example.com`, dockPaired: '1' });
+    const host = pageWith({ stored, answers: { '/api/dock/7/known': () => knownAnswer('forgotten') } }, surface);
+    host.appear();
+    host.load(surface);
+    host.runAfter(4000);
+    await settle();
+  }
+  assert.equal(stored.size, 1);
+  assert.equal(JSON.parse(stored.get('hp-dock-away')).length, 8);
+
+  // What can't be read counts as nothing.
+  for (const odd of ['1', 'x', 'null', '[null,1]', '{}']) {
+    stored.set('hp-dock-away', odd);
+    assert.deepEqual(visitWith().away(), [false, false]);
+  }
+});
+
 test('any other answer, and one that comes after a hello, changes nothing', async () => {
   for (const state of ['known', 'unknown']) {
     const surface = new FakeSurface('account.security');
