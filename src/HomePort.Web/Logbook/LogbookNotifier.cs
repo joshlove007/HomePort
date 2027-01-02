@@ -106,15 +106,17 @@ internal sealed partial class LogbookNotifier(
         var source = entry.Source;
         if (critical)
         {
-            if (await db.LogbookEntries.CountAsync(
-                    e => e.Source == source && e.Critical != null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since && e.Notified <= upTo,
-                    cancellationToken) >= CriticalHourlyLimit)
+            var criticalSent = await db.LogbookEntries.CountAsync(
+                e => e.Source == source && e.Critical != null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since && e.Notified <= upTo,
+                cancellationToken);
+            if (criticalSent >= CriticalHourlyLimit)
             {
                 entry.Notify = LogbookNotify.Capped;
                 return;
             }
 
-            Queue(Alert(entry, now, string.Empty), entry, now, queued);
+            entry.CountedIn = criticalSent == CriticalHourlyLimit - 1 ? entry.Id : null;
+            Queue(Alert(entry, now, Last(entry)), entry, now, queued);
             return;
         }
 
@@ -129,9 +131,10 @@ internal sealed partial class LogbookNotifier(
             return;
         }
 
-        if (await db.LogbookEntries.CountAsync(
-                e => e.Source == source && e.Critical == null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since && e.Notified <= upTo,
-                cancellationToken) >= HourlyLimit)
+        var alreadySent = await db.LogbookEntries.CountAsync(
+            e => e.Source == source && e.Critical == null && (e.Notify == LogbookNotify.Sent || e.Notify == LogbookNotify.Queued) && e.Notified > since && e.Notified <= upTo,
+            cancellationToken);
+        if (alreadySent >= HourlyLimit)
         {
             entry.Notify = LogbookNotify.Capped;
             return;
@@ -142,7 +145,8 @@ internal sealed partial class LogbookNotifier(
             .Where(e => e.Source == source && e.Critical == null &&
                         (e.Notify == LogbookNotify.Capped || (e.Notify == LogbookNotify.Held && e.Type == type && e.Subject == subject)))
             .ToListAsync(cancellationToken);
-        if (Queue(Alert(entry, now, More(entry, counted)), entry, now, queued))
+        entry.CountedIn = alreadySent == HourlyLimit - 1 ? entry.Id : null;
+        if (Queue(Alert(entry, now, More(entry, counted) + Last(entry)), entry, now, queued))
         {
             counted.ForEach(e => (e.Notify, e.CountedIn) = (LogbookNotify.Reported, entry.Id));
         }
@@ -154,6 +158,15 @@ internal sealed partial class LogbookNotifier(
         return (alike > 0 ? $" {Count(alike)} more like it were held back since the last one." : string.Empty) +
                (counted.Count > alike ? $" {Count(counted.Count - alike)} other alert(s) from it weren't sent, over the hourly limit." : string.Empty);
     }
+
+    // The alert that reaches the source's limit says what happens to the ones after it, since nothing else may come to say so.
+    // The limit looks back an hour from each alert, so there's room again within an hour, not at a set time.
+    private static string Last(LogbookEntry entry) => entry.CountedIn != entry.Id ? string.Empty
+        : entry.Critical is null
+            ? $" That's {Count(HourlyLimit)} ordinary alerts from it within an hour, the most HomePort sends. Until there's room again, within an hour at most, " +
+              "further ordinary ones are only kept in the Logbook. Critical ones are still sent."
+            : $" That's {Count(CriticalHourlyLimit)} critical alerts from it within an hour, the most HomePort sends one by one. Until there's room again, " +
+              "within an hour at most, further ones are kept in the Logbook and counted in a summary.";
 
     // Settles what was handed over in an earlier look. Anything this run didn't hand over is from before a restart, which
     // may have lost it: it's queued again, under the same id, so one the watcher's checkpoint restored isn't sent twice.
@@ -180,8 +193,8 @@ internal sealed partial class LogbookNotifier(
 
         foreach (var entry in await db.LogbookEntries.Where(e => e.Notify == LogbookNotify.Queued).ToListAsync(cancellationToken))
         {
-            var counted = await db.LogbookEntries.Where(e => e.CountedIn == entry.Id).ToListAsync(cancellationToken);
-            var finished = Finished(Alert(entry, now, More(entry, counted)));
+            var counted = await db.LogbookEntries.Where(e => e.CountedIn == entry.Id && e.Id != entry.Id).ToListAsync(cancellationToken);
+            var finished = Finished(Alert(entry, now, More(entry, counted) + Last(entry)));
             (entry.Notify, entry.Notified) = (finished == true ? LogbookNotify.Sent : entry.Notify, finished is null ? now : entry.Notified);
         }
 
