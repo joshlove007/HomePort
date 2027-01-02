@@ -37,6 +37,7 @@ internal static class HttpsAdmin
         }
 
         var store = call.Services.GetRequiredService<SettingsStore>();
+        await call.Services.GetRequiredService<AddressChanges>().SettleAsync(call.Services, call.Now, cancellationToken);
         var before = HttpsSettings.Parse((await call.Db.Settings.FindAsync([HttpsSettings.Section], cancellationToken))?.Json) ?? new HttpsSettings();
         if ((await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken)).Settings.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true)
         {

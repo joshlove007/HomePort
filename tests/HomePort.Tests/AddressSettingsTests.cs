@@ -587,6 +587,9 @@ public sealed class AddressSettingsTests : IDisposable
         }
     }
 
+    public static MatrixTheoryData<string, string, string> NextChanges => new(
+        ["reset-address", "repaired"], ["address", "https", "address elsewhere", "https elsewhere"], ["kept", "time"]);
+
     private static readonly string[] ResetOrders =
         ["DTRTE", "DTRE", "DRTE", "DRE", "TRDTE", "RDTE", "RTDTE", "DTER", "DTFRTE", "DTRTFETTWT", "DRTFETTWT", "DRFETTWT", "DTFETRTWT", "DTFEWRT", "DTRTTE", "RTE", "RE", "ER"];
 
@@ -701,6 +704,77 @@ public sealed class AddressSettingsTests : IDisposable
         }
 
         Assert.Empty(wrong);
+    }
+
+    /// <summary>
+    /// The row of a waiting https change is damaged, and made whole again by the command or from outside. Before HomePort looks,
+    /// the next change starts: in this process, or in another one on the same data that knows nothing of the first.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NextChanges))]
+    public async Task The_next_change_doesnt_take_over_what_nobody_kept_of_the_last(string repair, string next, string end)
+    {
+        HomePortFactory Create() => new()
+        {
+            DataFolder = _data.Path,
+            Settings = Compose,
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+        };
+        async Task<AdminError?> TryHttpsAsync(HomePortFactory at, CurrentUser by, HttpsState state)
+        {
+            await using var scope = at.Services.CreateAsyncScope();
+            var error = await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => at.Services.GetRequiredService<AddressChanges>().TryAsync(
+                AdminCall.ForPage(scope.ServiceProvider, by), HttpsSettings.Section, new HttpsSettings { State = state, Port = 5862 }, "https.update", "try", "old.example.com", null, checksConnection: false, Ct), Ct);
+            await at.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+            return error;
+        }
+
+        using var factory = Create();
+        var admin = await AdminAsync(factory);
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = HttpsState.On, Port = 5862 }, Ct));
+        await TickAsync(factory);
+        Assert.Null(await TryHttpsAsync(factory, admin, HttpsState.Off));
+        await DamageAsync(factory, "not json");
+        await TickAsync(factory);
+        if (repair == "reset-address")
+        {
+            Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse([repair])!, factory.Services, TextReader.Null, TextWriter.Null));
+        }
+        else
+        {
+            await DamageAsync(factory, """{"saved":{"frameAncestors":["https://dash.example.com"]}}""");
+        }
+
+        using var other = next.EndsWith("elsewhere", StringComparison.Ordinal) ? Create() : null;
+        var at = other ?? factory;
+        var by = other is null ? admin : await AdminAsync(other);
+        Confirmed.Again(at.Services, by);
+        Assert.Null(next.StartsWith("https", StringComparison.Ordinal) ? await TryHttpsAsync(at, by, HttpsState.Testing)
+            : (await SaveAsync(at, by, Set(new AddressValues { FrameAncestors = ["https://next.example.com"] }))).Error);
+        await TickAsync(factory);
+
+        var id = (await RowAsync(factory)).Pending?.Id;
+        Assert.NotNull(id);
+        var https = factory.Services.GetRequiredService<EdgeListeners>();
+        Assert.Equal(next.StartsWith("https", StringComparison.Ordinal) ? HttpsState.Testing : HttpsState.On, https.Settings.State);
+        if (end == "kept")
+        {
+            Confirmed.Again(factory.Services, admin);
+            Assert.Null(await ConfirmAsync(factory, admin, id));
+        }
+        else
+        {
+            Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        }
+
+        await TickAsync(factory);
+        await TickAsync(factory);
+
+        var expected = end == "kept" && next.StartsWith("https", StringComparison.Ordinal) ? HttpsState.Testing : HttpsState.On;
+        var saved = HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State;
+        Assert.Equal((expected, expected), (https.Settings.State, saved));
+        Assert.Null((await RowAsync(factory)).Pending);
     }
 
     /// <summary>Both commands write even then, and that shows nowhere: not in the audit log, and not in a change that waits.</summary>

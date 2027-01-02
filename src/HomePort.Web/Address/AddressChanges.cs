@@ -49,7 +49,7 @@ internal sealed partial class AddressChanges(
     private bool _gateOwed;
     // Sections of a change that ended without being kept or undone, a damaged row that the admin command reset for example, and
     // what the change wrote. They're back in use, and TickAsync writes that down.
-    private List<(SectionBefore Before, string? Wrote)> _left = [];
+    private volatile List<(SectionBefore Before, string? Wrote)> _left = [];
     // What each ITriedSetting has taken over.
     private readonly Dictionary<string, string?> _sections = new(StringComparer.Ordinal);
 
@@ -80,6 +80,7 @@ internal sealed partial class AddressChanges(
     public async Task<(AdminError? Error, AddressCheck? Check)> SaveAsync(
         AdminCall call, AddressEdit edit, string? requestHost, string? code, CancellationToken cancellationToken)
     {
+        await SettleAsync(call.Services, call.Now, cancellationToken);
         var settings = (await ReadAsync(call.Db, cancellationToken)).Settings;
         if (CannotStart(call, settings, edit.Replaces) is { } refused)
         {
@@ -188,6 +189,7 @@ internal sealed partial class AddressChanges(
             throw new ArgumentException($"No {nameof(ITriedSetting)} is registered for {section}.", nameof(section));
         }
 
+        await SettleAsync(call.Services, call.Now, cancellationToken);
         var settings = (await ReadAsync(call.Db, cancellationToken)).Settings;
         if (CannotStart(call, settings, replaces: null) is { } refused)
         {
@@ -380,19 +382,15 @@ internal sealed partial class AddressChanges(
                 sections = await SectionsAsync(db, cancellationToken);
             }
 
-            if (settings.Pending is not null)
+            // Only what still holds what the change wrote. Where another change took over from there, it goes back to before both.
+            var covered = settings.Pending?.Sections ?? [];
+            _left = [.. Left(settings).Where(left => (covered.Find(before => before.Section == left.Before.Section) ?? sections.Find(now => now.Section == left.Before.Section))?.Json == left.Wrote)];
+            foreach (var before in covered)
             {
-                _left = [];
-            }
-            else if (waiting is not null)
-            {
-                _left = settings.Kept.Contains(waiting.Change.Id) ? []
-                    : [.. waiting.Change.Sections.Where(before => waiting.Known.Tried.ContainsKey(before.Section)).Select(before => (before, waiting.Known.Tried[before.Section]))];
+                before.Json = _left.Find(left => left.Before.Section == before.Section) is { Before: { } first } ? first.Json : before.Json;
             }
 
-            // Only what still holds what the change wrote.
-            _left = [.. _left.Where(left => left.Before.Json != left.Wrote && sections.Exists(now => now.Section == left.Before.Section && now.Json == left.Wrote))];
-            sections = [.. sections.Select(now => _left.Find(left => left.Before.Section == now.Section).Before ?? now)];
+            sections = [.. sections.Select(now => covered.Exists(before => before.Section == now.Section) ? now : _left.Find(left => left.Before.Section == now.Section).Before ?? now)];
 
             await ApplySectionsAsync(settings.Pending is { } change && (change.Id == _undone || Expired(change))
                 ? [.. change.Sections, .. sections.Where(section => !change.Sections.Exists(before => before.Section == section.Section))]
@@ -473,38 +471,77 @@ internal sealed partial class AddressChanges(
 
     private async Task PutBackLeftAsync(CancellationToken cancellationToken)
     {
-        var all = _left;
         await using (var scope = scopes.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             await AdminWrite.RunUpkeepAsync(db, async () =>
             {
-                if ((await AddressSettings.ReadAsync(db, cancellationToken)).Settings.Pending is not null)
-                {
-                    return null;
-                }
-
-                var back = false;
-                foreach (var (before, wrote) in all)
-                {
-                    if (await JsonAsync(db, before.Section, cancellationToken) == wrote)
-                    {
-                        await AddressSettings.PutBackAsync(db, before, time.GetUtcNow().UtcDateTime, cancellationToken);
-                        back = true;
-                    }
-                }
-
-                if (back)
-                {
-                    db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, Action = UndoAction, Detail = "Nobody kept the settings that were being tried, so they were undone" });
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-
+                await SettleAsync(scope.ServiceProvider, time.GetUtcNow().UtcDateTime, cancellationToken);
                 return null;
             }, cancellationToken);
         }
 
         await RefreshAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// What a change that's over left behind in other sections, going by <paramref name="settings"/>, the address row as it is now:
+    /// it ended without being kept, and nobody put these back as far as this process knows.
+    /// </summary>
+    private IEnumerable<(SectionBefore Before, string? Wrote)> Left(AddressSettings settings)
+    {
+        var left = _left;
+        if (_pending is { } waiting && settings.Pending?.Id != waiting.Change.Id)
+        {
+            // Kept, it decides for the sections it covered, whatever an earlier one left there.
+            left = settings.Kept.Contains(waiting.Change.Id) ? [.. left.Where(one => !waiting.Change.Sections.Exists(before => before.Section == one.Before.Section))]
+                : [.. left, .. waiting.Change.Sections.Where(before => waiting.Known.Tried.ContainsKey(before.Section)).Select(before => (before, waiting.Known.Tried[before.Section]))];
+        }
+
+        return left.Where(one => one.Before.Json != one.Wrote);
+    }
+
+    /// <summary>
+    /// Puts back what a change that nobody kept left behind (<see cref="Left"/>), in the caller's transaction and before anything
+    /// else is read there. So one that starts now, before HomePort's next look, doesn't take it for what was there all along.
+    /// </summary>
+    internal async Task SettleAsync(IServiceProvider services, DateTime now, CancellationToken cancellationToken)
+    {
+        if (_pending is null && _left.Count == 0)
+        {
+            return;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var (settings, _, state) = await ReadAsync(db, cancellationToken);
+        var (back, under) = (false, false);
+        foreach (var (before, wrote) in Left(settings).ToList())
+        {
+            if (settings.Pending?.Sections.Find(one => one.Section == before.Section) is { } covered)
+            {
+                // The change that waits goes back to before both.
+                if (covered.Json == wrote && state == AddressRowState.Readable)
+                {
+                    (covered.Json, under) = (before.Json, true);
+                }
+            }
+            else if (await JsonAsync(db, before.Section, cancellationToken) == wrote)
+            {
+                await AddressSettings.PutBackAsync(db, before, now, cancellationToken);
+                back = true;
+            }
+        }
+
+        if (under)
+        {
+            await services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
+        }
+
+        if (back)
+        {
+            db.AuditLog.Add(new AuditEntry { Time = now, Action = UndoAction, Detail = "Nobody kept the settings that were being tried, so they were undone" });
+            await db.SaveChangesAsync(cancellationToken);
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
