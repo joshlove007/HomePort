@@ -358,6 +358,12 @@ h1:focus {
   visibility: hidden;
 }
 
+/* The card asks something first (dock:dialog, js/dock-host.js), so HomePort's own buttons under it step back. They still
+   work, so whoever points at one or gets to it by keyboard sees it plainly. */
+.hp-dock-surface[data-dock-asking] ~ [data-dock-actions] :is(button, a):not(:hover, :focus-visible) {
+  opacity: .45;
+}
+
 /* What HomePort knows stands in the card's place until the app has drawn something. Both take the same place, so the page
    keeps its room for the card. */
 .hp-dock-surface:has(> .hp-dock-meanwhile) {

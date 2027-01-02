@@ -763,6 +763,160 @@ test('news of a change is dropped unless it is exactly right, granted and at mos
   assert.equal(other.posts.length, 0);
 });
 
+const ASKING_MS = 5 * 60 * 1000;
+
+// A card in a window with HomePort's own buttons beside it, and a clock the test moves. `say` leaves room for the rate.
+const asking = (t, setUp = [new FakeSurface('admin.user', 'theme surfaces', GUID)]) => {
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  const surface = setUp.at(-1);
+  surface.parentElement = {};
+  const host = page(...setUp);
+  const from = { source: surface.frame.contentWindow };
+  const welcome = () => host.receive(hello({ capabilities: ['theme', 'surfaces'] }), from);
+  const wait = ms => { now += ms; };
+  const send = (open, extra = {}) => host.receive({ dock: 1, type: 'dock:dialog', open }, { ...from, ...extra });
+  const say = (open, extra) => { wait(1000); send(open, extra); };
+  const press = (parentElement, control = true) => {
+    const event = new Event('click');
+    const target = Object.assign(new FakeElement(), {
+      closest: selector => (selector === 'button, a' && control ? target : selector === '[data-dock-actions]' ? { parentElement } : null),
+    });
+    Object.defineProperty(event, 'target', { value: target });
+    host.document.dispatchEvent(event);
+  };
+  welcome();
+  return { surface, host, welcome, wait, send, say, press, dimmed: () => surface.attributes.has('data-dock-asking') };
+};
+
+test('a card that asks something dims the buttons under it, and nothing else happens', t => {
+  const { surface, host, say, dimmed } = asking(t);
+  const before = [sent(surface).length, host.events.length, JSON.stringify(surface.frame.style), host.document.activeElement];
+
+  say(true);
+  assert.equal(dimmed(), true);
+  assert.equal(surface.frame.focused, undefined);
+  // A second box on top of the first says nothing new, and neither does closing one of them.
+  say(true);
+  assert.equal(dimmed(), true);
+  say(false);
+  assert.equal(dimmed(), false);
+  say(false);
+  assert.equal(dimmed(), false);
+
+  same([sent(surface).length, host.events.length, JSON.stringify(surface.frame.style), host.document.activeElement], before);
+  same([host.posts, host.assigned], [[], []]);
+});
+
+test('only true or false counts, from a card, at its own origin, once it is welcome', t => {
+  const pane = new FakePane('SHIP', APP, ALL + ' surfaces');
+  const surface = new FakeSurface('admin.user', 'theme surfaces', GUID);
+  const { host, say, dimmed } = asking(t, [pane, surface]);
+  host.receive(hello({ capabilities: ['theme', 'navigate', 'surfaces'] }));
+
+  for (const open of [1, 'true', null, undefined, {}, [true]]) {
+    say(open);
+  }
+  say(true, { origin: 'https://evil.example.test' });
+  say(true, { source: {} });
+  assert.equal(dimmed(), false);
+  // The app's tab.
+  say(true, { source: pane.frame.contentWindow });
+  same([dimmed(), pane.attributes.has('data-dock-asking')], [false, false]);
+
+  say(true);
+  for (const open of [0, 'false', null, undefined]) {
+    say(open);
+  }
+  assert.equal(dimmed(), true);
+
+  const shy = new FakeSurface('admin.user');
+  const early = page(shy);
+  early.receive({ dock: 1, type: 'dock:dialog', open: true }, { source: shy.frame.contentWindow });
+  assert.equal(shy.attributes.has('data-dock-asking'), false);
+});
+
+test('at most two a second count, for each card', t => {
+  const { send, wait, dimmed } = asking(t);
+  send(true);
+  send(false);
+  send(true);
+  assert.equal(dimmed(), false);
+  wait(500);
+  send(true);
+  assert.equal(dimmed(), true);
+});
+
+test('a click on a dimmed button ends it, until the card opens its next box', t => {
+  const { surface, say, press, dimmed } = asking(t);
+  say(true);
+  press({});
+  press(surface.parentElement, false);
+  assert.equal(dimmed(), true, 'another window, or beside the buttons');
+  press(surface.parentElement);
+  assert.equal(dimmed(), false);
+  say(true);
+  assert.equal(dimmed(), false, 'the same box');
+  say(false);
+  say(true);
+  assert.equal(dimmed(), true);
+});
+
+test('without a false it ends after 5 minutes, and only a new welcome or document lets it dim again', t => {
+  const { surface, host, welcome, wait, say, dimmed } = asking(t);
+  say(true);
+  wait(ASKING_MS);
+  host.runAfter(ASKING_MS);
+  assert.equal(dimmed(), false);
+  say(true);
+  say(false);
+  say(true);
+  assert.equal(dimmed(), false);
+  welcome();
+  say(true);
+  assert.equal(dimmed(), true);
+  wait(ASKING_MS);
+  host.runAfter(ASKING_MS);
+  host.load(surface);
+  say(true);
+  assert.equal(dimmed(), true);
+});
+
+test('opening and closing again and again gets no more than those 5 minutes', t => {
+  const { host, wait, say, dimmed } = asking(t);
+  say(true);
+  wait(ASKING_MS - 61000);
+  say(false);
+  // Time without a box doesn't count.
+  wait(ASKING_MS);
+  say(true);
+  assert.equal(dimmed(), true);
+  const [left] = host.waiting().filter(ms => ms > 50000 && ms < ASKING_MS);
+  assert.equal(Math.round(left / 1000), 60);
+  wait(left);
+  host.runAfter(left);
+  assert.equal(dimmed(), false);
+  say(false);
+  say(true);
+  assert.equal(dimmed(), false);
+});
+
+test('a card that loads again with a box open starts plain, whether its hello or its load comes first', t => {
+  const { surface, host, welcome, say, dimmed } = asking(t);
+  host.load(surface);
+  say(true);
+  welcome();
+  assert.equal(dimmed(), false);
+  say(true);
+  assert.equal(dimmed(), true);
+  host.load(surface);
+  assert.equal(dimmed(), false);
+  // The box of a page that never says hello again.
+  say(true);
+  host.load(surface);
+  assert.equal(dimmed(), false);
+});
+
 test('a surface that never says hello gives way to its link', () => {
   const surface = new FakeSurface('account.profile');
   const host = page(surface);

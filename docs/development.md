@@ -1259,6 +1259,9 @@ entry is only left out. A stored snapshot with a wrong `manage` still counts, si
 - `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
   only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
   server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `dock:dialog` (§8.2) dims HomePort's buttons under a card while the card asks something. Put `data-dock-actions` on the
+  element with those buttons, beside the `DockSurfaceFrame` and after it, and never around a title or a Close. Only the
+  look changes, for 5 minutes a document at most.
 - `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
   `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
   Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be

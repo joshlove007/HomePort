@@ -28,10 +28,12 @@
   const SURFACE_CAPABILITIES = ['theme', 'surfaces', 'changes'];
   const NEEDS = {
     'dock:location': 'navigate', 'dock:sections': 'sections', 'dock:badge': 'badge', 'dock:results': 'search', 'dock:shortcut': 'shortcuts',
-    'dock:resize': 'surfaces', 'dock:open': 'surfaces', 'dock:changed': 'changes',
+    'dock:resize': 'surfaces', 'dock:open': 'surfaces', 'dock:dialog': 'surfaces', 'dock:changed': 'changes',
   };
   const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const SURFACE_MAX_HEIGHT = 4000;
+  // How long a document may keep HomePort's buttons under its card dimmed, all its boxes together (dock:dialog).
+  const ASKING_MS = 5 * 60 * 1000;
   const TOKEN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
   const REQUEST_ID = /^[A-Za-z0-9_-]{1,32}$/;
   const TONES = ['info', 'warning', 'danger'];
@@ -161,6 +163,9 @@
         searchRate: bucket(4, 4),
         resizeRate: bucket(10, 10),
         changedRate: bucket(2, 2),
+        dialogRate: bucket(2, 2),
+        // What the app last said about its boxes, since when the buttons are dimmed, and how long they may still be.
+        asking: { open: false, since: null, left: ASKING_MS, timer: 0 },
         location: null,
         // The last sections and badge, for scripts that start after the app sent them (dock-ui.js).
         sections: null,
@@ -261,6 +266,7 @@
     }
     s.spoke = true;
     forgetTries(pane);
+    forgetAsking(pane);
     // The app itself says it works. The server asks it too before it drops what it kept.
     if (refusal(pane)) {
       clearRefusal(pane);
@@ -431,6 +437,42 @@
     }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-dock-subject', 'data-dock-subject-kind'] });
   }
 
+  // dock:dialog (§8.2): the card asks something, such as "Confirm it's you", so HomePort's own buttons under it
+  // ([data-dock-actions] beside it) step back. Only their look changes: they work, and a click on one brings them back.
+  // The mark is on the card itself, so it goes with it when the card closes. Nothing is answered or sent on.
+  const undim = pane => {
+    const { asking } = state(pane);
+    clearTimeout(asking.timer);
+    if (asking.since !== null) {
+      asking.left -= performance.now() - asking.since;
+      asking.since = null;
+    }
+    pane.removeAttribute('data-dock-asking');
+  };
+  const dim = pane => {
+    const { asking } = state(pane);
+    if (asking.left <= 0) {
+      return;
+    }
+    asking.since = performance.now();
+    asking.timer = setTimeout(() => {
+      undim(pane);
+      asking.left = 0;
+    }, asking.left);
+    pane.toggleAttribute('data-dock-asking', true);
+  };
+  // A new document, or a new welcome: nothing is open yet, and its time starts over.
+  const forgetAsking = pane => {
+    undim(pane);
+    Object.assign(state(pane).asking, { open: false, left: ASKING_MS });
+  };
+  document.addEventListener('click', event => {
+    const actions = event.target instanceof Element && event.target.closest('button, a')?.closest('[data-dock-actions]');
+    if (actions) {
+      surfaces().filter(pane => pane.parentElement === actions.parentElement).forEach(undim);
+    }
+  }, true);
+
   // dock:open (§8.2): the app's docked tab, at that page. Two a second for each app.
   const openRates = new Map();
 
@@ -544,6 +586,13 @@
       emit(pane, 'open', { path });
       const back = pane.dataset.dockBack ? `&back=${encodeURIComponent(pane.dataset.dockBack)}` : '';
       window.location.assign(`/tab/${encodeURIComponent(pane.dataset.tab)}?at=${encodeURIComponent(path)}${back}`);
+    },
+    'dock:dialog': (pane, data, s) => {
+      if (typeof data.open !== 'boolean' || !take(s.dialogRate) || data.open === s.asking.open) {
+        return;
+      }
+      s.asking.open = data.open;
+      (data.open ? dim : undim)(pane);
     },
     // A hint that a person or group changed (§8.2). The fields are strict here, unlike everywhere else, and go no further:
     // HomePort's server only hears which app it was, and reads that app itself.
@@ -817,6 +866,7 @@
     const s = state(pane);
     clearTimeout(s.noHello);
     clearTimeout(s.noLoad);
+    forgetAsking(pane);
     s.welcomed = false;
     s.location = null;
     s.retry ??= { tries: 0, timer: 0, due: false, over: false, loading: false, at: performance.now() };
@@ -842,6 +892,7 @@
       return;
     }
     forgetTries(pane);
+    forgetAsking(pane);
     s.starts += 1;
     s.spoke = false;
     s.touched = false;
@@ -924,6 +975,8 @@
     s.hellos = 0;
     clearTimeout(s.noHello);
     clearTimeout(s.noLoad);
+    // Also when its hello came first: nobody has opened a box in it yet.
+    forgetAsking(pane);
     const src = frame.getAttribute('src');
     if (!src || src === 'about:blank') {
       s.welcomed = false;
