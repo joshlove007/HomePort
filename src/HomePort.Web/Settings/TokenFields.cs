@@ -23,8 +23,21 @@ internal enum TokenMay
 }
 
 /// <param name="Loosens">For <see cref="TokenMay.Tighten"/>: whether a change from the first to the second asks for less. Null where the save decides it.</param>
-/// <param name="Harmless">Says nothing about who gets in, how, or where people are sent, so several changes may share one alert. Anything else alerts each time.</param>
-internal sealed record TokenField(string Name, TokenMay May, Func<object, object, bool>? Loosens = null, bool Harmless = false);
+/// <param name="Harmless">Says nothing about who gets in, how, or where people are sent, so several changes may share one alert, whatever they change.</param>
+internal sealed record TokenField(string Name, TokenMay May, Func<object, object, bool>? Loosens = null, bool Harmless = false)
+{
+    /// <summary>
+    /// Whether a change that's allowed from the first to the second protects less than before. Null: when the save asks for it to
+    /// be confirmed as a loosening (<see cref="AdminCall.AsksAsLoosening"/>), and never for one a token can only tighten.
+    /// </summary>
+    public Func<object, object, bool>? Weakens { get; init; }
+
+    /// <summary>For a number that <see cref="Weakens"/> is about: how weak it is, higher is weaker.</summary>
+    public Func<object, long>? Level { get; init; }
+
+    /// <summary>What counts of it, where the same can be written in several ways. Null: the value as it is.</summary>
+    public Func<object, object?>? Compared { get; init; }
+}
 
 /// <summary>
 /// What a token may do with each field about signing in, decided in one place. The line: nothing that changes whose word about
@@ -41,20 +54,38 @@ internal static class TokenFields
     /// <summary>A shorter lockout than this hardly is one.</summary>
     public const int ShortestLockoutMs = 60_000;
 
+    private const string Directory = "directory";
+    private const string SingleSignOn = "single-sign-on";
+
+    /// <summary>What can say who somebody is at sign-in.</summary>
+    public static IReadOnlyList<string> Parts { get; } = [Directory, SingleSignOn];
+
+    // The fields of those that don't decide who signs in. Any other does, a new one too.
+    private static readonly HashSet<string> DecideNothing =
+    [
+        nameof(SingleSignOnArea.AutoRedirect), nameof(SingleSignOnArea.AutoRedirectProvider), nameof(SingleSignOnProviderArea.SignOutAtProvider),
+        nameof(SingleSignOnProviderArea.BackChannelLogout), nameof(SingleSignOnProviderArea.FrontChannelLogout), nameof(SingleSignOnProviderArea.RecheckHours),
+    ];
+
     public static IReadOnlyDictionary<Type, IReadOnlyList<TokenField>> Areas { get; } = new Dictionary<Type, IReadOnlyList<TokenField>>
     {
         [typeof(SignInArea)] =
         [
             .. Harmless(nameof(SignInArea.Title), nameof(SignInArea.Text), nameof(SignInArea.ResetText), nameof(SignInArea.ForgotUsernameText), nameof(SignInArea.RegisterText),
                 nameof(SignInArea.NewTab), nameof(SignInArea.RememberMeDefault)),
-            .. Free(nameof(SignInArea.Layout), nameof(SignInArea.ResetUrl), nameof(SignInArea.ForgotUsernameUrl), nameof(SignInArea.RegisterUrl)),
+            .. Free(nameof(SignInArea.Layout)),
+            // Another page for people to go to with their user name or password.
+            Link(nameof(SignInArea.ResetUrl), area => area.ResetUrl), Link(nameof(SignInArea.ForgotUsernameUrl), area => area.ForgotUsernameUrl), Link(nameof(SignInArea.RegisterUrl), area => area.RegisterUrl),
             // Both numbers have a highest value, so neither switches anything off.
-            .. Free(nameof(SignInArea.RememberMeDays), nameof(SignInArea.MaxLoginAttempts)),
-            Tighten<SignInArea>(nameof(SignInArea.LockoutMs), (before, next) => next.LockoutMs >= 0 && next.LockoutMs < Math.Min(before.LockoutMs, ShortestLockoutMs)),
-            .. Free(nameof(SignInArea.MatchUserAgent), nameof(SignInArea.MatchUserIp), nameof(SignInArea.OrganizrCookieForwardAuthOnly),
-                nameof(SignInArea.OrganizrCookieHostOnly), nameof(SignInArea.RetireLegacySessionCookie)),
+            Number<SignInArea>(nameof(SignInArea.RememberMeDays), area => area.RememberMeDays), Number<SignInArea>(nameof(SignInArea.MaxLoginAttempts), area => area.MaxLoginAttempts),
+            Number<SignInArea>(nameof(SignInArea.LockoutMs), area => -(long)area.LockoutMs,
+                Tighten<SignInArea>(nameof(SignInArea.LockoutMs), (before, next) => next.LockoutMs >= 0 && next.LockoutMs < Math.Min(before.LockoutMs, ShortestLockoutMs))),
+            Off<SignInArea>(nameof(SignInArea.MatchUserAgent), area => area.MatchUserAgent), Off<SignInArea>(nameof(SignInArea.MatchUserIp), area => area.MatchUserIp),
+            // Automatic is on or off by the cookie domain, so only from on to something else, or to off, can be less.
+            Weaker<SignInArea>(nameof(SignInArea.OrganizrCookieForwardAuthOnly), (before, next) => before.OrganizrCookieForwardAuthOnly != false && next.OrganizrCookieForwardAuthOnly != true),
+            Off<SignInArea>(nameof(SignInArea.OrganizrCookieHostOnly), area => area.OrganizrCookieHostOnly), Off<SignInArea>(nameof(SignInArea.RetireLegacySessionCookie), area => area.RetireLegacySessionCookie),
             // Only an address people go on to (ReturnUrls): nothing about the sign-in goes along.
-            .. Free(nameof(SignInArea.ReturnHosts)),
+            Weaker<SignInArea>(nameof(SignInArea.ReturnHosts), (before, next) => (next.ReturnHosts ?? []).Except(before.ReturnHosts ?? [], StringComparer.OrdinalIgnoreCase).Any()),
         ],
         [typeof(DirectoryArea)] =
         [
@@ -65,23 +96,33 @@ internal static class TokenFields
         ],
         [typeof(DirectoryGroupsArea)] =
         [
-            .. Free(nameof(DirectoryGroupsArea.Enabled), nameof(DirectoryGroupsArea.Mappings), nameof(DirectoryGroupsArea.NestedGroups),
-                nameof(DirectoryGroupsArea.DefaultGroupId), nameof(DirectoryGroupsArea.DenyWhenNoMatch)),
+            .. Groups(nameof(DirectoryGroupsArea.Enabled), nameof(DirectoryGroupsArea.NestedGroups), nameof(DirectoryGroupsArea.DenyWhenNoMatch), nameof(DirectoryGroupsArea.DefaultGroupId)),
+            // The order changes nothing (DirectoryGroupMapper.Decide): of all that match, the one with the most rights wins.
+            Group(nameof(DirectoryGroupsArea.Mappings)) with { Compared = area => ((DirectoryGroupsArea)area).Mappings?.OrderBy(mapping => mapping.Key, StringComparer.Ordinal) },
         ],
         [typeof(SingleSignOnArea)] =
         [
-            .. Free(nameof(SingleSignOnArea.Enabled), nameof(SingleSignOnArea.AutoRedirect), nameof(SingleSignOnArea.AutoRedirectProvider), nameof(SingleSignOnArea.AutoCreateUsers),
-                nameof(SingleSignOnArea.LinkExistingUsers), nameof(SingleSignOnArea.DefaultGroupId), nameof(SingleSignOnArea.GroupClaim), nameof(SingleSignOnArea.GroupMappings),
-                nameof(SingleSignOnArea.GroupMappingMode), nameof(SingleSignOnArea.UpdateGroupsOnLogin)),
+            On<SingleSignOnArea>(nameof(SingleSignOnArea.Enabled), area => area.Enabled), On<SingleSignOnArea>(nameof(SingleSignOnArea.AutoCreateUsers), area => area.AutoCreateUsers),
+            On<SingleSignOnArea>(nameof(SingleSignOnArea.LinkExistingUsers), area => area.LinkExistingUsers),
+            .. Free(nameof(SingleSignOnArea.AutoRedirect), nameof(SingleSignOnArea.AutoRedirectProvider)),
+            .. Groups(nameof(SingleSignOnArea.GroupClaim), nameof(SingleSignOnArea.UpdateGroupsOnLogin), nameof(SingleSignOnArea.DefaultGroupId), nameof(SingleSignOnArea.GroupMappingMode)),
+            Group(nameof(SingleSignOnArea.GroupMappings)) with { Compared = area => InAnyOrder(((SingleSignOnArea)area).GroupMappings) },
         ],
         [typeof(SingleSignOnProviderArea)] =
         [
             .. Harmless(nameof(SingleSignOnProviderArea.Name), nameof(SingleSignOnProviderArea.ClientSecretExpires)),
-            .. Free(nameof(SingleSignOnProviderArea.Enabled), nameof(SingleSignOnProviderArea.TenantId), nameof(SingleSignOnProviderArea.ClientId),
+            On<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.Enabled), area => area.Enabled),
+            On<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.TrustUsernames), area => area.TrustUsernames),
+            On<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.LinkAdmins), area => area.LinkAdmins),
+            .. Free(nameof(SingleSignOnProviderArea.TenantId), nameof(SingleSignOnProviderArea.ClientId),
                 nameof(SingleSignOnProviderArea.DiscoveryUrl), nameof(SingleSignOnProviderArea.Scopes),
-                nameof(SingleSignOnProviderArea.GroupClaim), nameof(SingleSignOnProviderArea.GroupMappings), nameof(SingleSignOnProviderArea.UpdateGroupsOnLogin),
-                nameof(SingleSignOnProviderArea.TrustUsernames), nameof(SingleSignOnProviderArea.LinkAdmins), nameof(SingleSignOnProviderArea.IdTokenOnly),
-                nameof(SingleSignOnProviderArea.SignOutAtProvider), nameof(SingleSignOnProviderArea.BackChannelLogout), nameof(SingleSignOnProviderArea.FrontChannelLogout)),
+                nameof(SingleSignOnProviderArea.IdTokenOnly)),
+            .. Groups(nameof(SingleSignOnProviderArea.GroupClaim), nameof(SingleSignOnProviderArea.UpdateGroupsOnLogin)),
+            Group(nameof(SingleSignOnProviderArea.GroupMappings)) with { Compared = area => InAnyOrder(((SingleSignOnProviderArea)area).GroupMappings) },
+            // Signed out there, people would stay signed in here, or the other way round.
+            Off<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.SignOutAtProvider), area => area.SignOutAtProvider),
+            Off<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.BackChannelLogout), area => area.BackChannelLogout),
+            Off<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.FrontChannelLogout), area => area.FrontChannelLogout),
             Tighten<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.ClientAuth), (_, next) => next.ClientAuth == OidcProviderSettings.AuthNone),
             new(nameof(SingleSignOnProviderArea.ClientSecretFile), TokenMay.Nothing),
             Tighten<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.PinnedKeys), (before, next) => !OnlyFewer(Pins(before), Pins(next))),
@@ -89,15 +130,19 @@ internal static class TokenFields
             new(nameof(SingleSignOnProviderArea.TrustProviderTwoFactor), TokenMay.Nothing),
             new(nameof(SingleSignOnProviderArea.TwoFactorAcr), TokenMay.Nothing),
             // Any number of hours, but not never.
-            Tighten<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.RecheckHours), (_, next) => next.RecheckHours == 0),
+            Number<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.RecheckHours), area => area.RecheckHours == 0 ? OidcProviderSettings.MaxRecheckHours + 1 : area.RecheckHours,
+                Tighten<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.RecheckHours), (_, next) => next.RecheckHours == 0)),
         ],
         [typeof(RecoveryArea)] =
         [
-            Tighten<RecoveryArea>(nameof(RecoveryArea.RecoveryEnabled), ForAdminsToo), Tighten<RecoveryArea>(nameof(RecoveryArea.RecoveryForAdmins), ForAdminsToo),
+            // As the save asks (SelfServiceAdmin.OpensUp), for each of them.
+            On<RecoveryArea>(nameof(RecoveryArea.RecoveryEnabled), area => area.RecoveryEnabled, Tighten<RecoveryArea>(nameof(RecoveryArea.RecoveryEnabled), ForAdminsToo)),
+            Tighten<RecoveryArea>(nameof(RecoveryArea.RecoveryForAdmins), ForAdminsToo),
             .. Harmless(nameof(RecoveryArea.RecoveryText), nameof(RecoveryArea.PasswordPortalName), nameof(RecoveryArea.PasswordExpiryNoticeDays)),
-            .. Free(nameof(RecoveryArea.Registration), nameof(RecoveryArea.RegistrationGroupId), nameof(RecoveryArea.RegistrationVerifyEmail),
-                nameof(RecoveryArea.PasswordPortalUrl), nameof(RecoveryArea.PasswordPortalForgot), nameof(RecoveryArea.PasswordPortalChange),
-                nameof(RecoveryArea.PasswordPortalRegister)),
+            Weaker<RecoveryArea>(nameof(RecoveryArea.Registration), (before, next) => Openness(next.Registration) > Openness(before.Registration)),
+            Weaker<RecoveryArea>(nameof(RecoveryArea.RegistrationGroupId), (before, next) => GivesMore(before.NewAccountsJoin, next.NewAccountsJoin)), Off<RecoveryArea>(nameof(RecoveryArea.RegistrationVerifyEmail), area => area.RegistrationVerifyEmail),
+            .. new[] { nameof(RecoveryArea.PasswordPortalUrl), nameof(RecoveryArea.PasswordPortalForgot), nameof(RecoveryArea.PasswordPortalChange), nameof(RecoveryArea.PasswordPortalRegister) }
+                .Select(name => Weaker<RecoveryArea>(name, (_, next) => !string.IsNullOrWhiteSpace(next.PasswordPortalUrl))),
         ],
     };
 
@@ -132,6 +177,90 @@ internal static class TokenFields
         return null;
     }
 
+    /// <summary>
+    /// The field <paramref name="name"/> (the API's) of <paramref name="area"/> after a token's change, and whether that made it weaker.
+    /// </summary>
+    /// <param name="asked">The save asked for it to be confirmed as a loosening (<see cref="AdminCall.AsksAsLoosening"/>).</param>
+    public static WeakerField After<T>(string area, string name, T before, T next, bool asked)
+        where T : class
+    {
+        var named = $"{area} {name}";
+        var property = Of(typeof(T)).FirstOrDefault(field => JsonNamingPolicy.CamelCase.ConvertName(field.Name) == name);
+        var rule = property is null || !Areas.TryGetValue(typeof(T), out var fields) ? null : fields.FirstOrDefault(field => field.Name == property.Name);
+        if (rule is { Harmless: true })
+        {
+            return new(named);
+        }
+
+        if (property is null)
+        {
+            return WeakerField.Replaced(named);
+        }
+
+        // One nobody decided about yet may be weaker with every change.
+        rule ??= Group(property.Name);
+        string Saved(T value) => JsonSerializer.Serialize(rule.Compared is { } compared ? compared(value) : property.GetValue(value));
+        var (was, now) = (Saved(before), Saved(next));
+        if (was == now)
+        {
+            return new(named) { SameEffect = rule.Compared is not null };
+        }
+
+        var weaker = rule.Weakens?.Invoke(before, next) ?? (asked && rule.May == TokenMay.Change);
+        // A number that got stricter too: what alerted last is what the next one is compared with.
+        return rule.Level is { } level ? new(named, weaker, level(next))
+            : weaker || PartOf(named) is not null ? new(named, weaker, Now: WeakerField.Mark(now), Was: WeakerField.Mark(was))
+            : new(named);
+    }
+
+    /// <summary>
+    /// The one of <see cref="Parts"/> that <paramref name="named"/> (the area and the field) belongs to when it helps decide who signs
+    /// in there, or as whom; otherwise null.
+    /// </summary>
+    public static string? PartOf(string named)
+    {
+        if (named.Split(' ') is not [var area, var field])
+        {
+            return null;
+        }
+
+        var (part, type) = area switch
+        {
+            "directory" => (Directory, typeof(DirectoryArea)),
+            "directory-groups" => (Directory, typeof(DirectoryGroupsArea)),
+            "single-sign-on" => (SingleSignOn, typeof(SingleSignOnArea)),
+            _ when area.StartsWith("single-sign-on/", StringComparison.Ordinal) => (SingleSignOn, typeof(SingleSignOnProviderArea)),
+            _ => (null, null),
+        };
+        return type is not null && Areas[type].FirstOrDefault(f => JsonNamingPolicy.CamelCase.ConvertName(f.Name) == field) is { Harmless: false } rule && !DecideNothing.Contains(rule.Name) ? part : null;
+    }
+
+    /// <summary>
+    /// The kind of setting <paramref name="named"/> (the area and the field) is, in words. However many changes a token made before, the first
+    /// of each kind that makes something weaker still alerts at once (<see cref="SecurityAlerts.SecurityAlertThrottle"/>), so what's worth
+    /// that has a kind of its own. All providers share theirs.
+    /// </summary>
+    public static string KindOf(string named)
+    {
+        var at = named.LastIndexOf(' ');
+        return (named[..Math.Max(at, 0)].Split('/')[0], named[(at + 1)..]) switch
+        {
+            (_, "bindPassword" or "clientSecret") => "a password or client secret",
+            ("directory", _) => "the directory",
+            ("directory-groups", _) => "the directory's groups",
+            ("single-sign-on", "groupMappings" or "defaultGroupId" or "groupMappingMode" or "groupClaim" or "updateGroupsOnLogin") => "groups from single sign-on",
+            ("single-sign-on", "enabled" or "autoCreateUsers" or "linkExistingUsers" or "trustUsernames" or "linkAdmins") => "who single sign-on lets in",
+            ("single-sign-on", "twoFactor" or "trustProviderTwoFactor" or "twoFactorAcr") => "the second step",
+            ("single-sign-on", "signOutAtProvider" or "backChannelLogout" or "frontChannelLogout" or "recheckHours") => "signing out",
+            ("single-sign-on", _) => "single sign-on providers",
+            ("sign-in", "maxLoginAttempts" or "lockoutMs") => "guessing passwords",
+            ("sign-in", "resetUrl" or "forgotUsernameUrl" or "registerUrl" or "returnHosts") => "where the sign-in page leads",
+            ("recovery", "registration" or "registrationGroupId" or "registrationVerifyEmail") => "registration",
+            ("recovery", _) => "account recovery",
+            _ => "other sign-in settings",
+        };
+    }
+
     /// <summary>Whether <paramref name="field"/> (the API's name) is known to be harmless wherever there's one called that.</summary>
     public static bool IsHarmless(string field)
     {
@@ -142,6 +271,44 @@ internal static class TokenFields
     private static IEnumerable<TokenField> Harmless(params string[] names) => names.Select(name => new TokenField(name, TokenMay.Change, Harmless: true));
 
     private static IEnumerable<TokenField> Free(params string[] names) => names.Select(name => new TokenField(name, TokenMay.Change));
+
+    private static TokenField Weaker<T>(string name, Func<T, T, bool> weakens, TokenField? field = null) =>
+        (field ?? new TokenField(name, TokenMay.Change)) with { Weakens = (before, next) => weakens((T)before, (T)next) };
+
+    private static TokenField On<T>(string name, Func<T, bool> on, TokenField? field = null) => Weaker<T>(name, (before, next) => on(next) && !on(before), field);
+
+    private static TokenField Off<T>(string name, Func<T, bool> on) => Weaker<T>(name, (before, next) => on(before) && !on(next));
+
+    private static TokenField Number<T>(string name, Func<T, long> level, TokenField? field = null) =>
+        Weaker<T>(name, (before, next) => level(next) > level(before), field) with { Level = area => level((T)area) };
+
+    private static TokenField Link(string name, Func<SignInArea, string?> address) =>
+        Weaker<SignInArea>(name, (before, next) => !string.IsNullOrWhiteSpace(address(next)) && address(next) != address(before));
+
+    /// <summary>
+    /// One that helps decide which group people get. Every real change may give somebody more rights: that depends on the groups they're in
+    /// and on what their account had, so it isn't worked out.
+    /// </summary>
+    private static TokenField Group(string name) => new(name, TokenMay.Change) { Weakens = (_, _) => true };
+
+    private static IEnumerable<TokenField> Groups(params string[] names) => names.Select(Group);
+
+    // A group with a lower number has more rights. Null is one nobody knows here: getting a group instead may be more.
+    private static bool GivesMore(int? before, int? next) => next is { } now && (before is not { } was || now < was);
+
+    /// <summary>
+    /// The mappings as single sign-on looks them up, whatever order they're in: the order only counts between two spellings of one
+    /// name, and <see cref="GroupMapper.Table"/> has settled that.
+    /// </summary>
+    private static List<KeyValuePair<string, int>>? InAnyOrder(Dictionary<string, int>? mappings) =>
+        mappings is null ? null : [.. GroupMapper.Table(mappings).OrderBy(mapping => mapping.Key, StringComparer.Ordinal)];
+
+    private static int Openness(string? registration) => registration switch
+    {
+        SelfService.SelfServiceSettings.RegistrationOpen => 2,
+        SelfService.SelfServiceSettings.RegistrationPassword => 1,
+        _ => 0,
+    };
 
     private static TokenField Tighten<T>(string name, Func<T, T, bool> loosens) => new(name, TokenMay.Tighten, (before, next) => loosens((T)before, (T)next));
 

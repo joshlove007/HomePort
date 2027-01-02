@@ -655,6 +655,29 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Empty(await ScanAsync());
     }
 
+    /// <summary>Nobody stopped it, so there's only what the last look saved.</summary>
+    [Fact]
+    public async Task After_a_crash_a_tokens_changes_are_still_counted_together()
+    {
+        await UseSettingsAsync();
+        await ScanAsync();
+        Task ChangeAsync(int field) => Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = Now, Username = "token-owner", Action = Web.Auth.SignInChanges.ByTokenAction, Detail = $"API token 77 'x': sign-in field{field} (in use:)", Via = "api:77" });
+            await db.SaveChangesAsync(Ct);
+        });
+        for (var field = 0; field < 7; field++)
+        {
+            await ChangeAsync(field);
+            Assert.Single(await ScanAsync());
+        }
+
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+        await ChangeAsync(7);
+
+        Assert.Empty(await restarted.ScanAsync(Ct));
+    }
+
     [Fact]
     public async Task A_restart_carries_on_from_where_the_last_look_stopped()
     {
@@ -1981,7 +2004,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [InlineData("user.delete", "User 99998 '{1}'", "Another account with this user name was deleted on ", true)]
     public async Task What_waits_in_the_next_batch_is_told_once_with_the_new_admin(string action, string detail, string says, bool restart)
     {
-        await UseSettingsAsync();
+        await UseWebhookAsync();
         var user = await AddAheadOfItsEntriesAsync();
         await AuditAsync(action, string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, user.Id, user.Username), action == "user.2fa.off" ? user : null);
         await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
@@ -2008,6 +2031,35 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
     }
 
+    /// <summary>With no channel nobody is told, so a reset the next look comes to alerts once there is one. What was read long before doesn't.</summary>
+    [Fact]
+    public async Task A_reset_named_while_no_channel_was_on_is_told_by_itself_and_older_ones_are_not()
+    {
+        await UseSettingsAsync();
+        var old = await Factory.AddUserAsync("alerts-no-channel", GroupLevels.Admin);
+        await ScanAsync();
+        for (var day = 0; day < 5; day++)
+        {
+            await AuditAsync("user.password-reset", $"User {old.Id} 'alerts-no-channel'", null);
+            await ScanAsync();
+            _fixture.Clock.Advance(TimeSpan.FromDays(1));
+        }
+
+        var user = await AddAheadOfItsEntriesAsync();
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        using var watcher = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle(), sender);
+        Assert.Single(await watcher.ScanAsync(Ct), a => a.Title == $"{user.Username} is now an Admin");
+        Assert.Empty(SecurityAlertState.Load(Path.Combine(Factory.DataPath, SecurityAlertState.FileName))!.ToldResets);
+
+        await UseWebhookAsync();
+        var raised = await watcher.ScanAsync(Ct);
+        Assert.Single(raised, a => a.Title == $"Password set again for admin {user.Username}");
+        Assert.DoesNotContain(raised, a => a.Account == old.Username);
+        await ScanAsync();
+        await ScanAsync();
+    }
+
     [Fact]
     public async Task A_reset_is_told_by_itself_when_the_alert_that_named_it_had_no_place()
     {
@@ -2024,6 +2076,30 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         using var watcher = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle(), sender);
         Assert.Single(await watcher.ScanAsync(Ct), a => a.Title == $"{user.Username} is now an Admin");
+        Assert.Single(await watcher.ScanAsync(Ct), a => a.Title == $"Password set again for admin {user.Username}");
+        await ScanAsync();
+        await ScanAsync();
+    }
+
+    [Fact]
+    public async Task A_reset_is_told_by_itself_when_the_alert_that_named_it_was_held_back_after_a_restart()
+    {
+        await UseSettingsAsync();
+        var user = await AddAheadOfItsEntriesAsync();
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
+
+        // The same alert went out just before the restart.
+        var before = new SecurityAlertThrottle();
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var (alert, resets) = await AuditAlerts.NewAdminAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), user.Id, user.Username, GroupLevels.Admin, null, Now, null, Ct);
+        Assert.Single(resets);
+        Assert.True(before.TryPass(alert, Now, out _));
+        var throttle = new SecurityAlertThrottle();
+        throttle.Restore(System.Text.Json.JsonSerializer.Deserialize<ThrottleState>(System.Text.Json.JsonSerializer.Serialize(before.Checkpoint())));
+
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        using var watcher = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, throttle, sender);
+        Assert.DoesNotContain(await watcher.ScanAsync(Ct), a => a.Account == user.Username);
         Assert.Single(await watcher.ScanAsync(Ct), a => a.Title == $"Password set again for admin {user.Username}");
         await ScanAsync();
         await ScanAsync();

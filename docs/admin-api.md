@@ -565,10 +565,19 @@ token needs **`signin:write`** instead of `config:apply`.
   words, the automatic redirect, a new client secret for Microsoft Entra or Synology and when Entra's expires. No token imports settings or restores a backup.
 - Not here at all: how HomePort confirms it's you, the Local account, following SHIP, the Organizr API key, uploaded
   certificates and the background picture.
-- Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a
-  [security alert](gate.md#security-alerts) whatever is switched off there. Each change alerts at
-  once and says what it was. Only changes of words and the like (the sign-in page's texts, a provider's name, when its client
-  secret expires) share one alert: more of those within ten minutes come as one summary that names them.
+- Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields (which may be weaker now, and for a number how far it went), and raises a
+  [security alert](gate.md#security-alerts) whatever is switched off there. The first
+  change alerts at once and says what it was. So does each change of something that hasn't alerted yet, and
+  one that makes a setting weaker than what alerted last, such as more attempts before a lockout. Another secret, and any real change of which group people get
+  (mappings, the default group, whether groups follow at sign-in), may be weaker, so they count as that; the same mappings in another order do the same, so the audit log says `(same effect)` and nothing alerts. Also at once comes
+  every change after which the directory or single sign-on, while it's in use, decides who signs in by anything else than at the last alert about it, whichever token
+  changed it and also when that was while it was off: the alert names all of it.
+- One token's other repeated changes share one alert: more of the same within ten minutes, a setting put back and forth too, come as one
+  summary that names the fields, those that may be weaker first, and whose token it was. Each new value of a secret counts as another change; one sent back masked is none. After seven alerts in that time only one more comes at once for each kind of setting (the directory, its groups,
+  single sign-on providers, guessing passwords, secrets and so on) that may be weaker or changes who signs in, whatever the token changed before. The alert says so, and the rest waits for the summary.
+  A restart or a crash keeps the count: what alerted already may alert once more after it, still within those places. Only a crash while HomePort is sending alerts can repeat those it was sending. Changes of words and the like (the sign-in page's texts, a
+  provider's name, when its client secret expires) are counted apart, with seven places of their own, and share one alert except
+  while the directory or single sign-on is in use: then one of them can also bring out a change of who signs in that hasn't alerted yet. So one token brings at most 33 alerts and two summaries in ten minutes.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/sign-in

@@ -45,6 +45,9 @@ internal sealed class SecurityAlertState
     /// <summary>Alerts that didn't fit in the queue, per event, not yet sent as a summary.</summary>
     public Dictionary<SecurityEvent, int> HeldBack { get; set; } = [];
 
+    /// <summary>The windows still running, with their counters and the summaries still to come, and what decides who signs in since the last alert about it.</summary>
+    public ThrottleState? Throttle { get; set; }
+
     /// <summary>The saved state, or null when there's none or it can't be read.</summary>
     public static SecurityAlertState? Load(string path)
     {

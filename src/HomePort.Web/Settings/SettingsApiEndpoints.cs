@@ -215,6 +215,29 @@ internal static partial class SettingsApiEndpoints
             .ProducesProblem(StatusCodes.Status428PreconditionRequired)
             .ProducesValidationProblem(StatusCodes.Status422UnprocessableEntity);
 
+    /// <summary>What says who somebody is at sign-in now, of <see cref="TokenFields.Parts"/>. One that can't be read counts.</summary>
+    private static async Task<IReadOnlyList<string>> InUseAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        return
+        [
+            .. await IsAsync<Auth.LdapSettings>(Auth.LdapSettings.Section, ldap => ldap.UsedForSignIn) ? [TokenFields.Parts[0]] : Array.Empty<string>(),
+            .. await IsAsync<Auth.Oidc.OidcSettings>(Auth.Oidc.OidcSettings.Section, oidc => oidc.Enabled) ? [TokenFields.Parts[1]] : Array.Empty<string>(),
+        ];
+
+        async Task<bool> IsAsync<TSettings>(string section, Func<TSettings, bool> used)
+            where TSettings : class, new()
+        {
+            try
+            {
+                return used(await Store(call).GetCheckedAsync<TSettings>(section, cancellationToken));
+            }
+            catch (JsonException)
+            {
+                return true;
+            }
+        }
+    }
+
     private static async Task<IResult> PatchAsync<T, TBody>(AdminCall call, HttpRequest request, string? ifMatch, string area,
         Func<AdminCall, CancellationToken, Task<T>> read, Save<T, TBody> save, Rules rules, CancellationToken cancellationToken,
         Func<TBody, HashSet<string>, CancellationToken, Task>? prepare = null)
@@ -263,6 +286,8 @@ internal static partial class SettingsApiEndpoints
         {
             // What a refused try left behind.
             caller.Db.ChangeTracker.Clear();
+            var asked = new System.Runtime.CompilerServices.StrongBox<bool>();
+            caller = caller with { AsksAsLoosening = asked };
             return await AdminWrite.RunAsync(caller.Db, async () =>
             {
                 if (rules.SignIn && await SignInChanges.CheckOwnerAsync(caller, cancellationToken) is { } ownerRefused)
@@ -287,7 +312,9 @@ internal static partial class SettingsApiEndpoints
 
                 if (rules.SignIn)
                 {
-                    SignInChanges.AuditToken(caller, area, Changed(before, view).Concat(rules.Secrets.Where(sent.Contains)).Union(ChoicesOf(view).Except(ChoicesOf(before))));
+                    SignInChanges.AuditToken(caller, Changed(before, view).Concat(SecretsReplaced(before, view) ? rules.Secrets.Where(sent.Contains) : []).Union(ChoicesOf(view).Except(ChoicesOf(before)))
+                        .Select(field => TokenFields.After(area, field, before, view, asked.Value)),
+                        caller.IsToken ? await InUseAsync(caller, cancellationToken) : []);
                     await caller.Db.SaveChangesAsync(cancellationToken);
                     // The pages' own code doesn't say what a change came in through.
                     await AdminAudit.StampViaAsync(caller, lastAudit, cancellationToken);
@@ -388,6 +415,10 @@ internal static partial class SettingsApiEndpoints
         view is IWithSecrets { SecretsSet: var set } ? ETags.For(new { view, set = set.OrderBy(secret => secret.Key, StringComparer.Ordinal), choices = ChoicesOf(view) }) : ETags.For(view);
 
     private static IReadOnlyList<string> ChoicesOf<T>(T view) => view is IWithChoices { Choices: var choices } ? choices : [];
+
+    /// <summary>A secret was saved or removed. One sent back masked wasn't.</summary>
+    private static bool SecretsReplaced<T>(T before, T after) =>
+        before is IWithSecrets { SecretsSet: var was } && after is IWithSecrets { SecretsSet: var now } && (was.Count != now.Count || was.Except(now).Any());
 
     /// <summary>The names of the fields that differ, never what's in them.</summary>
     private static IEnumerable<string> Changed<T>(T before, T after) =>

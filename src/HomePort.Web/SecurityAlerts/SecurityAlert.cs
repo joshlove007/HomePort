@@ -56,8 +56,41 @@ internal sealed record SecurityAlert(
     /// <summary>The accounts (names, redacted) or addresses it's about, for summaries that merge several.</summary>
     public IReadOnlyList<string> Subjects { get; init; } = [];
 
+    /// <summary>Who did it, for the summary of those held back. Null: <see cref="Account"/>, if anybody. Empty: nobody it knows, or <see cref="How"/> says it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? By { get; init; }
+
     /// <summary>The summary of those held back names their <see cref="Subjects"/> even if the first alert had the same.</summary>
     public bool NameAgain { get; init; }
+
+    /// <summary>
+    /// What kinds of change it's about, for one key that covers several: one of a kind that hasn't alerted in the window yet
+    /// goes out at once, as does one that made something weaker (<see cref="Weakened"/>), as far as <see cref="SecurityAlertThrottle.OrdinaryPlaces"/> go. Empty: only the first of its key does.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> Kinds { get; init; } = [];
+
+    /// <summary>
+    /// The fields that got weaker, among its <see cref="Subjects"/>. One that's weaker than what alerted last in the window goes
+    /// out at once like a new kind, and the summary names them first.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Settings.WeakerField> Weakened { get; init; } = [];
+
+    /// <summary>The changed fields with a number, stricter ones too: the next one is compared with what this alert said.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Settings.WeakerField> Numbers { get; init; } = [];
+
+    /// <summary>
+    /// The changed fields that decide who signs in, with their marks. The throttle compares them with what they were at the last alert,
+    /// whoever changed them (<see cref="SecurityAlertThrottle.TryPass"/>).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Settings.WeakerField> WhoSignsIn { get; init; } = [];
+
+    /// <summary>What says who somebody is at sign-in after the change (<see cref="Settings.TokenFields.Parts"/>).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> InUse { get; init; } = [];
 
     /// <summary>Which way it came, such as "by an import from Organizr", for the summary of those held back: they have it in common.</summary>
     public string? How { get; init; }

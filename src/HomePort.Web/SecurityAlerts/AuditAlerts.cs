@@ -79,27 +79,27 @@ internal static partial class AuditAlerts
                     $"That looks like a mistake in SHIP. {entry.Detail}. Whoever SHIP disabled or deleted is already shut out. The others keep what they have until an Admin says yes. " +
                     "Check SHIP, then approve or leave them on Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:held", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [entry.Detail ?? string.Empty], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipFollower.MatchAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Is this the same person in SHIP?",
                     $"{entry.Detail}. A user name can belong to somebody new, so nobody gets that account until an Admin says it's the same person, " +
                     "on Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:match", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [entry.Detail ?? string.Empty], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipSwitch.OnAction or Auth.ShipDirectory.ShipSwitch.OffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Users and groups from SHIP turned {(entry.Action == Auth.ShipDirectory.ShipSwitch.OnAction ? "on" : "off")}",
                     $"{By(entry)} changed where HomePort gets its people and levels from. {entry.Detail} If that wasn't planned, check Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:switch", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [$"turning it {(entry.Action == Auth.ShipDirectory.ShipSwitch.OnAction ? "on" : "off")}"], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipSync.FailedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "HomePort can't read SHIP",
                     $"HomePort hasn't been able to read people and groups from SHIP for a while, so someone disabled there can still use HomePort. {entry.Detail} " +
                     "See Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:failed", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [entry.Detail ?? string.Empty], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipSync.FrozenAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A HomePort level doesn't follow SHIP completely",
@@ -236,7 +236,8 @@ internal static partial class AuditAlerts
                 scan.Raise(new SecurityAlert(SecurityEvent.TrustedChange, "Rigging made a change without approval",
                     $"API token {entry.Via?.Split(':')[^1]} changed Rigging's apps or tabs without approval; the audit log lists each " +
                     "change. If this wasn't planned, turn off \"Apply without approval\" or revoke the token on the API tokens page.",
-                    entry.Time, "trusted-change:" + entry.Via, entry.Username));
+                    entry.Time, "trusted-change:" + entry.Via, entry.Username)
+                { By = ByToken(entry) });
                 break;
             case "certificate.install":
                 scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "HomePort got a certificate for new names",
@@ -267,8 +268,8 @@ internal static partial class AuditAlerts
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
                     "Its critical events are still sent. Turn it back on under Security alerts if this wasn't planned.",
-                    entry.Time, "protection-off:source-off:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
-                { Always = true });
+                    entry.Time, "protection-off:source-off:" + (IsByToken(entry) ? entry.Via : entry.Id.ToString(CultureInfo.InvariantCulture)), entry.Username)
+                { Always = true, Kinds = IsByToken(entry) ? [entry.Detail ?? string.Empty] : [], Subjects = [(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)], NameAgain = true, By = ByToken(entry) });
                 break;
             case ApiTokens.ApiTokensAdmin.HighExtendAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "High-risk API token extended",
@@ -276,6 +277,8 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            // One alert each: a token waits before its next one (AddressSettings.TokenPause), and a plan's is approved by an Admin. What
+            // comes of a change on trial (kept, undone, or given up for an Admin's) says nothing new.
             case Address.AddressChanges.UpdateAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Address or network settings changed",
                     $"{await WhoAsync(scan, entry, cancellationToken)} changed HomePort's address and network settings (public address, trusted proxies, frames, cookies or names). " +
@@ -353,7 +356,8 @@ internal static partial class AuditAlerts
                 scan.Raise(new SecurityAlert(SecurityEvent.ImportRun, "Organizr import run",
                     $"{(entry.Username is null ? "The import command" : Name(entry.Username))} imported data from Organizr. Accounts, groups and " +
                     "settings may have changed: check the Users page and the audit log.",
-                    entry.Time, "import", entry.Username));
+                    entry.Time, "import", entry.Username)
+                { By = entry.Username is null ? "the import command" : null });
                 break;
             case RestoreStagedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.BackupRestore, "Backup restore staged",
@@ -544,7 +548,8 @@ internal static partial class AuditAlerts
         scan.Raise(new SecurityAlert(SecurityEvent.NewDevice, $"New sign-in for admin {Name(user.Username)}",
             $"{Name(user.Username)} signed in with a browser and network HomePort hasn't seen for them before: {device.Key}" +
             $"{(device.Address is null ? string.Empty : $" ({device.Address})")}. If that wasn't them, end the session on the Users page and change their password.",
-            entry.Time, $"new-device:{userId.ToString(CultureInfo.InvariantCulture)}", user.Username, device.Address));
+            entry.Time, $"new-device:{userId.ToString(CultureInfo.InvariantCulture)}", user.Username, device.Address)
+        { Subjects = [device.Key], NameAgain = true });
     }
 
     /// <summary>
@@ -565,20 +570,32 @@ internal static partial class AuditAlerts
         var by = entry.UserId == id ? "They turned it off themselves" : $"{(entry.Username is null ? "Someone" : Name(entry.Username))} turned it off";
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in turned off for admin {Name(name)}",
             $"{by}. {Name(name)} now signs in with a password alone until they set it up again.",
-            entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", name));
+            entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", name)
+        { Subjects = [Name(name)], By = entry.Username is null ? string.Empty : Name(entry.Username) });
     }
 
     private static bool IsByToken(AuditEntry entry) => entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true;
 
     /// <summary>
-    /// A token changed sign-in settings. Each change goes out at once and says what it was, unless every field of it is known to
-    /// be harmless (<see cref="Settings.TokenField.Harmless"/>): those share a key for the token, and its summary names them.
+    /// A token changed sign-in settings. One that changes another field than before, or makes one weaker than what alerted last, goes out
+    /// at once and says what it was, as does one that leaves something else deciding who signs in than at the last alert; the summary names the rest. When every field of it is known to be harmless
+    /// (<see cref="Settings.TokenField.Harmless"/>), it has a key of its own for the token and waits for that one's summary.
     /// </summary>
     private static async Task SignInByTokenAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
     {
         // "API token 5 'name': area field, area field": HomePort's own words after the last quote. The name before it is typed.
         var start = entry.Detail?.LastIndexOf("': ", StringComparison.Ordinal) ?? -1;
-        string[] fields = start < 0 ? [] : entry.Detail![(start + 3)..].Split(", ", StringSplitOptions.RemoveEmptyEntries);
+        var changed = start < 0 ? string.Empty : entry.Detail![(start + 3)..];
+        var inUse = Settings.WeakerField.TakeInUse(ref changed);
+        var fields = changed.Split(", ", StringSplitOptions.RemoveEmptyEntries).Select(Settings.WeakerField.Read).ToArray();
+        if (Array.Exists(fields, field => field.SameEffect))
+        {
+            fields = Array.FindAll(fields, field => !field.SameEffect);
+            if (fields.Length == 0)
+            {
+                return;
+            }
+        }
 
         // What the same save wrote about single sign-on: it's all in one transaction, and this entry is its last.
         var before = await scan.Db.AuditLog.AsNoTracking().Where(a => a.Id < entry.Id && a.Via == entry.Via && a.Action == Auth.SignInChanges.ByTokenAction)
@@ -587,16 +604,27 @@ internal static partial class AuditAlerts
                 (a.Action == Auth.Oidc.OidcAdminActions.ProviderAction || a.Action == Auth.Oidc.OidcAdminActions.LinkAdminsAction || a.Action == Auth.Oidc.OidcAdminActions.AdminGroupsAction))
             .OrderBy(a => a.Id).Select(a => new { a.Action, a.Detail }).ToListAsync(cancellationToken);
 
-        var harmless = fields.Length > 0 && Array.TrueForAll(fields, field => Settings.TokenFields.IsHarmless(field[(field.LastIndexOf(' ') + 1)..])) &&
+        var harmless = fields.Length > 0 && Array.TrueForAll(fields, field => Settings.TokenFields.IsHarmless(field.Name[(field.Name.LastIndexOf(' ') + 1)..])) &&
             also.TrueForAll(a => a.Action == Auth.Oidc.OidcAdminActions.ProviderAction);
-        var what = fields.Length > 0 ? string.Join(", ", fields) : "the sign-in settings";
+        var what = fields.Length > 0 ? string.Join(", ", fields.Select(field => field.Words)) : "the sign-in settings";
         var details = harmless ? string.Empty : string.Concat(also.Select(a => $" {a.Detail}."));
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, harmless ? "An API token changed sign-in settings" : "An API token changed how people sign in",
             $"API token {entry.Via?.Split(':')[^1]} of {Name(entry.Username)} changed {what}.{details}" +
             (also.Count > 0 && !harmless ? " Whoever controls a single sign-on provider can sign in as the people linked to it." : string.Empty) +
             " If this wasn't planned, revoke the token on the API tokens page and check Admin > Sign-in and Admin > Single sign-on.",
-            entry.Time, harmless ? "signin-by-token:" + entry.Via : "signin-by-token:change:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
-        { Always = true, Subjects = harmless ? fields : [], NameAgain = true });
+            entry.Time, (harmless ? "signin-by-token:" : "signin-by-token:change:") + entry.Via, entry.Username)
+        {
+            Always = true,
+            Subjects = [.. fields.Select(field => field.Name)],
+            NameAgain = true,
+            // One key per token, so a loop is one alert and a summary.
+            Kinds = harmless ? [] : [.. fields.Select(field => field.Name)],
+            Weakened = [.. fields.Where(field => field.Weaker)],
+            Numbers = [.. fields.Where(field => field.Level is not null)],
+            WhoSignsIn = [.. fields.Where(field => field.Now is not null && Settings.TokenFields.PartOf(field.Name) is not null)],
+            InUse = inUse,
+            By = ByToken(entry),
+        });
     }
 
     private static void ApiKey(ScanContext scan, AuditEntry entry) =>
@@ -751,7 +779,8 @@ internal static partial class AuditAlerts
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Password {set} for admin {Name(account.Name)}",
             $"The password of {Name(account.Name)} was {set} {how} on {entry.Time.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture)} (UTC). " +
             "If nobody expected that, give the account a new password and end its sessions on Admin > Users.",
-            entry.Time, string.Create(CultureInfo.InvariantCulture, $"protection-off:password:{account.Id}:{way}:{entry.UserId}:{(entry.UserId is null ? entry.Username : null)}:{entry.Via}"), account.Name) { How = how });
+            entry.Time, string.Create(CultureInfo.InvariantCulture, $"protection-off:password:{account.Id}:{way}:{entry.UserId}:{(entry.UserId is null ? entry.Username : null)}:{entry.Via}"), account.Name)
+        { How = how, Subjects = [Name(account.Name)], By = string.Empty });
     }
 
     /// <summary>The built-in gate switched by an admin, in order: off after on alerts, even when it's back on by the next look.</summary>
@@ -789,7 +818,7 @@ internal static partial class AuditAlerts
         return (new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
             $"The account {name} is now {role}.{who}{before.Text} If you didn't expect this, check the Users page and the audit log.",
             time, before.Text.Length == 0 ? key : string.Create(CultureInfo.InvariantCulture, $"{key}:{group}:{before.Key}"), username)
-        { Always = before.Text.Length > 0 }, before.Resets);
+        { Always = before.Text.Length > 0, Subjects = [$"{name} as {role}"], NameAgain = true, By = by ?? string.Empty }, before.Resets);
     }
 
     private static int? Level(string digits) =>
@@ -830,6 +859,9 @@ internal static partial class AuditAlerts
     /// <summary>An account name for an alert, with anything that looks like a secret masked.</summary>
     public static string Name(string? username) =>
         AuditRedaction.Redact(username) is { Length: > 0 } name ? (name.Length > 100 ? name[..100] : name) : "an unknown account";
+
+    // As the alerts about it say: the number, never the name somebody gave it.
+    private static string? ByToken(AuditEntry entry) => IsByToken(entry) ? $"API token {entry.Via!.Split(':')[^1]} of {Name(entry.Username)}" : null;
 
     /// <summary>Who changed it: a person, a token by itself, or the Admin who approved a token's plan. The token is named.</summary>
     private static async Task<string> WhoAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)

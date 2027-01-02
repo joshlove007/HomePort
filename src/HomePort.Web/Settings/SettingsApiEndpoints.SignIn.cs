@@ -10,6 +10,7 @@ using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using HomePort.Web.SelfService;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Settings;
 
@@ -181,6 +182,10 @@ internal static partial class SettingsApiEndpoints
         /// <summary>The group new accounts join; null for the default one.</summary>
         public int? RegistrationGroupId { get; set; }
 
+        /// <summary>The same with the default one's number.</summary>
+        [JsonIgnore]
+        public int? NewAccountsJoin { get; init; }
+
         public bool RegistrationVerifyEmail { get; set; }
 
         /// <summary>Whether a registration password is stored.</summary>
@@ -262,16 +267,27 @@ internal static partial class SettingsApiEndpoints
     /// </summary>
     private static AdminError? AdminRights(AdminCall call, string? question, IGivesAdminRights body) =>
         question is null ? null
-            : HighRiskSignIn(call) ?? (body.GiveAdminRights ? null : new AdminError(StatusCodes.Status409Conflict,
+            : Loosening(call) ?? HighRiskSignIn(call) ?? (body.GiveAdminRights ? null : new AdminError(StatusCodes.Status409Conflict,
                 (call.Allows(AgentScopes.Read) ? question.TrimEnd('.') + "." : "This gives people admin rights.") + " Send giveAdminRights: true with the change if that's meant.",
                 Code: "signin.gives-admin-rights"));
 
     /// <summary>The same for a change to who says who somebody is: <paramref name="names"/>, where a sign-in is checked.</summary>
     private static AdminError? WhoSignsIn(AdminCall call, List<string> names, IChangesWhoSignsIn body) =>
         names.Count == 0 ? null
-            : HighRiskSignIn(call) ?? (body.ChangesWhoSignsIn ? null : new AdminError(StatusCodes.Status409Conflict,
+            : Loosening(call) ?? HighRiskSignIn(call) ?? (body.ChangesWhoSignsIn ? null : new AdminError(StatusCodes.Status409Conflict,
                 (call.Allows(AgentScopes.Read) ? $"This changes who says who somebody is at sign-in: {string.Join(", ", names)}." : "This changes who says who somebody is at sign-in.") +
                 " Send changesWhoSignsIn: true with the change if that's meant.", Code: "signin.changes-who-signs-in"));
+
+    // Only notes it.
+    private static AdminError? Loosening(AdminCall call)
+    {
+        if (call.AsksAsLoosening is { } asked)
+        {
+            asked.Value = true;
+        }
+
+        return null;
+    }
 
     private static AdminError? HighRiskSignIn(AdminCall call) =>
         call.HighRisk("Changing how people sign in", "This change to how people sign in is High risk: it needs a token with admin:high, or a person.");
@@ -424,6 +440,9 @@ internal static partial class SettingsApiEndpoints
         return await SigninSettingsAdmin.SaveAsync(call, signin, ldap, body.BindPassword ?? SecretStore.Masked, null, SigninSettingsPage.ReenterBindPassword, static _ => { }, cancellationToken);
     }
 
+    private static Task<int?> DefaultGroupAsync(AdminCall call, CancellationToken cancellationToken) =>
+        call.Db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken);
+
     private static async Task<DirectoryGroupsArea> ReadDirectoryGroupsAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var saved = (await Store(call).GetCheckedAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Groups;
@@ -475,6 +494,7 @@ internal static partial class SettingsApiEndpoints
             RecoveryText = saved.RecoveryText,
             Registration = saved.Registration,
             RegistrationGroupId = saved.RegistrationGroupId,
+            NewAccountsJoin = saved.RegistrationGroupId ?? await DefaultGroupAsync(call, cancellationToken),
             RegistrationVerifyEmail = saved.RegistrationVerifyEmail,
             RegistrationPasswordSet = secrets.Count > 0,
             PasswordPortalUrl = ShownUrl(saved.PasswordPortal.Url),
