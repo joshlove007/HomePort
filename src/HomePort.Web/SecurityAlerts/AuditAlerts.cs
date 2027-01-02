@@ -52,6 +52,12 @@ internal static partial class AuditAlerts
     /// <summary>Written by the start that applied a staged restore (<c>BackupsAdmin.AuditOutcomeAsync</c>).</summary>
     public const string RestoreAppliedAction = "database.restore";
 
+    // The source's name as HomePort checked it (its kind and install id), from AdminAudit.Describe.
+    private static string? SourceIn(string? detail) => SourceForm().Match(detail ?? string.Empty) is { Success: true } match ? match.Value : null;
+
+    [GeneratedRegex("[a-z]{1,16}://[0-9a-f]{32}", RegexOptions.CultureInvariant)]
+    private static partial Regex SourceForm();
+
     public static async Task ClassifyAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
     {
         switch (entry.Action)
@@ -176,6 +182,16 @@ internal static partial class AuditAlerts
                     "tokens page if this wasn't planned.",
                     entry.Time, "protection-off:api-trust:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
+                break;
+            case Logbook.LogbookSources.DisconnectedAction when SourceIn(entry.Detail) is { } source:
+                // Always and each on its own: a token that was stolen mustn't be able to do this unseen, by using up the
+                // source's alert limits first. Every one takes a source an Admin approved, so there can't be many.
+                var app = Logbook.LogbookNotifier.AppName(Logbook.LogbookNotifier.KindOf(source));
+                scan.Raise(new SecurityAlert(Logbook.LogbookNotifier.EventOf(Logbook.LogbookNotifier.KindOf(source)), $"{app} disconnected itself",
+                    $"{app} ({Logbook.LogbookNotifier.Install(source)}) ended its own connection to HomePort's Logbook, so its events and alerts don't arrive here any more. " +
+                    $"If nobody disconnected it in {app}, someone else may have its token: check {app}, then pair it again with a new token.",
+                    entry.Time, "logbook:disconnected:" + entry.Id.ToString(CultureInfo.InvariantCulture))
+                { Always = true, Privileged = true });
                 break;
             case Auth.SignInChanges.ByTokenAction:
                 await SignInByTokenAsync(scan, entry, cancellationToken);
