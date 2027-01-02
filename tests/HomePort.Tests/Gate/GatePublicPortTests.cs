@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Tests.Sso;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
+using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
