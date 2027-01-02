@@ -1240,6 +1240,8 @@ an ordinary Dock pairing, and one call from server to server for the sign-in reg
 - `Auth/Oidc/ShipClaimValues` is the only place that says which texts SHIP's `groups` claim sends for a group of its feed.
   The feed doesn't have them yet, so it answers null and nothing can be allowed. Never compare names instead.
   The list of people uses the same matching as sign-in (`GroupMapper.Find`).
+- Taking a held mapping away, or giving it another group, asks when other mappings give admin rights: they count again for
+  whoever it held back (`OidcAdminRights.RaisesNobody`).
 - `tests/HomePort.Tests/Connect/FakeShip.cs` is SHIP's half for tests.
 
 ### Using HomePort counts as using SHIP
