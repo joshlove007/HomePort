@@ -141,6 +141,12 @@ internal static class OidcAdminRights
         next.ConnectionChanged = Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged
             // Never the same twice, so whoever compares two of them sees every change.
             : stored.ConnectionChanged is { } last && last >= now && !ClockAhead.IsAhead(last, now) ? last.AddTicks(1) : now;
+        if (Target(preset, stored) != Target(preset, next))
+        {
+            // Connect SHIP's secret was for the client there.
+            next.SecretConnected = null;
+        }
+
         var moved = Moved(stored);
         var stale = loaded is not null && Moved(loaded);
         if (!moved && !stale)
@@ -196,7 +202,7 @@ internal static class OidcAdminRights
 
     // What ForgetTrust reads and writes, as SettingsStore names it.
     private static readonly string[] TrustProperties =
-        ["discoveryUrl", "tenantId", "clientId", "trustProviderTwoFactor", "linkAdmins", "trustUsernames", "twoFactorAcr", OidcConnection.Property];
+        ["discoveryUrl", "tenantId", "clientId", "trustProviderTwoFactor", "linkAdmins", "trustUsernames", "twoFactorAcr", OidcConnection.Property, "secretConnected"];
 
     /// <summary>
     /// <see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, DateTime, OidcProviderSettings?)"/> for whoever writes a settings
@@ -214,6 +220,7 @@ internal static class OidcAdminRights
         {
             // Nobody can say whether it's still the same provider.
             next[OidcConnection.Property] = now;
+            next.Remove("secretConnected");
             return [];
         }
 
@@ -221,6 +228,11 @@ internal static class OidcAdminRights
         if (stored.ConnectionChanged != provider.ConnectionChanged)
         {
             next[OidcConnection.Property] = provider.ConnectionChanged;
+        }
+
+        if (provider.SecretConnected is null)
+        {
+            next.Remove("secretConnected");
         }
 
         if (off.Count > 0 || stored.TrustUsernames != provider.TrustUsernames)
@@ -259,6 +271,7 @@ internal static class OidcAdminRights
     {
         var saved = FormSnapshot.Copy(form);
         saved.HeldGroups = stored.HeldGroups;
+        saved.SecretConnected = stored.SecretConnected;
         ForgetTrust(preset, stored, saved, default);
         return saved;
     }

@@ -115,6 +115,7 @@ internal static partial class AuditText
         ["oidc.connect-done"] = "Connected SHIP",
         ["oidc.connect-refused"] = "Couldn't connect SHIP",
         ["oidc.connect-reused"] = "SHIP says an approval was used twice",
+        ["oidc.connect-secret-refused"] = "SHIP refuses the secret from connecting it",
         ["oidc.connect-mismatch"] = "SHIP's answer didn't match",
         ["oidc.connect-expired"] = "SHIP's approval ran out",
         ["oidc.lastAdminKept"] = "Kept the last admin",

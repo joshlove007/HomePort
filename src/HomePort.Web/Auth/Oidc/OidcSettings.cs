@@ -176,6 +176,12 @@ internal sealed class OidcProviderSettings
     /// <summary>HomePort's own: when the address, tenant or client last changed (<see cref="OidcConnection"/>). Nobody chooses it; null when it isn't known.</summary>
     public DateTime? ConnectionChanged { get; set; }
 
+    /// <summary>
+    /// HomePort's own: Connect SHIP got the stored client secret, which was written then
+    /// (<see cref="Connect.ConnectedSecrets"/>). Null for one somebody entered. Nobody chooses it.
+    /// </summary>
+    public DateTime? SecretConnected { get; set; }
+
     public const string TwoFactorNone = "none";
     public const string TwoFactorAdmins = "admins";
     public const string TwoFactorEveryone = "everyone";

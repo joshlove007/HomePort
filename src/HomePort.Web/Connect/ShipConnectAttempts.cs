@@ -323,6 +323,15 @@ internal sealed class ShipConnectAttempts(TimeProvider time)
         return true;
     }
 
+    /// <summary>Whether SHIP may have ended <paramref name="providerId"/>'s secret just now, for a new one that's about to be saved.</summary>
+    public bool IsReplacing(string providerId)
+    {
+        lock (_lock)
+        {
+            return _attempts.Exists(a => a.ProviderId == providerId && a.Running && a.Sent && a[ConnectPart.SignIn].State == ConnectState.Working);
+        }
+    }
+
     public bool IsOld(ShipConnectAttempt attempt) => time.GetUtcNow().UtcDateTime - attempt.Created > KeptFor;
 
     private static void Close(ShipConnectAttempt attempt, string why)

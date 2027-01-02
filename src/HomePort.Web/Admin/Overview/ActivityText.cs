@@ -55,6 +55,7 @@ internal static partial class ActivityText
         ["oidc.connect-done"] = "connected SHIP",
         ["oidc.connect-refused"] = "couldn't connect SHIP",
         ["oidc.connect-reused"] = "was told by SHIP that an approval was used twice",
+        ["oidc.connect-secret-refused"] = "was told by SHIP that the secret from connecting doesn't work any more",
         ["oidc.connect-mismatch"] = "got an answer from SHIP that didn't match",
         ["oidc.connect-expired"] = "was too late with SHIP's approval",
         ["stepup.update"] = "changed how sensitive actions are confirmed",

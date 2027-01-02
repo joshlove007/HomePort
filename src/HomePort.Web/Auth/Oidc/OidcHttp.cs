@@ -214,6 +214,10 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         return OidcKeyPins.Describe(await http.GetStringAsync(jwksUri, cancellationToken));
     }
 
+    /// <summary>A token endpoint's own word that it refuses the client or its secret (RFC 6749 §5.2), and not a proxy's 401 or a server in trouble.</summary>
+    public static bool IsClientRefusal(HttpStatusCode status, string? error) =>
+        error == "invalid_client" && status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized;
+
     /// <summary>Redeems the authorization code. Failures become a readable <see cref="OidcSignInException"/>.</summary>
     /// <param name="who">Who the provider is, asked only when something goes wrong.</param>
     public async Task<OidcTokens> ExchangeCodeAsync(string tokenEndpoint, IEnumerable<KeyValuePair<string, string>> form, bool usesCertificate, Func<Task<OidcSender>> who, CancellationToken cancellationToken)
@@ -245,7 +249,9 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
                 // that isn't JSON at all is a maintenance or proxy page, not the provider's verdict.
                 var trouble = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests ||
                               body is not { ValueKind: JsonValueKind.Object };
-                throw OidcErrors.Answered(OidcErrorPlace.Token, await who(), code, description, CodesOf(error), usesCertificate, trouble);
+                var refused = OidcErrors.Answered(OidcErrorPlace.Token, await who(), code, description, CodesOf(error), usesCertificate, trouble);
+                refused.ClientRefused = IsClientRefusal(response.StatusCode, code);
+                throw refused;
             }
 
             var idToken = StringOf(json, "id_token");

@@ -97,7 +97,7 @@ public sealed class OidcAdminRightsTests
             [
                 nameof(OidcProviderSettings.BackChannelChosen), nameof(OidcProviderSettings.BackChannelLogout), nameof(OidcProviderSettings.ClientAuth),
                 nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.ConnectionChanged), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.Name),
-                nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
+                nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SecretConnected), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
                 nameof(OidcProviderSettings.TwoFactor), nameof(OidcProviderSettings.TwoFactorAcr),
             ],
             Silent((_, provider) => provider));

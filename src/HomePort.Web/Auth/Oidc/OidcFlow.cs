@@ -613,7 +613,19 @@ internal static partial class OidcFlow
 
         // Once more before anything secret leaves: an address HomePort no longer uses doesn't get its old secret or the code either.
         await checkConnection();
-        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
+        var connected = http.RequestServices.GetRequiredService<Connect.ConnectedSecrets>();
+        OidcTokens tokens;
+        try
+        {
+            tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
+        }
+        catch (OidcSignInException exception) when (exception.ClientRefused)
+        {
+            await connected.RefusedAsync(preset.Id, snapshot.Connected);
+            throw;
+        }
+
+        await connected.WorkedAsync(preset.Id, snapshot.Connected);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
         await KnownIssuers.RememberAsync(http.RequestServices, http.RequestServices.GetRequiredService<HomePortDb>(), preset, provider, discovery.Issuer, cancellationToken);
         var claims = idClaims;

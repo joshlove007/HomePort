@@ -197,6 +197,10 @@ If HomePort's public address changes in between, SHIP's admin has to allow it ag
 already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
 stop until you connect again; the Local account keeps working.
 
+When SHIP later refuses the secret it gave, because somebody changed or removed HomePort there, you get one security alert
+and an entry in the audit log (`oidc.connect-secret-refused`). Connect SHIP again to fix it. Nobody's account or level changes, and
+a SHIP that's only away or busy doesn't alert. A client secret you entered yourself has no such alert.
+
 ### Set it up by hand
 
 SHIP 1.4 and later is an OpenID Connect provider ([SHIP's guide](https://github.com/joshlove007/SHIP/blob/main/docs/oidc-provider.md);
@@ -813,6 +817,7 @@ The sign-in settings are recorded in the audit log like this. All but `oidc.glob
 | `oidc.global` | Who may sign in with single sign-on, or which group they get, changed. |
 | `oidc.admin-groups` | Single sign-on may now make people Admins or Co-Admins in a new way. |
 | `oidc.link` | A sign-in was linked to an account (the alert is only for Admins and Co-Admins). |
+| `oidc.connect-secret-refused` | SHIP refuses the secret that Connect SHIP got. Once, until it has worked again. |
 | `user.2fa.on` | An Admin or Co-Admin set up a HomePort code (the alert is only for them). |
 | `user.2fa.codes` | Someone made new recovery codes (the alert is only for an Admin's or Co-Admin's). |
 

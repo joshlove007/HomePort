@@ -296,6 +296,20 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_secret_from_connecting_that_ship_refuses_alerts_whatever_the_switches_say()
+    {
+        await UseSettingsAsync(s => s.AlertsFromShip = false);
+        await ScanAsync();
+
+        await AuditAsync(HomePort.Web.Connect.ConnectedSecrets.RefusedAction, "https://ship.example.test: invalid_client", null);
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == "SHIP no longer accepts HomePort");
+        Assert.Equal((SecurityEvent.ShipAlert, true, true), (alert.Event, alert.Always, alert.Privileged));
+        Assert.Contains("connect SHIP again", alert.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.test", alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_sign_in_linked_to_an_admin_alerts_and_to_someone_else_doesnt()
     {
         await UseSettingsAsync();

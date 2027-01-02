@@ -1234,6 +1234,10 @@ an ordinary Dock pairing, and one call from server to server for the sign-in reg
 - Group mappings that would make Admins or Co-Admins go into the provider's `heldGroups` and count for nothing until an
   Admin allows each (`Auth/Oidc/HeldMappings`). Sign-in applies that to whatever groups SHIP
   sends, asked for or not, and neither saving the provider nor removing the mapping lets one go.
+- `ConnectedSecrets` audits once, which alerts, when SHIP answers `invalid_client` to a secret Connect got: at a sign-in
+  (`OidcFlow.AskAsync`) or a people read (`ShipFeed`). `OidcProviderSettings.SecretConnected` says it's Connect's: the time
+  the stored secret was written, so any later write of the secret makes it somebody's own. What was told is in the settings section
+  `connect-refused.<provider>`, until a token comes again. A status alone (a proxy's 401) never counts.
 - `tests/HomePort.Tests/Connect/FakeShip.cs` is SHIP's half for tests.
 
 ### Using HomePort counts as using SHIP

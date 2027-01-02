@@ -46,6 +46,9 @@ internal sealed class ShipFeedException(ShipFeedFailure failure, string message,
     /// <summary>For an answer that can't be used: only what's wrong with it, without the advice around it.</summary>
     public string? Why { get; init; }
 
+    /// <summary>SHIP itself answered <c>invalid_client</c>. <see cref="ShipFeedFailure.ClientRefused"/> alone can also be a proxy's 401, or that there's no secret.</summary>
+    public bool SaidInvalidClient { get; init; }
+
     public ShipFeedFailure Failure => failure;
 
     public TimeSpan? RetryAfter => retryAfter;
@@ -59,6 +62,9 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
 
     /// <summary>Which connection of that provider this is (<see cref="OidcConnection.IdOf"/>). What was read from it only counts while it has that one.</summary>
     public string Connection { get; init; } = OidcConnection.IdOf(new());
+
+    /// <summary>Which secret from Connect SHIP it is, if it is one (<see cref="Connect.ConnectedSecrets.FindAsync"/>).</summary>
+    public DateTime? Connected { get; init; }
 
     /// <summary>Whether SHIP is still read from here, as saved now. Asked inside the write that saves what was read.</summary>
     public async Task<bool> IsStillAsync(HomePortDb db, CancellationToken cancellationToken)
@@ -94,9 +100,10 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
 
         var file = string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? null : provider.ClientSecretFile.Trim();
         var secret = provider.IsPublicClient ? null : await services.GetRequiredService<SecretStore>().ResolveAsync(OidcProviderSettings.SecretName(preset.Id), file, cancellationToken);
+        var connected = await Connect.ConnectedSecrets.FindAsync(services.GetRequiredService<HomePortDb>(), preset.Id, provider, cancellationToken);
         return string.IsNullOrEmpty(secret)
             ? (null, "SHIP sign-in has no client secret. Make one for HomePort in SHIP and save it with the SHIP sign-in settings.")
-            : (new ShipFeedTarget(issuer, provider.ClientId.Trim(), secret) { ProviderId = preset.Id, Connection = OidcConnection.IdOf(provider) }, null);
+            : (new ShipFeedTarget(issuer, provider.ClientId.Trim(), secret) { ProviderId = preset.Id, Connection = OidcConnection.IdOf(provider), Connected = connected }, null);
     }
 }
 
@@ -104,7 +111,7 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
 /// Reads SHIP's directory feed: a token with HomePort's own client (<c>client_credentials</c>), then every page of a
 /// snapshot. The secret and the token only ever go to SHIP's own address, and redirects aren't followed.
 /// </summary>
-internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger)
+internal sealed partial class ShipFeed(HttpClient http, Connect.ConnectedSecrets connected, ILogger<ShipFeed> logger)
 {
     public const string Scope = "ship.directory.read";
 
@@ -163,11 +170,17 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
         try
         {
             var token = await TokenAsync(target, limit.Token);
+            await connected.WorkedAsync(target.ProviderId, target.Connected);
             return await read(token, limit.Token);
         }
         catch (ShipFeedException exception)
         {
             LogFailed(logger, exception.Failure);
+            if (exception.SaidInvalidClient)
+            {
+                await connected.RefusedAsync(target.ProviderId, target.Connected);
+            }
+
             throw;
         }
         catch (HttpRequestException exception) when (exception.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
@@ -208,7 +221,10 @@ internal sealed partial class ShipFeed(HttpClient http, ILogger<ShipFeed> logger
 
         if (response.StatusCode == HttpStatusCode.Unauthorized || error == "invalid_client")
         {
-            throw new ShipFeedException(ShipFeedFailure.ClientRefused, "SHIP refused HomePort's client ID or secret. Make a new secret for HomePort in SHIP and save it with the SHIP sign-in settings.");
+            throw new ShipFeedException(ShipFeedFailure.ClientRefused, "SHIP refused HomePort's client ID or secret. Make a new secret for HomePort in SHIP and save it with the SHIP sign-in settings.")
+            {
+                SaidInvalidClient = OidcHttp.IsClientRefusal(response.StatusCode, error),
+            };
         }
 
         if (error is "unauthorized_client" or "invalid_scope" or "unsupported_grant_type")

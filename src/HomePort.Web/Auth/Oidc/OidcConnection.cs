@@ -107,6 +107,9 @@ internal sealed class OidcConnectionChangedException() : OidcSignInException(Oid
 /// </summary>
 internal sealed record OidcSnapshot(OidcConfig Config, string Connection, string? Secret)
 {
+    /// <summary>Which secret from Connect SHIP it is, if it is one (<see cref="Connect.ConnectedSecrets.FindAsync"/>).</summary>
+    public DateTime? Connected { get; init; }
+
     public static Task<OidcSnapshot> ReadAsync(IServiceProvider services, string providerId, CancellationToken cancellationToken) =>
         SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
         {
@@ -117,7 +120,10 @@ internal sealed record OidcSnapshot(OidcConfig Config, string Connection, string
             var unused = provider.IsPublicClient || (OidcPresets.Find(providerId) is { IsEntra: true } && provider.UsesCertificate);
             var secret = unused ? null
                 : await services.GetRequiredService<SecretStore>().ResolveAsync(OidcProviderSettings.SecretName(providerId), file, cancellationToken);
-            return new OidcSnapshot(config, OidcConnection.IdOf(provider), secret);
+            return new OidcSnapshot(config, OidcConnection.IdOf(provider), secret)
+            {
+                Connected = await Connect.ConnectedSecrets.FindAsync(services.GetRequiredService<HomePortDb>(), providerId, provider, cancellationToken),
+            };
         }, cancellationToken);
 
     // The generated ToString would print the secret.

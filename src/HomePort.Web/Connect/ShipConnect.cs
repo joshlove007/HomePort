@@ -960,7 +960,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
             var call = AdminCall.ForPage(services, attempt.Admin);
             var confirmed = Confirmation.Checked(new Dictionary<ConfirmGroup, (string?, AdminError?)> { [ConfirmGroup.SignIn] = (attempt.Stamp, null) });
-            if (await OidcAdminActions.SaveProviderAsync(call, attempt.ProviderId, Submitted(stored, attempt, registration), registration.Secret, confirmed, CancellationToken.None, hold: hold) is { } refused)
+            if (await OidcAdminActions.SaveProviderAsync(call, attempt.ProviderId, Submitted(stored, attempt, registration), registration.Secret, confirmed, CancellationToken.None, hold: hold, connected: true) is { } refused)
             {
                 return refused;
             }

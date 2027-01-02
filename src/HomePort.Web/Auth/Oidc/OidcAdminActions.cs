@@ -177,9 +177,10 @@ internal static class OidcAdminActions
     /// <param name="loaded">As the other overload takes it.</param>
     /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
     /// <param name="hold">Mapped groups to hold back from now on, besides those held already (<see cref="OidcProviderSettings.HeldGroups"/>).</param>
+    /// <param name="connected"><paramref name="secret"/> is one Connect SHIP got (<see cref="OidcProviderSettings.SecretConnected"/>).</param>
     public static async Task<AdminError?> SaveProviderAsync(
         AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
-        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null)
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, bool connected = false)
     {
         if (!KnownClientAuth(providerId, submitted.ClientAuth))
         {
@@ -239,10 +240,17 @@ internal static class OidcAdminActions
         // The form doesn't say what's held: one from before a connect would let it all go. A name stays held without its
         // mapping too, so taking the mapping away and adding it again isn't a way around HeldMappings.
         submitted.HeldGroups = [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
+        // Nor does it say where the secret came from. Another client or address forgets it in ForgetTrust.
+        submitted.SecretConnected = submitted.ClientSecretFile == stored.ClientSecretFile && submitted.IsPublicClient == stored.IsPublicClient ? stored.SecretConnected : null;
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
             await ProviderConnection.ChangedAtAsync(call.Db, section, call.Time.GetUtcNow().UtcDateTime, cancellationToken), loaded);
         secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
         var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
+        if (secretChanged)
+        {
+            submitted.SecretConnected = null;
+        }
+
         if (!secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
         {
             return null;
@@ -253,8 +261,13 @@ internal static class OidcAdminActions
             return refused;
         }
 
-        await store.SaveAsync(section, submitted, cancellationToken);
         await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+        if (connected)
+        {
+            submitted.SecretConnected = await Connect.ConnectedSecrets.WrittenAsync(call.Db, providerId, cancellationToken);
+        }
+
+        await store.SaveAsync(section, submitted, cancellationToken);
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
             CredentialBindings.AuditWords(section, stored, submitted) +
             (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));

@@ -12,6 +12,7 @@ internal static class ShipConnectSetup
     public static void AddHomePortConnect(this WebApplicationBuilder builder)
     {
         builder.Services.AddSingleton<ShipConnectAttempts>();
+        builder.Services.AddSingleton<ConnectedSecrets>();
         builder.Services.AddSingleton<ShipExchange>();
         builder.Services.AddSingleton<ShipConnect>();
     }

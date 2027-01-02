@@ -38,6 +38,9 @@ internal class OidcSignInException(string message) : Exception(message)
     /// <summary>The path on HomePort that starts this sign-in again, when that's more use than the sign-in page.</summary>
     public string? SignInAgain { get; init; }
 
+    /// <summary>The provider itself answered <c>invalid_client</c> where HomePort redeems codes: it refuses the client or its secret, whoever is signing in.</summary>
+    public bool ClientRefused { get; set; }
+
     /// <summary>Nobody gets in with the provider right now. While HomePort follows SHIP, the page offers the Local account then.</summary>
     public bool StopsEverybody => Kind != OidcErrorKind.Refused;
 
