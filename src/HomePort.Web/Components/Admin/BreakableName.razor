@@ -1,9 +1,7 @@
 @* An address, a host or a scope in text that may run out of room: it then breaks after a dot, slash, colon or hyphen (sonarr. |
-   example.com) before it breaks inside a word. Copying it gives the same text. *@
-@foreach (var part in Parts(Value))
-{
-    @part<wbr />
-}
+   example.com) before it breaks inside a word. Copying it gives the same text.
+   One element around it all, so a cell that spreads its contents (a table shown as cards) keeps the address together. *@
+<span>@foreach (var part in Parts(Value)) {@part<wbr />}</span>
 @code {
     [Parameter, EditorRequired]
     public string? Value { get; set; }

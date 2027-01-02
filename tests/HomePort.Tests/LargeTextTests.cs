@@ -1,7 +1,11 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using HomePort.Web.Components.Admin;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests;
 
@@ -89,6 +93,31 @@ public sealed partial class LargeTextTests
     [InlineData(null, "")]
     public void A_name_breaks_after_its_dots_and_loses_nothing(string? name, string parts) =>
         Assert.Equal(parts, string.Join('|', BreakableName.Parts(name)));
+
+    /// <summary>A card spreads what a cell holds: loose pieces of an address would be pulled apart.</summary>
+    [Fact]
+    public async Task A_name_that_breaks_is_one_element()
+    {
+        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<BreakableName>(
+            ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(BreakableName.Value)] = "sonarr.example.com" }))).ToHtmlString());
+
+        Assert.Equal("<span>sonarr.<wbr>example.<wbr>com<wbr></span>", html.Trim().Replace("<wbr />", "<wbr>", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_rows_of_a_token_card_grow_with_the_text()
+    {
+        var css = File.ReadAllText(Path.Combine(Web, "wwwroot", "css", "api-tokens.css"));
+        var rows = Rows().Matches(css).Select(rows => rows.Groups[1].Value).ToList();
+
+        Assert.NotEmpty(rows);
+        Assert.All(rows, row => Assert.DoesNotMatch("(^|\\s)\\d+px", row));
+    }
+
+    [GeneratedRegex("grid-template-rows: ([^;]+);")]
+    private static partial Regex Rows();
 
     [GeneratedRegex("css/([a-z-]+\\.css)")]
     private static partial Regex Link();
