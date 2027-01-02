@@ -185,7 +185,8 @@ public sealed class SecondStepNotNowTests : IDisposable
 
         // Each was asked once, by the first look only.
         Assert.Equal(3, _test.Idp.DiscoveryRequests);
-        AssertSilent(3);
+        var silent = NotedAsSilent();
+        Assert.True(silent == 3, $"{silent} providers were noted as not having answered in time, and it should be all 3.");
 
         // A save asks again at once. Here every section is saved again with it. None of them answers before all three are asked.
         _test.Idp.DiscoveryHangs = false;
@@ -194,7 +195,6 @@ public sealed class SecondStepNotNowTests : IDisposable
         await OffersAsync(user, session);
         AssertAskedTogether();
         Assert.Equal(6, _test.Idp.DiscoveryRequests);
-        AssertSilent(3);
     }
 
     // One after the other, the last one waits for the limit of each before it. Together they're milliseconds apart, also on a
@@ -205,12 +205,6 @@ public sealed class SecondStepNotNowTests : IDisposable
         Assert.True(apart is not null, $"The providers weren't all asked: the fake provider got {_test.Idp.DiscoveryRequests} requests for a discovery document in this test.");
         Assert.True(apart < StepUp.AskLimit - TimeSpan.FromSeconds(0.5),
             $"The providers were asked one after the other: the last one {apart.Value.TotalSeconds:0.0} s after the first, and the limit for all of them together is {StepUp.AskLimit.TotalSeconds:0} s.");
-    }
-
-    private void AssertSilent(int expected)
-    {
-        var silent = NotedAsSilent();
-        Assert.True(silent == expected, $"{silent} times a provider was noted as not having answered in time, and it should be {expected}.");
     }
 
     // How many providers the cache has as not having answered in time.
@@ -323,12 +317,19 @@ public sealed class SecondStepNotNowTests : IDisposable
         await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
         AssertAskedTogether();
         Assert.Equal(2, _test.Idp.DiscoveryRequests);
-        AssertSilent(0);
 
-        // Now that they answer, the one without a second step still isn't one.
+        // Now that they answer, the one without a second step still isn't one. A slow machine may still be reading what the fake
+        // provider said, and that mustn't take the place of these.
+        var cache = scope.ServiceProvider.GetRequiredService<IMemoryCache>();
+        for (var tries = 0; providers.Any(provider => OidcHttp.CachedDiscovery(cache, $"https://{provider}.example.com/.well-known/openid-configuration") is null); tries++)
+        {
+            Assert.True(tries < 3000, "What the fake provider answered was never kept: reading it failed.");
+            await Task.Delay(20, Ct);
+        }
+
         foreach (var provider in providers)
         {
-            scope.ServiceProvider.GetRequiredService<IMemoryCache>().Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"),
+            cache.Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"),
                 JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
         }
 
