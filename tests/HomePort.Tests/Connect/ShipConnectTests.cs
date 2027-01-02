@@ -938,6 +938,40 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData("none")]
+    [InlineData("unreadable")]
+    [InlineData("missing file")]
+    [InlineData("empty file")]
+    public async Task A_sign_in_without_the_secret_it_needs_is_set_up_again(string what)
+    {
+        var file = Path.Combine(_app.SecretFilesPath, "ship-" + Guid.NewGuid().ToString("N"));
+        if (what == "empty file")
+        {
+            await File.WriteAllTextAsync(file, string.Empty, Ct);
+        }
+
+        await _app.ConfigureAsync(OidcPresets.Ship, provider: p =>
+        {
+            p.DiscoveryUrl = FakeShip.Origin + "/.well-known/openid-configuration";
+            p.ClientSecretFile = what.EndsWith("file", StringComparison.Ordinal) ? SecretStore.FileReferencePrefix + file : string.Empty;
+        });
+        await _app.WithDbAsync(db =>
+        {
+            var stored = db.Secrets.Where(s => s.Name == OidcProviderSettings.SecretName(OidcPresets.Ship));
+            return what == "unreadable" ? stored.ExecuteUpdateAsync(s => s.SetProperty(x => x.ProtectedValue, "not-readable"), Ct) : stored.ExecuteDeleteAsync(Ct);
+        });
+        var admin = await SignInAsync();
+
+        // Also when people aren't asked for: signing in is what's broken.
+        var start = await TryStartAsync(admin, people: false);
+
+        Assert.False(start.Replaces);
+        Assert.Contains("connect_want=sign-in", start.Url!, StringComparison.Ordinal);
+        Assert.Equal(ConnectState.Done, (await FinishAsync(admin, _ship.Allow(start.Url!)))[ConnectPart.SignIn].State);
+        Assert.Equal(string.Empty, (await ProviderAsync()).ClientSecretFile);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_changed_public_address_needs_a_new_allow(bool afterExchange)

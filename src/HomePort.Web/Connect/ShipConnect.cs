@@ -388,11 +388,22 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             : failure switch
             {
                 ShipFeedFailure.ClientRefused => (false, false, null),
-                // Nothing to ask with: a public client signs people in without a secret. And NotShared is also what SHIP says
+                // Nothing to ask with. Only a public client signs people in without a secret: any other has none stored, or one (or a
+                // file) HomePort can't read, and SHIP refuses it.
+                null when !await IsPublicAsync() => (false, false, null),
+                // NotShared is also what SHIP says
                 // while its provider is off, and then nobody can sign in either.
                 null or ShipFeedFailure.NotShared => (await ShipSignIn.CheckAsync(services.GetRequiredService<OidcHttp>(), ship, cancellationToken) is null, false, null),
                 _ => (false, false, $"HomePort couldn't tell whether SHIP sign-in works now, so nothing was changed. {problem}"),
             };
+
+        async Task<bool> IsPublicAsync()
+        {
+            var store = services.GetRequiredService<SettingsStore>();
+            var config = await OidcConfig.LoadAsync(store, cancellationToken);
+            return ShipSignIn.Find(config, [.. await ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken), ship]) is { } preset &&
+                config.GetProvider(preset.Id).IsPublicClient;
+        }
     }
 
     private static bool Shows(Tab tab, string ship) => Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var url) && DockRules.Origin(url) == ship;

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
 
 namespace HomePort.Tests.Oidc;
@@ -437,6 +438,71 @@ public sealed partial class OidcAssuranceTests : IDisposable
         Assert.Equal(OidcAssurance.ByHomePort, session.SecondFactor);
         Assert.Equal((GroupLevels.PowerUser, (string?)"Alice Example"), await GroupAndNameAsync(alice.Id));
         Assert.Null(_test.App.Services.GetRequiredService<TwoFactorPending>().Get(PendingKey().Match(html).Groups[1].Value));
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, GroupLevels.User, GroupLevels.User)]
+    [InlineData(GroupLevels.User, GroupLevels.CoAdmin, GroupLevels.CoAdmin)]
+    public async Task A_mapping_held_while_the_code_is_asked_changes_nobody(int mapped, int had, int expected)
+    {
+        void Provider(OidcProviderSettings p) => p.TrustProviderTwoFactor = false;
+        void Global(OidcSettings g) => (g.GroupMappings, g.UpdateGroupsOnLogin) = (new() { ["Crew"] = mapped }, true);
+        await _test.ConfigureAsync(global: Global, provider: Provider);
+        _test.Idp.Claims["groups"] = new[] { "Crew" };
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        using (var first = _test.Client())
+        {
+            // Linked by a first sign-in that gives no level.
+            _test.Idp.Claims["groups"] = Array.Empty<string>();
+            using var linked = await _test.SignInAsync(first);
+        }
+
+        _test.Idp.Claims["groups"] = new[] { "Crew" };
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, had), Ct));
+        await _test.AddUserAsync("other-admin", GroupLevels.Admin, "other-admin@example.test");
+        await AddTotpAsync(alice);
+        using var client = _test.Client();
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct);
+        using var callback = await CallbackAsync(client, start.Headers.Location!);
+        var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
+        var html = await client.GetStringAsync(page, Ct);
+
+        // Connect SHIP holds it while she looks for her code.
+        await _test.ConfigureAsync(global: Global, provider: p =>
+        {
+            Provider(p);
+            p.HeldGroups = ["crew"];
+        });
+        var code = Totp.Code("JBSWY3DPEHPK3PXP", Totp.StepAt(_test.Time.GetUtcNow()));
+        using var done = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", code));
+
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        Assert.Equal(OidcAssurance.ByHomePort, (await _test.WithDbAsync(db => db.Sessions.OrderByDescending(s => s.Created).FirstAsync(s => s.UserId == alice.Id, Ct))).SecondFactor);
+        Assert.Equal(expected, (await GroupAndNameAsync(alice.Id)).Item1);
+    }
+
+    [Fact]
+    public async Task A_mapping_held_before_the_level_is_saved_counts_nowhere()
+    {
+        var (scope, _, user, account) = await FinishingAsync(p => p.HeldGroups = ["Crew"]);
+        await using var __ = scope;
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var now = _test.Time.GetUtcNow().UtcDateTime;
+        // What a sign-in, a linked one or a re-check read before it was held.
+        var older = MappedLevel.Of([new MappedMatch("Crew", GroupLevels.Admin, false), new MappedMatch("Family", GroupLevels.PowerUser, false)], OidcSettings.ModeHighest);
+        Assert.Equal(GroupLevels.Admin, older.Group);
+
+        var (group, _) = await OidcAccounts.RefreshAsync(
+            db, new OidcSettings(), "keycloak", account.Connection, "Keycloak", account.Issuer, account.Subject, older, updateGroups: true, user.Id, now, NullLogger.Instance, Ct);
+        Assert.Equal(GroupLevels.PowerUser, group);
+
+        // A new account planned with the level it gave isn't made; the next try gives the other one.
+        var identity = new OidcIdentity(account.Issuer, "new-subject", "newcomer", null, null, []);
+        var planned = await OidcAccounts.NewAccountAsync(db, new OidcSettings(), "Keycloak", identity, older, now, Ct);
+        Assert.Equal(GroupLevels.Admin, planned.GroupId);
+        await Assert.ThrowsAsync<OidcSignInException>(() =>
+            OidcAccounts.CreateAsync(db, new OidcSettings(), "keycloak", account.Connection, "Keycloak", identity, older, planned, now, () => false, Ct));
+        Assert.False(await _test.WithDbAsync(d => d.Users.AnyAsync(u => u.Username == "newcomer", Ct)));
     }
 
     [Fact]

@@ -13,11 +13,11 @@ namespace HomePort.Web.Auth.Oidc;
 /// <c>sid</c> would pass for one of the new provider's. <paramref name="Started"/> is when the sign-in began (a logout
 /// naming the person after that ends it). <paramref name="LinkAdminVouched"/> is set when an admin account is to be
 /// linked automatically then, with whether the provider vouches for its names, and <paramref name="PreviewClaims"/> are
-/// that sign-in's claims for the attribute preview. <paramref name="MappedWithHeld"/> is <see cref="MappedLevel.WithHeld"/>.
+/// that sign-in's claims for the attribute preview.
 /// </summary>
 internal sealed record OidcAccountUpdate(
-    string Issuer, string Subject, string Connection, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
-    bool? LinkAdminVouched = null, System.Text.Json.JsonElement? PreviewClaims = null, int? MappedWithHeld = null);
+    string Issuer, string Subject, string Connection, MappedLevel MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
+    bool? LinkAdminVouched = null, System.Text.Json.JsonElement? PreviewClaims = null);
 
 /// <summary>
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
@@ -112,7 +112,7 @@ internal static partial class OidcAccounts
                 throw tryAgain;
             }
 
-            var user = await NewAccountAsync(db, settings, providerName, identity, mappedGroup, now, cancellationToken);
+            var user = await NewAccountAsync(db, settings, providerName, identity, await HoldingAsync(db, providerId, mappedGroup, cancellationToken), now, cancellationToken);
             if (user.Username != planned.Username || user.Email != planned.Email || user.GroupId != planned.GroupId)
             {
                 throw tryAgain;
@@ -220,7 +220,7 @@ internal static partial class OidcAccounts
             await db.Entry(user).ReloadAsync(cancellationToken);
             CheckCanSignIn(user);
             // While HomePort follows SHIP, only the level links decide.
-            if (updateGroups && mappedGroup.For(user.GroupId) is { } group && !await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+            if (updateGroups && (await HoldingAsync(db, providerId, mappedGroup, cancellationToken)).For(user.GroupId) is { } group && !await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
             {
                 await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken, liveSessionId);
                 await db.SaveChangesAsync(cancellationToken);
@@ -255,10 +255,15 @@ internal static partial class OidcAccounts
         return result;
     }
 
+    // Every level a sign-in saves goes through here, inside the write lock: a mapping held since the provider answered doesn't count.
+    private static async Task<MappedLevel> HoldingAsync(HomePortDb db, string providerId, MappedLevel mapped, CancellationToken cancellationToken) =>
+        mapped.Holding((await new SettingsStore(db, TimeProvider.System).GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken)).Holds);
+
     private static async Task<User?> FindOrLinkLockedAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, MappedLevel mappedGroup, bool updateGroups, bool linkAdmins,
         DateTime now, ILogger logger, Action<User>? onLinked, CancellationToken cancellationToken)
     {
+        mappedGroup = await HoldingAsync(db, providerId, mappedGroup, cancellationToken);
         var link = await db.ExternalLogins.Include(l => l.User)
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
 
