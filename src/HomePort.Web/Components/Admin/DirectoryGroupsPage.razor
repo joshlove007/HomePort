@@ -97,7 +97,7 @@
                             is in the audit log.
                         </MudText>
                         <div class="d-flex align-center gap-2 flex-wrap">
-                            <div style="flex: 0 1 20rem; min-width: 12rem">
+                            <div style="flex: 0 1 20rem; min-width: min(12rem, 100%)">
                                 <MudTextField T="string" Immediate="true" @bind-Value="_testName" Label="User name" OnKeyUp="TestOnEnterAsync" />
                             </div>
                             <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_testing || !_directoryReady || string.IsNullOrWhiteSpace(_testName))"

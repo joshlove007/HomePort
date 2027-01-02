@@ -28,6 +28,10 @@
   overflow-wrap: anywhere;
 }
 
+.hp-plan-facts .hp-token-prefix {
+  white-space: normal;
+}
+
 .hp-plan-reason {
   margin-left: 8px;
   color: var(--mud-palette-text-secondary);

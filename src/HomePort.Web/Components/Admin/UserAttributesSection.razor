@@ -38,11 +38,11 @@ else
                     @foreach (var field in Enum.GetValues<IdentityField>())
                     {
                         <div class="d-flex align-center flex-wrap gap-4 mb-2">
-                            <div style="min-width:16rem">
+                            <div style="min-width:min(16rem, 100%)">
                                 <MudSwitch T="bool" Value="card.Syncs[field]" ValueChanged="@(on => card.Syncs[field] = on)" Color="Color.Primary"
                                            Label="@UserIdentity.Describe(field)" />
                             </div>
-                            <div style="flex:1;min-width:16rem">
+                            <div style="flex:1;min-width:min(16rem, 100%)">
                                 <MudTextField T="string" Immediate="true" Value="card.Text[field]" ValueChanged="@(text => card.Text[field] = text)"
                                               Label="@(card.IsDirectory ? "Attributes" : "Claims")" Placeholder="@card.Defaults.Describe(field)"
                                               HelperText="@Help(card, field)" Disabled="!card.Syncs[field]" Variant="Variant.Outlined" Margin="Margin.Dense" />
