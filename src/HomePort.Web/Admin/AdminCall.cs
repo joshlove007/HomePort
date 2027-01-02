@@ -155,6 +155,12 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     public List<string>? HighRiskNotes { get; init; }
 
     /// <summary>
+    /// Set while a plan's steps run, like <see cref="HighRiskNotes"/>: what each makes less strict about an app, for the
+    /// question that the approval asks.
+    /// </summary>
+    public List<Gate.Proxy.GateLoosened>? LoosenedNotes { get; init; }
+
+    /// <summary>
     /// What the person gave to confirm it's them, for a change that asks (<see cref="ConfirmAsync"/>). Without it only
     /// something from the last minutes counts, so a caller that forgets it is refused.
     /// </summary>

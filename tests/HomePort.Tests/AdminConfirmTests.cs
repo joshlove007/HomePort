@@ -69,6 +69,15 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: public path")]
     [InlineData("gate: LAN without sign-in")]
     [InlineData("gate: LAN list of its own")]
+    [InlineData("gate: wider LAN list of its own")]
+    [InlineData("gate: LAN list of its own gone")]
+    [InlineData("import: LAN list of its own gone")]
+    [InlineData("gate: LAN only, now with sign-in")]
+    [InlineData("import: LAN only, now with sign-in")]
+    [InlineData("gate: path only for the LAN, now with sign-in")]
+    [InlineData("import: path only for the LAN gone")]
+    [InlineData("gate: LAN only, off")]
+    [InlineData("gate: stricter, and a path for the LAN")]
     [InlineData("gate: path for the LAN")]
     [InlineData("gate: path's sign-in gone")]
     [InlineData("gate: path's sign-in is the app's")]
@@ -118,6 +127,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     public async Task These_changes_ask_first(string change)
     {
         var caller = await SetUpAsync();
+        await StartAsync(change);
         var before = await StateAsync();
 
         var refused = await RunAsync(change, caller);
@@ -133,6 +143,19 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("gate: who gets in")]
     [InlineData("gate: off")]
     [InlineData("gate: path with sign-in")]
+    [InlineData("gate: public, now with sign-in")]
+    [InlineData("gate: public, now LAN only")]
+    [InlineData("gate: LAN, now with sign-in")]
+    [InlineData("import: public, now with sign-in")]
+    [InlineData("import: LAN, now with sign-in")]
+    [InlineData("tab: HomePort signs in again")]
+    [InlineData("gate: shorter LAN list of its own")]
+    [InlineData("gate: LAN list of its own as one network")]
+    [InlineData("gate: wider LAN list where nothing goes by the LAN")]
+    [InlineData("gate: the LAN in halves")]
+    [InlineData("gate: LAN list of its own in another order")]
+    [InlineData("gate: LAN list of its own, within the gate's")]
+    [InlineData("import: shorter LAN list of its own")]
     [InlineData("gate: less LAN")]
     [InlineData("gate: narrower LAN")]
     [InlineData("gate: not running")]
@@ -153,6 +176,7 @@ public sealed partial class AdminConfirmTests : IDisposable
     public async Task These_changes_next_to_them_do_not(string change)
     {
         var caller = await SetUpAsync();
+        await StartAsync(change);
         var before = await StateAsync();
 
         Assert.Null(await RunAsync(change, caller));
@@ -178,6 +202,8 @@ public sealed partial class AdminConfirmTests : IDisposable
 
         await ChooseAsync(ConfirmChoice.EveryTime, ConfirmChoice.Never);
         Assert.Null(await RunAsync("gate: server", caller));
+        // Stricter, so nobody is asked.
+        Assert.Null(await RunAsync("gate: back to sign-in", caller));
         Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: LAN without sign-in", caller))?.Code);
 
         // The hours do for the server, not for the mode; one answer does for both.
@@ -186,8 +212,6 @@ public sealed partial class AdminConfirmTests : IDisposable
         Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: LAN without sign-in", caller))?.Code);
         Confirmed.Again(_factory.Services, caller);
         Assert.Null(await RunAsync("gate: LAN without sign-in", caller));
-        // Any switch asks, also back.
-        Assert.Equal("stepup.needs-2fa", (await RunAsync("gate: back to sign-in", caller))?.Code);
     }
 
     [Fact]
@@ -213,14 +237,33 @@ public sealed partial class AdminConfirmTests : IDisposable
         var before = await StateAsync();
 
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "open" })).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { lanNetworks = (string[])["192.168.9.0/24"], currentPassword = "wrong" })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "lan", lanNetworks = (string[])["192.168.9.0/24"], currentPassword = "wrong" })).Status);
         Assert.Equal(before, await StateAsync());
         var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { mode = "open", upstream = "http://192.168.0.98/", currentPassword = Password });
         Assert.True(status == HttpStatusCode.OK, body);
 
         // Now the hours run: they do for another server, and the mode still asks every time.
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "open", upstream = "http://192.168.0.97/" })).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "lan" })).Status);
+        // Stricter, so it doesn't ask; only at home and then from anywhere with sign-in does.
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "lan" })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "lan-only" })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "gate" })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { enabled = false })).Status);
+        (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { enabled = false, currentPassword = Password });
+        Assert.True(status == HttpStatusCode.OK, body);
+    }
+
+    [Fact]
+    public async Task What_opens_is_said_with_the_first_question_whichever_it_is()
+    {
+        var caller = await SetUpAsync();
+
+        Assert.Equal("This lets anyone open app.example.com without signing in.", (await RunAsync("gate: public", caller))?.Ask?.Why);
+        Assert.Equal("This lets anyone open app.example.com without signing in.", (await RunAsync("import: public", caller))?.Ask?.Why);
+        Assert.Equal("This lets anyone open app.example.com without signing in.", (await RunAsync("tab: the app signs in", caller))?.Ask?.Why);
+        var both = (await RunAsync("gate: public and another server", caller))?.Ask;
+        Assert.Equal((ConfirmGroup.Addresses, "This lets anyone open app.example.com without signing in."), (both!.Group, both.Why));
+        Assert.Null((await RunAsync("gate: server", caller))!.Ask!.Why);
     }
 
     [Fact]
@@ -470,6 +513,33 @@ public sealed partial class AdminConfirmTests : IDisposable
         return new CurrentUser(alice.Id, alice.Username, GroupLevels.Admin, "alices-session");
     }
 
+    // The app as it is before the change, when that isn't how SetUpAsync leaves it.
+    private async Task StartAsync(string change)
+    {
+        Action<GatedApp>? set = change switch
+        {
+            "gate: LAN list of its own" => a => a.Mode = GateMode.Lan,
+            "gate: wider LAN list of its own" => a => (a.Mode, a.LanCidrs) = (GateMode.Lan, ["192.168.9.0/24"]),
+            "gate: wider LAN list where nothing goes by the LAN" => a => a.LanCidrs = ["192.168.9.0/24"],
+            "gate: shorter LAN list of its own" or "gate: LAN list of its own in another order" or "import: shorter LAN list of its own" or "gate: LAN list of its own as one network" => a => (a.Mode, a.LanCidrs) = (GateMode.Lan, ["192.168.9.0/24", "192.168.8.0/24"]),
+            "gate: LAN list of its own gone" or "import: LAN list of its own gone" => a => (a.Mode, a.LanCidrs) = (GateMode.Lan, ["192.168.0.0/25"]),
+            "gate: LAN only, now with sign-in" or "import: LAN only, now with sign-in" or "gate: LAN only, off" => a => a.Mode = GateMode.LanOnly,
+            "gate: path only for the LAN, now with sign-in" or "import: path only for the LAN gone" => a => a.PathRules = [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.LanOnly }],
+            "gate: stricter, and a path for the LAN" => a => (a.Mode, a.PathRules) = (GateMode.Open, [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }]),
+            "gate: public, now with sign-in" or "gate: public, now LAN only" or "import: public, now with sign-in" or "tab: HomePort signs in again" => a => a.Mode = GateMode.Open,
+            "gate: LAN, now with sign-in" or "import: LAN, now with sign-in" => a => a.Mode = GateMode.Lan,
+            _ => null,
+        };
+        if (set is not null)
+        {
+            await _factory.UpdateAsync(async db =>
+            {
+                set(await db.GatedApps.SingleAsync(Ct));
+                await db.SaveChangesAsync(Ct);
+            });
+        }
+    }
+
     private static GateHeaderRule Answer(string name, string? value, GateHeaderAction action = GateHeaderAction.Set) =>
         new() { Direction = GateHeaderDirection.Response, Action = action, Name = name, Value = value };
 
@@ -591,6 +661,26 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: public path": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.Public }]);
                 case "gate: LAN without sign-in": return await Gate(f => f.Mode = GateMode.Lan);
                 case "gate: back to sign-in": return await Gate(f => f.Mode = GateMode.Gate);
+                case "gate: LAN list of its own as one network":
+                case "gate: wider LAN list where nothing goes by the LAN":
+                case "gate: wider LAN list of its own": return await Gate(f => f.LanCidrs = "192.168.8.0/23");
+                case "gate: shorter LAN list of its own": return await Gate(f => f.LanCidrs = "192.168.9.0/24");
+                case "gate: LAN list of its own in another order": return await Gate(f => f.LanCidrs = "192.168.8.0/24, 192.168.9.0/24");
+                case "gate: LAN list of its own, within the gate's": return await Gate(f => f.LanCidrs = "192.168.0.0/25");
+                case "gate: LAN list of its own gone": return await Gate(f => f.LanCidrs = "");
+                case "import: LAN list of its own gone": return await Import("""{ "host": "app.example.com", "lanNetworks": [] }""");
+                case "import: shorter LAN list of its own": return await Import("""{ "host": "app.example.com", "lanNetworks": ["192.168.8.0/24"] }""");
+                case "gate: LAN only, now with sign-in": return await Gate(f => f.Mode = GateMode.Gate);
+                case "import: LAN only, now with sign-in": return await Import("""{ "host": "app.example.com", "mode": "gate" }""");
+                case "gate: path only for the LAN, now with sign-in": return await Gate(f => f.PathRules[0].Access = GatePathAccess.SignIn);
+                case "import: path only for the LAN gone": return await Import("""{ "host": "app.example.com", "paths": [] }""");
+                case "gate: LAN only, off": return await Gate(f => f.Enabled = false);
+                case "gate: stricter, and a path for the LAN": return await Gate(f => (f.Mode, f.PathRules[0].Access) = (GateMode.Gate, GatePathAccess.LanOnly));
+                case "gate: public, now with sign-in": return await Gate(f => f.Mode = GateMode.Gate);
+                case "gate: public, now LAN only": return await Gate(f => f.Mode = GateMode.LanOnly);
+                case "gate: LAN, now with sign-in": return await Gate(f => f.Mode = GateMode.Gate);
+                case "import: public, now with sign-in": return await Import("""{ "host": "app.example.com", "mode": "gate" }""");
+                case "import: LAN, now with sign-in": return await Import("""{ "host": "app.example.com", "mode": "gate" }""");
                 case "gate: LAN list of its own": return await Gate(f => f.LanCidrs = "192.168.9.0/24");
                 case "gate: path for the LAN": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.LanOnly }]);
                 case "gate: path with sign-in": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.SignIn }]);
@@ -605,12 +695,12 @@ public sealed partial class AdminConfirmTests : IDisposable
                     return await Import("""{ "host": "app.example.com", "paths": [] }""");
                 case "gate: public and another server": return await Gate(f => (f.Mode, f.BackendUrl) = (GateMode.Open, "http://192.168.0.98/"));
                 case "import: public": return await Import("""{ "host": "app.example.com", "mode": "open" }""");
-                case "tab: the app signs in":
+                case "tab: the app signs in" or "tab: HomePort signs in again":
                     var appTab = new Tab { Name = "Player", Url = "https://app.example.com/", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User };
                     call.Db.Tabs.Add(appTab);
                     await call.Db.SaveChangesAsync(Ct);
                     await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.TabId, appTab.Id), Ct);
-                    return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, appTab, new AppAddressRequest { AppSignsIn = true }, (group, token) => call.ConfirmAsync(group, token))).Error;
+                    return (await AppAddresses.SyncAsync(call.Db, services, current, TimeProvider.System, appTab, new AppAddressRequest { AppSignsIn = change == "tab: the app signs in" }, (group, token) => call.ConfirmAsync(group, token))).Error;
                 case "gate: public app back on":
                     await call.Db.GatedApps.ExecuteUpdateAsync(s => s.SetProperty(a => a.Enabled, false).SetProperty(a => a.Mode, GateMode.Open), Ct);
                     return await Gate(f => f.Enabled = true);
@@ -622,6 +712,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: nothing": return await Gate(_ => { });
                 case "gate: more LAN": return await Lan("192.168.0.0/24, 10.1.0.0/24, fd00:1::/64");
                 case "gate: wider LAN": return await Lan("192.168.0.0/23, 10.1.0.0/24");
+                case "gate: the LAN in halves": return await Lan("192.168.0.0/25, 192.168.0.128/25, 10.1.0.0/24");
                 case "gate: less LAN": return await Lan("192.168.0.0/24");
                 case "gate: narrower LAN": return await Lan("192.168.0.0/25, 10.1.0.7");
                 case "gate: not running": return await Lan("192.168.0.0/24, 10.1.0.0/24", on: false);

@@ -785,6 +785,11 @@ a.hp-list-title {
   gap: 12px;
 }
 
+/* An address in it can have a part that's longer than the box. */
+.hp-confirm-why {
+  overflow-wrap: anywhere;
+}
+
 .hp-confirm-providers {
   display: flex;
   flex-wrap: wrap;
