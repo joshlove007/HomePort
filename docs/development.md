@@ -573,7 +573,7 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). The same class keeps one dialog of each kind open at a time, so a double-click or a held Enter never stacks them: show dialogs through `IDialogService`, and give an editor `EditorParameters` with the id of what it edits. A question asked twice gets its yes once; only "Confirm it's you" and "Discard unsaved changes?" give everybody who asked the same answer. A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
@@ -1248,6 +1248,12 @@ open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHI
 10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
 button out.
 
+Read a docked app's links through `DockHeldLinks.Shown`, never straight from the snapshot. A `user` or `group` link that
+arrives in the same update as its card (`admin.user`, `admin.group`) waits there until the card is allowed or no longer offered;
+every other link shows at once. `DockApp.HeldLinks` keeps which ones wait and `ShownLinks` which ever showed (those never wait
+again). Both are worked out with every manifest HomePort takes. Whether a card is offered is `DockGrants.OfferedSurfaces`, never
+the manifest's entries alone: they don't count without the `surfaces` capability.
+
 Admin pages that aren't about SHIP's directory use `DockManageLinks.FindAsync`: one link for each docked app that has the
 page, so nothing there is about SHIP alone. The user editor has "Manage in <tab>" (`user`) and Admin › Tabs has "Connect
 an app to <tab>" (`apps/connect`). A manifest whose `manage` isn't an object or has more than 8 entries is refused; a bad
@@ -1261,6 +1267,9 @@ entry is only left out. A stored snapshot with a wrong `manage` still counts, si
 - `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
   only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
   server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `dock:dialog` (§8.2) dims HomePort's buttons under a card while the card asks something. Put `data-dock-actions` on the
+  element with those buttons, beside the `DockSurfaceFrame` and after it, and never around a title or a Close. Only the
+  look changes, until the frame loads a page or says hello again, and for 5 minutes a document at most.
 - `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
   `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
   Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be
@@ -1570,10 +1579,12 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
-in small batches and leaves an `audit.prune` entry. It, the Logbook's and the chat's first ask `Hosting/CleanUpGuard.cs`, so
+in small batches and leaves an `audit.prune` entry. It and the other jobs that delete by age (the Logbook,
+the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/CleanUpGuard.cs`, so
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
 when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
-nothing for another 24 hours, with a line in the log. A new job that deletes by age asks it too.
+nothing for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
+evening a week, say) cleans up at its next start, with ages counted from the start before. A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
@@ -1598,7 +1609,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 
 - **Logbook alerts** (`Logbook/LogbookNotifier.cs`) from Rigging and SHIP go through the same delivery, with their own
   limits and switches ([section 9 of the contract](logbook-events.md)). Their state is on the entry, and
-  `/admin/logbook` lists them.
+  `/admin/logbook` lists them. "Rigging disconnected itself" isn't one of them: it comes from the audit entry
+  `logbook.source.disconnect`, written with the revocation, so no limit or switch holds it back.
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
   in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
   group changes, `gate.proxy` switches and `config.tls-weakened`, so a change undone before the next look still
@@ -1651,7 +1663,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. What doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. Alerts no switch turns off (`Always`), protection off and backup restores have 50 more places of their own, 20 of them only for urgent ones, and new admins have 20 that nothing else takes, so a full queue doesn't keep them out of any channel's line. An app made public has none of its own: one import can make any number of them. What doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never

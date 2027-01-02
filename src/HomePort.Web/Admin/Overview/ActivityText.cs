@@ -106,6 +106,7 @@ internal static partial class ActivityText
         ["logbook.source.register"] = "registered a Logbook source",
         ["logbook.source.approve"] = "approved a Logbook source",
         ["logbook.source.revoke"] = "revoked a Logbook source",
+        ["logbook.source.disconnect"] = "disconnected itself from the Logbook",
         ["logbook.source.rotate"] = "replaced a Logbook source's key",
         ["logbook.settings"] = "changed the Logbook settings",
         ["logbook.prune"] = "deleted old Logbook entries",

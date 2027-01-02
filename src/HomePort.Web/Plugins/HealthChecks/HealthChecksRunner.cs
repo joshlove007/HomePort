@@ -67,10 +67,14 @@ internal sealed partial class HealthChecksRunner(PluginHttp http, HomePortDb db,
             }
         }
 
-        // Checks that are no longer configured fade out after a month.
-        var month = time.GetUtcNow().UtcDateTime.AddDays(-30);
-        await db.HealthCheckResults.Where(r => r.Time < month).ExecuteDeleteAsync(cancellationToken);
         return new HealthChecksRun(null, results);
+    }
+
+    /// <summary>Deletes results older than a month, counted from <paramref name="from"/>: checks that are no longer configured fade out.</summary>
+    internal static Task<int> PruneAsync(HomePortDb db, DateTime from, CancellationToken cancellationToken)
+    {
+        var month = from.AddDays(-30);
+        return db.HealthCheckResults.Where(r => r.Time < month).ExecuteDeleteAsync(cancellationToken);
     }
 
     private async Task<HealthCheckResult> CheckAsync(HealthCheckItem item, HealthChecksPluginSettings settings, Uri pingBase, CancellationToken cancellationToken)

@@ -415,7 +415,7 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
 #pragma warning disable BL0006 // A renderer of its own, so after-render work (the navigation lock) runs as in a browser.
-    private sealed class LiveRenderer(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
+    internal sealed class LiveRenderer(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
     {
         public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
 

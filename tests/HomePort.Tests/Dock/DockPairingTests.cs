@@ -224,6 +224,32 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal(manifest.EmbedUrl, (await SavedAsync("Asked")).Tab!.Url);
     }
 
+    /// <summary>A link that comes with a new card waits with it (protocol 1.8 §11.5); one that comes alone doesn't.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_link_waits_when_the_same_update_brings_a_new_card(bool withCard)
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var name = "Links " + withCard;
+        var docked = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft(name), Confirmed.Passed, Ct));
+        Assert.True(docked.Succeeded, docked.Message);
+        var newer = System.Text.Json.Nodes.JsonNode.Parse(manifest.Json)!.AsObject();
+        newer["manage"] = System.Text.Json.Nodes.JsonNode.Parse("""{"group":"/admin/objects/{id}"}""");
+        if (withCard)
+        {
+            newer["surfaces"] = System.Text.Json.Nodes.JsonNode.Parse("""{"admin.group":{"path":"/card"}}""");
+        }
+
+        var error = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, docked.TabId!.Value, DockManifest.Parse(newer.ToJsonString(), FakeDockApp.Origin, out _)!, Host, Confirmed.Passed, Ct));
+
+        Assert.Equal(withCard, error is not null);
+        var kept = DockManifest.FromSnapshot((await SavedAsync(name)).Dock!.Manifest, FakeDockApp.Origin)!;
+        Assert.Equal(withCard ? null : "/admin/objects/{id}", kept.Manage.Group);
+    }
+
     [Fact]
     public async Task An_app_is_docked_in_one_tab_only()
     {
@@ -240,6 +266,69 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Null(url);
         Assert.Contains("already docked", error, StringComparison.Ordinal);
         Assert.Null((await SavedAsync("Twice")).Tab);
+    }
+
+    /// <summary>Saved by both ways a newer manifest comes in: "Approve again" and "Use the new manifest" (protocol 1.8.1 §11.5).</summary>
+    [Fact]
+    public async Task A_link_waits_for_its_card_through_every_way_a_manifest_is_taken()
+    {
+        var admin = await SignInAsync();
+        var original = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        DockManifest With(string group, string version)
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(original.Json)!.AsObject();
+            json["version"] = version;
+            json["capabilities"]!.AsArray().Add("surfaces");
+            json["manage"] = new System.Text.Json.Nodes.JsonObject { ["user"] = "/people/{id}", ["group"] = group };
+            json["surfaces"] = System.Text.Json.Nodes.JsonNode.Parse("""{"admin.user":{"path":"/dock/surface/user"},"admin.group":{"path":"/dock/surface/group"}}""");
+            return DockManifest.Parse(json.ToJsonString(), FakeDockApp.Origin, out var errors) ?? throw new InvalidOperationException(string.Join(" ", errors));
+        }
+
+        var tabId = 0;
+        async Task<string> ApproveAsync(DockManifest manifest, params string[] cards)
+        {
+            var draft = Draft("Held links");
+            draft.Id = tabId;
+            var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest) with { Surfaces = cards }, draft, Confirmed.Passed, Ct));
+            Assert.True(outcome.Succeeded, outcome.Message);
+            tabId = outcome.TabId!.Value;
+            return outcome.Message;
+        }
+
+        async Task<(string, string?, string?)> SavedLinksAsync()
+        {
+            var dock = (await SavedAsync("Held links")).Dock!;
+            var shown = DockHeldLinks.Shown(dock, DockManifest.FromSnapshot(dock.Manifest, dock.Origin)!);
+            return (dock.HeldLinks, shown.User, shown.Group);
+        }
+
+        await ApproveAsync(original);
+        await ApproveAsync(With("/groups/{id}", "2"), "admin.user");
+        Assert.Equal(("admin.group", "/people/{id}", null), await SavedLinksAsync());
+
+        Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, With("/moved/{id}", "3"), Host, Confirmed.Passed, Ct)));
+        Assert.Equal(("admin.group", "/people/{id}", null), await SavedLinksAsync());
+
+        // Ticked, but its page doesn't let HomePort show it.
+        _fixture.App.RefusedPaths.Add("/dock/surface/group");
+        Assert.EndsWith("left out: Group editor card. The new link to a group's page waits with its card.", await ApproveAsync(With("/moved/{id}", "3"), "admin.user", "admin.group"), StringComparison.Ordinal);
+        Assert.Equal(("admin.group", "/people/{id}", null), await SavedLinksAsync());
+
+        _fixture.App.RefusedPaths.Clear();
+        await ApproveAsync(With("/moved/{id}", "3"), "admin.user", "admin.group");
+        Assert.Equal(("", "/people/{id}", "/moved/{id}"), await SavedLinksAsync());
+
+        await ApproveAsync(With("/moved/{id}", "3"), "admin.user");
+        Assert.Equal(("", "/people/{id}", "/moved/{id}"), await SavedLinksAsync());
+
+        // Back to the version without links, and forward again with the cards left out.
+        // Another admin: one may only check so many pages a minute.
+        admin = await SignInAsync();
+        Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, original, Host, Confirmed.Passed, Ct)));
+        Assert.Equal(("", null, null), await SavedLinksAsync());
+        await ApproveAsync(With("/groups/{id}", "4"));
+        Assert.Equal(("", "/people/{id}", "/groups/{id}"), await SavedLinksAsync());
     }
 
     [Fact]
@@ -948,6 +1037,59 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         app.LastCheck = app.LastCheck!.Value.AddSeconds(1);
         Assert.Equal(DockStanding.Known, await known.CheckAsync(tabId, app, Host, Ct));
         Assert.Equal(asked + 2, Framings());
+    }
+
+    /// <summary>Somebody who waited while another asked the app gets that answer, although they came first.</summary>
+    [Fact]
+    public async Task Asking_just_before_somebody_elses_answer_is_kept_doesnt_ask_again()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Asked late"), Confirmed.Passed, Ct));
+        var app = (await SavedAsync("Asked late")).Dock!;
+        using var clock = new SlowFirstClock();
+        var known = new DockKnown(_fixture.Host.Services.GetRequiredService<DockFetch>(), clock);
+        var asked = Framings();
+
+        var first = Task.Run(() => known.CheckAsync(1, app, Host, Ct), Ct);
+        await clock.Read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        // Its own thread, to see that the second one either waits for the first or is through.
+        Task<DockStanding>? second = null;
+        var asking = new Thread(() => second = known.CheckAsync(1, app, Host, Ct)) { IsBackground = true };
+        asking.Start();
+        Assert.True(SpinWait.SpinUntil(() => !asking.IsAlive || asking.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(10)));
+        clock.Go();
+        Assert.True(asking.Join(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal([DockStanding.Known, DockStanding.Known], await Task.WhenAll(first, second!));
+        Assert.Equal(asked + 1, Framings());
+    }
+
+    // The first time anybody reads it takes until Go; later ones are later.
+    private sealed class SlowFirstClock : TimeProvider, IDisposable
+    {
+        private readonly TaskCompletionSource _read = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _go = new();
+        private int _reads;
+
+        public Task Read => _read.Task;
+
+        public void Go() => _go.Set();
+
+        public void Dispose() => _go.Dispose();
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            var read = Interlocked.Increment(ref _reads);
+            if (read == 1)
+            {
+                _read.SetResult();
+                _go.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero).AddSeconds(read);
+        }
     }
 
     [Theory]

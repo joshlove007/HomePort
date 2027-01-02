@@ -1,0 +1,72 @@
+@using HomePort.Web.Admin.Audit
+@using HomePort.Web.Logbook
+@* One Logbook entry in a sentence. HomePort's words, except the boxed ones: those are the source's, as text only (§2.5).
+   What a source reported starts with "Rigging says", so it can't be taken for one of HomePort's own notes, also when it's
+   read aloud or copied. Entries stay for months, so nothing here is only true on the day. *@
+
+@switch (_report)
+{
+    case LogbookReport.Lost lost:
+        <text>@App says it lost @LogbookReport.LostWords(lost) @Period(lost.Since). @(lost.Alerts + lost.Warnings + lost.Infos == 1 ? "It isn't" : "They aren't") in this Logbook.</text>
+        break;
+    case LogbookReport.Weakened weakened:
+        @if (weakened.By is null)
+        {
+            <text>@App says one of its security settings was changed so that it protects less than before. </text>
+        }
+        else if (LogbookText.Name(weakened.By) is var name && name != weakened.By)
+        {
+            <text>@App says someone @name changed one of its security settings so that it protects less than before. </text>
+        }
+        else
+        {
+            <text>@App says </text><bdi class="hp-plan-untrusted">@name</bdi><text> changed one of its security settings so that it protects less than before. </text>
+        }
+        @if (weakened.Before == weakened.After)
+        {
+            <text>The setting </text>@Word(weakened.Setting)<text> stayed </text>@Word(weakened.After)<text>: what changed is a detail that isn't sent here.</text>
+        }
+        else
+        {
+            <text>The setting </text>@Word(weakened.Setting)<text> went from </text>@Word(weakened.Before)<text> to </text>@Word(weakened.After)<text>.</text>
+        }
+        @if (weakened.By is null)
+        {
+            <text> No name came with it, so it was changed in @(App)'s configuration or automatically.</text>
+        }
+        break;
+    case LogbookReport.Silent silent:
+        <text>@App @(silent.LastHeard is { } heard ? $"stopped reporting on {Zone.ToTheMinute(heard)}, when HomePort last heard from it." : $"hadn't reported since it was approved, up to {Zone.ToTheMinute(Entry.Time)}.")</text>
+        break;
+    case LogbookReport.Heard:
+        <text>@App started reporting again on @Zone.ToTheMinute(Entry.Time).</text>
+        break;
+    case LogbookReport.Rotated:
+        <text>@App replaced the key it signs its events with.</text>
+        break;
+    case LogbookReport.Disconnected:
+        <text>@App disconnected itself on @Zone.ToTheMinute(Entry.Time), so its events and alerts stopped arriving here. If nobody did that in @App, check it. Pairing it again takes a new token.</text>
+        break;
+}
+
+@code {
+    [CascadingParameter]
+    private BrowserTimeZone Zone { get; set; } = BrowserTimeZone.Utc;
+
+    /// <summary>The entry; nothing is shown for one without a <see cref="LogbookReport"/>.</summary>
+    [Parameter, EditorRequired]
+    public LogbookEntry Entry { get; set; } = null!;
+
+    private LogbookReport? _report;
+
+    private string App => LogbookNotifier.AppName(LogbookNotifier.KindOf(Entry.Source));
+
+    protected override void OnParametersSet() => _report = LogbookReport.Of(Entry);
+
+    // To the report's own time. A source whose clock was set back can report from before it started counting.
+    private string Period(DateTime since) => since < Entry.Time
+        ? $"between {Zone.ToTheMinute(since, Entry.Time)}"
+        : $"up to {Zone.ToTheMinute(Entry.Time)}";
+
+    private static RenderFragment Word(string word) => @<span class="hp-plan-untrusted">@LogbookReport.Word(word)</span>;
+}

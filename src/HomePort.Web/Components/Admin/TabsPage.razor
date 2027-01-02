@@ -296,7 +296,7 @@ else
         _docked = [.. _tabs.Where(t => _docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
         await using (var scope = Scopes.CreateAsyncScope())
         {
-            _connect = await HomePort.Web.Dock.DockManageLinks.FindAsync(scope.ServiceProvider, Caller, app => app.Manage.ConnectApp, "tabs", CancellationToken.None);
+            _connect = await HomePort.Web.Dock.DockManageLinks.FindAsync(scope.ServiceProvider, Caller, (links, _) => links.ConnectApp, "tabs", CancellationToken.None);
         }
 
         _lastRead = [.. _tabs.Select(t => t.Copy())];
@@ -481,7 +481,7 @@ else
     private async Task OpenDialogAsync(Tab tab, bool isNew, HomePort.Web.Dock.PendingDock? returning = null, bool pairAgain = false)
     {
         var address = new AppAddressState();
-        var parameters = new DialogParameters<TabDialog>
+        var parameters = new EditorParameters<TabDialog>(isNew ? null : tab.Id)
         {
             { d => d.Tab, tab },
             { d => d.IsNew, isNew },

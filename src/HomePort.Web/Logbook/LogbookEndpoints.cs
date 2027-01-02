@@ -247,9 +247,16 @@ internal static partial class LogbookEndpoints
             return problem;
         }
 
-        return await ApiTokensAdmin.RevokeAsync(call!, call!.Via.TokenId!.Value, null, cancellationToken) is { } error
-            ? Problem(error.Status, error.Code ?? AdminProblem.CodeFor(error.Status), error.Message)
-            : TypedResults.NoContent();
+        // Under the write lock, where the token is checked again: of two at once, the second is refused and notes nothing.
+        if (await AdminWrite.RunAsync(call!.Db, () => ApiTokensAdmin.RevokeAsync(call, call.Via.TokenId!.Value, null, cancellationToken), cancellationToken) is not { } error)
+        {
+            return TypedResults.NoContent();
+        }
+
+        // A token that stopped working while this waited is refused as at step 2, without saying why, like an event or a rotation.
+        return SaveCheck.Refused(http)
+            ? Problem(StatusCodes.Status401Unauthorized, "auth.token-refused", "The token was refused.")
+            : Problem(error.Status, error.Code ?? AdminProblem.CodeFor(error.Status), error.Message);
     }
 
     /// <summary>Steps 0 to 4 of §3, in order: size, media type, token, the per-token limit, scope.</summary>

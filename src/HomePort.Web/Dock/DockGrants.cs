@@ -36,6 +36,14 @@ internal static class DockGrants
         new("rigging.wire", "Wiring card", "{0}'s form for wiring an app up, when adding a tab in Admin › Tabs. It tells {0} the host name of the address being added."),
     ];
 
+    /// <summary>The cards an app offers that HomePort has a place for, which are the ones an Admin can allow. None without the <c>surfaces</c> capability.</summary>
+    public static IEnumerable<DockChoice> OfferedSurfaces(DockManifest? manifest) =>
+        manifest?.Capabilities.Contains("surfaces") == true ? Surfaces.Where(c => manifest.Surfaces.Any(s => s.Name == c.Token)) : [];
+
+    /// <summary>The cards an update newly offers, also when the app listed them before without the capability.</summary>
+    public static IReadOnlyList<string> NewSurfaces(DockManifest? before, DockManifest manifest) =>
+        [.. OfferedSurfaces(manifest).Except(OfferedSurfaces(before)).Select(c => c.Token)];
+
     /// <summary>The capabilities that apply in a surface frame (protocol §8.3); the rest don't.</summary>
     public static readonly string[] SurfaceCapabilities = ["theme", "surfaces", "changes"];
 
