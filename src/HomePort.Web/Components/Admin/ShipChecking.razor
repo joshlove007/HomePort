@@ -62,9 +62,20 @@
 
     private string? Problem => _check is { IsSlow: false, Problem: { } problem } ? $"Couldn't check with SHIP: {problem}" : null;
 
+    // More is about the problem that shows, so the next one starts on one line again and doesn't move the list.
+    private void Changed()
+    {
+        if (_check?.Problem is null)
+        {
+            _whole = false;
+        }
+
+        StateHasChanged();
+    }
+
     protected override void OnInitialized()
     {
-        _check = new ShipCheck(Refresh.RequestAsync, () => Refresh.Problem, StateHasChanged, Time, _closed.Token);
+        _check = new ShipCheck(Refresh.RequestAsync, () => Refresh.Problem, Changed, Time, _closed.Token);
         Refresh.Updated += OnUpdated;
         Sync.Worked += OnWorked;
         Manifests.Updated += OnUpdated;
