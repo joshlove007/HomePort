@@ -1,11 +1,15 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
+using HomePort.Web.SecurityAlerts;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Admin.Audit;
 
-/// <summary>Deletes audit entries older than <see cref="AuditSettings.RetentionDays"/>, daily, once <see cref="CleanUpGuard"/> trusts the clock.</summary>
+/// <summary>
+/// Deletes audit entries older than <see cref="AuditSettings.RetentionDays"/>, and the list of sent alerts after a month
+/// (<see cref="SecurityAlertSender.PruneAsync"/>), daily, once <see cref="CleanUpGuard"/> trusts the clock.
+/// </summary>
 internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanUpGuard guard, TimeProvider time, ILogger<AuditRetention> logger) : BackgroundService
 {
     /// <summary>Small batches keep each delete's write lock short, so sign-ins aren't held up behind a big purge.</summary>
@@ -20,11 +24,15 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                var deleted = !await guard.MayDeleteAsync(stoppingToken) ? 0 : await PruneAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), time, stoppingToken);
-                if (deleted > 0)
+                if (await guard.CountFromAsync(stoppingToken) is { } from)
                 {
-                    LogPruned(logger, deleted);
+                    await using var scope = scopes.CreateAsyncScope();
+                    var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+                    await SecurityAlertSender.PruneAsync(db, from, stoppingToken);
+                    if (await PruneAsync(db, time, from, stoppingToken) is > 0 and var deleted)
+                    {
+                        LogPruned(logger, deleted);
+                    }
                 }
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
@@ -36,8 +44,8 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
         }
     }
 
-    /// <summary>Deletes what's past the retention period in batches, each recorded in its own <c>audit.prune</c> entry.</summary>
-    internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
+    /// <summary>Deletes what's past the retention period in batches, each recorded in its own <c>audit.prune</c> entry. Ages count from <paramref name="from"/>.</summary>
+    internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, DateTime from, CancellationToken cancellationToken)
     {
         var days = (await new SettingsStore(db, time).GetAsync<AuditSettings>(AuditSettings.Section, cancellationToken)).RetentionDays;
         if (days <= 0)
@@ -46,7 +54,7 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
         }
 
         var now = time.GetUtcNow().UtcDateTime;
-        var cutoff = now.AddDays(-Math.Min(days, AuditSettings.MaxRetentionDays));
+        var cutoff = from.AddDays(-Math.Min(days, AuditSettings.MaxRetentionDays));
         var total = 0;
         int deleted;
         do
@@ -110,6 +118,6 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
     [LoggerMessage(EventId = 900, Level = LogLevel.Information, Message = "Deleted {Count} audit entries past the retention period")]
     private static partial void LogPruned(ILogger logger, int count);
 
-    [LoggerMessage(EventId = 901, Level = LogLevel.Error, Message = "Pruning the audit log failed; it's tried again tomorrow")]
+    [LoggerMessage(EventId = 901, Level = LogLevel.Error, Message = "Pruning the audit log or the list of sent alerts failed; it's tried again tomorrow")]
     private static partial void LogPruneFailed(ILogger logger, Exception exception);
 }
