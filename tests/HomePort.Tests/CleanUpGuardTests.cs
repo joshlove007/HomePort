@@ -222,6 +222,46 @@ public sealed class CleanUpGuardTests : IDisposable
     }
 
     [Fact]
+    public async Task A_time_to_count_from_that_was_saved_without_how_its_wait_began_is_dropped()
+    {
+        await AddAsync("old", Start.AddDays(-400));
+        await AddAsync("new", Start.AddDays(5));
+        // What was saved before, after days 3, 371 and 374 in one run.
+        await SavedAsync(new { Looked = Start.AddDays(374), WaitingSince = Start.AddDays(374), CountFrom = Start.AddDays(371) });
+
+        Assert.Null(await LookAsync(374 + (1 / 24.0), started: true));
+        Assert.Null(await LookAsync(374 + (2 / 24.0)));
+        Assert.Null(await LookAsync(374 + (3 / 24.0), started: true));
+        Assert.Equal(["new", "old"], await LeftAsync());
+
+        // Put right: it waits, and the next start cleans up as of this one.
+        Assert.Null(await LookAsync(7, started: true));
+        Assert.Equal(Start.AddDays(7), await LookAsync(10, started: true));
+        Assert.Equal(["new"], await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_server_that_is_only_on_now_and_then_waits_for_one_more_start_after_such_a_saved_time()
+    {
+        await AddAsync("old", Start.AddDays(-400));
+        await SavedAsync(new { Looked = Start.AddDays(6), WaitingSince = Start.AddDays(6), CountFrom = Start.AddDays(3) });
+
+        Assert.Null(await LookAsync(9, started: true));
+        Assert.Equal(["old"], await LeftAsync());
+        Assert.Equal(Start.AddDays(9), await LookAsync(12, started: true));
+        Assert.Empty(await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_wait_that_was_saved_without_a_time_to_count_from_goes_on()
+    {
+        await SavedAsync(new { Looked = Start, WaitingSince = Start });
+
+        Assert.Null(await LookAsync(0.5, started: true));
+        Assert.Equal(Start.AddDays(1), await LookAsync(1, started: true));
+    }
+
+    [Fact]
     public async Task Sent_alerts_and_health_check_results_go_by_the_time_they_are_given()
     {
         await _factory.UpdateAsync(async db =>
@@ -273,6 +313,10 @@ public sealed class CleanUpGuardTests : IDisposable
             await _guard.CountFromAsync(Ct);
         }
     }
+
+    // As an earlier version left it, without what that didn't know.
+    private Task SavedAsync<T>(T state)
+        where T : class => _factory.UpdateAsync(db => new SettingsStore(db, _clock).SaveAsync(CleanUpClock.Section, state, Ct));
 
     // What the daily audit job does.
     private async Task<DateTime?> CleanUpAsync()

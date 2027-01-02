@@ -41,7 +41,12 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
             var now = time.GetUtcNow().UtcDateTime;
             var first = !_looked;
             _looked = true;
-            if (state.Looked is not { } looked)
+            if (state is { CountFrom: not null, SinceStart: false })
+            {
+                // Saved before the guard kept how a wait began, so it can come from a clock that jumped: the wait begins again.
+                (state.CountFrom, state.WaitingSince, state.SinceStart) = (null, now, first);
+            }
+            else if (state.Looked is not { } looked)
             {
                 // Never asked before: nothing to compare the clock with yet.
                 (state.WaitingSince, state.SinceStart) = (now, first);
