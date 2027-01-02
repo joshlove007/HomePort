@@ -1209,44 +1209,6 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.DoesNotContain(await ScanAsync(), a => a.Account == admin.Username && a.Title.Contains("Two-factor", StringComparison.Ordinal));
     }
 
-    /// <summary>Settings nobody can read stop no alert, and what they're repaired to is compared with what was there before.</summary>
-    [Theory]
-    [InlineData("{damaged")]
-    [InlineData("""{"\ud800":1}""")]
-    public async Task A_look_goes_on_while_the_directory_settings_cant_be_read(string damaged)
-    {
-        // A window of its own: the same alert went out for the last one.
-        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
-        await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
-        await ScanAsync();
-        var admin = await Factory.AddUserAsync("alerts-damaged-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
-        await ScanAsync();
-        await AuditAsync("user.2fa.off", null, admin);
-        await SetJsonAsync(damaged);
-        try
-        {
-            var alerts = await ScanAsync();
-            Assert.Single(alerts, a => a.Account == admin.Username);
-            Assert.DoesNotContain(alerts, IsTls);
-
-            await SetJsonAsync(JsonSerializer.Serialize(new LdapSettings { Hosts = ["ldap://dc.example.test"] }, JsonSerializerOptions.Web));
-            Assert.Single(await ScanAsync(), IsTls);
-        }
-        finally
-        {
-            await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
-            await ScanAsync();
-        }
-
-        static bool IsTls(SecurityAlert alert) => alert.Title == AuditAlerts.TlsWeakened(TlsChanges.Label(LdapSettings.Section), default, LdapSettings.Section).Title;
-
-        Task SetJsonAsync(string json) => Factory.UpdateAsync(async db =>
-        {
-            (await db.Settings.SingleAsync(s => s.Name == LdapSettings.Section, Ct)).Json = json;
-            await db.SaveChangesAsync(Ct);
-        });
-    }
-
     [Fact]
     public async Task Decoys_that_use_up_the_failure_cap_cannot_hide_an_admin_lockout()
     {

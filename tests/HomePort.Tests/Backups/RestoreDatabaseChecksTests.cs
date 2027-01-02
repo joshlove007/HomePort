@@ -234,14 +234,19 @@ public sealed class RestoreDatabaseChecksTests
         Assert.Contains($".{where})", problem, StringComparison.Ordinal);
     }
 
-    /// <summary>Half a character anywhere, also in a section no class reads.</summary>
+    /// <summary>Half a character anywhere, or no object at all, also in a section no class reads.</summary>
     [Theory]
     [InlineData("unmapped", """{"\ud800":1}""")]
     [InlineData("unmapped", """{"plugins":[{"name":"\udc00"}]}""")]
     [InlineData("nobodys", """{"nested":{"\ud800":1}}""")]
+    [InlineData("unmapped", "null")]
+    [InlineData("unmapped", "[]")]
+    [InlineData("nobodys", "[{}]")]
+    [InlineData("nobodys", "7")]
+    [InlineData("gate", "null")]
     [InlineData("homepage.plex", """{"other":"\ud800"}""")]
     [InlineData("signin", """{"title":"Home","\ud800":1}""")]
-    public void Settings_with_half_a_character_are_refused(string section, string json)
+    public void Settings_with_half_a_character_or_without_fields_are_refused(string section, string json)
     {
         using var temp = new TempDirectory();
         var problem = Assert.Single(SettingsCheck.Problems(SettingsDatabase(temp, [(section, json)])));
@@ -254,6 +259,9 @@ public sealed class RestoreDatabaseChecksTests
     [InlineData("ldap", """{"enabled":true,"mode":"both","hosts":["ldap://dc.example.com"],"userPrefix":null,"userSuffix":null,"bindUsername":null,"verifyCertificate":true}""")]
     [InlineData("mail", """{"host":null,"port":587}""")]
     [InlineData("oidc.entra", """{"enabled":true,"name":null,"clientId":"homeport"}""")]
+    [InlineData("gate", "{}")]
+    [InlineData("unmapped", "{}")]
+    [InlineData("nobodys", "{}")]
     public void Settings_an_older_version_saved_can_be_restored(string section, string json)
     {
         using var temp = new TempDirectory();

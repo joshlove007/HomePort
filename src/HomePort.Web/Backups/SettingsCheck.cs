@@ -102,15 +102,17 @@ internal static class SettingsCheck
 
     /// <summary>
     /// Whether only the whole form of its page, or a backup, may repair <paramref name="section"/>: what it's read as decides who
-    /// signs in, and can't be read a bit at a time. The app sign-on sections only follow a sign-in.
+    /// signs in, and can't be read a bit at a time. The app sign-ons (<see cref="Sso.AppSignOnSettings"/>) only follow a sign-in.
     /// </summary>
     public static bool NeedsItsPage(string section) =>
-        section is not (Sso.Jellyfin.JellyfinSsoSettings.Section or Sso.Seerr.SeerrSsoSettings.Section) && TypesOf(section).Any(IsChecked);
+        TypesOf(section).Any(type => IsChecked(type) && !type.IsSubclassOf(typeof(Sso.AppSignOnSettings)));
 
     // Their own rules say what has to be there, and read a null text as empty.
     private static bool IsChecked(Type type) => type.IsSubclassOf(typeof(CheckedSettings));
 
-    /// <summary>One line per section that doesn't fit its type, naming the section and the type, never the values.</summary>
+    /// <summary>
+    /// One line per section HomePort couldn't read (<see cref="CanBeRead"/>), known or not, naming the section and the type, never the values.
+    /// </summary>
     public static List<string> Problems(string databasePath)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
@@ -131,13 +133,26 @@ internal static class SettingsCheck
         while (reader.Read())
         {
             var (name, json) = (reader.GetString(0), reader.IsDBNull(1) ? "{}" : reader.GetString(1));
+            if (CanBeRead(name, json))
+            {
+                continue;
+            }
+
+            // The rest only says why not.
+            JsonNode? root;
             try
             {
-                SettingsJson.Parse(json);
+                root = SettingsJson.Parse(json);
             }
             catch (JsonException)
             {
                 problems.Add($"The settings section '{name}' {(SettingsJson.HasBrokenText(json) ? "has half a character in a name or a text" : "isn't valid JSON")}; correct it in the source install, export again and restore that.");
+                continue;
+            }
+
+            if (root is not JsonObject)
+            {
+                problems.Add($"The settings section '{name}' has no fields, only {(root is null ? "null" : "a list or a single value")}; correct it in the source install, export again and restore that.");
                 continue;
             }
 

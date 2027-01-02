@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Backups;
 using HomePort.Web.Gate;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
@@ -203,7 +204,7 @@ internal sealed partial class SecurityAlertWatcher(
             saved.AuditCursor = Math.Min(saved.AuditCursor, last);
             saved.GateOn ??= gateOn;
             // What was last seen stays the baseline, so a weakening saved while HomePort was stopped still alerts.
-            foreach (var (section, json) in tls)
+            foreach (var (section, json) in tls.Where(t => ReadableTls(t.Section, t.Json) is not null))
             {
                 saved.Tls.TryAdd(section, json);
             }
@@ -222,7 +223,7 @@ internal sealed partial class SecurityAlertWatcher(
             Admins = admins.ToDictionary(u => u.Id, u => u.GroupId),
             AdminNames = admins.ToDictionary(u => u.Id, u => u.Username),
             GateOn = gateOn,
-            Tls = tls.ToDictionary(t => t.Section, t => t.Json, StringComparer.Ordinal),
+            Tls = tls.Where(t => ReadableTls(t.Section, t.Json) is not null).ToDictionary(t => t.Section, t => t.Json, StringComparer.Ordinal),
         };
         SaveState(now);
         return true;
@@ -404,12 +405,12 @@ internal sealed partial class SecurityAlertWatcher(
             }
 
             // Settings that can't be read connect to nothing. What they're repaired to is compared with what was there before.
-            if (SettingsJson.ParseObject(json) is not { } next)
+            if (ReadableTls(section, json) is not { } next)
             {
                 continue;
             }
 
-            if (before is not null && !alerted.Contains(section) && SettingsJson.ParseObject(before) is { } old &&
+            if (before is not null && !alerted.Contains(section) && ReadableTls(section, before) is { } old &&
                 CredentialBindings.WeakensTls(section, old, next))
             {
                 raise(AuditAlerts.TlsWeakened(TlsChanges.Label(section), now, section));
@@ -421,6 +422,9 @@ internal sealed partial class SecurityAlertWatcher(
 
         return changed;
     }
+
+    // As HomePort reads the section: one that's JSON and still doesn't fit is no connection either.
+    private static JsonObject? ReadableTls(string section, string json) => SettingsCheck.CanBeRead(section, json) ? SettingsJson.ParseObject(json) : null;
 
     /// <summary>Each watched section as stored, or as its defaults when it was never saved.</summary>
     private static async Task<List<(string Section, string Json)>> ReadTlsAsync(HomePortDb db, CancellationToken cancellationToken)

@@ -7,7 +7,7 @@ namespace HomePort.Web.Sso.Seerr;
 /// Seerr (or Overseerr) single sign-on (settings section <c>sso.seerr</c>, property names from docs/import.md). The API
 /// key and the fallback account's password are the secrets <see cref="ApiKeySecret"/> and <see cref="FallbackPasswordSecret"/>.
 /// </summary>
-internal sealed class SeerrSsoSettings : ReadableWhenDamaged
+internal sealed class SeerrSsoSettings : AppSignOnSettings
 {
     public const string Section = "sso.seerr";
     public const string ApiKeySecret = "sso.seerr.apiKey";

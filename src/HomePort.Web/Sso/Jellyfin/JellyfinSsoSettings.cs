@@ -7,7 +7,7 @@ namespace HomePort.Web.Sso.Jellyfin;
 /// Jellyfin single sign-on (settings section <c>sso.jellyfin</c>, property names from docs/import.md). The API key is
 /// the secret <see cref="ApiKeySecret"/>, or the file <see cref="ApiKeyFile"/> names.
 /// </summary>
-internal sealed class JellyfinSsoSettings : ReadableWhenDamaged
+internal sealed class JellyfinSsoSettings : AppSignOnSettings
 {
     public const string Section = "sso.jellyfin";
     public const string ApiKeySecret = "sso.jellyfin.apiKey";
